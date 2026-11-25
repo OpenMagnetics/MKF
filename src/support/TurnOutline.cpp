@@ -5,6 +5,10 @@
 #include <numbers>
 #include <string>
 #include "support/Exceptions.h"
+#include "support/Utils.h"
+#include "constructive_models/Coil.h"
+#include "constructive_models/Wire.h"
+#include <magic_enum.hpp>
 
 // Moved verbatim from Coil.cpp's anonymous namespace (ABT #2522) so the copper overlap judge and the stray
 // capacitance share one outline implementation; signed_gap and turn_station_centres are new.
@@ -327,6 +331,74 @@ std::vector<ConvexOutline> turn_station_outlines(const Turn& turn, const TurnSec
         outlines.push_back(outline);
     }
     return outlines;
+}
+
+// Moved from Coil.cpp (ABT #2522) so the stray capacitance places a turn that stores no shape from its wire too.
+// Alf, 2026-10-27 (ABT #2109): a turn's cross-section is the one it stores (shape and dimensions); a
+// turn that stores no shape or no dimensions takes it from its winding's wire -- a round or litz wire a
+// circle of its outer diameter, a rectangular, planar or foil wire a rectangle of its outer width and
+// height (the turn's rotation applies to it). Real data, not a default. When neither the turn nor its
+// wire gives it, the reason, naming the turn, its winding, the wire and what it lacks.
+std::variant<TurnSection, std::string> resolve_turn_section(const Turn& turn, const std::vector<Winding>& windings,
+                                                            const std::vector<Wire>& wires) {
+    if (turn.get_cross_sectional_shape() && turn.get_dimensions() && turn.get_dimensions()->size() >= 2) {
+        const auto dimensions = turn.get_dimensions().value();
+        return TurnSection{turn.get_cross_sectional_shape().value(), dimensions[0], dimensions[1]};
+    }
+    const size_t windingIndex = Coil::get_winding_index_by_name(windings, turn.get_winding());
+    const auto& wire = wires.at(windingIndex);
+    const std::string stored = turn.get_cross_sectional_shape() ? "no dimensions" : "no cross-sectional shape";
+    const std::string wireName = wire.get_name() ? "'" + wire.get_name().value() + "'" : "(unnamed)";
+    auto unknown = [&](const std::string& lacks) {
+        return "turn '" + turn.get_name() + "' (winding '" + turn.get_winding() + "') stores " + stored + ", and its " +
+               std::string(magic_enum::enum_name(wire.get_type())) + " wire " + wireName + " " + lacks + ", so its outline is unknown";
+    };
+    auto positive = [](double value) { return std::isfinite(value) && value > 0; };
+    switch (wire.get_type()) {
+        case WireType::ROUND: {
+            if (!wire.get_outer_diameter()) {
+                return unknown("states no outer diameter");
+            }
+            const double diameter = resolve_dimensional_values(wire.get_outer_diameter().value());
+            if (!positive(diameter)) {
+                return unknown("states an outer diameter of " + std::to_string(diameter) + " m");
+            }
+            return TurnSection{TurnCrossSectionalShape::ROUND, diameter, diameter};
+        }
+        case WireType::LITZ: {
+            // A litz bundle that states no outer diameter has the envelope its strands make
+            // (Wire::calculate_outer_diameter), the one MKF winds it with.
+            double diameter;
+            if (wire.get_outer_diameter()) {
+                diameter = resolve_dimensional_values(wire.get_outer_diameter().value());
+            }
+            else if (!wire.get_strand() || !wire.get_number_conductors()) {
+                return unknown("states no outer diameter, nor the strand and number of conductors its bundle is made of");
+            }
+            else {
+                diameter = Wire::calculate_outer_diameter(wire);
+            }
+            if (!positive(diameter)) {
+                return unknown("has an outer diameter of " + std::to_string(diameter) + " m");
+            }
+            return TurnSection{TurnCrossSectionalShape::ROUND, diameter, diameter};
+        }
+        case WireType::RECTANGULAR:
+        case WireType::PLANAR:
+        case WireType::FOIL: {
+            if (!wire.get_outer_width() || !wire.get_outer_height()) {
+                return unknown(std::string("states no outer ") + (!wire.get_outer_width() && !wire.get_outer_height() ? "width or height"
+                                                                   : !wire.get_outer_width() ? "width" : "height"));
+            }
+            const double width = resolve_dimensional_values(wire.get_outer_width().value());
+            const double height = resolve_dimensional_values(wire.get_outer_height().value());
+            if (!positive(width) || !positive(height)) {
+                return unknown("states an outer width and height of " + std::to_string(width) + " x " + std::to_string(height) + " m");
+            }
+            return TurnSection{TurnCrossSectionalShape::RECTANGULAR, width, height};
+        }
+    }
+    throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Unknown type of wire for turn '" + turn.get_name() + "'");
 }
 
 } // namespace OpenMagnetics

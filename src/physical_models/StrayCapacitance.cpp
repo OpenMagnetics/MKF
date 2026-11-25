@@ -1797,6 +1797,46 @@ static void complete_toroidal_outer_crossings(Coil& coil) {
     coil.generate_toroidal_additional_coordinates();
 }
 
+// A turn that stores no cross-sectional shape (or no dimensions) -- MAS makes both optional, and turns written before
+// the winder stored them (e.g. the migrated designs of TestMasMigration) carry dimensions only -- takes them from its
+// winding's wire, with the one resolver the copper overlap judge uses (resolve_turn_section, support/TurnOutline.h):
+// real wire data, not a default. A turn whose wire does not give it either is MISSING_DATA, naming what is missing.
+// Done on this call's own copy of the coil (ABT #2522).
+static void complete_turn_cross_sections(Coil& coil) {
+    if (!coil.get_turns_description()) {
+        return;
+    }
+    auto turns = coil.get_turns_description().value();
+    bool completed = false;
+    std::optional<std::vector<Wire>> wires;
+    for (auto& turn : turns) {
+        if (turn.get_cross_sectional_shape() && turn.get_dimensions() && turn.get_dimensions()->size() >= 2) {
+            continue;
+        }
+        if (!wires) {
+            wires = coil.get_wires();
+        }
+        auto section = resolve_turn_section(turn, coil.get_functional_description(), wires.value());
+        if (std::holds_alternative<std::string>(section)) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Stray capacitance: " + std::get<std::string>(section));
+        }
+        const auto& resolved = std::get<TurnSection>(section);
+        turn.set_cross_sectional_shape(resolved.shape);
+        turn.set_dimensions(std::vector<double>{resolved.width, resolved.height});
+        completed = true;
+    }
+    if (completed) {
+        coil.set_turns_description(turns);
+    }
+}
+
+// The turn geometry the capacitance reads, completed on this call's copy: every turn's cross-section, and a toroid's
+// outer crossings.
+static void complete_turn_geometry(Coil& coil) {
+    complete_turn_cross_sections(coil);
+    complete_toroidal_outer_crossings(coil);
+}
+
 // TOROID TURN PAIR, split between the two crossings of the ring.
 //
 // A toroid turn encircles the ring cross-section: up the bore (length share C/P of the encircling
@@ -4144,7 +4184,7 @@ static double winding_pair_to_core_energy_from_elements(const std::vector<Turn>&
 }
 
 double StrayCapacitance::calculate_winding_to_core_capacitance(Coil coil, Core core, std::string windingName, std::optional<double> frequency) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     // Total capacitance from one whole winding to the (equipotential) ferrite core,
     // = the parallel sum of every turn's turn-to-core element (all turns of the
     // winding share the single core node). This is the building block for the
@@ -4187,7 +4227,7 @@ double StrayCapacitance::calculate_winding_pair_to_core_energy(Coil coil, Core c
         const std::string& firstWindingName, const std::string& secondWindingName,
         const std::vector<double>& voltagesPerTurn, double firstWindingPotentialOffset,
         std::optional<double> frequency) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     // Energy in the turn -> core -> turn path of a winding PAIR, against the floating,
     // equipotential ferrite core. Energy method (CPSS 2025 core-potential approach):
     //   1. each turn i has a turn-to-core element C_i and sits at potential V_i;
@@ -4220,7 +4260,7 @@ double StrayCapacitance::calculate_winding_pair_to_core_energy(Coil coil, Core c
 double StrayCapacitance::calculate_through_core_capacitance(Coil coil, Core core,
         const std::string& firstWindingName, const std::string& secondWindingName,
         const std::vector<double>& voltagesPerTurn, std::optional<double> frequency) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     // Terminal-referenced form of the pair energy above: C = 2W / V_dm^2, with V_dm the
     // differential terminal voltage across the two windings (the first winding spans
     // [0, maxFirst]; the second, negated, spans [minSecond, 0]). Kept as the standalone
@@ -4268,7 +4308,7 @@ double StrayCapacitance::calculate_winding_to_core_self_energy(Coil coil, Core c
         const std::string& windingName,
         const std::vector<double>& voltagesPerTurn, std::optional<double> frequency,
         std::optional<double> fixedCorePotential) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     // One winding against the floating core (ABT #848). Mirrors
     // calculate_through_core_capacitance exactly — same per-turn elements, same
     // charge-balanced core node — but over a single winding's turns, all with
@@ -4391,7 +4431,7 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
     // 1/2 sum C_i (V_i - V_ref)^2.) The lumped capacitance the port sees is the one storing the
     // same energy at the port voltage, C_DM = 2 W / V_port^2 (energy method, as in
     // calculate_capacitance_with_voltages; Massarini & Kazimierczuk 1997, Kovacic et al. 2012).
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     auto windings = coil.get_functional_description();
     if (windings.size() != 2) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT,
@@ -4487,7 +4527,7 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
 }
 
 std::map<std::pair<size_t, size_t>, double> StrayCapacitance::calculate_capacitance_among_turns(Coil coil) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     if (!coil.get_turns_description()) {
         throw std::invalid_argument("Missing turns description");
     }
@@ -4704,7 +4744,7 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance(Coil coil, Operat
 }
 
 StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coil coil, std::map<std::string, double> voltageRmsPerWinding, std::optional<Core> core, std::optional<double> frequency, std::optional<CoreElectricalReference> coreElectricalReference) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     // Per-call, not per-object: the same StrayCapacitance is reused across magnetics (the SPICE
     // export calls it twice, once to estimate resonance and once refined), and a stale entry would
     // report a model that ran for a previous coil.
@@ -5258,7 +5298,7 @@ double StrayCapacitanceOneLayer::calculate_capacitance(Coil coil, std::optional<
 // ==================== The model's electrostatic energy, element by element ====================
 
 std::vector<StrayCapacitance::ElectricEnergyElement> StrayCapacitance::calculate_electric_energy_elements(Coil coil, std::optional<Core> core, std::optional<double> frequency) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     if (!coil.get_turns_description()) {
         coil.wind();
     }
@@ -5334,7 +5374,7 @@ std::vector<StrayCapacitance::ElectricEnergyElement> StrayCapacitance::calculate
 StrayCapacitance::ElectricEnergyDistribution StrayCapacitance::calculate_electric_energy_per_element(const std::vector<ElectricEnergyElement>& elements, Coil coil, std::optional<Core> core,
                                                                                                      const std::vector<std::complex<double>>& turnPotentials,
                                                                                                      std::optional<std::complex<double>> fixedCorePotential) {
-    complete_toroidal_outer_crossings(coil);
+    complete_turn_geometry(coil);
     if (!coil.get_turns_description()) {
         coil.wind();
     }

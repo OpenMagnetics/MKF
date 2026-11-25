@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <string>
+#include <variant>
 #include <vector>
 #include <MAS.hpp>
 
@@ -18,6 +20,15 @@ struct TurnSection {
     double width = 0;
     double height = 0;
 };
+
+class Wire;
+class Winding;
+
+// A turn's cross-section: the one it stores (shape and dimensions), or, when it stores no shape or no dimensions, its
+// winding's wire's (round and litz: a circle of the outer diameter; rectangular, planar and foil: the outer width x
+// height). When neither gives it, the reason, naming the turn, its winding, the wire and what it lacks.
+std::variant<TurnSection, std::string> resolve_turn_section(const Turn& turn, const std::vector<Winding>& windings,
+                                                            const std::vector<Wire>& wires);
 
 // A convex outline in the winding-window section: a circle, or a convex polygon (counter-clockwise).
 struct ConvexOutline {

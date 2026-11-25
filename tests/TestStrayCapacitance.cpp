@@ -4785,3 +4785,56 @@ TEST_CASE("Stray capacitance of litz turns the winder laid touching at the bundl
     auto overlapping = makeTurn("primary parallel 0 turn 1", stated - 2e-6);
     REQUIRE_THROWS_AS(StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, overlapping, wire), OpenMagnetics::InvalidInputException);
 }
+
+TEST_CASE("Stray capacitance of turns that store no cross-sectional shape takes the shape from their wire", "[physical-model][stray-capacitance][turn-outline][abt-2522]") {
+    // ABT #2522: MAS makes a turn's crossSectionalShape optional, and turns written before the winder stored it (the
+    // migrated designs of TestMasMigration, huge_losses.json) carry dimensions only. The turn-pair outlines needed the
+    // shape and threw MISSING_DATA for them. The shape is the wire's (resolve_turn_section, the copper overlap judge's
+    // resolver): a coil whose turns lost their shapes gives the capacitance it gives with them.
+    settings.reset();
+    auto coreJsonStr = R"({"name": "turn_outline_without_shape", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "RM 10/I", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
+    auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 12, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 0.5 - Grade 1"}, {"name": "Secondary", "numberTurns": 6, "numberParallels": 1, "isolationSide": "secondary", "wire": "Round 0.5 - Grade 1"} ] })";
+    auto [core, coil] = prepare_core_and_coil_from_json(coreJsonStr, coilJsonStr);
+    REQUIRE(coil.get_turns_description());
+    auto turns = coil.get_turns_description().value();
+    // The premise: the winder stored a round shape on every turn.
+    for (const auto& turn : turns) {
+        REQUIRE(turn.get_cross_sectional_shape());
+        REQUIRE(turn.get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND);
+    }
+    auto reference = StrayCapacitance().calculate_capacitance(coil).get_maxwell_capacitance_matrix().value();
+
+    for (auto& turn : turns) {
+        turn.set_cross_sectional_shape(std::nullopt);
+    }
+    auto withoutShapes = coil;
+    withoutShapes.set_turns_description(turns);
+    auto matrix = StrayCapacitance().calculate_capacitance(withoutShapes).get_maxwell_capacitance_matrix().value();
+    REQUIRE(matrix.size() == reference.size());
+    for (size_t index = 0; index < matrix.size(); ++index) {
+        for (const auto& [firstWinding, row] : reference[index].get_magnitude()) {
+            for (const auto& [secondWinding, value] : row) {
+                double expected = OpenMagnetics::resolve_dimensional_values(value);
+                double computed = OpenMagnetics::resolve_dimensional_values(matrix[index].get_magnitude().at(firstWinding).at(secondWinding));
+                INFO(firstWinding << " / " << secondWinding << ": " << computed << " F vs " << expected << " F with stored shapes");
+                CHECK(computed == expected);
+            }
+        }
+    }
+
+    // A turn without a shape whose wire states no outer diameter either has no outline: MISSING_DATA, not a guess.
+    auto functionalDescription = withoutShapes.get_functional_description();
+    auto wire = withoutShapes.resolve_wire(0);
+    wire.set_outer_diameter(std::nullopt);
+    functionalDescription[0].set_wire(wire);
+    withoutShapes.set_functional_description(functionalDescription);
+    OpenMagnetics::ErrorCode reportedCode = OpenMagnetics::ErrorCode::UNKNOWN_ERROR;
+    try {
+        StrayCapacitance().calculate_capacitance(withoutShapes);
+    }
+    catch (const OpenMagnetics::InvalidInputException& exception) {
+        reportedCode = exception.code();
+        UNSCOPED_INFO(exception.what());
+    }
+    CHECK(reportedCode == OpenMagnetics::ErrorCode::MISSING_DATA);
+}
