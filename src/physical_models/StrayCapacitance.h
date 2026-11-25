@@ -405,6 +405,9 @@ class StrayCapacitance{
         // PLATE_PAIR: the gap rectangle between the facing conductor surfaces
         std::array<double, 2> plateCentre = {0, 0};
         std::array<double, 2> plateHalfExtents = {0, 0};
+        // The plate rectangle's axes are those of the first turn's frame, turned this many degrees counter-clockwise
+        // from the section's (0 for unturned turns; a toroid turn's azimuth).
+        double plateRotation = 0;
         // CORE_FACE: conductingRadius is the equivalent radius of the turn-to-core element; airEquivalentGap is
         // sum t_i/eps_i of the stack (coating, air, core jacket, bobbin wall); realDistance is the distance from
         // the conductor axis to the ferrite surface in the real geometry (outer half extent + air + bobbin wall

@@ -4594,3 +4594,194 @@ TEST_CASE("Planar turns side by side are recognised through rounding noise", "[p
         CHECK_THAT(noisy[index], WithinRel(exact[index], 1e-9));
     }
 }
+
+// ABT #2522: neighbours and turn-pair gaps are measured between the turns' real cross-sections. A single foil
+// winding lays its layers touching (gap ~1e-16 m between 1.6 mm wide, 9.7 mm tall rectangles); measured as circles
+// of their largest dimension every pair "overlapped" by ~8 mm and the stray capacitance threw "Every pair of turns
+// overlaps".
+TEST_CASE("Stray capacitance of a single foil winding whose layers touch", "[physical-model][stray-capacitance][foil][abt-2522]") {
+    settings.reset();
+    OpenMagnetics::Wire foil;
+    foil.set_type(WireType::FOIL);
+    foil.set_nominal_value_conducting_width(0.0016);
+    foil.set_nominal_value_conducting_height(0.0097);
+    foil.set_nominal_value_outer_width(0.0016);
+    foil.set_nominal_value_outer_height(0.0097);
+    foil.set_number_conductors(1);
+    foil.set_material("copper");
+    auto coil = OpenMagnetics::Coil::create_quick_coil("PQ 40/40", {4}, {1}, {foil});
+    auto turns = coil.get_turns_description().value();
+    REQUIRE(turns.size() == 4);
+    // The premise: the layers touch, so circles of the turns' largest dimension would all overlap.
+    for (size_t index = 1; index < turns.size(); ++index) {
+        double pitch = std::hypot(turns[index].get_coordinates()[0] - turns[index - 1].get_coordinates()[0],
+                                  turns[index].get_coordinates()[1] - turns[index - 1].get_coordinates()[1]);
+        double largestDimension = std::max(turns[index].get_dimensions().value()[0], turns[index].get_dimensions().value()[1]);
+        INFO("turn " << index << ": pitch " << pitch << " m, largest dimension " << largestDimension << " m");
+        REQUIRE(pitch < largestDimension);
+    }
+    StrayCapacitance strayCapacitance;
+    auto capacitanceAmongTurns = strayCapacitance.calculate_capacitance_among_turns(coil);
+    // The three adjacent layer pairs, nothing across a layer; the map stores each pair both ways, (i, j) and (j, i).
+    // Expectation corrected from 3 entries with j == i + 1 to 6 entries with |i - j| == 1 with Alf's approval,
+    // 2026-11-24 (ABT #2522); the design and every other check are unchanged.
+    REQUIRE(capacitanceAmongTurns.size() == 6);
+    for (auto [pair, capacitance] : capacitanceAmongTurns) {
+        INFO("turns " << pair.first << " and " << pair.second);
+        CHECK((pair.second == pair.first + 1 || pair.first == pair.second + 1));
+        CHECK(std::isfinite(capacitance));
+        CHECK(capacitance > 0);
+    }
+}
+
+// ABT #2522: an edge-wound rectangular toroid turn is turned by its azimuth (width radial, height tangential), so it
+// faces its neighbour across its height along its own tangent. Read in global axes, neighbouring turns came out
+// millimetres inside each other and the plate capacitance between them was infinite.
+TEST_CASE("Stray capacitance of a toroid wound with rectangular wire", "[physical-model][stray-capacitance][toroid][abt-2522]") {
+    settings.reset();
+    auto wire = OpenMagnetics::find_wire_by_name("Rectangular 6.30x1.12 - Grade 1");
+    auto coil = OpenMagnetics::Coil::create_quick_coil("T 63/32/19", {49}, {1}, {wire});
+    auto turns = coil.get_turns_description().value();
+    REQUIRE(turns.size() == 49);
+    REQUIRE(turns[1].get_rotation());
+    StrayCapacitance strayCapacitance;
+    auto capacitanceAmongTurns = strayCapacitance.calculate_capacitance_among_turns(coil);
+    REQUIRE(!capacitanceAmongTurns.empty());
+    for (auto [pair, capacitance] : capacitanceAmongTurns) {
+        INFO("turns " << pair.first << " and " << pair.second);
+        CHECK(std::isfinite(capacitance));
+        CHECK(capacitance > 0);
+    }
+    auto output = strayCapacitance.calculate_capacitance(coil);
+    REQUIRE(output.get_maxwell_capacitance_matrix());
+}
+
+// ABT #2522: a pair of flat turns is classed side by side or stacked by the axis that really separates it. Two
+// rectangular turns of adjacent layers lie side by side, but the layers' pitches differ by tens of micrometres, so
+// their centres are 33 um apart across y; the old "same row to 1e-3 of the height" test read them as stacked and
+// their conducting surfaces as a millimetre "inside" each other. Side by side, the plate is their shared height:
+// against the same pair in one row, the capacitance scales by exactly (h - 33 um) / h, the gap being the same.
+TEST_CASE("Stray capacitance of side-by-side rectangular turns whose rows differ by tens of micrometres", "[physical-model][stray-capacitance][rectangular][abt-2522]") {
+    settings.reset();
+    auto wire = OpenMagnetics::find_wire_by_name("Rectangular 6.30x1.12 - Grade 1");
+    const double outerWidth = wire.get_maximum_outer_width();
+    const double outerHeight = wire.get_maximum_outer_height();
+    const double conductingHeight = wire.get_maximum_conducting_height();
+    auto makeTurn = [&](const std::string& name, double x, double y) {
+        Turn turn;
+        turn.set_name(name);
+        turn.set_winding("primary");
+        turn.set_parallel(0);
+        turn.set_coordinates({x, y});
+        turn.set_dimensions(std::vector<double>{outerWidth, outerHeight});
+        turn.set_cross_sectional_shape(TurnCrossSectionalShape::RECTANGULAR);
+        turn.set_length(0.1);
+        return turn;
+    };
+    const double offset = 33e-6;
+    auto first = makeTurn("primary parallel 0 turn 0", 0.01, 0.002);
+    auto inRow = makeTurn("primary parallel 0 turn 1", 0.01 + outerWidth, 0.002);
+    auto offsetRow = makeTurn("primary parallel 0 turn 1", 0.01 + outerWidth, 0.002 + offset);
+    // The premise: the offset is far beyond the old 1e-3 h tolerance, and the turns overlap across y.
+    REQUIRE(offset > 1e-3 * conductingHeight);
+    REQUIRE(offset < outerHeight);
+    double aligned = StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, inRow, wire);
+    double offsetCapacitance = StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, offsetRow, wire);
+    INFO("in one row " << aligned << " F, rows 33 um apart " << offsetCapacitance << " F");
+    REQUIRE(std::isfinite(aligned));
+    REQUIRE(aligned > 0);
+    CHECK_THAT(offsetCapacitance / aligned, Catch::Matchers::WithinRel((conductingHeight - offset) / conductingHeight, 1e-12));
+}
+
+// ABT #2522: an OVAL turn (a flattened litz bundle) is a stadium, not a circle of its round outer diameter. Turns of
+// "Litz 20x0.5 - Grade 1 - Single Served" (3.13 mm round) flattened to 3.12 x 2.974 mm and stacked at a 2.988 mm pitch
+// are 14 um apart; as circles they overlapped by 0.14 mm. The pair model takes the half-cylinder ends (radius half the
+// shorter dimension, less the coating) and adds the facing flats as a parallel plate. The same turns turned so that
+// their ends face, at the same gap, have the same ends and no flats: the difference is exactly the flats' plate.
+TEST_CASE("Stray capacitance of stacked oval litz turns", "[physical-model][stray-capacitance][litz][oval][abt-2522]") {
+    settings.reset();
+    auto wire = OpenMagnetics::find_wire_by_name("Litz 20x0.5 - Grade 1 - Single Served");
+    const double longer = 3.12e-3, shorter = 2.974e-3, gap = 14e-6, length = 0.1;
+    auto makeTurn = [&](const std::string& name, double y, double width, double height) {
+        Turn turn;
+        turn.set_name(name);
+        turn.set_winding("primary");
+        turn.set_parallel(0);
+        turn.set_coordinates({0.016, y});
+        turn.set_dimensions(std::vector<double>{width, height});
+        turn.set_cross_sectional_shape(TurnCrossSectionalShape::OVAL);
+        turn.set_rotation(0.0);
+        turn.set_length(length);
+        return turn;
+    };
+    // Flats facing: longer along x, stacked along y.
+    auto flatFirst = makeTurn("primary parallel 0 turn 0", 0.0, longer, shorter);
+    auto flatSecond = makeTurn("primary parallel 0 turn 1", shorter + gap, longer, shorter);
+    // Ends facing: longer along y, stacked along y, the same gap.
+    auto endFirst = makeTurn("primary parallel 0 turn 0", 0.0, shorter, longer);
+    auto endSecond = makeTurn("primary parallel 0 turn 1", longer + gap, shorter, longer);
+    // The premise: as circles of the wire's round outer diameter the flats-facing pair overlaps.
+    REQUIRE(wire.get_maximum_outer_width() > shorter + gap);
+
+    StrayCapacitanceAlbachModel model;
+    auto aux = model.preprocess_data_for_round_wires(flatFirst, wire, flatSecond, wire, std::nullopt, std::nullopt);
+    const double coating = aux[0];
+    INFO("coating " << coating << " m, conducting radius " << aux[2] << " m, air " << aux[4] << " m");
+    CHECK_THAT(aux[2], Catch::Matchers::WithinRel(shorter / 2 - coating, 1e-12));
+    CHECK_THAT(aux[4], Catch::Matchers::WithinAbs(gap, 1e-12));
+    auto endAux = model.preprocess_data_for_round_wires(endFirst, wire, endSecond, wire, std::nullopt, std::nullopt);
+    CHECK_THAT(endAux[2], Catch::Matchers::WithinRel(aux[2], 1e-12));
+    CHECK_THAT(endAux[4], Catch::Matchers::WithinAbs(gap, 1e-12));
+
+    double flats = StrayCapacitance().calculate_static_capacitance_between_two_turns(flatFirst, wire, flatSecond, wire);
+    double ends = StrayCapacitance().calculate_static_capacitance_between_two_turns(endFirst, wire, endSecond, wire);
+    INFO("flats facing " << flats << " F, ends facing " << ends << " F");
+    REQUIRE(std::isfinite(ends));
+    REQUIRE(ends > 0);
+    const double plate = Constants().vacuumPermittivity * (longer - shorter) * length / (2 * coating / aux[5] + aux[4]);
+    CHECK_THAT(flats - ends, Catch::Matchers::WithinRel(plate, 1e-9));
+}
+
+TEST_CASE("Stray capacitance of litz turns the winder laid touching at the bundle's stated outer diameter", "[physical-model][stray-capacitance][litz][abt-2522]") {
+    // ABT #2522 (ups-pmp23338-pfc High Flux 60 / Mix 26 / Mix 52, wound by the toroid/bobbin winder): the winder lays
+    // a litz turn at the outline Wire::get_maximum_outer_width gives (the bundle's STATED outer diameter), and adjacent
+    // turns touch there. The turn-pair geometry of the capacitance model took the bundle's outline from the strand
+    // formula instead (calculate_outer_diameter), 18 um larger for this bundle, read the touching turns as overlapping
+    // by 18 um and refused the coil.
+    settings.reset();
+    auto wire = OpenMagnetics::find_wire_by_name("Litz 90x0.2 - Grade 1 - Single Served");
+    const double stated = wire.get_maximum_outer_width();
+    // The premise: the bundle states an outer diameter, and the strand formula gives a larger one.
+    REQUIRE(wire.get_outer_diameter());
+    REQUIRE(wire.calculate_outer_diameter() > stated + 1e-5);
+    auto makeTurn = [&](const std::string& name, double y) {
+        Turn turn;
+        turn.set_name(name);
+        turn.set_winding("primary");
+        turn.set_parallel(0);
+        turn.set_coordinates({0.016, y});
+        turn.set_dimensions(std::vector<double>{stated, stated});
+        turn.set_cross_sectional_shape(TurnCrossSectionalShape::ROUND);
+        turn.set_rotation(0.0);
+        turn.set_length(0.1);
+        return turn;
+    };
+    auto first = makeTurn("primary parallel 0 turn 0", 0.0);
+    auto touching = makeTurn("primary parallel 0 turn 1", stated);
+
+    StrayCapacitanceAlbachModel model;
+    auto aux = model.preprocess_data_for_round_wires(first, wire, touching, wire, std::nullopt, std::nullopt);
+    INFO("coating " << aux[0] << " m, conducting radius " << aux[2] << " m, air " << aux[4] << " m");
+    CHECK_THAT(aux[4], Catch::Matchers::WithinAbs(0.0, 1e-12));
+    // The coating is the stated outline less the bare bundle.
+    CHECK(aux[0] > 0);
+    CHECK_THAT(2 * (aux[2] + aux[0]), Catch::Matchers::WithinRel(stated, 1e-12));
+    double capacitance = StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, touching, wire);
+    INFO("touching pair " << capacitance << " F");
+    REQUIRE(std::isfinite(capacitance));
+    REQUIRE(capacitance > 0);
+
+    // Turns that do overlap at that outline (2 um) are still refused.
+    auto overlapping = makeTurn("primary parallel 0 turn 1", stated - 2e-6);
+    REQUIRE_THROWS_AS(StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, overlapping, wire), OpenMagnetics::InvalidInputException);
+}

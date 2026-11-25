@@ -5,6 +5,8 @@
 #include "support/Utils.h"
 #include <random>
 #include <chrono>
+#include <complex>
+#include <optional>
 #include "support/Exceptions.h"
 
 using ordered_json = nlohmann::ordered_json;
@@ -51,17 +53,40 @@ struct MKF_EIGEN_PRIVATE LMFunctorWrapper : Eigen::DenseFunctor<double> {
     }
 };
 
-inline int eigen_levmar_dif(
-    void (*func)(double *p, double *x, int m, int n, void *data),
-    double *p, double *x, int m, int n, int itmax,
-    double *opts, double *info,
-    [[maybe_unused]] double *work,
-    [[maybe_unused]] double *covar,
-    void *data)
-{
-    LMFunctorWrapper functor(m, n, func, x, data);
-    Eigen::NumericalDiff<LMFunctorWrapper> numDiff(functor);
-    Eigen::LevenbergMarquardt<Eigen::NumericalDiff<LMFunctorWrapper>> lm(numDiff);
+// How eigen_levmar_dif differentiates the residuals.
+// RELATIVE is Eigen's NumericalDiff: a forward step h = sqrt(eps) |p_j| (sqrt(eps) where p_j is exactly 0). It suits
+// parameters on a physical scale. A parameter on a LOG or LOGIT scale has no scale of its own and can pass through 0:
+// there |p_j| ~ 1e-16 gives h ~ 1e-24, the residuals do not move in double precision, the Jacobian column is zero and
+// the parameter is frozen for the rest of the fit (ABT #2522: the winding ladder's stages start at logit 0, and two
+// rev9 designs ended every start at a non-minimum, 3.8 % / 6.1 % mean error, Eigen status FtolTooSmall; the same fit
+// differentiated with a unit floor reaches 0.54 % / 0.67 %). RELATIVE_WITH_UNIT_FLOOR steps h = sqrt(eps) max(|p_j|, 1).
+enum class LevmarDifferenceStep { RELATIVE, RELATIVE_WITH_UNIT_FLOOR };
+
+struct MKF_EIGEN_PRIVATE LMFunctorUnitFloorDiff : LMFunctorWrapper {
+    using LMFunctorWrapper::LMFunctorWrapper;
+    using JacobianType = Eigen::MatrixXd;
+
+    // Forward differences, h = sqrt(eps) max(|p_j|, 1), taken as the representable (p_j + h) - p_j.
+    int df(const Eigen::VectorXd& x, Eigen::MatrixXd& jacobian) const {
+        const double relativeStep = std::sqrt(std::numeric_limits<double>::epsilon());
+        Eigen::VectorXd base(values());
+        Eigen::VectorXd stepped(values());
+        (*this)(x, base);
+        Eigen::VectorXd probe = x;
+        for (int j = 0; j < inputs(); ++j) {
+            probe[j] = x[j] + relativeStep * std::max(std::fabs(x[j]), 1.0);
+            const double step = probe[j] - x[j];
+            (*this)(probe, stepped);
+            jacobian.col(j) = (stepped - base) / step;
+            probe[j] = x[j];
+        }
+        return 0;
+    }
+};
+
+template <typename Functor>
+inline int eigen_levmar_run(Functor& functor, double *p, int m, int n, int itmax, double *opts, double *info) {
+    Eigen::LevenbergMarquardt<Functor> lm(functor);
 
     // Set parameters using the public member directly
     lm.setMaxfev(itmax * (m + 1));
@@ -107,6 +132,24 @@ inline int eigen_levmar_dif(
     }
 
     return static_cast<int>(lm.iterations());
+}
+
+inline int eigen_levmar_dif(
+    void (*func)(double *p, double *x, int m, int n, void *data),
+    double *p, double *x, int m, int n, int itmax,
+    double *opts, double *info,
+    [[maybe_unused]] double *work,
+    [[maybe_unused]] double *covar,
+    void *data,
+    LevmarDifferenceStep differenceStep = LevmarDifferenceStep::RELATIVE)
+{
+    if (differenceStep == LevmarDifferenceStep::RELATIVE_WITH_UNIT_FLOOR) {
+        LMFunctorUnitFloorDiff functor(m, n, func, x, data);
+        return eigen_levmar_run(functor, p, m, n, itmax, opts, info);
+    }
+    LMFunctorWrapper functor(m, n, func, x, data);
+    Eigen::NumericalDiff<LMFunctorWrapper> numDiff(functor);
+    return eigen_levmar_run(numDiff, p, m, n, itmax, opts, info);
 }
 
 } // namespace OpenMagnetics
@@ -469,6 +512,50 @@ enum class CoreLossTopology : int {
     ROSANO = 1
 };
 
+// The core network the ngspice exporter places IN PARALLEL with the magnetizing inductance (ABT #2522). MKF's
+// core-resistance sweep is the SERIES resistance R_s(f) that dissipates the core loss with the magnetizing current
+// through it; the network in parallel with Lmag is fitted so that the two together reproduce MKF's magnetizing
+// branch R_s(f) + j w L_t(f) (CircuitSimulatorExporter::calculate_core_shunt_network). The historical series fit
+// (calculate_core_resistance_coefficients) stays what NL5 and Simba emit.
+struct CoreShuntNetwork {
+    CoreLossTopology topology = CoreLossTopology::RIDLEY;
+    // RIDLEY: [R1, L1, ..., Rn, Ln, R0], Z = R0 + L1 || (R1 + L2 || (R2 + ... Ln || Rn)), n >= 1 (emit_core_ladder_spice).
+    // ROSANO: [R1, R2, L1, ..., R(n+1), Ln, Rc, Lc, Cc], Z = R1 + sum_k (Lk || R(k+1)) + Lc || (Rc + 1/(j w Cc)),
+    //         n >= 1 RL cells (emit_core_rosano_spice; n = 1 is the classic [R1, R2, L1, R3, L2, C1]); or, when the fit
+    //         holds Cc at its bound (it no longer acts in the fit window), the RL network [R1, R2, L1, ..., R(n+1), Ln],
+    //         Z = R1 + sum_k (Lk || R(k+1)), n >= 1 (odd size).
+    std::vector<double> coefficients;
+};
+
+// How far Lmag in parallel with a core network misses MKF's magnetizing branch over the fit window (ABT #2522).
+struct CoreShuntNetworkErrors {
+    double meanResistanceError = 0;   // mean |Re Z - R_s| / R_s
+    double worstReactanceError = 0;   // worst |Im Z / w - L_t| / L_t
+    double worstFrequency = 0;
+};
+
+// The stage search of the core network fit (ABT #2522): the network found and, for each stage count tried in order,
+// the best combined score max(mean R_s error / 10 %, worst inductance error / 5 %); a score <= 1 meets the export's
+// tolerances. The search stops at the first network that meets them, or when a stage count improves the best score
+// by less than 1 % relative.
+struct CoreShuntNetworkSearch {
+    CoreShuntNetwork network;
+    std::vector<size_t> stageCounts;
+    std::vector<double> scores;
+    bool meetsTolerances = false;
+};
+
+// MKF's DC-bias inductance tabulated for a circuit simulator (ABT #2522): the currents and the incremental
+// inductances are Sweeper::sweep_magnetizing_inductance_over_dc_bias, the flux linkages their integral
+// (lambda(0) = 0). The table runs past kneeCurrent, the first current the sweep reports saturated, so its
+// last segment is the air-core inductance the model takes beyond the knee.
+struct FluxLinkageCurve {
+    std::vector<double> currents;
+    std::vector<double> fluxLinkages;
+    std::vector<double> inductances;
+    double kneeCurrent = 0;
+};
+
 class CircuitSimulatorExporterModel {
     private:
     protected:
@@ -555,7 +642,46 @@ class CircuitSimulatorExporter {
         // Window the core-resistance network is fitted over: the material's fitted Steinmetz span, or
         // 1 kHz..300 kHz for a material with no Steinmetz method (ABT #1456).
         static std::pair<double, double> core_resistance_fit_window(Magnetic magnetic);
+        // Highest frequency the material's declared data reach (tabulated complex permeability, Steinmetz fits,
+        // recommendations.maximumFrequency); throws when the material declares none of them (ABT #2522).
+        static double material_data_maximum_frequency(Magnetic magnetic);
+        // stop, or the material's data limit when that is lower; throws when the limit is not above start (ABT #2522).
+        static double capped_sweep_stop(Magnetic magnetic, double start, double stop);
         static std::vector<double> calculate_core_resistance_coefficients(Magnetic magnetic, double temperature = defaults.ambientTemperature, CoreLossTopology topology = CoreLossTopology::RIDLEY);
+        // The core network in parallel with Lmag (ABT #2522): fitted so that Lmag in parallel with it reproduces MKF's
+        // magnetizing branch R_s(f) + j w L_t(f) over core_resistance_fit_window, with as many stages as the window
+        // needs. Returns the best network found; check_core_shunt_network decides whether it may be emitted.
+        static CoreShuntNetwork calculate_core_shunt_network(Magnetic magnetic, double temperature = defaults.ambientTemperature, CoreLossTopology topology = CoreLossTopology::RIDLEY);
+        // The fit behind calculate_core_shunt_network on given data: Lmag in parallel with the network against
+        // R_s(f) + j w L_t(f). Stage counts from the historical network (Ridley 3 RL stages, Rosano 1 RL cell + RLC)
+        // up to one per decade of the window plus one. Throws unless every L_t is positive: Lmag in parallel with an
+        // RL network is inductive at every frequency.
+        static CoreShuntNetworkSearch search_core_shunt_network(const std::vector<double>& frequencies, const std::vector<double>& seriesResistances,
+                                                                double magnetizingInductance, const std::vector<double>& targetInductances, CoreLossTopology topology);
+        // Impedance of the network exactly as the ngspice exporter emits it (ladder or Rosano).
+        static std::complex<double> core_shunt_network_impedance(const CoreShuntNetwork& network, double frequency);
+        // Errors of Lmag in parallel with `network` against R_s(f) + j w L_t(f) at `frequencies` (L_t > 0, else throws).
+        static CoreShuntNetworkErrors core_shunt_network_errors(const CoreShuntNetwork& network, const std::vector<double>& frequencies,
+                                                                const std::vector<double>& seriesResistances, double magnetizingInductance,
+                                                                const std::vector<double>& targetInductances);
+        // The inductance the core network in parallel with Lmag must reproduce at each of `frequencies` (ABT #2522,
+        // Alf's decision of 2026-11-23 after round 5): the CAUSAL inductance of the magnetizing branch derived from
+        // MKF's core loss `seriesResistances` (R_s(f)) by Kramers-Kronig in its local form, da/d ln w = -(2/pi) b for
+        // the core's complex inductance a - j b, applied to the core's share of the reluctance only (the gap is
+        // lossless; the split is the magnetizing branch's, Impedance::build_magnetizing_branch_model), anchored at
+        // magnetizingInductance at frequencies.front(). Positive and non-increasing. It can differ from MKF's
+        // permeability model (ComplexPermeability): the loss is the reference, mu' is not. Throws when the loss is too
+        // large for the core inductance to stay positive, or the gap shunts the core too much to dissipate R_s.
+        static std::vector<double> core_network_target_inductances(Magnetic magnetic, const std::vector<double>& frequencies, const std::vector<double>& seriesResistances,
+                                                                   double magnetizingInductance, double temperature = defaults.ambientTemperature);
+        // The same, with R_s(f) taken from MKF's core-resistance sweep at each frequency.
+        static std::vector<double> core_network_target_inductances(Magnetic magnetic, const std::vector<double>& frequencies, double magnetizingInductance, double temperature = defaults.ambientTemperature);
+        // Throws unless the magnetizing inductance in parallel with the core network reproduces MKF's complex
+        // impedance R_s(f) + j w L_t(f) across the fit window (core_shunt_network_errors within the tolerances):
+        // R_s(f) MKF's core series resistance, L_t(f) core_network_target_inductances (ABT #2522).
+        static void check_core_shunt_network(Magnetic magnetic, double temperature, const CoreShuntNetwork& network);
+        // MKF's DC-bias curve as a flux-linkage table for the saturating inductor of the circuit exports (ABT #2522).
+        static FluxLinkageCurve calculate_flux_linkage_curve(Magnetic magnetic, double temperature = defaults.ambientTemperature, size_t numberPoints = 101);
         static GseCoreLossParams calculate_gse_core_loss_params(Magnetic magnetic, double frequency, double temperature = defaults.ambientTemperature);
         std::string export_magnetic_as_symbol(Magnetic magnetic, std::optional<std::string> outputFilename = std::nullopt, std::optional<std::string> filePathOrFile = std::nullopt);
         std::string export_magnetic_as_subcircuit(Magnetic magnetic, double frequency = defaults.measurementFrequency, double temperature = defaults.ambientTemperature, std::optional<std::string> outputFilename = std::nullopt, std::optional<std::string> filePathOrFile = std::nullopt, CircuitSimulatorExporterCurveFittingModes mode=CircuitSimulatorExporterCurveFittingModes::LADDER);

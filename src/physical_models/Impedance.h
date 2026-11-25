@@ -103,6 +103,8 @@ class Impedance {
         // The magnetizing tank (air-cored inductance ∥ winding self-capacitance),
         // the first resonance shared by calculate_impedance and the wideband model.
         ImpedanceTank build_magnetizing_tank(Core& core, Coil& coil);
+        // Its inductive arm alone (core mu(f) and gaps, no capacitance): the tank above without the shunt.
+        ImpedanceTank build_magnetizing_inductance_tank(Core& core, Coil& coil);
         // Resonance of the low-frequency magnetizing inductance N^2/(R_core(mu=1)/mu_i + R_gap)
         // with a capacitance: the frequency the stray-capacitance core image factor is evaluated
         // at (ABT #848). airCoredInductance = N^2/R_core(mu=1), gapReluctanceRatio = R_gap/R_core(mu=1).
@@ -174,6 +176,9 @@ class Impedance {
     // measurement; serving that curve as "CM impedance" adds a near-undamped
     // leakage spike that measured CM curves do not show (ABT #167).
     WidebandImpedanceModel build_common_mode_impedance_model(Magnetic magnetic, double temperature = Defaults().ambientTemperature);
+    // ABT #2522: the magnetizing branch alone (core mu(f) and its gaps; no self-capacitance, no leakage), for
+    // MKF's frequency-dependent magnetizing inductance L(f) = Im(impedance_from_model(model, f)) / w.
+    WidebandImpedanceModel build_magnetizing_branch_model(Magnetic magnetic, double temperature = Defaults().ambientTemperature);
     std::complex<double> impedance_from_model(const WidebandImpedanceModel& model, double frequency);
     double calculate_q_factor(Magnetic magnetic, double frequency, double temperature = Defaults().ambientTemperature);
     double calculate_q_factor(Core core, Coil coil, double frequency, double temperature = Defaults().ambientTemperature);

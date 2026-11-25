@@ -1,12 +1,14 @@
 #include "physical_models/StrayCapacitance.h"
 #include "physical_models/Impedance.h"
 #include <algorithm>
+#include <array>
 #include "support/Settings.h"
 #include "Defaults.h"
 #include "Constants.h"
 #include "Models.h"
 #include "MAS.hpp"
 #include "support/Utils.h"
+#include "support/TurnOutline.h"
 #include "json.hpp"
 #include <cfloat>
 #include <cmath>
@@ -36,11 +38,67 @@ static std::vector<std::vector<double>> get_all_turn_coordinates(const Turn& tur
     return coords;
 }
 
-// Helper function to compute the global minimum surface-to-surface gap between any two turns
+// ABT #2522: neighbours and turn-pair gaps are measured between the turns' real cross-sections, with the outlines the
+// copper overlap judge uses (support/TurnOutline.h: a round turn a circle, an oval turn a stadium, a rectangular turn
+// its rectangle, each turned by the turn's rotation, at its coordinates and a toroid's outer crossings). The gap used
+// to treat every turn as a circle of its LARGEST dimension: a 1.6 x 9.7 mm foil turn became a 9.7 mm circle, so foil
+// layers that touch (gap ~1e-16 m) read as overlapping by ~8 mm, and edge-wound toroid turns that touch at the inner
+// edge read as overlapping by millimetres.
+namespace {
+// The cross-section the turn stores (the stray capacitance reads the turns' own shape and dimensions).
+TurnSection stored_turn_section(const Turn& turn) {
+    if (!turn.get_dimensions() || turn.get_dimensions()->size() < 2) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Turn '" + turn.get_name() + "' has no dimensions, so its cross-section cannot be placed");
+    }
+    if (!turn.get_cross_sectional_shape()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Turn '" + turn.get_name() + "' has no cross-sectional shape, so its outline cannot be placed");
+    }
+    const auto dimensions = turn.get_dimensions().value();
+    return TurnSection{turn.get_cross_sectional_shape().value(), dimensions[0], dimensions[1]};
+}
+
+// A turn's stations: their centres and outlines, in the same order.
+struct TurnStations {
+    std::vector<std::vector<double>> centres;
+    std::vector<ConvexOutline> outlines;
+};
+
+TurnStations turn_stations(const Turn& turn) {
+    return {turn_station_centres(turn), turn_station_outlines(turn, stored_turn_section(turn))};
+}
+
+// A lower bound of the gap of two outlines, from their bounding boxes (0 when the boxes meet).
+double bounding_box_gap(const ConvexOutline& a, const ConvexOutline& b) {
+    const double dx = std::max({0.0, a.xMin - b.xMax, b.xMin - a.xMax});
+    const double dy = std::max({0.0, a.yMin - b.yMax, b.yMin - a.yMax});
+    return std::hypot(dx, dy);
+}
+
+// The smallest signed gap between two turns over their stations (a toroid's inner and outer crossings), skipping
+// station pairs at the same centre (the same turn). Station pairs whose bounding boxes are already `bound` or more
+// apart cannot lower it below `bound` and are not measured (max() when every pair is that far).
+double minimum_turn_gap(const TurnStations& first, const TurnStations& second, double bound) {
+    double gap = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < first.centres.size(); ++i) {
+        for (size_t j = 0; j < second.centres.size(); ++j) {
+            if (first.centres[i][0] == second.centres[j][0] && first.centres[i][1] == second.centres[j][1]) {
+                continue;
+            }
+            if (bounding_box_gap(first.outlines[i], second.outlines[j]) >= std::min(bound, gap)) {
+                continue;
+            }
+            gap = std::min(gap, signed_gap(first.outlines[i], second.outlines[j]));
+        }
+    }
+    return gap;
+}
+}  // namespace
+
 // The smallest non-negative surface gap between any two turns, which sets the adaptive
 // neighbour threshold of get_surrounding_turns. A coil of fewer than two turns has no pair and no
 // gap: that is std::nullopt, not a number. A coil whose every pair overlaps is broken geometry and
-// is refused by name. Both cases used to return 1e-6 m, a gap that exists in neither.
+// is refused by name. Both cases used to return 1e-6 m, a gap that exists in neither. The gaps are
+// between the turns' real cross-sections (support/TurnOutline.h, ABT #2522).
 static std::optional<double> compute_global_minimum_gap(const std::vector<Turn>& turnsDescription) {
     if (turnsDescription.size() < 2) {
         return std::nullopt;
@@ -48,35 +106,28 @@ static std::optional<double> compute_global_minimum_gap(const std::vector<Turn>&
     double globalMinGap = DBL_MAX;
     double leastOverlap = -DBL_MAX;
     std::pair<size_t, size_t> leastOverlappingPair{0, 1};
-    
+    std::vector<TurnStations> stations;
+    stations.reserve(turnsDescription.size());
+    for (const auto& turn : turnsDescription) {
+        stations.push_back(turn_stations(turn));
+    }
+
     for (size_t i = 0; i < turnsDescription.size(); ++i) {
-        auto coords1 = get_all_turn_coordinates(turnsDescription[i]);
-        double maxDim1 = std::max(turnsDescription[i].get_dimensions().value()[0], 
-                                   turnsDescription[i].get_dimensions().value()[1]);
-        
         for (size_t j = i + 1; j < turnsDescription.size(); ++j) {
-            auto coords2 = get_all_turn_coordinates(turnsDescription[j]);
-            double maxDim2 = std::max(turnsDescription[j].get_dimensions().value()[0], 
-                                       turnsDescription[j].get_dimensions().value()[1]);
-            
-            // Find minimum gap between any coordinate pair
-            for (const auto& c1 : coords1) {
-                for (const auto& c2 : coords2) {
-                    double centerDist = hypot(c1[0] - c2[0], c1[1] - c2[1]);
-                    double surfaceGap = centerDist - maxDim1 / 2 - maxDim2 / 2;
-                    // Only consider positive gaps (non-overlapping turns)
-                    if (surfaceGap >= 0 && surfaceGap < globalMinGap) {
-                        globalMinGap = surfaceGap;
-                    }
-                    if (surfaceGap < 0 && surfaceGap > leastOverlap) {
-                        leastOverlap = surfaceGap;
-                        leastOverlappingPair = {i, j};
-                    }
-                }
+            // Pairs farther apart than the smallest gap found so far cannot lower it; an overlapping pair's boxes
+            // meet, so every overlap is still measured.
+            double surfaceGap = minimum_turn_gap(stations[i], stations[j], globalMinGap);
+            // Only consider positive gaps (non-overlapping turns)
+            if (surfaceGap >= 0 && surfaceGap < globalMinGap) {
+                globalMinGap = surfaceGap;
+            }
+            if (surfaceGap < 0 && surfaceGap > leastOverlap) {
+                leastOverlap = surfaceGap;
+                leastOverlappingPair = {i, j};
             }
         }
     }
-    
+
     if (globalMinGap == DBL_MAX) {
         throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
             "Every pair of turns overlaps, so the coil has no turn-to-turn gap to find neighbours by. The least "
@@ -84,7 +135,7 @@ static std::optional<double> compute_global_minimum_gap(const std::vector<Turn>&
             turnsDescription[leastOverlappingPair.second].get_name() + "', overlap by " +
             std::to_string(-leastOverlap) + " m");
     }
-    
+
     return globalMinGap;
 }
 
@@ -119,8 +170,8 @@ std::vector<std::pair<Turn, size_t>> StrayCapacitance::get_surrounding_turns(Tur
     auto dx1 = currentTurn.get_dimensions().value()[0];
     auto dy1 = currentTurn.get_dimensions().value()[1];
 
-    // Get all coordinate positions for the current turn (including additional_coordinates for toroidal)
-    auto currentCoords = get_all_turn_coordinates(currentTurn);
+    // The current turn's stations (its coordinates and a toroid's additional ones) and their outlines.
+    auto currentStations = turn_stations(currentTurn);
 
     for (size_t turnIndex = 0; turnIndex < turnsDescription.size(); ++turnIndex) {
         auto potentiallySurroundingTurn = turnsDescription[turnIndex];
@@ -138,25 +189,41 @@ std::vector<std::pair<Turn, size_t>> StrayCapacitance::get_surrounding_turns(Tur
         double maximumDim1 = std::max(dx1, dy1);
         double maximumDim2 = std::max(dx2, dy2);
 
-        // Get all coordinate positions for the potentially surrounding turn
-        auto potentialCoords = get_all_turn_coordinates(potentiallySurroundingTurn);
+        // The candidate's stations and their outlines.
+        auto potentialStations = turn_stations(potentiallySurroundingTurn);
 
-        // Find minimum distance across all coordinate combinations for threshold check
+        // Dual threshold logic:
+        // threshold1: 1x minimumDimension (wire diameter) - for tightly wound coils
+        // threshold2: 1.5x globalMinimumGap - adaptive based on actual geometry
+        // Use the maximum of the two thresholds to ensure we capture adjacent turns
+        // while not including too many distant turns
+        double threshold1 = minimumDimension;  // 1x wire diameter
+        double threshold2 = (globalMinimumGap > 0) ? globalMinimumGap * 1.5 : 0;
+        double distanceThreshold = std::max(threshold1, threshold2);
+
+        // Find minimum distance across all station combinations for threshold check
         double minDistance = DBL_MAX;
         double bestX1 = 0, bestY1 = 0, bestX2 = 0, bestY2 = 0;
         bool foundValidPair = false;
 
-        for (const auto& c1 : currentCoords) {
-            for (const auto& c2 : potentialCoords) {
-                double x1 = c1[0], y1 = c1[1];
-                double x2 = c2[0], y2 = c2[1];
+        for (size_t i = 0; i < currentStations.centres.size(); ++i) {
+            double x1 = currentStations.centres[i][0], y1 = currentStations.centres[i][1];
+            for (size_t j = 0; j < potentialStations.centres.size(); ++j) {
+                double x2 = potentialStations.centres[j][0], y2 = potentialStations.centres[j][1];
 
                 // Skip if same position
                 if (x1 == x2 && y1 == y2) {
                     continue;
                 }
 
-                double distance = hypot(x2 - x1, y2 - y1) - maximumDim1 / 2 - maximumDim2 / 2;
+                // ABT #2522: the gap between the real cross-sections (support/TurnOutline.h), not between circles of
+                // the turns' largest dimensions.
+                // A station pair whose bounding boxes are already farther apart than the neighbour threshold (below)
+                // cannot make the candidate a neighbour, so it is not measured.
+                if (bounding_box_gap(currentStations.outlines[i], potentialStations.outlines[j]) > distanceThreshold) {
+                    continue;
+                }
+                double distance = signed_gap(currentStations.outlines[i], potentialStations.outlines[j]);
                 if (distance < minDistance) {
                     minDistance = distance;
                     bestX1 = x1; bestY1 = y1;
@@ -171,15 +238,6 @@ std::vector<std::pair<Turn, size_t>> StrayCapacitance::get_surrounding_turns(Tur
             continue;
         }
 
-        // Dual threshold logic:
-        // threshold1: 1x minimumDimension (wire diameter) - for tightly wound coils
-        // threshold2: 1.5x globalMinimumGap - adaptive based on actual geometry
-        // Use the maximum of the two thresholds to ensure we capture adjacent turns
-        // while not including too many distant turns
-        double threshold1 = minimumDimension;  // 1x wire diameter
-        double threshold2 = (globalMinimumGap > 0) ? globalMinimumGap * 1.5 : 0;
-        double distanceThreshold = std::max(threshold1, threshold2);
-        
         if (minDistance > distanceThreshold) {
             continue;
         }
@@ -736,6 +794,33 @@ std::shared_ptr<StrayCapacitanceModel> StrayCapacitanceModel::factory(StrayCapac
         throw ModelNotAvailableException("Unknown Stray capacitance model, available options are: {KOCH, ALBACH, DUERDOTH, MASSARINI}");
 }
 
+// ABT #2522: OVAL turns (flattened litz) in the round-wire pair model.
+static bool is_oval_turn(const Turn& turn) {
+    return turn.get_cross_sectional_shape() && turn.get_cross_sectional_shape().value() == TurnCrossSectionalShape::OVAL;
+}
+
+static std::vector<double> oval_dimensions(const Turn& turn) {
+    if (!turn.get_dimensions() || turn.get_dimensions()->size() < 2) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "OVAL turn '" + turn.get_name() + "' has no width and height, so its stadium cannot be placed");
+    }
+    return turn.get_dimensions().value();
+}
+
+static double oval_shorter_dimension(const Turn& turn) {
+    auto dimensions = oval_dimensions(turn);
+    return std::min(dimensions[0], dimensions[1]);
+}
+
+// The outer surface of a turn at one of its stations (support/TurnOutline.h): the stadium of an OVAL turn's stored
+// dimensions, turned by its rotation; otherwise the circle of the wire's outer diameter.
+static Capsule turn_station_capsule(const Turn& turn, const std::vector<double>& centre, double outerDiameter) {
+    if (is_oval_turn(turn)) {
+        auto dimensions = oval_dimensions(turn);
+        return oval_capsule(centre[0], centre[1], dimensions[0], dimensions[1], turn.get_rotation().value_or(0));
+    }
+    return round_capsule(centre[0], centre[1], outerDiameter / 2);
+}
+
 std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn firstTurn, Wire firstWire, Turn secondTurn, Wire secondWire, std::optional<Coil> coil, std::optional<std::vector<Layer>> insulationLayersInBetween) {
     // Accept ROUND and LITZ wire types. For LITZ, we treat the bundle as an equivalent
     // round conductor with the outer bundle diameter as the "conducting" surface and
@@ -771,8 +856,13 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
     double wireCoatingThicknessSecondWire;
     
     if (firstWire.get_type() == WireType::LITZ) {
-        // Overall outer diameter (includes serving/insulation)
-        outerDiameterFirstWire = firstWire.calculate_outer_diameter();
+        // Overall outer diameter (includes serving/insulation): the outline the winder places the turn with
+        // (Wire::get_maximum_outer_width: the stated outerDiameter, else the bundle formula, or the wound footprint),
+        // the one the turns' stored dimensions carry. ABT #2522 (ups-pmp23338-pfc HF60 / Mix 26 / Mix 52): this used
+        // calculate_outer_diameter(), the strand formula, even for a bundle that STATES its outer diameter
+        // (Elektrisola 90 x 0.2 served: stated 2.624-2.784 mm, resolved 2.704 mm; formula 2.722 mm), so turns the
+        // winder laid touching at their stated 2.704 mm read as overlapping by 18 um here and the export refused them.
+        outerDiameterFirstWire = firstWire.get_maximum_outer_width();
         
         // Compute bare bundle diameter directly from strand geometry
         // This is the effective "conductor surface" for capacitance
@@ -821,7 +911,8 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
     }
     
     if (secondWire.get_type() == WireType::LITZ) {
-        outerDiameterSecondWire = secondWire.calculate_outer_diameter();
+        // The winder's outline, as for the first wire.
+        outerDiameterSecondWire = secondWire.get_maximum_outer_width();
         
         auto strand = secondWire.resolve_strand();
         auto strandCoating = Wire::resolve_coating(strand);
@@ -855,6 +946,24 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
         wireCoatingThicknessSecondWire = secondWire.get_coating_thickness();
     }
     
+    // ABT #2522: an OVAL turn (a flattened litz bundle) is the stadium its winding-window section draws, of its stored
+    // width x height, not a circle of the wire's round outer diameter (its larger dimension, roughly): turns pitched at
+    // their real height read as overlapping by up to a millimetre. What faces a neighbour round its ends is a half
+    // cylinder of HALF ITS SHORTER DIMENSION, so that is the radius the pair model is given (its conducting radius
+    // that less the coating); the flats between the ends are added as a plate by the caller
+    // (oval_facing_flat_length), and the gap is the exact stadium-to-stadium distance (capsule_gap below).
+    if (is_oval_turn(firstTurn)) {
+        conductingDiameterFirstWire = oval_shorter_dimension(firstTurn) - 2 * wireCoatingThicknessFirstWire;
+    }
+    if (is_oval_turn(secondTurn)) {
+        conductingDiameterSecondWire = oval_shorter_dimension(secondTurn) - 2 * wireCoatingThicknessSecondWire;
+    }
+    if (!(conductingDiameterFirstWire > 0) || !(conductingDiameterSecondWire > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
+            "Turns '" + firstTurn.get_name() + "' and '" + secondTurn.get_name() + "': a conductor is no thicker than its coating (conducting diameters " +
+            std::to_string(conductingDiameterFirstWire) + " m and " + std::to_string(conductingDiameterSecondWire) + " m)");
+    }
+
     // Now average the coating thickness (after per-wire computation)
     auto wireCoatingThickness = (wireCoatingThicknessFirstWire + wireCoatingThicknessSecondWire) / 2;
     // ABT #851: this is the average conducting RADIUS. It used to be written as
@@ -885,8 +994,10 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
             if (c1[0] == c2[0] && c1[1] == c2[1]) {
                 continue;
             }
-            double dist = hypot(c1[0] - c2[0], c1[1] - c2[1]);
-            dist -= outerDiameterFirstWire / 2 + outerDiameterSecondWire / 2;
+            // The outer surfaces' gap: circles of the outer diameters for round turns (hypot - r1 - r2), the
+            // stadiums of their stored dimensions for OVAL turns (ABT #2522).
+            double dist = capsule_gap(turn_station_capsule(firstTurn, c1, outerDiameterFirstWire),
+                                      turn_station_capsule(secondTurn, c2, outerDiameterSecondWire));
             minDistance = std::min(minDistance, dist);
             validDistancesCount++;
         }
@@ -942,23 +1053,35 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
     // The dielectric between two turns cannot be thicker than their gap — cap it,
     // or distanceThroughAir goes negative and corrupts every downstream formula
     // (ABT #173: negative static capacitance).
-    if (distanceThroughLayers > std::max(distanceBetweenTurns, 0.0)) {
-        distanceThroughLayers = std::max(distanceBetweenTurns, 0.0);
+    // ABT #2522: turns whose outer surfaces overlap (beyond the micrometre the distance is rounded to) are a layout
+    // that puts insulation inside insulation; there is no separation to give the pair model. This used to substitute
+    // 1 nm and carry on ("turns overlap in 2D projection but are actually at different radial positions", which the
+    // cartesian section coordinates do not allow), so the capacitance of an overlapping pair was a made-up number.
+    if (distanceBetweenTurns < 0) {
+        throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
+            "Turns '" + firstTurn.get_name() + "' and '" + secondTurn.get_name() + "' overlap: their outer surfaces are " +
+            std::to_string(distanceBetweenTurns) + " m apart, so no turn-to-turn capacitance can be computed for them");
+    }
+    if (distanceThroughLayers > distanceBetweenTurns) {
+        distanceThroughLayers = distanceBetweenTurns;
     }
     double distanceThroughAir = distanceBetweenTurns - distanceThroughLayers;
-
-    if (distanceBetweenTurns < 0) {
-        // For toroidal cores, negative distance can occur when turns overlap in 2D projection
-        // but are actually at different radial positions. Use a small positive distance instead.
-        distanceBetweenTurns = 1e-9;  // 1nm minimum gap
-        distanceThroughAir = distanceBetweenTurns - distanceThroughLayers;
-        if (distanceThroughAir < 0) {
-            distanceThroughAir = 0;
-        }
-    }
     auto averageTurnLength = (firstTurn.get_length() + secondTurn.get_length()) / 2;
 
     return {wireCoatingThickness, averageTurnLength, conductingRadius, distanceThroughLayers, distanceThroughAir, relativePermittivityWireCoating, effectiveRelativePermittivityLayers};
+}
+
+// ABT #2522: two turns' centres in the frame of the first turn (its rotation, degrees counter-clockwise, about its
+// centre): {x1, y1, x2, y2}. A turn without a rotation, or with rotation 0, keeps the global coordinates exactly.
+static std::array<double, 4> turn_pair_in_first_turn_frame(const Turn& firstTurn, const Turn& secondTurn) {
+    const double x1 = firstTurn.get_coordinates()[0], y1 = firstTurn.get_coordinates()[1];
+    const double x2 = secondTurn.get_coordinates()[0], y2 = secondTurn.get_coordinates()[1];
+    if (!firstTurn.get_rotation() || firstTurn.get_rotation().value() == 0) {
+        return {x1, y1, x2, y2};
+    }
+    const double angle = firstTurn.get_rotation().value() * std::numbers::pi / 180;
+    const double c = std::cos(angle), s = std::sin(angle);
+    return {0, 0, c * (x2 - x1) + s * (y2 - y1), -s * (x2 - x1) + c * (y2 - y1)};
 }
 
 std::vector<double> StrayCapacitanceParallelPlateModel::preprocess_data_for_planar_wires(Turn firstTurn, Wire firstWire, Turn secondTurn, Wire secondWire) {
@@ -971,32 +1094,54 @@ std::vector<double> StrayCapacitanceParallelPlateModel::preprocess_data_for_plan
 
     double distanceBetweenTurns = 0;
     double overlappingDimension = 0;
-    // Side by side when the turns share a row. Their y coordinates come out of different arithmetic, so
-    // "the same row" is equality up to rounding noise, far below any copper thickness: exact float
-    // equality sent side-by-side turns into the stacked branch on a last-bit difference.
-    double sameRowTolerance = 1e-3 * std::min(firstWire.get_maximum_conducting_height(), secondWire.get_maximum_conducting_height());
-    if (std::abs(firstTurn.get_coordinates()[1] - secondTurn.get_coordinates()[1]) <= sameRowTolerance) {
-        distanceBetweenTurns = fabs(firstTurn.get_coordinates()[0] - secondTurn.get_coordinates()[0]);
-        distanceBetweenTurns -= firstWire.get_maximum_conducting_width() / 2 + secondWire.get_maximum_conducting_width() / 2;
-        conductingDimensionFirstWire = firstWire.get_maximum_conducting_height();
-        conductingDimensionSecondWire = secondWire.get_maximum_conducting_height();
+    // ABT #2522: the rows and stacks are those of the FIRST turn's own frame. A turned turn (a toroid's, whose rotation
+    // is its azimuth, with its width radial and its height tangential) faces its neighbour across its height along its
+    // own tangent, not along the global y: read in global axes, two edge-wound toroid turns that touch at the inner
+    // edge came out millimetres "inside" each other (a negative gap, an infinite or negative plate capacitance).
+    // Unturned turns keep their global coordinates exactly.
+    auto [firstX, firstY, secondX, secondY] = turn_pair_in_first_turn_frame(firstTurn, secondTurn);
+    // ABT #2522: side by side or stacked is decided by the axis that really separates the two conductors
+    // (support/TurnOutline.h rectangle_axis_separation: the larger of the gaps across x and across y). It used to be
+    // "the same row when the centres' y agree to 1e-3 of the conductor height": two rectangular turns of adjacent
+    // layers lying side by side, whose layer pitches differ by 33 um, missed that 1 um tolerance, were read as
+    // stacked, and came out a millimetre "inside" each other (|dy| - h < 0).
+    const double firstConductingWidth = firstWire.get_maximum_conducting_width();
+    const double firstConductingHeight = firstWire.get_maximum_conducting_height();
+    const double secondConductingWidth = secondWire.get_maximum_conducting_width();
+    const double secondConductingHeight = secondWire.get_maximum_conducting_height();
+    auto separation = rectangle_axis_separation(secondX - firstX, secondY - firstY, firstConductingWidth, firstConductingHeight,
+                                                secondConductingWidth, secondConductingHeight);
+    distanceBetweenTurns = separation.gap;
+    if (separation.alongX) {
+        // Facing across x: the plates are the conducting heights, over the part of them the two turns share (their
+        // average height less the offset of their centres across y; exactly the average for turns in one row).
+        conductingDimensionFirstWire = firstConductingHeight;
+        conductingDimensionSecondWire = secondConductingHeight;
         conductingDimension = (conductingDimensionFirstWire + conductingDimensionSecondWire) / 2;
-        overlappingDimension = conductingDimension;
+        overlappingDimension = conductingDimension - std::abs(secondY - firstY);
+        if (overlappingDimension <= 0) {
+            throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
+                "Turns '" + firstTurn.get_name() + "' and '" + secondTurn.get_name() + "' face each other across neither axis (their "
+                "conducting heights do not overlap), so the parallel-plate model has no plate area for them");
+        }
     }
     else {
-        distanceBetweenTurns = fabs(firstTurn.get_coordinates()[1] - secondTurn.get_coordinates()[1]);
-        distanceBetweenTurns -= firstWire.get_maximum_conducting_height() / 2 + secondWire.get_maximum_conducting_height() / 2;
-        conductingDimensionFirstWire = firstWire.get_maximum_conducting_width();
-        conductingDimensionSecondWire = secondWire.get_maximum_conducting_width();
-        double firstWireLeftCoordinate = firstTurn.get_coordinates()[0] - firstTurn.get_dimensions().value()[0] / 2;
-        double firstWireRightCoordinate = firstTurn.get_coordinates()[0] + firstTurn.get_dimensions().value()[0] / 2;
-        double secondWireLeftCoordinate = secondTurn.get_coordinates()[0] - secondTurn.get_dimensions().value()[0] / 2;
-        double secondWireRightCoordinate = secondTurn.get_coordinates()[0] + secondTurn.get_dimensions().value()[0] / 2;
+        conductingDimensionFirstWire = firstConductingWidth;
+        conductingDimensionSecondWire = secondConductingWidth;
+        double firstWireLeftCoordinate = firstX - firstTurn.get_dimensions().value()[0] / 2;
+        double firstWireRightCoordinate = firstX + firstTurn.get_dimensions().value()[0] / 2;
+        double secondWireLeftCoordinate = secondX - secondTurn.get_dimensions().value()[0] / 2;
+        double secondWireRightCoordinate = secondX + secondTurn.get_dimensions().value()[0] / 2;
         conductingDimension = std::min(conductingDimensionFirstWire, conductingDimensionSecondWire);
         overlappingDimension = fabs(std::min(firstWireRightCoordinate, secondWireRightCoordinate) - std::max(firstWireLeftCoordinate, secondWireLeftCoordinate));
     }
 
     distanceBetweenTurns = roundFloat(distanceBetweenTurns, 6);
+    if (distanceBetweenTurns < 0) {
+        throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
+            "Turns '" + firstTurn.get_name() + "' and '" + secondTurn.get_name() + "' overlap: their conducting surfaces are " +
+            std::to_string(distanceBetweenTurns) + " m apart, so no turn-to-turn capacitance can be computed for them");
+    }
 
     // ABT #948: the dielectric between the two CONDUCTING surfaces is a SERIES STACK, and
     // what fills the middle of it is not the same substance for every flat conductor.
@@ -1541,8 +1686,10 @@ static void throw_if_turns_are_shorted(Turn firstTurn, Wire firstWire, Turn seco
     auto isRoundLike = [](WireType type) {
         return type == WireType::ROUND || type == WireType::LITZ;
     };
-    double deltaX = firstTurn.get_coordinates()[0] - secondTurn.get_coordinates()[0];
-    double deltaY = firstTurn.get_coordinates()[1] - secondTurn.get_coordinates()[1];
+    // In the first turn's frame (ABT #2522): a turned flat turn's width and height lie along its own axes.
+    auto [firstX, firstY, secondX, secondY] = turn_pair_in_first_turn_frame(firstTurn, secondTurn);
+    double deltaX = firstX - secondX;
+    double deltaY = firstY - secondY;
 
     // Gap between the CONDUCTING surfaces. Round-like pairs get the true centre-to-centre test;
     // anything involving a flat wire gets the bounding-box test, whose axes are the ones its
@@ -1710,10 +1857,25 @@ static double calculate_toroidal_pair_capacitance(const Turn& firstTurn, const T
     return capacitance;
 }
 
+// A plate element's rectangle, built in the first turn's frame (turn_pair_in_first_turn_frame), placed in the section:
+// that frame is the section itself for an unturned turn, else centred on the turn and turned by its rotation.
+static void place_plate_in_section(StrayCapacitance::ElectricEnergyElement& element, const Turn& firstTurn, const std::array<double, 2>& centre) {
+    const double rotation = firstTurn.get_rotation().value_or(0);
+    if (rotation == 0) {
+        element.plateCentre = centre;
+        return;
+    }
+    const double angle = rotation * std::numbers::pi / 180;
+    const double c = std::cos(angle), s = std::sin(angle);
+    element.plateCentre = {firstTurn.get_coordinates()[0] + c * centre[0] - s * centre[1],
+                           firstTurn.get_coordinates()[1] + s * centre[0] + c * centre[1]};
+    element.plateRotation = rotation;
+}
+
 // The parallel-plate pair element's gap rectangle, from the same geometry preprocess_data_for_planar_wires
-// evaluates: two turns at the same height face each other across x (the gap between their conducting widths,
-// over their average conducting height); otherwise across y (the gap between their conducting heights, over
-// the overlap of their x extents).
+// evaluates, in the first turn's frame and classed by the same separating axis (ABT #2522): two turns separated
+// across x face each other across x (the gap between their conducting widths, over the conducting heights they
+// share); otherwise across y (the gap between their conducting heights, over the overlap of their x extents).
 static StrayCapacitance::ElectricEnergyElement plate_pair_energy_element(const Turn& firstTurn, Wire firstWire, const Turn& secondTurn, Wire secondWire,
                                                                          double capacitance, double length) {
     StrayCapacitance::ElectricEnergyElement element;
@@ -1722,30 +1884,83 @@ static StrayCapacitance::ElectricEnergyElement plate_pair_energy_element(const T
     element.secondCentre = {secondTurn.get_coordinates()[0], secondTurn.get_coordinates()[1]};
     element.length = length;
     element.capacitance = capacitance;
-    const double x1 = firstTurn.get_coordinates()[0];
-    const double y1 = firstTurn.get_coordinates()[1];
-    const double x2 = secondTurn.get_coordinates()[0];
-    const double y2 = secondTurn.get_coordinates()[1];
-    if (y1 == y2) {
-        double firstEdge = x1 < x2 ? x1 + firstWire.get_maximum_conducting_width() / 2 : x1 - firstWire.get_maximum_conducting_width() / 2;
-        double secondEdge = x1 < x2 ? x2 - secondWire.get_maximum_conducting_width() / 2 : x2 + secondWire.get_maximum_conducting_width() / 2;
-        double overlap = (firstWire.get_maximum_conducting_height() + secondWire.get_maximum_conducting_height()) / 2;
-        element.plateCentre = {(firstEdge + secondEdge) / 2, y1};
+    auto [x1, y1, x2, y2] = turn_pair_in_first_turn_frame(firstTurn, secondTurn);
+    const double w1 = firstWire.get_maximum_conducting_width(), h1 = firstWire.get_maximum_conducting_height();
+    const double w2 = secondWire.get_maximum_conducting_width(), h2 = secondWire.get_maximum_conducting_height();
+    std::array<double, 2> centre;
+    if (rectangle_axis_separation(x2 - x1, y2 - y1, w1, h1, w2, h2).alongX) {
+        double firstEdge = x1 < x2 ? x1 + w1 / 2 : x1 - w1 / 2;
+        double secondEdge = x1 < x2 ? x2 - w2 / 2 : x2 + w2 / 2;
+        // The facing height preprocess_data_for_planar_wires gives the pair: the average conducting height less the
+        // offset across y, about the middle of the two centres.
+        double overlap = (h1 + h2) / 2 - std::abs(y2 - y1);
+        centre = {(firstEdge + secondEdge) / 2, y1 == y2 ? y1 : (y1 + y2) / 2};
         element.plateHalfExtents = {std::abs(secondEdge - firstEdge) / 2, overlap / 2};
     }
     else {
-        double firstEdge = y1 < y2 ? y1 + firstWire.get_maximum_conducting_height() / 2 : y1 - firstWire.get_maximum_conducting_height() / 2;
-        double secondEdge = y1 < y2 ? y2 - secondWire.get_maximum_conducting_height() / 2 : y2 + secondWire.get_maximum_conducting_height() / 2;
+        double firstEdge = y1 < y2 ? y1 + h1 / 2 : y1 - h1 / 2;
+        double secondEdge = y1 < y2 ? y2 - h2 / 2 : y2 + h2 / 2;
         if (!firstTurn.get_dimensions() || !secondTurn.get_dimensions()) {
             throw InvalidInputException(ErrorCode::MISSING_DATA,
                 "Turns '" + firstTurn.get_name() + "' and '" + secondTurn.get_name() + "' have no dimensions: their parallel-plate overlap cannot be placed");
         }
         double left = std::max(x1 - firstTurn.get_dimensions().value()[0] / 2, x2 - secondTurn.get_dimensions().value()[0] / 2);
         double right = std::min(x1 + firstTurn.get_dimensions().value()[0] / 2, x2 + secondTurn.get_dimensions().value()[0] / 2);
-        element.plateCentre = {(left + right) / 2, (firstEdge + secondEdge) / 2};
+        centre = {(left + right) / 2, (firstEdge + secondEdge) / 2};
         element.plateHalfExtents = {std::abs(right - left) / 2, std::abs(secondEdge - firstEdge) / 2};
     }
+    place_plate_in_section(element, firstTurn, centre);
     return element;
+}
+
+// ABT #2522: the flats of two OVAL turns (stadiums) that face each other. The pair is classed by the axis that
+// separates the stadiums' bounding rectangles, in the first turn's frame (rectangle_axis_separation); their flats
+// face when that axis is across both turns' longer axes, over the overlap of the two flats (each as long as its
+// turn's longer dimension less its shorter one). The second turn's rotation is read as the first's: exact on bobbins,
+// and on a toroid off by the angle between neighbouring turns. A round turn, or a pair whose ends face, has none.
+struct FacingFlats {
+    double length = 0;                 // m, the facing length of the flats (0: they do not face)
+    std::array<double, 2> centre{};    // the middle of the facing strip between the outer flats, first turn's frame
+    double outerGap = 0;               // m, the gap between the outer flats
+    bool acrossX = false;              // the flats face across x (they run along y)
+};
+
+static FacingFlats oval_facing_flats(const Turn& firstTurn, const Turn& secondTurn) {
+    FacingFlats flats;
+    if (!is_oval_turn(firstTurn) || !is_oval_turn(secondTurn)) {
+        return flats;
+    }
+    auto a = oval_dimensions(firstTurn);
+    auto b = oval_dimensions(secondTurn);
+    if (a[0] == a[1] || b[0] == b[1]) {
+        return flats;  // a stadium of equal sides is a circle: no flat
+    }
+    auto [x1, y1, x2, y2] = turn_pair_in_first_turn_frame(firstTurn, secondTurn);
+    auto separation = rectangle_axis_separation(x2 - x1, y2 - y1, a[0], a[1], b[0], b[1]);
+    const bool firstLongAlongX = a[0] > a[1];
+    const bool secondLongAlongX = b[0] > b[1];
+    // Across x the flats must run along y (both longer along y); across y, along x.
+    if (separation.alongX ? (firstLongAlongX || secondLongAlongX) : (!firstLongAlongX || !secondLongAlongX)) {
+        return flats;
+    }
+    const double firstFlat = std::abs(a[0] - a[1]);
+    const double secondFlat = std::abs(b[0] - b[1]);
+    const double u1 = separation.alongX ? y1 : x1, u2 = separation.alongX ? y2 : x2;  // along the flats
+    const double v1 = separation.alongX ? x1 : y1, v2 = separation.alongX ? x2 : y2;  // across them
+    const double low = std::max(u1 - firstFlat / 2, u2 - secondFlat / 2);
+    const double high = std::min(u1 + firstFlat / 2, u2 + secondFlat / 2);
+    if (high <= low) {
+        return flats;  // offset past each other: the flats do not face
+    }
+    const double firstShort = std::min(a[0], a[1]), secondShort = std::min(b[0], b[1]);
+    const double firstEdge = v1 < v2 ? v1 + firstShort / 2 : v1 - firstShort / 2;
+    const double secondEdge = v1 < v2 ? v2 - secondShort / 2 : v2 + secondShort / 2;
+    flats.length = high - low;
+    flats.outerGap = separation.gap;
+    flats.acrossX = separation.alongX;
+    const double u = (low + high) / 2, v = (firstEdge + secondEdge) / 2;
+    flats.centre = separation.alongX ? std::array<double, 2>{v, u} : std::array<double, 2>{u, v};
+    return flats;
 }
 
 double StrayCapacitance::calculate_static_capacitance_between_two_turns(Turn firstTurn, Wire firstWire, Turn secondTurn, Wire secondWire, std::optional<Coil> coil) {
@@ -1816,6 +2031,40 @@ double StrayCapacitance::calculate_static_capacitance_between_two_turns(Turn fir
                 element.gapPermittivity = gapPermittivity;
                 _energyElementRecorder->push_back(element);
             }
+            // ABT #2522: two OVAL turns whose flats face: the pair model above is the two half-cylinder ends (one
+            // cylinder pair of the shorter dimension), and the flats between them are a parallel plate over the
+            // facing length, across the series stack of both coatings, the insulation layers and the air.
+            auto flats = oval_facing_flats(first, second);
+            if (flats.length > 0) {
+                double coatings = 2 * wireCoatingThickness;
+                double plateDistance = coatings + distanceThroughLayers + distanceThroughAir;
+                double airEquivalentDistance = coatings / relativePermittivityWireCoating + distanceThroughAir;
+                if (distanceThroughLayers > 0) {
+                    airEquivalentDistance += distanceThroughLayers / relativePermittivityInsulationLayers;
+                }
+                if (!(plateDistance > 0) || !(airEquivalentDistance > 0)) {
+                    throw InvalidInputException(ErrorCode::CALCULATION_INVALID_RESULT,
+                        "The flats of OVAL turns '" + first.get_name() + "' and '" + second.get_name() + "' touch with no dielectric between them");
+                }
+                StrayCapacitanceParallelPlateModel plateModel;
+                double flatCapacitance = plateModel.calculate_static_capacitance_between_two_turns(flats.length, averageTurnLength, plateDistance,
+                                                                                                    plateDistance / airEquivalentDistance);
+                if (_energyElementRecorder) {
+                    ElectricEnergyElement plate;
+                    plate.kind = ElectricEnergyElement::Kind::PLATE_PAIR;
+                    plate.firstCentre = {first.get_coordinates()[0], first.get_coordinates()[1]};
+                    plate.secondCentre = {second.get_coordinates()[0], second.get_coordinates()[1]};
+                    plate.length = averageTurnLength;
+                    plate.capacitance = flatCapacitance;
+                    // Between the conducting flats: the outer gap plus a coating on each side.
+                    double across = (flats.outerGap + coatings) / 2;
+                    plate.plateHalfExtents = flats.acrossX ? std::array<double, 2>{across, flats.length / 2}
+                                                           : std::array<double, 2>{flats.length / 2, across};
+                    place_plate_in_section(plate, first, flats.centre);
+                    _energyElementRecorder->push_back(plate);
+                }
+                elementCapacitance += flatCapacitance;
+            }
             return elementCapacitance;
         };
 
@@ -1849,8 +2098,8 @@ double StrayCapacitance::calculate_static_capacitance_between_two_turns(Turn fir
 
 
 // Effective bare-conductor radius for the turn-to-core field-spreading integral.
-// Round/litz wires pass their true radius. Flat conductors (planar / foil /
-// rectangular) are modelled as an AREA-EQUIVALENT cylinder, r_eq = sqrt(w*h/pi):
+// Round/litz wires pass their true radius; rectangular wire passes half its height
+// (the extent along the row, ABT #2522). Foil and planar conductors are modelled as an AREA-EQUIVALENT cylinder, r_eq = sqrt(w*h/pi):
 // the turn-to-core element is a fringing/curvature field that leaves the conductor
 // surface and spreads to the core, and calculate_turn_to_core_capacitance stays
 // finite at contact only because of that curvature. A true flat-face parallel
@@ -1861,6 +2110,14 @@ double StrayCapacitance::calculate_static_capacitance_between_two_turns(Turn fir
 static double turn_to_core_equivalent_radius(Wire wire) {
     if (wire.get_type() == WireType::ROUND || wire.get_type() == WireType::LITZ) {
         return wire.get_maximum_conducting_width() / 2.0;
+    }
+    if (wire.get_type() == WireType::RECTANGULAR) {
+        // ABT #2522 (Alf's interim decision 2026-11-23, until the rectangle-specific model of ABT #2523): a
+        // rectangular conductor takes half its extent ALONG THE ROW, i.e. its conducting height (toroid turns
+        // carry [radial width, tangential height]; bobbin layers stack along the height too). The area-equivalent
+        // circle is wider than the row pitch for edge-wound strip (Edge 40 turns: 2.585 x 0.985 mm, circle
+        // 1.69 mm, bore pitch 1.138 mm), which made neighbouring conductors overlap and the export throw.
+        return wire.get_maximum_conducting_height() / 2.0;
     }
     double conductingWidth = wire.get_maximum_conducting_width();
     double conductingHeight = wire.get_maximum_conducting_height();
@@ -5548,11 +5805,20 @@ double StrayCapacitance::sample_electric_energy_element(const ElectricEnergyElem
         size_t columns = std::max<size_t>(1, static_cast<size_t>(std::ceil(2 * element.plateHalfExtents[0] / pointSpacing)));
         size_t rows = std::max<size_t>(1, static_cast<size_t>(std::ceil(2 * element.plateHalfExtents[1] / pointSpacing)));
         double energy = energyPerLength / static_cast<double>(columns * rows);
+        const double angle = element.plateRotation * std::numbers::pi / 180;
+        const double c = std::cos(angle), s = std::sin(angle);
         for (size_t i = 0; i < columns; ++i) {
             for (size_t j = 0; j < rows; ++j) {
-                callback(element.plateCentre[0] - element.plateHalfExtents[0] + (i + 0.5) * 2 * element.plateHalfExtents[0] / columns,
-                         element.plateCentre[1] - element.plateHalfExtents[1] + (j + 0.5) * 2 * element.plateHalfExtents[1] / rows,
-                         energy);
+                if (element.plateRotation == 0) {
+                    callback(element.plateCentre[0] - element.plateHalfExtents[0] + (i + 0.5) * 2 * element.plateHalfExtents[0] / columns,
+                             element.plateCentre[1] - element.plateHalfExtents[1] + (j + 0.5) * 2 * element.plateHalfExtents[1] / rows,
+                             energy);
+                    continue;
+                }
+                // A turned plate (a toroid turn's): its points about its centre, along its own axes.
+                const double u = -element.plateHalfExtents[0] + (i + 0.5) * 2 * element.plateHalfExtents[0] / columns;
+                const double v = -element.plateHalfExtents[1] + (j + 0.5) * 2 * element.plateHalfExtents[1] / rows;
+                callback(element.plateCentre[0] + c * u - s * v, element.plateCentre[1] + s * u + c * v, energy);
             }
         }
         return 0;

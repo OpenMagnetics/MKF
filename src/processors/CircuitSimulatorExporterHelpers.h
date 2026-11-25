@@ -30,6 +30,21 @@ struct SaturationParameters {
 // Extract saturation parameters from a magnetic component (shared across vendors).
 SaturationParameters get_saturation_parameters(const Magnetic& magnetic, double temperature);
 
+// The two SPICE dialects the subcircuit export writes (ABT #2522). One model, two spellings: see export_spice_subcircuit.
+enum class SpiceDialect { NGSPICE, LTSPICE };
+
+// The SPICE-family subcircuit of a magnetic (ABT #2522): MKF's DC-bias flux-linkage curve (saturation on), the winding
+// AC-resistance network, the core network fitted to MKF's magnetizing branch, coupling, mutual resistance and stray
+// capacitance, computed once and written in the given dialect. The ngspice and LTspice exporters are this function.
+std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double temperature,
+                                    CircuitSimulatorExporterCurveFittingModes mode, SpiceDialect dialect);
+
+// The saturating magnetizing inductance of the SPICE subcircuit from MKF's DC-bias curve (ABT #2522): a flux
+// integrator node and a B-source I(lambda) over the curve's table, ngspice pwl() or LTspice table() with the same
+// linear end extrapolation.
+std::string emit_saturating_inductor_spice(const FluxLinkageCurve& curve, const std::string& windingIndex,
+                                           const std::string& nodeIn, const std::string& nodeOut, SpiceDialect dialect);
+
 // Shared SPICE-like circuit fragment emitters used by both Ngspice and Ltspice exporters.
 std::string emit_fracpole_winding_spice(
     const FractionalPoleNetwork& net, size_t windingIndex, const std::string& is,
@@ -45,6 +60,20 @@ std::string emit_winding_rosano_spice(
     const std::vector<double>& coeffs,
     const std::string& is,
     double dcResistance);
+
+// A ladder rung whose inductance is below this fraction of the DC resistance at the top of the fit window
+// (topAngularFrequency * L_k < fraction * R_dc) is a short over that window (ABT #2522).
+inline constexpr double windingLadderShortFraction = 1e-9;
+
+// The LADDER winding AC-resistance network of the SPICE subcircuit (ABT #2522), the network ladder_model fits:
+// Z = Rdc + L1 || (R1 + L2 || (R2 + ...)), coefficients [R1, L1, ..., Rn, Ln]. Rdc runs from topNode to
+// Node_Lladder_<is>_0 with the value {Rdc_<is>_Value}; each rung's L ties its node to Node_R_Lmag_<is> and its R leads
+// to the next rung (the last one to Node_R_Lmag_<is>). Every value is printed round-trip (a 12-decimal print emitted
+// a fitted 4e-18 H as 0 H, which LTspice integrates to NaN). The fit leaves rungs of 1e-18 .. 1e-55 H when the sweep
+// needs fewer stages; such a rung k >= 1 (windingLadderShortFraction) shorts the ladder behind it, so the emitted
+// ladder ends there, with a netlist comment naming it. Throws for a coefficient list that is not [R, L] pairs.
+std::string emit_winding_ladder_spice(const std::vector<double>& coefficients, const std::string& is,
+                                      const std::string& topNode, double topAngularFrequency, double dcResistance);
 
 std::string emit_mutual_resistance_network_spice(
     const std::vector<CircuitSimulatorExporter::MutualResistanceCoefficients>& mutualCoeffs,

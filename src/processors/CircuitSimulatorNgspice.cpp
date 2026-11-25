@@ -22,59 +22,85 @@ std::string to_string(double d, size_t precision);
 std::string to_string_round_trip(double d);
 std::vector<std::string> to_string(std::vector<double> v, size_t precision);
 
-// Emit saturating magnetizing inductance subcircuit fragment for ngspice.
-// This behavioral-source form is ngspice-specific; LTspice uses Flux={expr} instead.
-static std::string emit_saturating_inductor_ngspice(
-    const SaturationParameters& sat,
+// Emit the saturating magnetizing inductance subcircuit fragment (ABT #2522), in the ngspice or the LTspice dialect.
+//
+// The constitutive law is MKF's own DC-bias model: the flux-linkage table lambda(I) integrates the
+// incremental inductance MagnetizingInductance gives at each bias (the curve
+// Sweeper::sweep_magnetizing_inductance_over_dc_bias draws, with the material's permeability-against-field
+// roll-off and, past the knee, the air-core inductance). It replaces a generic L0/(1+(I/Isat)^2) law (ngspice) and
+// a lambda_sat*tanh(I/Isat) + L_gap*I law (LTspice) that read only B_sat*N*A_e/L and missed the roll-off by 14-19 %
+// at a powder choke's peak current.
+//
+// Realization (numerically stable flux-integral form, NOT V = L*dI/dt, whose ddt(I) inside a B-source
+// ngspice cannot start): a VCCS integrates the winding voltage into a 1 F node, so V(flux) = lambda, and a
+// B-source drives the winding current I(lambda) from the table, mirrored for negative currents. Both dialects
+// emit the same elements and the same table; only the table function differs:
+//  * ngspice: pwl(V(flux), ...) interpolates linearly inside the table and extrapolates the end segments linearly
+//    outside it.
+//  * LTspice: table(V(flux), ...) interpolates linearly inside the table but HOLDS the end values outside it, which
+//    would pin the current (an infinite inductance) past the table. The end segments' linear extrapolation is
+//    therefore written out: + (max(lambda - lambda_N, 0) + min(lambda + lambda_N, 0)) / L_N, with L_N the last
+//    segment's slope, which is exactly ngspice's pwl() extrapolation.
+// The table runs past the knee, so its end segments are the air-core inductance.
+std::string emit_saturating_inductor_spice(
+    const FluxLinkageCurve& curve,
     const std::string& windingIndex,
     const std::string& nodeIn,
-    const std::string& nodeOut) {
+    const std::string& nodeOut,
+    SpiceDialect dialect) {
 
-    if (!sat.valid) {
-        return "";  // Fall back to linear inductor
+    const auto& currents = curve.currents;
+    const auto& fluxLinkages = curve.fluxLinkages;
+    if (currents.size() < 3 || currents.size() != fluxLinkages.size() || currents.front() != 0 || fluxLinkages.front() != 0) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT,
+            "Saturating inductor export: the flux-linkage table must start at (0 A, 0 Wb) and hold at least 3 points");
+    }
+    for (size_t i = 1; i < currents.size(); ++i) {
+        if (!(currents[i] > currents[i - 1]) || !(fluxLinkages[i] > fluxLinkages[i - 1])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT,
+                "Saturating inductor export: the flux-linkage table is not strictly increasing at point " + std::to_string(i));
+        }
     }
 
     std::string s;
+    s += "* Saturating magnetizing inductance (winding " + windingIndex + "): I = " +
+         std::string(dialect == SpiceDialect::LTSPICE ? "table" : "pwl") + "(flux linkage) from MKF's DC-bias model\n";
+    s += "* L(0 A)=" + to_string(curve.inductances.front(), 6) + " H, core saturated from " + to_string(curve.kneeCurrent, 6) +
+         " A, table to " + to_string(currents.back(), 6) + " A (air-core L there " + to_string(curve.inductances.back(), 6) + " H)\n";
 
-    double Isat = sat.Isat;
-    if (Isat < 1e-6) Isat = 1e-6;            // numerical floor
-
-    s += "* Saturating magnetizing inductance (winding " + windingIndex + ")\n";
-    s += "* Bsat=" + to_string(sat.Bsat, 4) + "T, Isat=" + to_string(Isat, 4) + "A\n";
-
-    // Smooth-saturation behavioural inductor: L(I) = L0 / (1 + (I/Isat)^2), realized below in a numerically
-    // stable flux-integral form (NOT V = L*dI/dt, which is ddt-unstable in ngspice). Needs only L0 and Isat. (The flux-linkage / air-gap quantities
-    // the LTspice and NL5 exporters use — Lambda_sat = N*Ae*Bsat, L_gap = Lmag/effective_mu_r — belong to
-    // THEIR tanh model; ngspice does not use them, so they are not computed here.)
-    double L0 = sat.Lmag;
-
-    s += ".param Lmag_" + windingIndex + "_L0=" + to_string(L0, 12) + "\n";
-    s += ".param Lmag_" + windingIndex + "_Isat=" + to_string(Isat, 6) + "\n";
-
-    // Flux-integral realization (numerically stable). The flux linkage of
-    // L(I)=L0/(1+(I/Isat)^2) is lambda = integral_0^I L(i) di = L0*Isat*atan(I/Isat),
-    // so the constitutive winding current is I(lambda) = Isat*tan(lambda/(L0*Isat)).
-    // We drive the current from the INTEGRATED winding voltage (a flux state node)
-    // instead of a behavioural V = L(I)*dI/dt source: a numerical current derivative
-    // ddt(I) inside a B-source is numerically unstable in ngspice (Gear cannot start
-    // it -> "timestep too small" at t~0; trapezoidal rings and runs away to nonsense
-    // currents). Only the SPICE realization changes here; the physics (L0, Isat) are
-    // the authoritative MKF values. Single-winding only (saturation is disabled for
-    // coupled transformers above, whose K coupling needs linear inductors).
     std::string fluxName = "Lmag_flux_" + windingIndex;
-    std::string L0p = "Lmag_" + windingIndex + "_L0";
-    std::string Isp = "Lmag_" + windingIndex + "_Isat";
-
-    // lambda = integral(V(nodeIn,nodeOut)) dt : a VCCS of the winding voltage into a
-    // 1 F capacitor makes V(fluxName) the time-integral of the winding voltage.
+    // lambda = integral(V(nodeIn,nodeOut)) dt : a VCCS of the winding voltage into a 1 F capacitor.
     s += "Gflux_" + windingIndex + " 0 " + fluxName + " " + nodeIn + " " + nodeOut + " 1\n";
     s += "Cflux_" + windingIndex + " " + fluxName + " 0 1\n";
     s += "Rflux_" + windingIndex + " " + fluxName + " 0 1e12\n";  // DC leak: keep the flux node non-floating
 
-    // winding current I(lambda) = Isat * tan(lambda / (L0*Isat))
-    s += "Bind_" + windingIndex + " " + nodeIn + " " + nodeOut +
-         " I='" + Isp + "*tan(V(" + fluxName + ")/(" + L0p + "*" + Isp + "))'\n";
-
+    // (lambda, I) pairs, odd-symmetric: -last .. -first(excluded 0) , 0 , first .. last.
+    std::vector<std::pair<double, double>> pairs;
+    for (size_t i = currents.size() - 1; i >= 1; --i) {
+        pairs.push_back({-fluxLinkages[i], -currents[i]});
+    }
+    for (size_t i = 0; i < currents.size(); ++i) {
+        pairs.push_back({fluxLinkages[i], currents[i]});
+    }
+    std::string table;
+    for (size_t k = 0; k < pairs.size(); ++k) {
+        table += (k % 4 == 0) ? "\n+ ," : " ,";
+        table += to_string_round_trip(pairs[k].first) + "," + to_string_round_trip(pairs[k].second);
+    }
+    std::string flux = "V(" + fluxName + ")";
+    if (dialect == SpiceDialect::NGSPICE) {
+        s += "Bind_" + windingIndex + " " + nodeIn + " " + nodeOut + " I='pwl(" + flux + table + ")'\n";
+    }
+    else {
+        size_t last = currents.size() - 1;
+        double endInductance = (fluxLinkages[last] - fluxLinkages[last - 1]) / (currents[last] - currents[last - 1]);
+        std::string endFlux = to_string_round_trip(fluxLinkages[last]);
+        s += "* Past +-" + to_string(fluxLinkages[last], 6) + " Wb the end segments continue linearly (L " +
+             to_string(endInductance, 6) + " H): table() holds its end values, so the extrapolation is written out\n";
+        s += "Bind_" + windingIndex + " " + nodeIn + " " + nodeOut + " I=table(" + flux + table + ")" +
+             "\n+ +(max(" + flux + "-" + endFlux + ",0)+min(" + flux + "+" + endFlux + ",0))/" +
+             to_string_round_trip(endInductance) + "\n";
+    }
     return s;
 }
 
@@ -82,6 +108,16 @@ static std::string emit_saturating_inductor_ngspice(
 // emit_gse_core_loss_spice (CircuitSimulatorInterface.cpp); ngspice quotes the B-source expression.
 
 std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode) {
+    return export_spice_subcircuit(magnetic, frequency, temperature, mode, SpiceDialect::NGSPICE);
+}
+
+// The SPICE-family subcircuit (ABT #2522): ONE model -- MKF's DC-bias flux-linkage curve, the winding AC-resistance
+// network, the core network fitted to MKF's magnetizing branch, coupling, mutual resistance, stray capacitance --
+// computed once here and written in the ngspice or the LTspice dialect. Only the emission of the elements the two
+// simulators spell differently depends on the dialect (the saturating inductor's table function, the B-source
+// quoting, the K statement, the LTspice-only Laplace element of ANALYTICAL mode).
+std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double temperature, CircuitSimulatorExporterCurveFittingModes mode, SpiceDialect dialect) {
+    const std::string dialectName = dialect == SpiceDialect::LTSPICE ? "LTspice" : "ngspice";
     std::string headerString = "* Magnetic model made with OpenMagnetics\n";
     headerString += "* " + require_single_line_text(magnetic.get_reference(), "magnetic reference") + "\n\n";
     headerString += ".subckt " + fix_filename(magnetic.get_reference());
@@ -90,6 +126,15 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
     std::string footerString = ".ends " + fix_filename(magnetic.get_reference());
 
     auto coil = magnetic.get_coil();
+
+    // ABT #2522: the export is evaluated at `frequency`; past the material's declared data its models do not hold.
+    double materialMaximumFrequency = CircuitSimulatorExporter::material_data_maximum_frequency(magnetic);
+    if (frequency > materialMaximumFrequency) {
+        throw MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
+            "Material " + magnetic.get_core().resolve_material().get_name() + ": the circuit export is requested at " +
+            std::to_string(frequency) + " Hz, above the " + std::to_string(materialMaximumFrequency) +
+            " Hz its declared frequency data reach");
+    }
 
     double magnetizingInductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(magnetic).get_magnetizing_inductance());
 
@@ -112,15 +157,18 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
     // Check if saturation modeling is enabled
     auto& settings = Settings::GetInstance();
     bool includeSaturation = settings.get_circuit_simulator_include_saturation();
-    SaturationParameters satParams;
+    FluxLinkageCurve fluxLinkageCurve;
     if (includeSaturation) {
-        satParams = get_saturation_parameters(magnetic, temperature);
         // Saturation only supported for single winding (inductor) - K coupling doesn't work with behavioral sources
-        if (satParams.valid && coil.get_functional_description().size() > 1) {
+        if (coil.get_functional_description().size() > 1) {
             // For transformers, fall back to linear model with warning comment
-            circuitString += "* WARNING: Saturation modeling not supported for multi-winding transformers in ngspice\n";
+            circuitString += "* WARNING: Saturation modeling not supported for multi-winding transformers in " + dialectName + "\n";
             circuitString += "* K coupling requires linear inductors. Using linear model.\n";
             includeSaturation = false;
+        }
+        else {
+            // ABT #2522: the saturating inductor's L(I) is MKF's DC-bias model, tabulated as lambda(I).
+            fluxLinkageCurve = CircuitSimulatorExporter::calculate_flux_linkage_curve(magnetic, temperature);
         }
     }
 
@@ -212,14 +260,28 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
                 circuitString += "Rdc" + is + " P" + is + "+ Node_R_Lmag_" + is + " {Rdc_" + is + "_Value}\n";
             }
             // Emit magnetizing inductance (saturating or linear)
-            if (includeSaturation && satParams.valid) {
-                circuitString += emit_saturating_inductor_ngspice(satParams, is, "Node_R_Lmag_" + is, "P" + is + "-");
+            if (includeSaturation) {
+                circuitString += emit_saturating_inductor_spice(fluxLinkageCurve, is, "Node_R_Lmag_" + is, "P" + is + "-", dialect);
             } else {
                 circuitString += "Lmag_" + is + " Node_R_Lmag_" + is + " P" + is + "- {" + magnetizingInductorValue(index, is) + "}\n";
             }
         }
         else if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) {
-            throw std::invalid_argument("Analytical mode not supported in NgSpice");
+            if (dialect == SpiceDialect::NGSPICE) {
+                throw std::invalid_argument("Analytical mode not supported in NgSpice");
+            }
+            // ABT #120.2: G-element (VCCS), not an E-source. A self-referenced VCCS
+            // with I = Y(s)·V(across itself) IS a two-terminal impedance Z = 1/Y —
+            // the standard LTspice behavioural-impedance idiom. The previous E-source
+            // (VCVS with output nodes equal to its control nodes) was an algebraic
+            // self-loop, not a series impedance. The Laplace expression is already
+            // the admittance of Z(f) = c0 + c1*sqrt(f) + c2*f (skin-effect fit).
+            circuitString += "G" + is + " P" + is + "+ Node_R_Lmag_" + is + " P" + is + "+ Node_R_Lmag_" + is + " Laplace = 1 /(" + c[0] + " + " + c[1] + " * sqrt(abs(s)/(2*pi)) + " + c[2] + " * abs(s)/(2*pi))\n";
+            if (includeSaturation) {
+                circuitString += emit_saturating_inductor_spice(fluxLinkageCurve, is, "P" + is + "-", "Node_R_Lmag_" + is, dialect);
+            } else {
+                circuitString += "Lmag_" + is + " P" + is + "- Node_R_Lmag_" + is + " {" + magnetizingInductorValue(index, is) + "}\n";
+            }
         }
         else if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::ROSANO ||
                  resolvedMode == CircuitSimulatorExporterCurveFittingModes::ROSANO_RLC) {
@@ -232,46 +294,38 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
             if (!rosanoCoeffs.empty()) {
                 circuitString += emit_winding_rosano_spice(rosanoCoeffs, is, effectiveResistanceThisWinding);
             } else {
-                // Fitting failed — fall back to DC resistance only
-                circuitString += "Rdc" + is + " P" + is + "+ Node_R_Lmag_" + is + " {Rdc_" + is + "_Value}\n";
+                // ABT #2522: a failed fit is an export error, never a silent DC-resistance-only winding.
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Winding " + is + " Rosano AC-resistance fit found no positive coefficients; the winding's AC losses cannot be exported");
             }
-            if (includeSaturation && satParams.valid) {
-                circuitString += emit_saturating_inductor_ngspice(satParams, is, "Node_R_Lmag_" + is, "P" + is + "-");
+            if (includeSaturation) {
+                circuitString += emit_saturating_inductor_spice(fluxLinkageCurve, is, "Node_R_Lmag_" + is, "P" + is + "-", dialect);
             } else {
                 circuitString += "Lmag_" + is + " Node_R_Lmag_" + is + " P" + is + "- {" + magnetizingInductorValue(index, is) + "}\n";
             }
         }
         else {
-            // LADDER mode (default)
-            bool validLadderCoeffs = true;
-            for (size_t ladderIndex = 0; ladderIndex < acResistanceCoefficientsPerWinding[index].size(); ladderIndex+=2) {
-                double inductanceVal = acResistanceCoefficientsPerWinding[index][ladderIndex + 1];
-                double resistanceVal = acResistanceCoefficientsPerWinding[index][ladderIndex];
-                if (inductanceVal > 0.1 || inductanceVal < 1e-7 || resistanceVal > 100.0 || resistanceVal < 1e-3) {
-                    validLadderCoeffs = false;
-                    break;
-                }
+            // LADDER mode (default). calculate_ac_resistance_coefficients_per_winding_ladder throws when its
+            // fit misses MKF's resistance sweep or breaks ladder_model's constraints (positive coefficients,
+            // stage settling bound); what it returns is emitted. The old absolute range check here (L in
+            // 1e-7..0.1 H, R in 1e-3..100 Ohm) dropped the ladder WITHOUT an error and left a DC resistance
+            // only -- for every low-resistance winding, whose stages legitimately sit below 1 mOhm (ABT #2522).
+            const auto& ladderCoefficients = acResistanceCoefficientsPerWinding[index];
+            if (ladderCoefficients.size() < 2 || ladderCoefficients.size() % 2 != 0) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Winding " + is + " AC-resistance ladder has " + std::to_string(ladderCoefficients.size()) +
+                    " coefficients; it needs [R, L] pairs");
             }
-
-            if (validLadderCoeffs && acResistanceCoefficientsPerWinding[index].size() >= 2) {
-                // Fitted model (ladder_model): Z = Rdc + L1||(R1 + L2||(R2 + ...))
-                // Rdc in series first, then nested L||(R + rest) stages.
-                size_t numStages = acResistanceCoefficientsPerWinding[index].size() / 2;
-                circuitString += "Rdc" + is + " " + windingTopNode(is) + " Node_Lladder_" + is + "_0 {Rdc_" + is + "_Value}\n";
-                for (size_t stage = 0; stage < numStages; ++stage) {
-                    std::string stageNode = "Node_Lladder_" + is + "_" + std::to_string(stage);
-                    std::string nextNode = (stage + 1 == numStages) ? ("Node_R_Lmag_" + is)
-                                                                    : ("Node_Lladder_" + is + "_" + std::to_string(stage + 1));
-                    // L_stage in parallel with (R_stage + rest of the ladder)
-                    circuitString += "Lladder" + is + "_" + std::to_string(stage) + " " + stageNode + " Node_R_Lmag_" + is + " " + c[stage * 2 + 1] + "\n";
-                    circuitString += "Rladder" + is + "_" + std::to_string(stage) + " " + stageNode + " " + nextNode + " " + c[stage * 2] + "\n";
-                }
-            } else {
-                circuitString += "Rdc" + is + " " + windingTopNode(is) + " Node_R_Lmag_" + is + " {Rdc_" + is + "_Value}\n";
+            {
+                // The fit window of calculate_ac_resistance_coefficients_per_winding_ladder: 0.1 Hz up to the material's
+                // data limit. emit_winding_ladder_spice ends the ladder at a rung that is a short over it.
+                const double topAngularFrequency = 2 * std::numbers::pi * CircuitSimulatorExporter::capped_sweep_stop(magnetic, 0.1, 10000000);
+                circuitString += emit_winding_ladder_spice(ladderCoefficients, is, windingTopNode(is), topAngularFrequency,
+                                                           effectiveResistanceThisWinding);
             }
             // Emit magnetizing inductance (saturating or linear)
-            if (includeSaturation && satParams.valid) {
-                circuitString += emit_saturating_inductor_ngspice(satParams, is, "Node_R_Lmag_" + is, "P" + is + "-");
+            if (includeSaturation) {
+                circuitString += emit_saturating_inductor_spice(fluxLinkageCurve, is, "Node_R_Lmag_" + is, "P" + is + "-", dialect);
             } else {
                 circuitString += "Lmag_" + is + " Node_R_Lmag_" + is + " P" + is + "- {" + magnetizingInductorValue(index, is) + "}\n";
             }
@@ -293,7 +347,11 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
         // ~3 V instead of 12 V; PSFB/PSHB decks transferred ~0 power — abt #56/#61). ngspice only
         // needs K strictly below 1 (k=1.0 is a singular coupling matrix): the matrix coupling is,
         // and the round-trip print keeps it so.
-        circuitString += "K Lmag_1 Lmag_2 " + to_string_round_trip(couplingCoeffs.at(0)) + "\n";
+        if (dialect == SpiceDialect::NGSPICE) {
+            circuitString += "K Lmag_1 Lmag_2 " + to_string_round_trip(couplingCoeffs.at(0)) + "\n";
+        } else {
+            circuitString += "K2 Lmag_1 Lmag_2 {CouplingCoefficient_12_Value}\n";
+        }
     } else if (numWindings >= 3) {
         // Consistent coupling from the full inductance matrix L = M + Λ (positive-definite):
         //   k_ij = L_ij / sqrt(L_ii · L_jj),  with the inductors emitted as L_ii above.
@@ -328,41 +386,38 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
         gseParams = CircuitSimulatorExporter::calculate_gse_core_loss_params(magnetic, frequency, temperature);
     }
     if (gseParams.valid) {
-        circuitString += emit_gse_core_loss_spice(gseParams, "1", "Node_R_Lmag_1", "P1-", /*quote=*/true);
+        circuitString += emit_gse_core_loss_spice(gseParams, "1", "Node_R_Lmag_1", "P1-", /*quote=*/dialect == SpiceDialect::NGSPICE);
     }
 
-    // Core losses: frequency-dependent resistance network in parallel with Lmag
-    // The network impedance must be >> Lmag impedance, otherwise it shorts the magnetizing inductance
+    // Core losses: frequency-dependent network in parallel with Lmag (ABT #2522). The network is fitted so that
+    // Lmag in parallel with it reproduces MKF's magnetizing branch, R_s(f) + j w L_t(f) (core series resistance and
+    // causal magnetizing inductance), with as many stages as the window needs; the emitted network is checked
+    // against that branch across the fit window. A network that fails is an export error naming the check; the old
+    // "network impedance > 10x w*Lmag" test, applied to a SERIES resistance fit, failed for every real core and
+    // dropped the losses without a word.
     auto coreLossTopology = static_cast<CoreLossTopology>(settings.get_circuit_simulator_core_loss_topology());
-    auto coreResistanceCoefficients = gseParams.valid
-        ? std::vector<double>{}  // the behavioural GSE element replaces the small-signal ladder
-        : CircuitSimulatorExporter::calculate_core_resistance_coefficients(magnetic, temperature, coreLossTopology);
-    if (!coreResistanceCoefficients.empty()) {
-        // Sanity check: core loss impedance at mid-frequency must be > 10x Lmag impedance
-        // Otherwise the network shorts the magnetizing inductance instead of modeling losses.
-        // The mid-frequency is the middle of the window the network was fitted over (ABT #1456).
+    if (!gseParams.valid) {
+        auto coreNetwork = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, coreLossTopology);
+        if (coreNetwork.coefficients.empty()) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network: the " + std::string(coreLossTopology == CoreLossTopology::ROSANO ? "Rosano" : "Ridley") +
+                " fit of the core's magnetizing branch returned no network; the core losses cannot be exported");
+        }
         auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
-        double fMid = std::sqrt(fitStart * fitStop);
-        double wMid = 2 * std::numbers::pi * fMid;
-        double zLmag = wMid * magnetizingInductance;
-        double zCoreLoss;
+        CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, coreNetwork);
+        // Rosano: 4 + 2n coefficients (n RL cells and the RLC stage), or 1 + 2n (n RL cells: the RLC stage's capacitor
+        // at its bound, emitted as an RL cell).
+        size_t numberStages = coreLossTopology == CoreLossTopology::ROSANO
+            ? (coreNetwork.coefficients.size() % 2 == 0 ? (coreNetwork.coefficients.size() - 4) / 2 + 1 : (coreNetwork.coefficients.size() - 1) / 2)
+            : coreNetwork.coefficients.size() / 2;
+        circuitString += "* Core-loss network fitted over " + std::to_string(fitStart) + " Hz to " +
+                         std::to_string(fitStop) + " Hz (the material's fitted Steinmetz span; 1 kHz to 300 kHz for a material without one), " +
+                         std::to_string(numberStages) + " frequency-dependent stages\n";
         if (coreLossTopology == CoreLossTopology::ROSANO) {
-            zCoreLoss = CircuitSimulatorExporter::core_rosano_model(coreResistanceCoefficients.data(), fMid);
+            circuitString += emit_core_rosano_spice(coreNetwork.coefficients, numWindings);
         } else {
-            // Odd size => trailing element is the measured DC core resistance R0
-            double dcCoreResistance = (coreResistanceCoefficients.size() % 2 == 1) ? coreResistanceCoefficients.back() : 0.0;
-            zCoreLoss = CircuitSimulatorExporter::core_ladder_model(coreResistanceCoefficients.data(), fMid, dcCoreResistance);
+            circuitString += emit_core_ladder_spice(coreNetwork.coefficients, numWindings);
         }
-        if (zCoreLoss > zLmag * 10) {
-            circuitString += "* Core-loss network fitted over " + std::to_string(fitStart) + " Hz to " +
-                             std::to_string(fitStop) + " Hz (the material's fitted Steinmetz span; 1 kHz to 300 kHz for a material without one)\n";
-            if (coreLossTopology == CoreLossTopology::ROSANO) {
-                circuitString += emit_core_rosano_spice(coreResistanceCoefficients, numWindings);
-            } else {
-                circuitString += emit_core_ladder_spice(coreResistanceCoefficients, numWindings);
-            }
-        }
-        // If zCoreLoss <= 10*zLmag, skip core loss network to avoid shorting Lmag
     }
 
     // Mutual resistance cross-coupling loss (Hesterman 2020). In LADDER mode (default)

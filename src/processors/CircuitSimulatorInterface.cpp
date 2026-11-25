@@ -19,6 +19,8 @@
 #include "support/Exceptions.h"
 #include "physical_models/CoreLosses.h"
 #include "physical_models/InitialPermeability.h"
+#include "physical_models/ComplexPermeability.h"
+#include "physical_models/Impedance.h"
 #include "physical_models/StrayCapacitance.h"
 #include <cmath>
 #include <numbers>
@@ -358,6 +360,7 @@ std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_windin
     const size_t numberElementsPlusOne = numberElements + 1;
     double startingFrequency = 0.1;
     double endingFrequency = 10000000;
+    endingFrequency = CircuitSimulatorExporter::capped_sweep_stop(magnetic, startingFrequency, endingFrequency);  // ABT #2522: never past the material's data
     auto coil = magnetic.get_coil();
 
     std::vector<std::vector<double>> acResistanceCoefficientsPerWinding;
@@ -518,14 +521,142 @@ std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_windin
     return acResistanceCoefficientsPerWinding;
 }
 
-std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_winding_ladder(Magnetic magnetic, double temperature) {
-    const size_t numberUnknowns = 10;
+// Log-space residual of the winding ladder (ABT #2522): the AC resistance spans 2-3 decades between DC and
+// 10 MHz, and an absolute residual let the HF points dominate the fit.
+//
+// The fit runs in unconstrained parameters (ABT #2522 round 9): stage k is R_k = exp(p_2k) and L_k = R_k * tau_k with
+// tau_k = tauMax / (1 + exp(-p_2k+1)), so every trial levmar takes is a positive ladder inside ladder_model's settling
+// bound (L/R <= 100 us). Fitted in R and L directly, a finite-difference probe across R < 0 or L/R > 100 us hit
+// ladder_model's 1e30 wall, levmar stalled at its start, and litz windings whose resistance rises 100x below the top of
+// the sweep missed it by a mean 14-30 % (the export then refused them); the same ladder fits those sweeps to < 0.01 %.
+static constexpr double ladderMaximumSettlingTime = 1e-4;
 
+static void ladder_coefficients_from_parameters(const double* parameters, double* coefficients, size_t numberStages) {
+    for (size_t stage = 0; stage < numberStages; ++stage) {
+        double resistance = std::exp(parameters[2 * stage]);
+        double settlingTime = ladderMaximumSettlingTime / (1 + std::exp(-parameters[2 * stage + 1]));
+        coefficients[2 * stage] = resistance;
+        coefficients[2 * stage + 1] = resistance * settlingTime;
+    }
+}
+
+// Complex impedance of the winding ladder R0 + L1 || (R1 + L2 || (R2 + ... L5 || R5)), coefficients [R1, L1, ..., R5, L5]
+// as ladder_model reads them (ladder_model returns its real part).
+static std::complex<double> ladder_impedance(const double* coefficients, size_t numberStages, double frequency, double dcResistance) {
+    double w = 2 * std::numbers::pi * frequency;
+    std::complex<double> tail(0, 0);
+    bool last = true;
+    for (size_t stage = numberStages; stage-- > 0;) {
+        auto branch = std::complex<double>(coefficients[2 * stage], 0) + (last ? std::complex<double>(0, 0) : tail);
+        tail = parallel(std::complex<double>(0, w * coefficients[2 * stage + 1]), branch);
+        last = false;
+    }
+    return std::complex<double>(dcResistance, 0) + tail;
+}
+
+// ABT #2522 round 9f (Alf's decision 2026-11-24: "Fit Re and Im of Z"). The ladder is fitted to the real AND the
+// imaginary part of the winding impedance. Re(Z) alone left the ladder degenerate: below a stage's corner its
+// resistance rise is w^2 L^2 / R, so R and L could grow together along L^2/R = const (R 1e6..1e17 Ohm, L = R tau)
+// with the same Re(Z), and the first rung, which carries the DC path in series with the winding, reached 156 H
+// against a magnetizing inductance of 650 uH.
+//
+// MKF computes the winding's AC resistance R(f) but no frequency-dependent winding inductance, so the imaginary
+// target is the one causality implies for that R(f). The ladder minus its DC resistor, F(s) = (Z(s) - R0)/s, is
+// analytic in the right half plane, finite at DC (the series inductance) and zero at infinity (the ladder's
+// resistance is finite there), so its real and imaginary parts are a Kramers-Kronig pair. With
+// F(jw) = L_e(w) - j R_e(w)/w, R_e = R - R0 the resistance rise and L_e = Im(Z)/w the excess inductance:
+//     L_e(w) = (2/pi) PV int_0^inf (R_e(w') - R_e(w)) / (w'^2 - w^2) dw'
+// (the subtracted R_e(w) integrates to zero and removes the pole). R_e is MKF's sweep, linear in ln f between its
+// points; below the sweep start it is 0 (R0 is the resistance there); ABOVE THE SWEEP TOP, where MKF's data end
+// (the material cap), R_e is held at its last value: the ladder fit has no resistance there to follow, and a flat
+// continuation adds no rise the data do not show. Returns L_e at each sweep frequency.
+static std::vector<double> ladder_causal_excess_inductances(const std::vector<double>& frequencies, const std::vector<double>& resistances) {
+    const size_t numberPoints = frequencies.size();
+    const size_t substeps = 64;
+    std::vector<double> omegas(numberPoints), rises(numberPoints);
+    for (size_t index = 0; index < numberPoints; ++index) {
+        omegas[index] = 2 * std::numbers::pi * frequencies[index];
+        rises[index] = resistances[index] - resistances[0];
+    }
+    // Midpoints of a fine grid in ln w over the sweep: they never coincide with a sweep frequency.
+    std::vector<double> gridOmegas, gridRises, gridWeights;
+    for (size_t index = 0; index + 1 < numberPoints; ++index) {
+        double u0 = std::log(omegas[index]);
+        double u1 = std::log(omegas[index + 1]);
+        double du = (u1 - u0) / substeps;
+        for (size_t step = 0; step < substeps; ++step) {
+            double fraction = (step + 0.5) / substeps;
+            double omega = std::exp(u0 + fraction * (u1 - u0));
+            gridOmegas.push_back(omega);
+            gridRises.push_back(rises[index] + fraction * (rises[index + 1] - rises[index]));
+            gridWeights.push_back(omega * du);  // dw' = w' du
+        }
+    }
+    const double bottom = omegas.front();
+    const double top = omegas.back();
+    const double topRise = rises.back();
+    std::vector<double> excessInductances(numberPoints);
+    for (size_t index = 0; index < numberPoints; ++index) {
+        double omega = omegas[index];
+        double rise = rises[index];
+        double integral = 0;
+        for (size_t k = 0; k < gridOmegas.size(); ++k) {
+            integral += (gridRises[k] - rise) / (gridOmegas[k] * gridOmegas[k] - omega * omega) * gridWeights[k];
+        }
+        // [0, bottom): R_e = 0, int_0^a dw'/(w'^2 - w^2) = ln((w - a)/(w + a)) / (2w) for w > a.
+        if (omega > bottom) {
+            integral += -rise * std::log((omega - bottom) / (omega + bottom)) / (2 * omega);
+        }
+        // (top, inf): R_e = topRise, int_a^inf dw'/(w'^2 - w^2) = ln((a + w)/(a - w)) / (2w) for w < a.
+        if (omega < top) {
+            integral += (topRise - rise) * std::log((top + omega) / (top - omega)) / (2 * omega);
+        }
+        excessInductances[index] = 2 / std::numbers::pi * integral;
+    }
+    return excessInductances;
+}
+
+struct LadderFitData {
+    double dcResistance;
+    std::vector<double> frequencies;
+};
+
+// Residuals in log space: ln Re(Z) at every sweep frequency, then ln(Im(Z)/w) at every sweep frequency.
+static void ladder_log_func(double *p, double *x, int m, int n, void *data) {
+    auto* fitData = static_cast<LadderFitData*>(data);
+    size_t numberStages = m / 2;
+    std::vector<double> coefficients(m);
+    ladder_coefficients_from_parameters(p, coefficients.data(), numberStages);
+    size_t numberFrequencies = fitData->frequencies.size();
+    for (size_t i = 0; i < numberFrequencies; ++i) {
+        double frequency = fitData->frequencies[i];
+        auto impedance = ladder_impedance(coefficients.data(), numberStages, frequency, fitData->dcResistance);
+        x[i] = std::log(impedance.real());
+        x[numberFrequencies + i] = std::log(impedance.imag() / (2 * std::numbers::pi * frequency));
+    }
+}
+
+// Mean relative error the fitted winding ladder may keep against MKF's AC-resistance sweep before the export
+// refuses it (ABT #2522). The ladder replaces that sweep inside the circuit simulator, so its error is the
+// error of the simulated winding loss.
+static constexpr double maximumLadderMeanRelativeError = 0.05;
+// Mean relative error the ladder's excess inductance Im(Z)/w may keep against the causal target of MKF's resistance
+// sweep (ladder_causal_excess_inductances) before the export refuses it (ABT #2522 round 9f).
+static constexpr double maximumLadderMeanInductanceError = 0.05;
+
+std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_winding_ladder(Magnetic magnetic, double temperature) {
+    const size_t numberStages = 5;
+    const size_t numberUnknowns = 2 * numberStages;  // [R1, L1, ..., R5, L5], as ladder_model reads them
     const size_t numberElements = 40;
-    const size_t numberElementsPlusOne = numberElements + 1;
-    size_t loopIterations = 15;
     double startingFrequency = 0.1;
     double endingFrequency = 10000000;
+    endingFrequency = CircuitSimulatorExporter::capped_sweep_stop(magnetic, startingFrequency, endingFrequency);  // ABT #2522: never past the material's data
+    // ladder_model refuses any stage whose L/R settling time exceeds 100 us (abt #71), so a stage cannot have
+    // its corner below 1/(2*pi*100 us) ~ 1.6 kHz. The initial guesses must respect that: the old start (every
+    // coefficient 10, L1 1e-9) gave L/R = 1 s on stages 2-5, ladder_model answered its 1e30 penalty for every
+    // trial point, levmar never moved, and the returned "fit" was the start itself, which the exporter's
+    // range check then rejected silently (ABT #2522).
+    const double maximumSettlingTime = ladderMaximumSettlingTime;
     auto coil = magnetic.get_coil();
 
     std::vector<std::vector<double>> acResistanceCoefficientsPerWinding;
@@ -533,66 +664,170 @@ std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_windin
     for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
         const Curve2D& windingAcResistanceData = windingAcResistanceCurves[windingIndex];
         auto frequenciesVector = windingAcResistanceData.get_x_points();
-
         auto valuePoints = windingAcResistanceData.get_y_points();
-        double acResistances[numberElements];
-        size_t numPoints = std::min(valuePoints.size(), numberElements);
-        for (size_t index = 0; index < numPoints; ++index) {
-            acResistances[index] = valuePoints[index];
+        if (frequenciesVector.size() != numberElements || valuePoints.size() != numberElements) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Winding " + std::to_string(windingIndex) + " AC-resistance sweep returned " + std::to_string(valuePoints.size()) +
+                " points, the ladder fit needs " + std::to_string(numberElements));
+        }
+        for (auto value : valuePoints) {
+            if (!(value > 0) || !std::isfinite(value)) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Winding " + std::to_string(windingIndex) + " AC-resistance sweep holds a non-positive resistance (" +
+                    std::to_string(value) + " Ohm); no ladder can be fitted to it");
+            }
+        }
+        double dcResistance = valuePoints[0];
+        double maximumResistance = *std::max_element(valuePoints.begin(), valuePoints.end());
+
+        auto targetInductances = ladder_causal_excess_inductances(frequenciesVector, valuePoints);
+        for (size_t index = 0; index < numberElements; ++index) {
+            if (!(targetInductances[index] > 0) || !std::isfinite(targetInductances[index])) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Winding " + std::to_string(windingIndex) + " AC-resistance ladder: the causal excess inductance of MKF's resistance sweep is " +
+                    std::to_string(targetInductances[index]) + " H at " + std::to_string(frequenciesVector[index]) +
+                    " Hz; an RL ladder's is positive at every frequency, so none can follow this sweep");
+            }
+        }
+        LadderFitData fitData{dcResistance, std::vector<double>(frequenciesVector.begin(), frequenciesVector.end())};
+        double logTargets[2 * numberElements];
+        for (size_t index = 0; index < numberElements; ++index) {
+            logTargets[index] = std::log(valuePoints[index]);
+            logTargets[numberElements + index] = std::log(targetInductances[index]);
         }
 
+        // Corner frequencies spread geometrically from where the resistance starts to rise (never below the
+        // settling bound's 1.6 kHz) to the top of the sweep.
+        double minimumCornerFrequency = 1.0 / (2 * std::numbers::pi * maximumSettlingTime);
+        double risingFrequency = frequenciesVector.back();
+        for (size_t index = 0; index < numberElements; ++index) {
+            if (valuePoints[index] > 1.01 * dcResistance) {
+                risingFrequency = frequenciesVector[index];
+                break;
+            }
+        }
+        double lowestCorner = std::max(risingFrequency, minimumCornerFrequency);
+        double highestCorner = std::max(endingFrequency, lowestCorner * 10);
+
+        double bestScore = DBL_MAX;
         double bestError = DBL_MAX;
-        double initialState = 10;
-        std::vector<double> bestAcResistanceCoefficientsThisWinding;
-        for (size_t loopIndex = 0; loopIndex < loopIterations; ++loopIndex) {
-            double coefficients[numberUnknowns];
-            for (size_t index = 0; index < numberUnknowns; ++index) {
-                coefficients[index] = initialState;
-            }
-            double opts[5], info[10];
+        double bestInductanceError = DBL_MAX;
+        std::vector<double> bestCoefficients;
+        const double resistanceScales[] = {0.5, 1.0, 2.0};
+        const double frequencyScales[] = {0.5, 1.0, 2.0};
+        for (double resistanceScale : resistanceScales) {
+            for (double frequencyScale : frequencyScales) {
+                double coefficients[numberUnknowns];
+                double resistanceRise = std::max(maximumResistance - dcResistance, 0.1 * dcResistance) * resistanceScale;
+                for (size_t stage = 0; stage < numberStages; ++stage) {
+                    double cornerFrequency = frequencyScale * lowestCorner *
+                        std::pow(highestCorner / lowestCorner, (stage + 0.5) / static_cast<double>(numberStages));
+                    double stageResistance = resistanceRise / static_cast<double>(numberStages);
+                    // The stage's L shunts R_k plus the rest of the ladder: corner at (tail resistance)/L.
+                    double tailResistance = resistanceRise * static_cast<double>(numberStages - stage) / static_cast<double>(numberStages);
+                    double stageInductance = std::min(tailResistance / (2 * std::numbers::pi * cornerFrequency),
+                                                      0.5 * maximumSettlingTime * stageResistance);
+                    // The start in the fit's parameters (ladder_coefficients_from_parameters): the start's settling
+                    // time sits on the bound at most, which the logistic reaches only in the limit, so it starts just inside.
+                    double settlingTime = std::min(stageInductance / stageResistance, 0.99 * maximumSettlingTime);
+                    coefficients[2 * stage] = std::log(stageResistance);
+                    coefficients[2 * stage + 1] = std::log(settlingTime / (maximumSettlingTime - settlingTime));
+                }
+                double opts[5] = {1e-3, 1e-25, 1e-25, 1e-25, 1e-19};
+                double info[10];
+                // Its parameters are log R and logit tau, which start at 0 for every stage whose settling time starts at
+                // half the bound: differentiated with a step relative to |p| they froze there (LevmarDifferenceStep).
+                eigen_levmar_dif(ladder_log_func, coefficients, logTargets, numberUnknowns, 2 * numberElements, 10000, opts, info, NULL, NULL,
+                                 static_cast<void*>(&fitData), LevmarDifferenceStep::RELATIVE_WITH_UNIT_FLOOR);
+                double parameters[numberUnknowns];
+                std::copy(coefficients, coefficients + numberUnknowns, parameters);
+                ladder_coefficients_from_parameters(parameters, coefficients, numberStages);
 
-            double lmInitMu = 1e-03;
-            double lmStopThresh = 1e-25;
-            double lmDiffDelta = 1e-19;
-
-            opts[0]= lmInitMu;
-            opts[1]= lmStopThresh;
-            opts[2]= lmStopThresh;
-            opts[3]= lmStopThresh;
-            opts[4]= lmDiffDelta;
-
-            double dcResistanceAndfrequencies[numberElementsPlusOne];
-            dcResistanceAndfrequencies[0] = acResistances[0];
-            coefficients[1] = 1e-9;
-            size_t numFreqs = std::min(frequenciesVector.size(), numberElements);
-            for (size_t index = 0; index < numFreqs; ++index) {
-                dcResistanceAndfrequencies[index + 1] = frequenciesVector[index];
-            }
-
-            eigen_levmar_dif(CircuitSimulatorExporter::ladder_func, coefficients, acResistances, numberUnknowns, numberElements, 10000, opts, info, NULL, NULL, static_cast<void*>(&dcResistanceAndfrequencies));
-
-            double errorAverage = 0;
-            for (size_t index = 0; index < frequenciesVector.size(); ++index) {
-                double modeledAcResistance = CircuitSimulatorExporter::ladder_model(coefficients, frequenciesVector[index], acResistances[0]);
-                double error = fabs(valuePoints[index] - modeledAcResistance) / valuePoints[index];
-                errorAverage += error;
-            }
-
-            errorAverage /= frequenciesVector.size();
-            initialState /= 10;
-
-            if (errorAverage < bestError) {
-                bestError = errorAverage;
-                bestAcResistanceCoefficientsThisWinding.clear();
-                for (auto coefficient : coefficients) {
-                    bestAcResistanceCoefficientsThisWinding.push_back(coefficient);
+                double errorAverage = 0;
+                double inductanceErrorAverage = 0;
+                for (size_t index = 0; index < numberElements; ++index) {
+                    double modeled = CircuitSimulatorExporter::ladder_model(coefficients, frequenciesVector[index], dcResistance);
+                    errorAverage += std::fabs(valuePoints[index] - modeled) / valuePoints[index];
+                    double modeledInductance = ladder_impedance(coefficients, numberStages, frequenciesVector[index], dcResistance).imag() /
+                                               (2 * std::numbers::pi * frequenciesVector[index]);
+                    inductanceErrorAverage += std::fabs(modeledInductance / targetInductances[index] - 1);
+                }
+                errorAverage /= numberElements;
+                inductanceErrorAverage /= numberElements;
+                double score = errorAverage + inductanceErrorAverage;
+                if (std::isfinite(score) && score < bestScore) {
+                    bestScore = score;
+                    bestError = errorAverage;
+                    bestInductanceError = inductanceErrorAverage;
+                    bestCoefficients.assign(coefficients, coefficients + numberUnknowns);
                 }
             }
         }
-        acResistanceCoefficientsPerWinding.push_back(bestAcResistanceCoefficientsThisWinding);
-
+        // ladder_model answers 1e30 for a negative coefficient or a stage slower than the settling bound, so a
+        // finite error below the tolerance also certifies the coefficients are emittable.
+        if (bestCoefficients.empty() || !(bestError <= maximumLadderMeanRelativeError)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Winding " + std::to_string(windingIndex) + " AC-resistance ladder: the best fit misses MKF's resistance sweep (" +
+                std::to_string(startingFrequency) + " Hz to " + std::to_string(endingFrequency) + " Hz) by a mean " +
+                (bestCoefficients.empty() ? std::string("of no finite value") : std::to_string(100 * bestError) + " %") +
+                ", above the " + std::to_string(100 * maximumLadderMeanRelativeError) + " % the circuit export accepts");
+        }
+        if (!(bestInductanceError <= maximumLadderMeanInductanceError)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Winding " + std::to_string(windingIndex) + " AC-resistance ladder: the best fit's excess inductance Im(Z)/w misses the causal "
+                "inductance of MKF's resistance sweep (" + std::to_string(startingFrequency) + " Hz to " + std::to_string(endingFrequency) +
+                " Hz) by a mean " + std::to_string(100 * bestInductanceError) + " %, above the " +
+                std::to_string(100 * maximumLadderMeanInductanceError) + " % the circuit export accepts");
+        }
+        acResistanceCoefficientsPerWinding.push_back(bestCoefficients);
     }
     return acResistanceCoefficientsPerWinding;
+}
+
+double CircuitSimulatorExporter::material_data_maximum_frequency(Magnetic magnetic) {
+    // ABT #2522 (Alf's decision 2026-11-23, strict): the exporter's AC-resistance and core sweeps stop at the
+    // highest frequency the material's data support, instead of evaluating its frequency models far outside
+    // them (X-SMC29's quartic frequencyFactor gave mu_r = -548 at 3.9 MHz). The limit is the highest of the
+    // ranges MAS declares: the tabulated complex permeability, the Steinmetz fits and
+    // recommendations.maximumFrequency. A material that declares none of them has no stated range, and the
+    // export cannot know how far its models hold: it throws.
+    auto material = magnetic.get_core().resolve_material();
+    std::optional<double> limit;
+    auto raise = [&limit](double value) { limit = limit ? std::max(limit.value(), value) : value; };
+    if (material.get_permeability().get_complex()) {
+        raise(ComplexPermeability().get_frequency_range(material).second);
+    }
+    auto methods = Core::get_available_core_losses_methods(material);
+    if (std::find(methods.begin(), methods.end(), VolumetricCoreLossesMethodType::STEINMETZ) != methods.end()) {
+        raise(CoreLossesModel::get_steinmetz_fitted_span(material).second);
+    }
+    if (material.get_recommendations() && material.get_recommendations()->get_maximum_frequency()) {
+        raise(material.get_recommendations()->get_maximum_frequency().value());
+    }
+    if (!limit) {
+        throw MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
+            "Material " + material.get_name() + " has no declared frequency range (no tabulated complex permeability, "
+            "no Steinmetz ranges, no recommendations.maximumFrequency): the circuit export cannot tell up to which "
+            "frequency its models hold");
+    }
+    if (!(limit.value() > 0)) {
+        throw MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
+            "Material " + material.get_name() + ": its declared frequency data end at " + std::to_string(limit.value()) + " Hz");
+    }
+    return limit.value();
+}
+
+double CircuitSimulatorExporter::capped_sweep_stop(Magnetic magnetic, double start, double stop) {
+    double limit = material_data_maximum_frequency(magnetic);
+    if (limit >= stop) {
+        return stop;
+    }
+    if (!(limit > start)) {
+        throw MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
+            "Material " + magnetic.get_core().resolve_material().get_name() + ": its data end at " + std::to_string(limit) +
+            " Hz, below the " + std::to_string(start) + " Hz the circuit-export sweep starts at");
+    }
+    return limit;
 }
 
 std::pair<double, double> CircuitSimulatorExporter::core_resistance_fit_window(Magnetic magnetic) {
@@ -606,7 +841,8 @@ std::pair<double, double> CircuitSimulatorExporter::core_resistance_fit_window(M
     auto material = magnetic.get_core().resolve_material();
     auto methods = Core::get_available_core_losses_methods(material);
     if (std::find(methods.begin(), methods.end(), VolumetricCoreLossesMethodType::STEINMETZ) == methods.end()) {
-        return {defaultStartingFrequency, defaultEndingFrequency};
+        // ABT #2522: never past the material's data.
+        return {defaultStartingFrequency, capped_sweep_stop(magnetic, defaultStartingFrequency, defaultEndingFrequency)};
     }
     auto [spanMinimum, spanMaximum] = CoreLossesModel::get_steinmetz_fitted_span(material);
     if (!(spanMaximum > spanMinimum)) {
@@ -615,6 +851,306 @@ std::pair<double, double> CircuitSimulatorExporter::core_resistance_fit_window(M
             std::to_string(spanMaximum) + " Hz is empty, no core-loss network can be fitted over it");
     }
     return {spanMinimum, spanMaximum};
+}
+
+static std::complex<double> core_network_impedance(const std::vector<double>& coefficients, CoreLossTopology topology, double frequency);
+
+// Tolerances of Lmag in parallel with the emitted core network against MKF's magnetizing branch R_s(f) + j w L_t(f)
+// (ABT #2522): the MEAN relative error on the core series resistance R_s over the fit window, and the WORST relative
+// error on the frequency-dependent magnetizing inductance L_t (on the reactance, against |R_s + j w L_t|, where
+// L_t <= 0 and the branch is no longer an inductance).
+// The inductance tolerance is 5 % (Alf, 2026-11-23; it was 2 %). A passive network cannot carry a loss without
+// moving the inductance: causality (Kramers-Kronig) ties the frequency dependence of L to the dissipation, a
+// network dissipating R_s next to Lmag shifts the inductance by about 1/Q^2 at each frequency, and the finite
+// number of stages that follows R_s over decades leaves a ripple of that order on L. Powders whose mu' rolls off
+// over the window (MPP 200/300, High Flux 160) land at 2-4 % with the best network, which 2 % refused although
+// the network reproduces their loss.
+static constexpr double maximumCoreNetworkResistanceError = 0.10;
+static constexpr double maximumCoreNetworkInductanceChange = 0.05;
+// The stage search stops when one more stage improves the best combined score by less than this (relative).
+static constexpr double minimumStageImprovement = 0.01;
+// Bound on the capacitor of the Rosano RLC stage Lc || (Rc + 1/(j w Cc)) (ABT #2522, Alf's decision of 2026-11-23).
+// Derivation: the capacitor acts on the network only through its reactance 1/(w Cc) next to Rc in the same arm. Over
+// the fit window w >= w_min (the window's lowest frequency) that reactance is at most 1/(w_min Cc); once it is below
+// rosanoCapacitanceSignificance (1 %) of Rc at w_min it is below 1 % of Rc at EVERY window frequency, so the arm is Rc
+// within 1 % and Cc no longer shapes the fitted impedance; it only acts below the window, where the fit has no data.
+// So Cc <= Cmax = 1 / (rosanoCapacitanceSignificance * w_min * Rc), i.e. the arm's RC corner 1/(2 pi Rc Cc) stays
+// at or above 1 % of the window's lowest frequency (two decades below it). Unbounded, the log-space fit drove Cc to
+// 7e3-9e5 F on Edge and X-SMC designs (a "positive, finite" element that stalls ngspice at t ~ 1e-11 s). A fit whose
+// best Cc sits at the bound is the stage Lc || Rc: the network is emitted as an RL network of the same stage count.
+static constexpr double rosanoCapacitanceSignificance = 0.01;
+
+namespace {
+struct CoreShuntFitData {
+    const double* frequencies;
+    size_t numberFrequencies;
+    double magnetizingInductance;    // the emitted Lmag the network sits in parallel with
+    const double* seriesResistances; // R_s(f), MKF's core series resistance
+    const double* targetInductances; // L_t(f) > 0, core_network_target_inductances
+    CoreLossTopology topology;
+    size_t numberNetworkCoefficients; // ladder / Rosano coefficients
+};
+
+// Cmax of the Rosano RLC stage for its arm resistance Rc over a window starting at w_min (rosanoCapacitanceSignificance).
+double rosano_capacitance_bound(double armResistance, double minimumAngularFrequency) {
+    return 1.0 / (rosanoCapacitanceSignificance * minimumAngularFrequency * armResistance);
+}
+
+// A Rosano coefficient vector with an RLC stage has an even size (4 + 2n); an RL network (the RLC stage at its bound,
+// emitted as Lc || Rc) an odd one (1 + 2n).
+bool rosano_has_rlc_stage(size_t numberNetworkCoefficients) {
+    return numberNetworkCoefficients % 2 == 0;
+}
+
+// Weight of the reactance residual against the resistance one: the ratio of the two tolerances.
+constexpr double coreShuntReactanceWeight = maximumCoreNetworkResistanceError / maximumCoreNetworkInductanceChange;
+
+CoreShuntNetwork core_shunt_network_from_log_parameters(const double* p, const CoreShuntFitData& fitData) {
+    CoreShuntNetwork network;
+    network.topology = fitData.topology;
+    network.coefficients.resize(fitData.numberNetworkCoefficients);
+    for (size_t k = 0; k < fitData.numberNetworkCoefficients; ++k) {
+        network.coefficients[k] = std::exp(p[k]);
+    }
+    if (fitData.topology == CoreLossTopology::ROSANO && rosano_has_rlc_stage(fitData.numberNetworkCoefficients)) {
+        // The RLC stage's capacitor is held at or below its bound (rosanoCapacitanceSignificance): beyond it the fit
+        // sees the bound, so the optimiser cannot run Cc off to values that do nothing in the window.
+        size_t last = fitData.numberNetworkCoefficients - 1;
+        double bound = rosano_capacitance_bound(network.coefficients[last - 2], 2 * std::numbers::pi * fitData.frequencies[0]);
+        network.coefficients[last] = std::min(network.coefficients[last], bound);
+    }
+    return network;
+}
+
+// True when the log-parameters put the Rosano RLC stage's capacitor at (or past) its bound.
+bool rosano_capacitance_at_bound(const double* p, const CoreShuntFitData& fitData) {
+    if (fitData.topology != CoreLossTopology::ROSANO || !rosano_has_rlc_stage(fitData.numberNetworkCoefficients)) {
+        return false;
+    }
+    size_t last = fitData.numberNetworkCoefficients - 1;
+    return std::exp(p[last]) >= rosano_capacitance_bound(std::exp(p[last - 2]), 2 * std::numbers::pi * fitData.frequencies[0]);
+}
+
+// Residuals of the core network placed IN PARALLEL with the magnetizing inductance (ABT #2522), the quantities
+// check_core_shunt_network measures: for each frequency log(Re(Z)/1 Ohm), matched to log(R_s), and the reactance,
+// w_X*log(Im(Z)/(w*L_t(f))) matched to 0 (L_t > 0, search_core_shunt_network checks it). p holds the logarithms of
+// the elements (all positive).
+void core_shunt_log_func(double *p, double *x, int m, int n, void *data) {
+    auto* fitData = static_cast<CoreShuntFitData*>(data);
+    auto network = core_shunt_network_from_log_parameters(p, *fitData);
+    for (size_t i = 0; i < fitData->numberFrequencies; ++i) {
+        double w = 2 * std::numbers::pi * fitData->frequencies[i];
+        auto total = parallel(std::complex<double>(0, w * fitData->magnetizingInductance),
+                              CircuitSimulatorExporter::core_shunt_network_impedance(network, fitData->frequencies[i]));
+        bool finite = std::isfinite(total.real()) && std::isfinite(total.imag());
+        double targetInductance = fitData->targetInductances[i];
+        x[i] = finite && total.real() > 0 ? std::log(total.real()) : 1e3;
+        x[i + fitData->numberFrequencies] = finite && total.imag() > 0 ? coreShuntReactanceWeight * std::log(total.imag() / (w * targetInductance)) : 1e3;
+    }
+}
+
+// One fit of a network with `numberStages` frequency-dependent stages (Ridley: RL stages; Rosano: RL cells plus its
+// RLC stage), from starts spread over the window. Ridley coefficients
+// [R1, L1, ..., Rn, Ln, R0] (R0 fitted, not pinned); Rosano [R1, R2, L1, ..., Rc, Lc, Cc], or [R1, R2, L1, ..., Rc, Lc]
+// when the best fit holds Cc at its bound (rosanoCapacitanceSignificance). Empty when no start converged to a finite
+// network.
+CoreShuntNetwork fit_core_shunt_network_with(const std::vector<double>& frequenciesVector, const std::vector<double>& seriesResistances,
+                                             double magnetizingInductance, const std::vector<double>& targetInductances,
+                                             CoreLossTopology topology, size_t numberStages) {
+    const size_t numberElements = frequenciesVector.size();
+    // The starts read the parallel resistance that dissipates the same power: R_p = R_s + (w L)^2 / R_s.
+    std::vector<double> parallelResistances(numberElements);
+    std::vector<double> targets(2 * numberElements, 0.0);
+    for (size_t index = 0; index < numberElements; ++index) {
+        double reactance = 2 * std::numbers::pi * frequenciesVector[index] * magnetizingInductance;
+        parallelResistances[index] = seriesResistances[index] + reactance * reactance / seriesResistances[index];
+        targets[index] = std::log(seriesResistances[index]);
+    }
+    double lowResistance = *std::min_element(parallelResistances.begin(), parallelResistances.end());
+    double highResistance = *std::max_element(parallelResistances.begin(), parallelResistances.end());
+    double fitStart = frequenciesVector.front();
+    double fitStop = frequenciesVector.back();
+    size_t numberNetworkCoefficients = topology == CoreLossTopology::ROSANO ? 2 * (numberStages - 1) + 4 : 2 * numberStages + 1;
+    size_t numberParameters = numberNetworkCoefficients;
+    CoreShuntFitData fitData{frequenciesVector.data(), numberElements, magnetizingInductance, seriesResistances.data(),
+                             targetInductances.data(), topology, numberNetworkCoefficients};
+
+    const double dcScales[] = {0.3, 0.7};
+    const double riseScales[] = {0.5, 1.0, 2.0};
+    const double frequencyScales[] = {0.3, 1.0, 3.0};
+    double bestError = DBL_MAX;
+    CoreShuntNetwork bestNetwork;
+    bestNetwork.topology = topology;
+    bool bestAtCapacitanceBound = false;
+    std::vector<double> residuals(2 * numberElements);
+    for (double dcScale : dcScales) {
+        for (double riseScale : riseScales) {
+            for (double frequencyScale : frequencyScales) {
+                std::vector<double> coefficients(numberParameters);
+                double seriesResistance = dcScale * lowResistance;
+                double rise = std::max(highResistance - seriesResistance, 0.1 * highResistance) * riseScale;
+                if (topology == CoreLossTopology::ROSANO) {
+                    // n RL cells at transitions spread over the window, the RLC stage at the last one (n = 1: the
+                    // classic Rosano start, one transition at the geometric centre of the window).
+                    size_t numberCells = numberStages - 1;
+                    double transition = 0;
+                    coefficients[0] = seriesResistance;                                               // R1
+                    for (size_t cell = 0; cell < numberCells; ++cell) {
+                        transition = 2 * std::numbers::pi * frequencyScale * fitStart *
+                            std::pow(fitStop / fitStart, static_cast<double>(cell + 1) / static_cast<double>(numberCells + 1));
+                        coefficients[1 + 2 * cell] = 0.5 * rise / static_cast<double>(numberCells);  // R(k+1)
+                        coefficients[2 + 2 * cell] = coefficients[1 + 2 * cell] / transition;         // Lk
+                    }
+                    coefficients[1 + 2 * numberCells] = 0.5 * rise;                                   // Rc
+                    coefficients[2 + 2 * numberCells] = coefficients[1 + 2 * numberCells] / (2 * transition);  // Lc
+                    coefficients[3 + 2 * numberCells] = 1.0 / (transition * transition * coefficients[2 + 2 * numberCells]);  // Cc
+                }
+                else {
+                    for (size_t stage = 0; stage < numberStages; ++stage) {
+                        double cornerFrequency = frequencyScale * fitStart *
+                            std::pow(fitStop / fitStart, (stage + 0.5) / static_cast<double>(numberStages));
+                        double tailResistance = rise * static_cast<double>(numberStages - stage) / static_cast<double>(numberStages);
+                        coefficients[2 * stage] = rise / static_cast<double>(numberStages);
+                        coefficients[2 * stage + 1] = tailResistance / (2 * std::numbers::pi * cornerFrequency);
+                    }
+                    coefficients[2 * numberStages] = seriesResistance;
+                }
+                std::vector<double> logCoefficients(numberParameters);
+                for (size_t k = 0; k < numberParameters; ++k) {
+                    logCoefficients[k] = std::log(coefficients[k]);
+                }
+                double opts[5] = {1e-3, 1e-25, 1e-25, 1e-25, 1e-19};
+                double info[10];
+                eigen_levmar_dif(core_shunt_log_func, logCoefficients.data(), targets.data(), static_cast<int>(numberParameters),
+                                 static_cast<int>(2 * numberElements), 10000, opts, info, NULL, NULL, static_cast<void*>(&fitData));
+                core_shunt_log_func(logCoefficients.data(), residuals.data(), static_cast<int>(numberParameters), static_cast<int>(2 * numberElements), &fitData);
+                double error = 0;
+                for (size_t index = 0; index < 2 * numberElements; ++index) {
+                    error += (residuals[index] - targets[index]) * (residuals[index] - targets[index]);
+                }
+                if (std::isfinite(error) && error < bestError) {
+                    bestError = error;
+                    bestNetwork = core_shunt_network_from_log_parameters(logCoefficients.data(), fitData);
+                    bestAtCapacitanceBound = rosano_capacitance_at_bound(logCoefficients.data(), fitData);
+                }
+            }
+        }
+    }
+    if (bestAtCapacitanceBound) {
+        // The best Rosano fit holds its RLC stage's capacitor at the bound, where it no longer shapes the impedance in
+        // the window (rosanoCapacitanceSignificance): the stage is Lc || Rc. Drop Cc, leaving the RL network of the same
+        // stage count, [R1, R2, L1, ..., R(n+1), Ln, Rc, Lc] (the RL cells' [R, L] layout), and refine it with the same
+        // fit from the bounded solution. The search checks it like any other network (core_shunt_network_errors).
+        CoreShuntFitData rlFitData = fitData;
+        rlFitData.numberNetworkCoefficients = numberNetworkCoefficients - 1;
+        std::vector<double> logCoefficients(rlFitData.numberNetworkCoefficients);
+        for (size_t k = 0; k < rlFitData.numberNetworkCoefficients; ++k) {
+            logCoefficients[k] = std::log(bestNetwork.coefficients[k]);
+        }
+        double opts[5] = {1e-3, 1e-25, 1e-25, 1e-25, 1e-19};
+        double info[10];
+        eigen_levmar_dif(core_shunt_log_func, logCoefficients.data(), targets.data(), static_cast<int>(rlFitData.numberNetworkCoefficients),
+                         static_cast<int>(2 * numberElements), 10000, opts, info, NULL, NULL, static_cast<void*>(&rlFitData));
+        bestNetwork = core_shunt_network_from_log_parameters(logCoefficients.data(), rlFitData);
+        for (auto element : bestNetwork.coefficients) {
+            if (!(element > 0) || !std::isfinite(element)) {
+                return CoreShuntNetwork{topology, {}};
+            }
+        }
+    }
+    return bestNetwork;
+}
+}  // namespace
+
+// Fit the core network so that, in parallel with Lmag, it reproduces MKF's complex impedance R_s(f) + j w L_t(f)
+// (ABT #2522, Alf's decisions of 2026-11-23). The network grows until it meets the export's tolerances:
+//  - stages: from the historical network (Ridley: three RL stages; Rosano: one RL cell and its RLC stage) up to
+//    about one per decade of the window plus one. Where R_s rises over decades (X-SMC: R_s ~ f over 4.3 decades)
+//    a stage per decade keeps the ripple of the network's resistance, and with it of its reactance, small.
+//  - no capacitance: Lmag in parallel with an RL network is inductive at every frequency, and the exporter's target
+//    is causal (core_network_target_inductances: positive, non-increasing). A non-positive target throws.
+// The search stops early when a stage no longer pays (Alf, 2026-11-23): once the best combined score of a stage count,
+// max(mean R_s error / 10 %, worst inductance error / 5 %), improves on the best of the fewer stages by less than
+// minimumStageImprovement (1 % relative), more stages will not reach the tolerances either, and a core that cannot be
+// exported throws without fitting every stage count up to the cap.
+// Returns the first network that meets the tolerances, otherwise the closest one found (the check then throws).
+
+CoreShuntNetworkSearch CircuitSimulatorExporter::search_core_shunt_network(const std::vector<double>& frequenciesVector, const std::vector<double>& seriesResistances,
+                                                                           double magnetizingInductance, const std::vector<double>& targetInductances, CoreLossTopology topology) {
+    if (frequenciesVector.size() < 2 || seriesResistances.size() != frequenciesVector.size() || targetInductances.size() != frequenciesVector.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network search: " + std::to_string(frequenciesVector.size()) + " frequencies, " +
+                                    std::to_string(seriesResistances.size()) + " series resistances and " + std::to_string(targetInductances.size()) + " target inductances");
+    }
+    for (size_t index = 0; index < targetInductances.size(); ++index) {
+        if (!(targetInductances[index] > 0) || !std::isfinite(targetInductances[index])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network search: the target inductance at " + std::to_string(frequenciesVector[index]) +
+                                        " Hz is " + std::to_string(targetInductances[index]) + " H; Lmag in parallel with an RL network is inductive, the target must be positive");
+        }
+    }
+    double decades = std::log10(frequenciesVector.back() / frequenciesVector.front());
+    size_t firstStages = topology == CoreLossTopology::ROSANO ? 2 : 3;
+    size_t lastStages = std::max(firstStages, static_cast<size_t>(std::ceil(decades)) + 1);
+
+    CoreShuntNetworkSearch search;
+    search.network.topology = topology;
+    double bestScore = DBL_MAX;
+    for (size_t numberStages = firstStages; numberStages <= lastStages; ++numberStages) {
+        double bestScoreBefore = bestScore;
+        double stageScore = DBL_MAX;
+        auto network = fit_core_shunt_network_with(frequenciesVector, seriesResistances, magnetizingInductance, targetInductances,
+                                                   topology, numberStages);
+        if (!network.coefficients.empty()) {
+            auto errors = core_shunt_network_errors(network, frequenciesVector, seriesResistances, magnetizingInductance, targetInductances);
+            double score = std::max(errors.meanResistanceError / maximumCoreNetworkResistanceError, errors.worstReactanceError / maximumCoreNetworkInductanceChange);
+            if (std::isfinite(score)) {
+                stageScore = score;
+            }
+            if (errors.meanResistanceError <= maximumCoreNetworkResistanceError && errors.worstReactanceError <= maximumCoreNetworkInductanceChange) {
+                search.stageCounts.push_back(numberStages);
+                search.scores.push_back(stageScore);
+                search.network = network;
+                search.meetsTolerances = true;
+                return search;
+            }
+            if (std::isfinite(score) && score < bestScore) {
+                bestScore = score;
+                search.network = network;
+            }
+        }
+        search.stageCounts.push_back(numberStages);
+        search.scores.push_back(stageScore);
+        if (numberStages > firstStages && !(stageScore < (1 - minimumStageImprovement) * bestScoreBefore)) {
+            break;
+        }
+    }
+    return search;
+}
+
+CoreShuntNetwork CircuitSimulatorExporter::calculate_core_shunt_network(Magnetic magnetic, double temperature, CoreLossTopology topology) {
+    // ABT #2522: the sweep is the core loss as a SERIES resistance R_s(f) (P = R_s*I^2 at 1 A rms,
+    // CoreLossesModel::get_core_losses_series_resistance), but the ngspice exporter places the network in
+    // PARALLEL with the magnetizing inductance. Fitting R_s and placing it in parallel shorted Lmag (R_s << w*L),
+    // which is why the exporter's impedance check discarded the network every time. The network is fitted so that
+    // Lmag in parallel with it reproduces R_s(f) + j w L_t(f) (search_core_shunt_network), L the inductance the
+    // sweep itself used.
+    const size_t numberElements = 20;
+    auto [startingFrequency, endingFrequency] = core_resistance_fit_window(magnetic);
+    Curve2D coreResistanceData = Sweeper().sweep_core_resistance_over_frequency(magnetic, startingFrequency, endingFrequency, numberElements, temperature);
+    auto frequenciesVector = coreResistanceData.get_x_points();
+    auto valuePoints = coreResistanceData.get_y_points();
+    auto shuntCore = magnetic.get_core();
+    auto shuntCoil = magnetic.get_coil();
+    double sweepInductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(shuntCore, shuntCoil).get_magnetizing_inductance());
+    for (size_t index = 0; index < valuePoints.size(); ++index) {
+        double seriesResistance = valuePoints[index];
+        if (!(seriesResistance > 0) || !std::isfinite(seriesResistance)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network: the core series resistance at " + std::to_string(frequenciesVector[index]) +
+                " Hz is " + std::to_string(seriesResistance) + " Ohm; it has no parallel equivalent");
+        }
+    }
+    auto targetInductances = core_network_target_inductances(magnetic, frequenciesVector, valuePoints, sweepInductance, temperature);
+    return search_core_shunt_network(frequenciesVector, valuePoints, sweepInductance, targetInductances, topology).network;
 }
 
 std::vector<double> CircuitSimulatorExporter::calculate_core_resistance_coefficients(Magnetic magnetic, double temperature, CoreLossTopology topology) {
@@ -814,12 +1350,286 @@ std::vector<double> CircuitSimulatorExporter::calculate_core_resistance_coeffici
 }
 
 
+// Complex impedance of the core-loss network exactly as emit_core_ladder_spice / emit_core_rosano_spice wire it.
+static std::complex<double> core_network_impedance(const std::vector<double>& coefficients, CoreLossTopology topology, double frequency) {
+    double w = 2 * std::numbers::pi * frequency;
+    if (topology == CoreLossTopology::ROSANO) {
+        // R1 + sum_k (Lk || R(k+1)) + (Lc || (Rc + 1/(jwCc))), coefficients [R1, R2, L1, ..., R(n+1), Ln, Rc, Lc, Cc]
+        // (n = 1: [R1, R2, L1, R3, L2, C1]). An odd size [R1, R2, L1, ..., R(n+1), Ln] is the RL network (the RLC
+        // stage at its capacitance bound, emitted as an RL cell).
+        bool rlcStage = coefficients.size() % 2 == 0;
+        size_t numberCells = rlcStage ? (coefficients.size() - 4) / 2 : (coefficients.size() - 1) / 2;
+        std::complex<double> total(coefficients[0], 0);
+        for (size_t cell = 0; cell < numberCells; ++cell) {
+            total += parallel(std::complex<double>(0, w * coefficients[2 + 2 * cell]), std::complex<double>(coefficients[1 + 2 * cell], 0));
+        }
+        if (!rlcStage) {
+            return total;
+        }
+        total += parallel(std::complex<double>(0, w * coefficients[2 + 2 * numberCells]),
+                          std::complex<double>(coefficients[1 + 2 * numberCells], -1.0 / (w * coefficients[3 + 2 * numberCells])));
+        return total;
+    }
+    // R0 + L1 || (R1 + L2 || (R2 + ... Ln || Rn)), coefficients [R1, L1, ..., Rn, Ln, R0]
+    size_t stageCount = coefficients.size() / 2;
+    double dcResistance = (coefficients.size() % 2 == 1) ? coefficients.back() : 0.0;
+    std::complex<double> tail(0, 0);
+    for (size_t k = stageCount; k-- > 0;) {
+        tail = parallel(std::complex<double>(0, w * coefficients[2 * k + 1]), std::complex<double>(coefficients[2 * k], 0) + tail);
+    }
+    return std::complex<double>(dcResistance, 0) + tail;
+}
+
+std::vector<double> CircuitSimulatorExporter::core_network_target_inductances(Magnetic magnetic, const std::vector<double>& frequencies, const std::vector<double>& seriesResistances,
+                                                                              double magnetizingInductance, double temperature) {
+    // ABT #2522 (Alf's decision 2026-11-23, after round 5): the inductance the core network must reproduce is derived
+    // from the core LOSS, consistent with causality, not read from the material's permeability data.
+    //
+    // Why: Lmag in parallel with a passive network is a passive, causal impedance, so its inductance and its loss are
+    // not independent: Kramers-Kronig ties them. In the local (Bode) form, for the core's complex inductance
+    // L_c = a - j b (a ~ mu', b ~ mu''):  da / d ln w = -(2/pi) b,  i.e. d ln L / d ln w ~ -(2/pi) / Q.
+    // MKF's Steinmetz loss and its complex permeability (tabulated, or derived from a frequencyFactor) are separate
+    // data and need not obey this: for X-SMC the loss (Q 5-48, nearly constant over 4.3 decades) requires L to fall
+    // 14-36 % over the window while mu' falls 1-3 %, so no passive network met both and the export threw. The measured
+    // loss is the reference; the inductance follows from it.
+    //
+    // THE EXPORTED L(f) CAN THEREFORE DIFFER FROM MKF'S PERMEABILITY MODEL (Impedance::build_magnetizing_branch_model
+    // with ComplexPermeability): by up to tens of percent at the top of the window for low-Q powders such as X-SMC,
+    // and in sign for ferrites whose mu' rises towards resonance. MKF's L(f) elsewhere (impedance sweeps, advisers)
+    // is unchanged; only the circuit export's core network follows the causal L.
+    //
+    // How:
+    //  - The core and its gaps are in series on the flux path, so the branch is the core's inductance in parallel
+    //    with the gap's: 1/L = 1/L_c + 1/L_g. Only the core is lossy. L_g = N^2/R_gap comes from MKF's reluctance
+    //    split, the magnetizing branch's own tank (build_magnetizing_branch_model: inductance = N^2/R_core(mu=1),
+    //    gapReluctanceRatio = R_gap/R_core(mu=1)); an ungapped core has no L_g.
+    //  - At each frequency the core's loss part b is the one that makes Re(Z) of jwL_c || jwL_g equal R_s(f), MKF's
+    //    core series resistance: R_s b^2/L_g^2 - w b + R_s (1 + a/L_g)^2 = 0 (the low-loss root; b = R_s/w ungapped).
+    //    No root means the gap shunts the core too much for it to dissipate R_s: throw.
+    //  - a is anchored at the window start so that Im(Z)/w = Lmag there (the emitted DC-bias level; the frequency
+    //    dependence is carried relative to it, as before), then integrated over ln w with da/d ln w = -(2/pi) b
+    //    (implicit trapezoid, substeps with ln R_s interpolated in ln f between the given points).
+    //  - The local form uses the loss inside the window only: the loss below f0 sets the level at f0, which is the
+    //    anchor; loss above the window would lower L inside it by a slowly varying amount the data do not give.
+    // Returns Im(Z)/w at each frequency: positive and non-increasing.
+    if (frequencies.empty() || frequencies.size() != seriesResistances.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network target: " + std::to_string(frequencies.size()) + " frequencies and " +
+                                    std::to_string(seriesResistances.size()) + " core series resistances");
+    }
+    if (!(magnetizingInductance > 0) || !std::isfinite(magnetizingInductance)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network target: the magnetizing inductance is " + std::to_string(magnetizingInductance) + " H");
+    }
+    for (size_t index = 0; index < frequencies.size(); ++index) {
+        if (!(frequencies[index] > 0) || !std::isfinite(frequencies[index]) || (index > 0 && !(frequencies[index] > frequencies[index - 1]))) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network target: the frequencies must be positive and increasing (" +
+                                        std::to_string(frequencies[index]) + " Hz at index " + std::to_string(index) + ")");
+        }
+        if (!(seriesResistances[index] > 0) || !std::isfinite(seriesResistances[index])) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network target: the core series resistance at " + std::to_string(frequencies[index]) + " Hz is " +
+                std::to_string(seriesResistances[index]) + " Ohm");
+        }
+    }
+    auto materialName = magnetic.get_core().resolve_material().get_name();
+    auto branch = Impedance().build_magnetizing_branch_model(magnetic, temperature);
+    if (branch.tanks.size() != 1) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network target: the magnetizing branch model has " + std::to_string(branch.tanks.size()) + " tanks, expected 1");
+    }
+    const auto& tank = branch.tanks[0];
+    if (!(tank.inductance > 0) || !std::isfinite(tank.inductance) || !(tank.gapReluctanceRatio >= 0) || !std::isfinite(tank.gapReluctanceRatio)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network target: the reluctance split of the magnetizing branch is invalid (N^2/R_core(mu=1) = " +
+            std::to_string(tank.inductance) + " H, R_gap/R_core(mu=1) = " + std::to_string(tank.gapReluctanceRatio) + ")");
+    }
+    // 1/L_g = R_gap/N^2 = gapReluctanceRatio / (N^2/R_core(mu=1)); 0 for an ungapped core.
+    const double inverseGapInductance = tank.gapReluctanceRatio / tank.inductance;
+    if (!(1.0 / magnetizingInductance - inverseGapInductance > 0)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network target: the magnetizing inductance " + std::to_string(magnetizingInductance) +
+            " H is not below the gap's own inductance " + std::to_string(1.0 / inverseGapInductance) + " H, so no core inductance is left in series with the gap");
+    }
+
+    auto lossPart = [&](double coreInductance, double w, double seriesResistance, double frequency) {
+        double share = 1 + coreInductance * inverseGapInductance;  // (a + L_g) / L_g
+        double discriminant = w * w - 4 * seriesResistance * seriesResistance * share * share * inverseGapInductance * inverseGapInductance;
+        if (!(discriminant >= 0)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network target: at " + std::to_string(frequency) + " Hz the gap of the " + materialName +
+                " core shunts it too much for the core to dissipate MKF's core series resistance " + std::to_string(seriesResistance) + " Ohm");
+        }
+        return 2 * seriesResistance * share * share / (w + std::sqrt(discriminant));
+    };
+    auto branchInductance = [&](double coreInductance, double coreLossPart) {
+        double share = 1 + coreInductance * inverseGapInductance;
+        double lossRatio = coreLossPart * inverseGapInductance;  // b / L_g
+        return (coreInductance * share + coreLossPart * lossRatio) / (share * share + lossRatio * lossRatio);
+    };
+    auto requirePositiveCore = [&](double coreInductance, double frequency) {
+        if (!(coreInductance > 0) || !std::isfinite(coreInductance)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network target: the causal core inductance of " + materialName + " reaches " + std::to_string(coreInductance) +
+                " H at " + std::to_string(frequency) + " Hz: the core loss over the window is too large for an inductance that starts at " +
+                std::to_string(magnetizingInductance) + " H");
+        }
+    };
+
+    // Anchor: Im(Z)/w = Lmag at the first frequency. 1/L ~ 1/a + 1/L_g, so correcting 1/a by the miss in 1/L converges
+    // in a few steps (the loss term is a small correction).
+    double w0 = 2 * std::numbers::pi * frequencies.front();
+    double inverseCoreInductance = 1.0 / magnetizingInductance - inverseGapInductance;
+    bool anchored = false;
+    for (size_t iteration = 0; iteration < 200; ++iteration) {
+        double coreInductance = 1.0 / inverseCoreInductance;
+        double inductance = branchInductance(coreInductance, lossPart(coreInductance, w0, seriesResistances.front(), frequencies.front()));
+        double miss = 1.0 / magnetizingInductance - 1.0 / inductance;
+        inverseCoreInductance += miss;
+        if (!(inverseCoreInductance > 0) || !std::isfinite(inverseCoreInductance)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network target: no core inductance of " + materialName + " gives " + std::to_string(magnetizingInductance) +
+                " H with MKF's core series resistance " + std::to_string(seriesResistances.front()) + " Ohm at " + std::to_string(frequencies.front()) + " Hz");
+        }
+        if (std::fabs(miss) * magnetizingInductance < 1e-13) {
+            anchored = true;
+            break;
+        }
+    }
+    if (!anchored) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network target: the core inductance of " + materialName + " did not converge to Lmag at " + std::to_string(frequencies.front()) + " Hz");
+    }
+
+    const size_t substeps = 16;
+    double coreInductance = 1.0 / inverseCoreInductance;
+    std::vector<double> targets;
+    targets.push_back(branchInductance(coreInductance, lossPart(coreInductance, w0, seriesResistances.front(), frequencies.front())));
+    for (size_t index = 1; index < frequencies.size(); ++index) {
+        double logStart = std::log(2 * std::numbers::pi * frequencies[index - 1]);
+        double logStop = std::log(2 * std::numbers::pi * frequencies[index]);
+        double logResistanceStart = std::log(seriesResistances[index - 1]);
+        double logResistanceStop = std::log(seriesResistances[index]);
+        double step = (logStop - logStart) / static_cast<double>(substeps);
+        auto resistanceAt = [&](double logW) {
+            return std::exp(logResistanceStart + (logResistanceStop - logResistanceStart) * (logW - logStart) / (logStop - logStart));
+        };
+        for (size_t substep = 0; substep < substeps; ++substep) {
+            double logW = logStart + step * static_cast<double>(substep);
+            double logWNext = substep + 1 == substeps ? logStop : logW + step;
+            double frequencyNext = std::exp(logWNext) / (2 * std::numbers::pi);
+            double lossHere = lossPart(coreInductance, std::exp(logW), resistanceAt(logW), std::exp(logW) / (2 * std::numbers::pi));
+            double next = coreInductance - (2 / std::numbers::pi) * (logWNext - logW) * lossHere;  // explicit start
+            requirePositiveCore(next, frequencyNext);
+            bool converged = false;
+            for (size_t iteration = 0; iteration < 100; ++iteration) {
+                double lossNext = lossPart(next, std::exp(logWNext), resistanceAt(logWNext), frequencyNext);
+                double updated = coreInductance - (1 / std::numbers::pi) * (logWNext - logW) * (lossHere + lossNext);
+                requirePositiveCore(updated, frequencyNext);
+                double change = std::fabs(updated - next);
+                next = updated;
+                if (change <= 1e-14 * next) {
+                    converged = true;
+                    break;
+                }
+            }
+            if (!converged) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Core-loss network target: the causal core inductance of " + materialName + " did not converge at " + std::to_string(frequencyNext) + " Hz");
+            }
+            coreInductance = next;
+        }
+        double w = 2 * std::numbers::pi * frequencies[index];
+        targets.push_back(branchInductance(coreInductance, lossPart(coreInductance, w, seriesResistances[index], frequencies[index])));
+    }
+    return targets;
+}
+
+std::vector<double> CircuitSimulatorExporter::core_network_target_inductances(Magnetic magnetic, const std::vector<double>& frequencies, double magnetizingInductance, double temperature) {
+    // MKF's core series resistance at each frequency, from the same sweep the network is fitted to.
+    std::vector<double> seriesResistances;
+    for (auto frequency : frequencies) {
+        seriesResistances.push_back(Sweeper().sweep_core_resistance_over_frequency(magnetic, frequency, frequency, 1, temperature).get_y_points().at(0));
+    }
+    return core_network_target_inductances(magnetic, frequencies, seriesResistances, magnetizingInductance, temperature);
+}
+
+std::complex<double> CircuitSimulatorExporter::core_shunt_network_impedance(const CoreShuntNetwork& network, double frequency) {
+    return core_network_impedance(network.coefficients, network.topology, frequency);
+}
+
+CoreShuntNetworkErrors CircuitSimulatorExporter::core_shunt_network_errors(const CoreShuntNetwork& network, const std::vector<double>& frequencies,
+                                                                           const std::vector<double>& seriesResistances, double magnetizingInductance,
+                                                                           const std::vector<double>& targetInductances) {
+    // The reactance is judged as an inductance, relative to L_t (ABT #2522); the fit (core_shunt_log_func)
+    // minimises the same quantities.
+    CoreShuntNetworkErrors errors;
+    for (size_t index = 0; index < frequencies.size(); ++index) {
+        if (!(targetInductances[index] > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network errors: the target inductance at " + std::to_string(frequencies[index]) +
+                                        " Hz is " + std::to_string(targetInductances[index]) + " H; it must be positive");
+        }
+        double w = 2 * std::numbers::pi * frequencies[index];
+        auto total = parallel(std::complex<double>(0, w * magnetizingInductance), core_shunt_network_impedance(network, frequencies[index]));
+        errors.meanResistanceError += std::fabs(total.real() - seriesResistances[index]) / seriesResistances[index];
+        double reactanceError = std::fabs(total.imag() / w - targetInductances[index]) / targetInductances[index];
+        if (!std::isfinite(reactanceError)) {
+            reactanceError = std::numeric_limits<double>::infinity();
+        }
+        if (reactanceError > errors.worstReactanceError || index == 0) {
+            errors.worstReactanceError = reactanceError;
+            errors.worstFrequency = frequencies[index];
+        }
+    }
+    errors.meanResistanceError /= frequencies.size();
+    return errors;
+}
+
+void CircuitSimulatorExporter::check_core_shunt_network(Magnetic magnetic, double temperature, const CoreShuntNetwork& network) {
+    const auto& coefficients = network.coefficients;
+    bool wellFormed = network.topology == CoreLossTopology::ROSANO ? (coefficients.size() >= 6 || (coefficients.size() >= 3 && coefficients.size() % 2 == 1))
+                                                                   : (coefficients.size() >= 3 && coefficients.size() % 2 == 1);
+    if (!wellFormed) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network has " + std::to_string(coefficients.size()) + " coefficients, which do not form a " +
+            std::string(network.topology == CoreLossTopology::ROSANO ? "Rosano network (R1, n RL cells, RLC stage: 4 + 2n; RL network: 1 + 2n)" : "Ridley ladder (n RL stages and R0: 2n + 1)"));
+    }
+    for (auto element : coefficients) {
+        if (!(element > 0) || !std::isfinite(element)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss network holds a non-positive or non-finite element (" + std::to_string(element) + "); it cannot be emitted");
+        }
+    }
+    auto [fitStart, fitStop] = core_resistance_fit_window(magnetic);
+    const size_t numberElements = 20;
+    auto data = Sweeper().sweep_core_resistance_over_frequency(magnetic, fitStart, fitStop, numberElements, temperature);
+    auto core = magnetic.get_core();
+    auto coil = magnetic.get_coil();
+    double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
+    const auto& frequencies = data.get_x_points();
+    const auto& seriesResistances = data.get_y_points();
+    auto targetInductances = core_network_target_inductances(magnetic, frequencies, seriesResistances, inductance, temperature);
+    auto errors = core_shunt_network_errors(network, frequencies, seriesResistances, inductance, targetInductances);
+    if (!(errors.meanResistanceError <= maximumCoreNetworkResistanceError)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network check: Lmag in parallel with the fitted network misses MKF's core series resistance over " +
+            std::to_string(fitStart) + " Hz to " + std::to_string(fitStop) + " Hz by a mean " + std::to_string(100 * errors.meanResistanceError) +
+            " %, above the " + std::to_string(100 * maximumCoreNetworkResistanceError) + " % the circuit export accepts");
+    }
+    if (!(errors.worstReactanceError <= maximumCoreNetworkInductanceChange)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss network check: Lmag in parallel with the fitted network misses MKF's frequency-dependent magnetizing inductance by " + std::to_string(100 * errors.worstReactanceError) +
+            " % at " + std::to_string(errors.worstFrequency) + " Hz, above the " + std::to_string(100 * maximumCoreNetworkInductanceChange) +
+            " % the circuit export accepts");
+    }
+}
+
 std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_winding_analytical(Magnetic magnetic, double temperature) {
     const size_t numberUnknowns = 3;  // analytical_model only uses x[0], x[1], x[2]
     const size_t numberElements = 20;
 
     double startingFrequency = 0.1;
     double endingFrequency = 1000000;
+    endingFrequency = CircuitSimulatorExporter::capped_sweep_stop(magnetic, startingFrequency, endingFrequency);  // ABT #2522: never past the material's data
     auto coil = magnetic.get_coil();
 
     std::vector<std::vector<double>> acResistanceCoefficientsPerWinding;
@@ -943,6 +1753,7 @@ std::vector<std::vector<double>> calculate_ac_resistance_coefficients_per_windin
     const size_t numberElementsPlusOne = numberElements + 1;
     double startingFrequency = 0.1;
     double endingFrequency = 10000000;
+    endingFrequency = CircuitSimulatorExporter::capped_sweep_stop(magnetic, startingFrequency, endingFrequency);  // ABT #2522: never past the material's data
     auto coil = magnetic.get_coil();
 
     std::vector<std::vector<double>> acResistanceCoefficientsPerWinding;
@@ -1072,6 +1883,7 @@ CircuitSimulatorExporter::calculate_mutual_resistance_coefficients(Magnetic magn
     const size_t loopIterations = 10;
     double startingFrequency = 100;
     double endingFrequency = 1000000;
+    endingFrequency = CircuitSimulatorExporter::capped_sweep_stop(magnetic, startingFrequency, endingFrequency);  // ABT #2522: never past the material's data
     
     auto coil = magnetic.get_coil();
     size_t numWindings = coil.get_functional_description().size();
@@ -1345,30 +2157,35 @@ std::string emit_core_ladder_spice(
     const std::vector<double>& coeffs, size_t numWindings) {
 
     if (coeffs.size() < 2) {
-        return "";  // Not enough coefficients
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss ladder has " + std::to_string(coeffs.size()) + " coefficients; it needs at least one [R, L] stage");
     }
 
     double dcResistance = 0;
     size_t stageCount = coeffs.size() / 2;
     if (coeffs.size() % 2 == 1) {
         dcResistance = coeffs.back();
+        if (!(dcResistance >= 0) || !std::isfinite(dcResistance)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss ladder: its series resistance R0 is " + std::to_string(dcResistance) + " Ohm; it cannot be emitted");
+        }
     }
 
-    // Collect the leading run of valid stages; a broken stage terminates the
-    // ladder instead of being silently skipped (skipping would change the
-    // topology of the remaining stages).
+    // ABT #2522: a stage that cannot be emitted is an export error. This used to END the ladder at the first
+    // such stage (R <= 0, L <= 0, R > 1 MOhm or L > 1 H) without a word, so the netlist carried a different
+    // network than the fitted one. Only non-positive or non-finite elements are refused: a large R or L is a
+    // legitimate element of a network fitted to a parallel core resistance (kOhm to MOhm), and the ngspice
+    // exporter checks the emitted network against MKF's core loss (check_core_shunt_network).
     std::vector<std::pair<double, double>> stages;
     for (size_t k = 0; k < stageCount; ++k) {
         double R = coeffs[k * 2];
         double L = coeffs[k * 2 + 1];
-        if (R <= 0 || L <= 0 || R > 1e6 || L > 1) {
-            break;
+        if (!(R > 0) || !(L > 0) || !std::isfinite(R) || !std::isfinite(L)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss ladder stage " + std::to_string(k + 1) + " has R = " + std::to_string(R) + " Ohm, L = " +
+                std::to_string(L) + " H; a non-positive or non-finite element cannot be emitted");
         }
         stages.push_back({R, L});
-    }
-
-    if (stages.empty() && dcResistance <= 0) {
-        return "";
     }
 
     std::string s;
@@ -1397,63 +2214,120 @@ std::string emit_core_ladder_spice(
 }
 
 // Emit core loss network using Rosano topology for SPICE.
-// Three stages in series from Node_R_Lmag_1 to P1-:
-//   Stage 1 (R):   R1 — pure resistance
-//   Stage 2 (RL):  L1 || R2 — inductor in parallel with resistor
-//   Stage 3 (RLC): L2 || (R3 + C1) — inductor in parallel with resistor-capacitor series
-// Coefficients are [R1, R2, L1, R3, L2, C1] from calculate_core_resistance_coefficients(ROSANO).
+// Stages in series from Node_R_Lmag_1 to P1-:
+//   Stage 1 (R):    R1 — pure resistance
+//   Stages 2..n+1 (RL): Lk || R(k+1) — inductor in parallel with resistor (n >= 1 cells)
+//   Last stage (RLC): Lc || (Rc + Cc) — inductor in parallel with resistor-capacitor series
+// Coefficients are [R1, R2, L1, ..., R(n+1), Ln, Rc, Lc, Cc]: the classic [R1, R2, L1, R3, L2, C1] from
+// calculate_core_resistance_coefficients(ROSANO) is n = 1; calculate_core_shunt_network may fit more cells (ABT #2522).
+// An odd size [R1, R2, L1, ..., R(n+1), Ln] is the RL network calculate_core_shunt_network returns when the RLC
+// stage's capacitor sits at its bound (rosanoCapacitanceSignificance): n RL cells, the last one closing to P1-.
 std::string emit_core_rosano_spice(
     const std::vector<double>& coeffs, size_t numWindings) {
 
-    if (coeffs.size() < 6) {
-        return "";
+    bool rlcStage = coeffs.size() % 2 == 0;
+    if (rlcStage ? coeffs.size() < 6 : coeffs.size() < 3) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Core-loss Rosano network has " + std::to_string(coeffs.size()) + " coefficients; it needs 4 + 2n (n >= 1 RL cells and the RLC stage) or 1 + 2n (n >= 1 RL cells)");
     }
 
-    double R1 = coeffs[0];
-    double R2 = coeffs[1];
-    double L1 = coeffs[2];
-    double R3 = coeffs[3];
-    double L2 = coeffs[4];
-    double C1 = coeffs[5];
-
     // The network can only be terminated to P1- (ground) through the RLC
-    // stage 3 (L2 || (R3+C1)). Every coefficient must be finite and positive
+    // stage (Lc || (Rc+Cc)). Every coefficient must be finite and positive
     // for the R + RL + RLC topology to be well-formed. If the fit is
     // degenerate, DO NOT close the branch with the old `Rcore_gnd .. 1e-6`
     // fallback: with stages 1/2 also skipped that dropped a ~1 uOhm resistor
     // straight across Node_R_Lmag_1..P1- and SHORTED the magnetizing
-    // inductance (ABT #120.3). Return "" so the caller simply omits the
-    // core-loss branch (Lmag stands alone) rather than shorting it.
-    if (!std::isfinite(R1) || !std::isfinite(R2) || !std::isfinite(L1) ||
-        !std::isfinite(R3) || !std::isfinite(L2) || !std::isfinite(C1) ||
-        R1 <= 0 || R2 <= 0 || L1 <= 0 || R3 <= 0 || L2 <= 0 || C1 <= 0) {
-        return "";
+    // inductance (ABT #120.3). Nor omit the branch silently (it used to
+    // return "", leaving a lossless core): throw (ABT #2522).
+    for (auto coefficient : coeffs) {
+        if (!std::isfinite(coefficient) || coefficient <= 0) {
+            // ABT #2522: an export error, not a silently omitted core-loss branch.
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Core-loss Rosano network holds a non-positive or non-finite element; it cannot be emitted");
+        }
     }
-
     std::string s;
-    s += "* Core loss Rosano network (R + RL + RLC series stages)\n";
+    if (!rlcStage) {
+        size_t numberRlCells = (coeffs.size() - 1) / 2;
+        s += "* Core loss Rosano network (R + " + std::to_string(numberRlCells) + " RL series stages; the RLC stage's capacitor at its bound, emitted as RL)\n";
+        std::string prevNode = "Node_R_Lmag_1";
+        std::string nextNode = "Node_core_s1";
+        s += "Rcore_s1 " + prevNode + " " + nextNode + " " + to_string(coeffs[0], 12) + "\n";
+        prevNode = nextNode;
+        for (size_t cell = 0; cell < numberRlCells; ++cell) {
+            std::string stage = "s" + std::to_string(cell + 2);
+            nextNode = cell + 1 == numberRlCells ? std::string("P1-") : "Node_core_" + stage;
+            s += "Rcore_" + stage + " " + prevNode + " " + nextNode + " " + to_string(coeffs[1 + 2 * cell], 12) + "\n";
+            s += "Lcore_" + stage + " " + prevNode + " " + nextNode + " " + to_string(coeffs[2 + 2 * cell], 12) + "\n";
+            prevNode = nextNode;
+        }
+        return s;
+    }
+    size_t numberCells = (coeffs.size() - 4) / 2;
+    double Rc = coeffs[1 + 2 * numberCells];
+    double Lc = coeffs[2 + 2 * numberCells];
+    double Cc = coeffs[3 + 2 * numberCells];
+
+    if (numberCells == 1) {
+        s += "* Core loss Rosano network (R + RL + RLC series stages)\n";
+    }
+    else {
+        s += "* Core loss Rosano network (R + " + std::to_string(numberCells) + " RL + RLC series stages)\n";
+    }
 
     // Stage 1 (R): series R from core node
     std::string prevNode = "Node_R_Lmag_1";
     std::string nextNode = "Node_core_s1";
-    s += "Rcore_s1 " + prevNode + " " + nextNode + " " + to_string(R1, 12) + "\n";
+    s += "Rcore_s1 " + prevNode + " " + nextNode + " " + to_string(coeffs[0], 12) + "\n";
     prevNode = nextNode;
 
-    // Stage 2 (RL): L1 || R2 between prevNode and nextNode
-    nextNode = "Node_core_s2";
-    // R2 path
-    s += "Rcore_s2 " + prevNode + " " + nextNode + " " + to_string(R2, 12) + "\n";
-    // L1 in parallel (same two nodes)
-    s += "Lcore_s2 " + prevNode + " " + nextNode + " " + to_string(L1, 12) + "\n";
-    prevNode = nextNode;
+    // RL stages: Lk || R(k+1) between prevNode and nextNode
+    for (size_t cell = 0; cell < numberCells; ++cell) {
+        std::string stage = "s" + std::to_string(cell + 2);
+        nextNode = "Node_core_" + stage;
+        // R path
+        s += "Rcore_" + stage + " " + prevNode + " " + nextNode + " " + to_string(coeffs[1 + 2 * cell], 12) + "\n";
+        // L in parallel (same two nodes)
+        s += "Lcore_" + stage + " " + prevNode + " " + nextNode + " " + to_string(coeffs[2 + 2 * cell], 12) + "\n";
+        prevNode = nextNode;
+    }
 
-    // Stage 3 (RLC): L2 || (R3 + C1) between prevNode and ground
-    // L2 path: prevNode to ground
-    s += "Lcore_s3 " + prevNode + " P1- " + to_string(L2, 12) + "\n";
-    // R3 + C1 path (in series): prevNode → R3 → C1 → ground
-    s += "Rcore_s3 " + prevNode + " Node_core_s3c " + to_string(R3, 12) + "\n";
-    s += "Ccore_s3 Node_core_s3c P1- " + to_string(C1, 12) + "\n";
+    // RLC stage: Lc || (Rc + Cc) between prevNode and ground
+    std::string stage = "s" + std::to_string(numberCells + 2);
+    // Lc path: prevNode to ground
+    s += "Lcore_" + stage + " " + prevNode + " P1- " + to_string(Lc, 12) + "\n";
+    // Rc + Cc path (in series): prevNode → Rc → Cc → ground
+    s += "Rcore_" + stage + " " + prevNode + " Node_core_" + stage + "c " + to_string(Rc, 12) + "\n";
+    s += "Ccore_" + stage + " Node_core_" + stage + "c P1- " + to_string(Cc, 12) + "\n";
 
+    return s;
+}
+
+std::string emit_winding_ladder_spice(const std::vector<double>& coefficients, const std::string& is,
+                                      const std::string& topNode, double topAngularFrequency, double dcResistance) {
+    if (coefficients.size() < 2 || coefficients.size() % 2 != 0) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Winding " + is + " AC-resistance ladder has " + std::to_string(coefficients.size()) + " coefficients; it needs [R, L] pairs");
+    }
+    std::string s;
+    size_t numStages = coefficients.size() / 2;
+    for (size_t stage = 1; stage < numStages; ++stage) {
+        if (topAngularFrequency * coefficients[stage * 2 + 1] < windingLadderShortFraction * dcResistance) {
+            s += "* Winding " + is + " AC-resistance ladder: rung " + std::to_string(stage) + " (L = " +
+                 to_string_round_trip(coefficients[stage * 2 + 1]) + " H) is a short over the fit window; the ladder ends there\n";
+            numStages = stage;
+            break;
+        }
+    }
+    s += "Rdc" + is + " " + topNode + " Node_Lladder_" + is + "_0 {Rdc_" + is + "_Value}\n";
+    for (size_t stage = 0; stage < numStages; ++stage) {
+        std::string stageNode = "Node_Lladder_" + is + "_" + std::to_string(stage);
+        std::string nextNode = (stage + 1 == numStages) ? ("Node_R_Lmag_" + is) : ("Node_Lladder_" + is + "_" + std::to_string(stage + 1));
+        s += "Lladder" + is + "_" + std::to_string(stage) + " " + stageNode + " Node_R_Lmag_" + is + " " +
+             to_string_round_trip(coefficients[stage * 2 + 1]) + "\n";
+        s += "Rladder" + is + "_" + std::to_string(stage) + " " + stageNode + " " + nextNode + " " +
+             to_string_round_trip(coefficients[stage * 2]) + "\n";
+    }
     return s;
 }
 
@@ -2996,6 +3870,78 @@ FractionalPoleNetwork CircuitSimulatorExporter::calculate_core_fracpole_network(
     auto network = FractionalPole::generate(opts);
     network.fittedSpan = std::make_pair(sweepStart, sweepStop);
     return network;
+}
+
+
+// ABT #2522: the saturating magnetizing inductance of the circuit exports reads MKF's own DC-bias model.
+FluxLinkageCurve CircuitSimulatorExporter::calculate_flux_linkage_curve(Magnetic magnetic, double temperature, size_t numberPoints) {
+    if (numberPoints < 3) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT,
+            "A flux-linkage table needs at least 3 points, got " + std::to_string(numberPoints));
+    }
+    // Scale of the table: MKF's saturation current (B_sat*N*A_e/L). It only sets where the search for the
+    // knee starts; the table itself is MKF's DC-bias sweep, extended until that sweep reports the core
+    // saturated (ResultsAnalyzer::check_saturation, the same flag sweep_magnetizing_inductance_over_dc_bias
+    // draws). Past the knee the model takes the air-core permeability (mu_r = 1, ABT #1855), so the table's
+    // last segment is the air-core inductance and ngspice's linear extrapolation of pwl() beyond the table
+    // continues it exactly.
+    Magnetic mutableMagnetic = magnetic;
+    double saturationCurrent = mutableMagnetic.calculate_saturation_current(temperature, true);
+    if (!(saturationCurrent > 0) || !std::isfinite(saturationCurrent)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Saturating inductor export: the saturation current of " + magnetic.get_reference() + " is " +
+            std::to_string(saturationCurrent) + " A, no flux-linkage table can be scaled from it");
+    }
+    // The table is built in octaves: 0..2 Isat, then 2..4 Isat, 4..8 Isat, ... with numberPoints each, until
+    // the sweep reports the core saturated. Each octave keeps its own resolution, so the roll-off below Isat,
+    // where the inductance changes fastest, is not thinned out when the knee lies far above Isat (powder cores
+    // reach it at several times B_sat*N*A_e/L).
+    const size_t maximumOctaves = 9;
+    FluxLinkageCurve result;
+    std::vector<bool> saturated;
+    double currentStart = 0;
+    double currentStop = 2 * saturationCurrent;
+    for (size_t octave = 0; octave < maximumOctaves; ++octave, currentStart = currentStop, currentStop *= 2) {
+        auto curve = Sweeper::sweep_magnetizing_inductance_over_dc_bias(magnetic, currentStart, currentStop, numberPoints, temperature);
+        const auto& currents = curve.get_x_points();
+        const auto& inductances = curve.get_y_points();
+        if (!curve.get_saturated_points() || curve.get_saturated_points()->size() != currents.size() || currents.size() != numberPoints) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "Saturating inductor export: the DC-bias sweep from " + std::to_string(currentStart) + " A to " +
+                std::to_string(currentStop) + " A did not return " + std::to_string(numberPoints) + " points with saturation flags");
+        }
+        const auto& saturatedPoints = curve.get_saturated_points().value();
+        // Each octave after the first starts at the previous octave's last current: skip the repeated point.
+        for (size_t i = (octave == 0 ? 0 : 1); i < currents.size(); ++i) {
+            if (!(inductances[i] > 0) || !std::isfinite(inductances[i])) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Saturating inductor export: MKF's DC-bias inductance at " + std::to_string(currents[i]) +
+                    " A is " + std::to_string(inductances[i]) + " H; a flux-linkage table needs it positive");
+            }
+            double fluxLinkage = 0;
+            if (!result.currents.empty()) {
+                // lambda(I) = integral_0^I L_inc(i) di; the DC-bias inductance is the incremental (small-signal
+                // at bias) one, as the materials' permeability-against-bias data are.
+                fluxLinkage = result.fluxLinkages.back() + 0.5 * (inductances[i] + result.inductances.back()) * (currents[i] - result.currents.back());
+            }
+            result.currents.push_back(currents[i]);
+            result.inductances.push_back(inductances[i]);
+            result.fluxLinkages.push_back(fluxLinkage);
+            saturated.push_back(saturatedPoints[i]);
+        }
+        auto knee = std::find(saturated.begin(), saturated.end(), true);
+        // The last two segments must lie wholly past the knee, so that the extrapolation beyond the table is
+        // the air-core inductance and not a rolled-off one.
+        if (knee != saturated.end() && static_cast<size_t>(knee - saturated.begin()) + 2 < saturated.size()) {
+            result.kneeCurrent = result.currents[static_cast<size_t>(knee - saturated.begin())];
+            return result;
+        }
+    }
+    throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+        "Saturating inductor export: MKF's DC-bias model of " + magnetic.get_reference() +
+        " does not reach saturation up to " + std::to_string(currentStart) + " A (" +
+        std::to_string(currentStart / saturationCurrent) + "x its saturation current " +
+        std::to_string(saturationCurrent) + " A); the table cannot reach the air-core region");
 }
 
 

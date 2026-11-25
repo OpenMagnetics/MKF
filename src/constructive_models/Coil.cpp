@@ -25,6 +25,7 @@
 #include <vector>
 #include "support/Utils.h"
 #include "constructive_models/Coil.h"
+#include "support/TurnOutline.h"
 #include "constructive_models/CoilLanePlanJudge.h"
 #include "json.hpp"
 #include "constructive_models/InsulationMaterial.h"
@@ -8388,12 +8389,7 @@ std::vector<ConnectionRideLevel> Coil::compute_ride_levels(const std::vector<Con
 }
 
 namespace {
-// The cross-section a turn is drawn with: its shape and its width and height [m].
-struct TurnSection {
-    TurnCrossSectionalShape shape = TurnCrossSectionalShape::ROUND;
-    double width = 0;
-    double height = 0;
-};
+// TurnSection: support/TurnOutline.h (shared with the stray capacitance's turn gaps, ABT #2522).
 std::variant<TurnSection, std::string> resolve_turn_section(const Turn& turn, const std::vector<Winding>& windings,
                                                             const std::vector<Wire>& wires);
 }  // namespace
@@ -20615,195 +20611,8 @@ std::vector<Coil::UnmodelledLeadJudgement> Coil::judge_unmodelled_tangent_leads(
 
 namespace {
 
-// A convex outline in the winding-window section: a circle, or a convex polygon (counter-clockwise).
-struct ConvexOutline {
-    bool round = false;
-    double cx = 0, cy = 0, r = 0;
-    std::vector<std::array<double, 2>> polygon;
-    double xMin = 0, xMax = 0, yMin = 0, yMax = 0;
-};
-
-// The arcs of a round outline are sampled only for the drawn region; every overlap depth is exact.
-constexpr size_t kArcSamples = 96;
-
-std::vector<std::array<double, 2>> sample_circle(double cx, double cy, double r) {
-    std::vector<std::array<double, 2>> points;
-    for (size_t k = 0; k < kArcSamples; ++k) {
-        const double angle = 2 * std::numbers::pi * double(k) / double(kArcSamples);
-        points.push_back({cx + r * std::cos(angle), cy + r * std::sin(angle)});
-    }
-    return points;
-}
-
-void set_bounds(ConvexOutline& outline) {
-    if (outline.round) {
-        outline.xMin = outline.cx - outline.r;
-        outline.xMax = outline.cx + outline.r;
-        outline.yMin = outline.cy - outline.r;
-        outline.yMax = outline.cy + outline.r;
-        return;
-    }
-    outline.xMin = outline.yMin = std::numeric_limits<double>::max();
-    outline.xMax = outline.yMax = std::numeric_limits<double>::lowest();
-    for (const auto& [x, y] : outline.polygon) {
-        outline.xMin = std::min(outline.xMin, x);
-        outline.xMax = std::max(outline.xMax, x);
-        outline.yMin = std::min(outline.yMin, y);
-        outline.yMax = std::max(outline.yMax, y);
-    }
-}
-
-// A width x height rectangle about (cx, cy), turned `rotationDegrees` counter-clockwise.
-ConvexOutline rectangle_outline(double cx, double cy, double width, double height, double rotationDegrees) {
-    ConvexOutline outline;
-    const double angle = rotationDegrees * std::numbers::pi / 180;
-    const double c = std::cos(angle), s = std::sin(angle);
-    for (const auto& [u, v] : std::vector<std::array<double, 2>>{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}) {
-        const double x = u * width, y = v * height;
-        outline.polygon.push_back({cx + c * x - s * y, cy + s * x + c * y});
-    }
-    set_bounds(outline);
-    return outline;
-}
-
-// A stadium (an OVAL turn): the rectangle with semicircles on its shorter sides, sampled along the arcs.
-ConvexOutline oval_outline(double cx, double cy, double width, double height, double rotationDegrees) {
-    ConvexOutline outline;
-    const bool alongX = width >= height;
-    const double r = 0.5 * std::min(width, height);
-    const double half = 0.5 * std::max(width, height) - r;
-    const double angle = rotationDegrees * std::numbers::pi / 180;
-    const double c = std::cos(angle), s = std::sin(angle);
-    std::vector<std::array<double, 2>> local;
-    for (int end = 0; end < 2; ++end) {
-        const double centre = end == 0 ? half : -half;
-        const double start = end == 0 ? -std::numbers::pi / 2 : std::numbers::pi / 2;
-        for (size_t k = 0; k <= kArcSamples / 2; ++k) {
-            const double a = start + std::numbers::pi * double(k) / double(kArcSamples / 2);
-            const double u = centre + r * std::cos(a), v = r * std::sin(a);
-            local.push_back(alongX ? std::array<double, 2>{u, v} : std::array<double, 2>{-v, u});
-        }
-    }
-    for (const auto& [x, y] : local) {
-        outline.polygon.push_back({cx + c * x - s * y, cy + s * x + c * y});
-    }
-    set_bounds(outline);
-    return outline;
-}
-
-ConvexOutline circle_outline(double cx, double cy, double r) {
-    ConvexOutline outline;
-    outline.round = true;
-    outline.cx = cx;
-    outline.cy = cy;
-    outline.r = r;
-    set_bounds(outline);
-    return outline;
-}
-
-// Overlap of the projections of a polygon and of an outline on the unit axis (ax, ay).
-double projected_overlap(const ConvexOutline& a, const ConvexOutline& b, double ax, double ay) {
-    auto project = [&](const ConvexOutline& outline) {
-        if (outline.round) {
-            const double centre = outline.cx * ax + outline.cy * ay;
-            return std::pair<double, double>{centre - outline.r, centre + outline.r};
-        }
-        double low = std::numeric_limits<double>::max(), high = std::numeric_limits<double>::lowest();
-        for (const auto& [x, y] : outline.polygon) {
-            const double p = x * ax + y * ay;
-            low = std::min(low, p);
-            high = std::max(high, p);
-        }
-        return std::pair<double, double>{low, high};
-    };
-    const auto [aLow, aHigh] = project(a);
-    const auto [bLow, bHigh] = project(b);
-    return std::min(aHigh, bHigh) - std::max(aLow, bLow);
-}
-
-// The depth two convex outlines interpenetrate (separating-axis theorem: the least overlap over the
-// polygons' edge normals and, against a circle, the axis to the polygon's nearest vertex); <= 0 when
-// they are apart or only touch.
-double penetration_depth(const ConvexOutline& a, const ConvexOutline& b) {
-    if (a.round && b.round) {
-        return a.r + b.r - std::hypot(a.cx - b.cx, a.cy - b.cy);
-    }
-    double depth = std::numeric_limits<double>::max();
-    for (const auto* outline : {&a, &b}) {
-        if (outline->round) {
-            continue;
-        }
-        const auto& polygon = outline->polygon;
-        for (size_t k = 0; k < polygon.size(); ++k) {
-            const auto& p = polygon[k];
-            const auto& q = polygon[(k + 1) % polygon.size()];
-            const double length = std::hypot(q[0] - p[0], q[1] - p[1]);
-            if (length == 0) {
-                continue;
-            }
-            depth = std::min(depth, projected_overlap(a, b, (q[1] - p[1]) / length, -(q[0] - p[0]) / length));
-        }
-    }
-    const ConvexOutline* circle = a.round ? &a : (b.round ? &b : nullptr);
-    const ConvexOutline* polygon = a.round ? &b : &a;
-    if (circle != nullptr) {
-        double nearest = std::numeric_limits<double>::max();
-        std::array<double, 2> vertex{0, 0};
-        for (const auto& point : polygon->polygon) {
-            const double distance = std::hypot(point[0] - circle->cx, point[1] - circle->cy);
-            if (distance < nearest) {
-                nearest = distance;
-                vertex = point;
-            }
-        }
-        if (nearest > 0) {
-            depth = std::min(depth, projected_overlap(a, b, (vertex[0] - circle->cx) / nearest, (vertex[1] - circle->cy) / nearest));
-        }
-    }
-    return depth;
-}
-
-// The overlapping region of two convex outlines (Sutherland-Hodgman, a round outline sampled), as {x, y} points.
-std::vector<std::vector<double>> overlap_region(const ConvexOutline& a, const ConvexOutline& b) {
-    auto points = [](const ConvexOutline& outline) {
-        return outline.round ? sample_circle(outline.cx, outline.cy, outline.r) : outline.polygon;
-    };
-    std::vector<std::array<double, 2>> subject = points(a);
-    const auto clip = points(b);
-    for (size_t k = 0; k < clip.size() && !subject.empty(); ++k) {
-        const auto& p = clip[k];
-        const auto& q = clip[(k + 1) % clip.size()];
-        auto inside = [&](const std::array<double, 2>& point) {
-            return (q[0] - p[0]) * (point[1] - p[1]) - (q[1] - p[1]) * (point[0] - p[0]) >= 0;
-        };
-        auto cut = [&](const std::array<double, 2>& s, const std::array<double, 2>& e) {
-            const double a1 = q[1] - p[1], b1 = p[0] - q[0], c1 = a1 * p[0] + b1 * p[1];
-            const double a2 = e[1] - s[1], b2 = s[0] - e[0], c2 = a2 * s[0] + b2 * s[1];
-            const double determinant = a1 * b2 - a2 * b1;
-            return std::array<double, 2>{(b2 * c1 - b1 * c2) / determinant, (a1 * c2 - a2 * c1) / determinant};
-        };
-        std::vector<std::array<double, 2>> output;
-        for (size_t m = 0; m < subject.size(); ++m) {
-            const auto& current = subject[m];
-            const auto& previous = subject[(m + subject.size() - 1) % subject.size()];
-            if (inside(current)) {
-                if (!inside(previous)) {
-                    output.push_back(cut(previous, current));
-                }
-                output.push_back(current);
-            }
-            else if (inside(previous)) {
-                output.push_back(cut(previous, current));
-            }
-        }
-        subject = output;
-    }
-    std::vector<std::vector<double>> region;
-    for (const auto& [x, y] : subject) {
-        region.push_back({x, y});
-    }
-    return region;
-}
+// ConvexOutline and its helpers (rectangle/oval/circle outlines, penetration_depth, overlap_region): support/TurnOutline.h,
+// one implementation shared with the stray capacitance (ABT #2522).
 
 // TurnSection: declared before Coil::compute_ride_placement, which sizes a ride by it.
 
@@ -20901,38 +20710,7 @@ std::variant<std::vector<TurnSection>, std::string> resolve_turn_sections(const 
     return sections;
 }
 
-// The outline of every station of a turn where the winding-window section draws it, with its
-// cross-section (resolve_turn_section): at its coordinates, and at a toroid's additional ones.
-std::vector<ConvexOutline> turn_station_outlines(const Turn& turn, const TurnSection& section) {
-    std::vector<ConvexOutline> outlines;
-    if (turn.get_coordinate_system() && turn.get_coordinate_system().value() != CoordinateSystem::CARTESIAN) {
-        throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION, "Turn '" + turn.get_name() + "' has coordinates that are not cartesian");
-    }
-    const double rotation = turn.get_rotation().value_or(0);
-    std::vector<std::vector<double>> centres{turn.get_coordinates()};
-    if (turn.get_additional_coordinates()) {
-        const auto additional = turn.get_additional_coordinates().value();   // bound: never range over a temporary
-        for (const auto& extra : additional) {
-            centres.push_back(extra);
-        }
-    }
-    for (const auto& centre : centres) {
-        ConvexOutline outline;
-        switch (section.shape) {
-            case TurnCrossSectionalShape::ROUND:
-                outline = circle_outline(centre[0], centre[1], section.width / 2);
-                break;
-            case TurnCrossSectionalShape::RECTANGULAR:
-                outline = rectangle_outline(centre[0], centre[1], section.width, section.height, rotation);
-                break;
-            case TurnCrossSectionalShape::OVAL:
-                outline = oval_outline(centre[0], centre[1], section.width, section.height, rotation);
-                break;
-        }
-        outlines.push_back(outline);
-    }
-    return outlines;
-}
+// turn_station_outlines: support/TurnOutline.h.
 
 // The cross-section of every turn, throwing when one is unknown (the judges' contract; analyze_results
 // asks turn_outlines_unknown_reason first and reports it instead).

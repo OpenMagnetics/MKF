@@ -143,7 +143,7 @@ double Impedance::estimate_resonance_frequency(Core& core, double airCoredInduct
     return 1.0 / (2.0 * std::numbers::pi * std::sqrt(lowFrequencyInductance * capacitance));
 }
 
-ImpedanceTank Impedance::build_magnetizing_tank(Core& core, Coil& coil) {
+ImpedanceTank Impedance::build_magnetizing_inductance_tank(Core& core, Coil& coil) {
     // ABT #383: a core carrying only its functionalDescription is a normal thing to hand
     // around — it is how MAS files are written when the constructive description is the
     // source of truth and the processed values are meant to be derived — but the reluctance
@@ -170,6 +170,17 @@ ImpedanceTank Impedance::build_magnetizing_tank(Core& core, Coil& coil) {
     double gapReluctance = OpenMagnetics::ReluctanceModel::gapping_reluctance_in_series(core, unityPermeabilityReluctance);
     double airCoredInductance = numberTurns * numberTurns / reluctanceCoreUnityPermeability;
     double gapReluctanceRatio = gapReluctance / reluctanceCoreUnityPermeability;
+
+    ImpedanceTank tank{airCoredInductance, 0.0, true};
+    tank.gapReluctanceRatio = gapReluctanceRatio;
+    return tank;
+}
+
+ImpedanceTank Impedance::build_magnetizing_tank(Core& core, Coil& coil) {
+    // The inductive arm (core mu(f) and its gaps), then the winding self-capacitance across it.
+    ImpedanceTank inductanceTank = build_magnetizing_inductance_tank(core, coil);
+    double airCoredInductance = inductanceTank.inductance;
+    double gapReluctanceRatio = inductanceTank.gapReluctanceRatio;
 
     double capacitance;
     auto& settings = Settings::GetInstance();
@@ -548,6 +559,26 @@ WidebandImpedanceModel Impedance::build_common_mode_impedance_model(Magnetic mag
     }
     model.temperature = temperature;
     model.tanks.push_back(build_magnetizing_tank(core, coil));
+    return model;
+}
+
+WidebandImpedanceModel Impedance::build_magnetizing_branch_model(Magnetic magnetic, double temperature) {
+    // ABT #2522: the magnetizing branch alone, Z_m(f) = j w N^2 / (R_core(mu=1)/mu(f) + R_gap), with the same
+    // complex permeability mu(f) (and dimensional attenuation) as the magnetizing tank, but without the winding
+    // self-capacitance across it and without leakage tanks. Im(Z_m)/w is MKF's frequency-dependent
+    // magnetizing inductance; the circuit exporters fit their core-loss network against it.
+    auto core = magnetic.get_core();
+    auto coil = magnetic.get_coil();
+
+    WidebandImpedanceModel model;
+    model.coreMaterial = core.resolve_material();
+    model.tabulatedComplexPermeabilityOnly = _tabulatedComplexPermeabilityOnly;
+    if (core.get_processed_description() && !core.get_processed_description()->get_columns().empty()) {
+        auto column = core.get_processed_description()->get_columns()[0];
+        model.coreCrossSectionDimensions = {column.get_width(), column.get_depth()};
+    }
+    model.temperature = temperature;
+    model.tanks.push_back(build_magnetizing_inductance_tank(core, coil));
     return model;
 }
 
