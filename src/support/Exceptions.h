@@ -119,6 +119,7 @@ enum class ErrorCode : int {
     GAP_NOT_PROCESSED = 600,
     GAP_INVALID_DIMENSIONS = 601,
     GAP_SHAPE_NOT_SET = 602,
+    GAP_TARGET_NOT_REACHABLE = 603,  // no gap gives the target inductance: the model's L(gap) steps across it (ABT #2550)
     
     // Model errors (700-799)
     MODEL_NOT_AVAILABLE = 700,
@@ -190,6 +191,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::GAP_NOT_PROCESSED: return "GAP_NOT_PROCESSED";
         case ErrorCode::GAP_INVALID_DIMENSIONS: return "GAP_INVALID_DIMENSIONS";
         case ErrorCode::GAP_SHAPE_NOT_SET: return "GAP_SHAPE_NOT_SET";
+        case ErrorCode::GAP_TARGET_NOT_REACHABLE: return "GAP_TARGET_NOT_REACHABLE";
         case ErrorCode::MODEL_NOT_AVAILABLE: return "MODEL_NOT_AVAILABLE";
         case ErrorCode::MODEL_INVALID_PARAMETERS: return "MODEL_INVALID_PARAMETERS";
         case ErrorCode::UNSUPPORTED_CURVE_FITTING_MODE: return "UNSUPPORTED_CURVE_FITTING_MODE";
@@ -699,6 +701,16 @@ public:
     
     explicit GapException(const std::string& message)
         : OpenMagneticsException(ErrorCode::GAP_INVALID_DIMENSIONS, message, "") {}
+};
+
+// ABT #2550: no gap of this core gives the target inductance within the solve's tolerance, because the inductance
+// model's L(gap) steps across the target (its DC-bias solve has two operating points there). A verdict on this
+// (core, turns, target), not an invalid input: callers switch on GAP_TARGET_NOT_REACHABLE; the message carries the
+// gap and the inductances on both sides of the step for people.
+class GapTargetNotReachableException : public GapException {
+public:
+    explicit GapTargetNotReachableException(const std::string& message)
+        : GapException(ErrorCode::GAP_TARGET_NOT_REACHABLE, message) {}
 };
 
 class GapNotProcessedException : public GapException {

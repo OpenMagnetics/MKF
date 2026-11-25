@@ -3782,3 +3782,40 @@ TEST_CASE("Test_Gapping_Of_A_Flyback_Near_The_Knee_Meets_Its_Target_Under_The_In
     }
     settings.reset();
 }
+
+TEST_CASE("Test_Gapping_Under_DC_Bias_Refuses_A_Target_Inside_A_Step_Of_The_Inductance_Model", "[physical-model][magnetizing-inductance][gapping][dc-bias][abt-2550]") {
+    // The gap solve of Henry's LLC 150 W run (E 19/8/5 DMR25, 33:4:4 turns, 287 uH, 239 kHz), captured as it was called.
+    // The magnetizing current's DC is anchored on the primary's current while it carries the magnetizing MMF alone, so
+    // it depends on L; DMR25's permeability rises with that bias at a few A/m, and the model's DC solve has two
+    // operating points near a 0.0923 mm gap: L falls from 287.31 to 284.81 uH between two gaps 1e-16 m apart, and the
+    // target's 0.1 % band lies inside the step. The regula falsi closed its bracket on the step and spent its 80
+    // evaluations on one gap, then threw GAP_INVALID_DIMENSIONS, which read as an invalid input and ended the run.
+    // No gap gives the target: that is a refusal of this design, with its own code GAP_TARGET_NOT_REACHABLE, which
+    // callers switch on (never on the message).
+    settings.reset();
+    auto path = std::filesystem::path{std::source_location::current().file_name()}
+                    .parent_path().append("testData").append("llc_e19_dmr25_gap_step_abt2550.json");
+    REQUIRE(std::filesystem::exists(path));
+    std::ifstream file(path);
+    json fixture = json::parse(file);
+    settings.set_allow_material_data_extrapolation(fixture["settings"]["allowMaterialDataExtrapolation"].get<bool>());
+    settings.set_allow_core_past_magnetisation_curve(fixture["settings"]["allowCorePastMagnetisationCurve"].get<bool>());
+    settings.set_coil_use_real_winding_geometry(fixture["settings"]["coilUseRealWindingGeometry"].get<bool>());
+    settings.set_coil_litz_deformation(fixture["settings"]["coilLitzDeformation"].get<bool>());
+    settings.set_core_losses_requested_model(CoreLossesModels::IGSE);
+    OpenMagnetics::Core core(fixture["core"]);
+    OpenMagnetics::Coil coil(fixture["coil"]);
+    OpenMagnetics::Inputs inputs(fixture["inputs"]);
+    MagnetizingInductance model(ReluctanceModels::ZHANG);
+    std::optional<ErrorCode> code;
+    try {
+        model.calculate_gapping_from_number_turns_and_inductance(core, coil, &inputs, GappingType::GROUND, 5);
+    }
+    catch (const OpenMagneticsException& e) {
+        INFO(e.what());
+        code = e.code();
+    }
+    REQUIRE(code);
+    CHECK(code.value() == ErrorCode::GAP_TARGET_NOT_REACHABLE);
+    settings.reset();
+}

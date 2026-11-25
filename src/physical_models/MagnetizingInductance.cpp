@@ -2611,7 +2611,25 @@ std::vector<CoreGap> MagnetizingInductance::calculate_gapping_from_number_turns_
                 double smallerGapExcess = smallerGapInductance - desiredMagnetizingInductance;
                 double largerGapExcess = largerGapInductance - desiredMagnetizingInductance;
                 int lastMovedEnd = 0;
+                // ABT #2550: the bracket can close on a step of the model's L(gap) rather than on a root. On an LLC
+                // transformer (E 19/8/5 DMR25, 33 turns, 287 uH) the DC the magnetizing current is anchored with
+                // depends on L itself, the DMR25 permeability rises with that bias at a few A/m, and the model's DC
+                // solve has two operating points there: L falls from 287.31 to 284.81 uH (H_dc 1.87 -> 0.90 A/m)
+                // between two gaps 1e-16 m apart, and the target's 0.1 % band lies inside the step. Illinois then
+                // closed the bracket to the last bit and spent the evaluation budget on one gap. A bracket narrower
+                // than a billionth of its gap holds no root of a continuous L(gap) (that would need |dlnL/dlng| above
+                // 1e6): no gap gives the target within the tolerance, and that is said with both sides of the step.
+                const double stepRelativeWidth = 1e-9;
                 while (true) {
+                    if (largerGap - smallerGap <= stepRelativeWidth * largerGap) {
+                        std::ostringstream reason;
+                        reason << "No gap of core '" << core.get_name().value_or("unnamed") << "' gives " << desiredMagnetizingInductance * 1e6
+                               << " uH with " << numberTurnsPrimary << " turns within " << modelTolerance * 100
+                               << " %: the inductance model steps across it at a gap of " << smallerGap * 1e3 << " mm, from "
+                               << smallerGapInductance * 1e6 << " uH to " << largerGapInductance * 1e6
+                               << " uH (its DC-bias solve has two operating points there)";
+                        throw GapTargetNotReachableException(reason.str());
+                    }
                     gap = smallerGap - smallerGapExcess * (largerGap - smallerGap) / (largerGapExcess - smallerGapExcess);
                     if (!(gap > smallerGap && gap < largerGap)) {
                         gap = 0.5 * (smallerGap + largerGap);
@@ -2623,6 +2641,7 @@ std::vector<CoreGap> MagnetizingInductance::calculate_gapping_from_number_turns_
                     }
                     if (excess > 0) {
                         smallerGap = gap;
+                        smallerGapInductance = inductance;
                         smallerGapExcess = excess;
                         if (lastMovedEnd == -1) {
                             largerGapExcess /= 2;
@@ -2631,6 +2650,7 @@ std::vector<CoreGap> MagnetizingInductance::calculate_gapping_from_number_turns_
                     }
                     else {
                         largerGap = gap;
+                        largerGapInductance = inductance;
                         largerGapExcess = excess;
                         if (lastMovedEnd == 1) {
                             smallerGapExcess /= 2;
