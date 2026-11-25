@@ -208,10 +208,14 @@ class Magnetic : public MAS::Magnetic {
          * I_sat values differ accordingly. Callers comparing I_sat
          * against I_peak (a realism-gate idiom) should use this overload
          * so both numbers are evaluated at the same operating conditions.
+         * requiredTurnsRatios: the design requirements' turns ratios, for a coil with fewer windings
+         * than the operating point (the core adviser's one-winding stand-in, ABT #2560); see
+         * MagnetizingInductance::set_required_turns_ratios.
          */
         double calculate_saturation_current(OperatingPoint& operatingPoint,
                                             double temperature = Defaults().ambientTemperature,
-                                            bool proportion = true);
+                                            bool proportion = true,
+                                            std::optional<std::vector<double>> requiredTurnsRatios = std::nullopt);
 
         /**
          * @brief Rated (heat-limited) current: the steady DC current that raises the

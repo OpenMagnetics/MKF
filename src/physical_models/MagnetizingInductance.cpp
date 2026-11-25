@@ -468,8 +468,18 @@ struct MagnetizingCurrentStamp {
     std::optional<double> peakAnchorCurrent;
 };
 static MagnetizingCurrentStamp stamp_magnetizing_current(OperatingPoint* operatingPoint, Core& core, Coil& coil, std::optional<Topology> topology,
+                                                         const std::optional<std::vector<double>>& requiredTurnsRatios,
                                                          double magnetizingInductance, double frequency) {
     size_t numberWindings = coil.get_functional_description().size();
+    // The turns the balance test of the magnetizing current's DC sums the windings' ampere-turns with (ABT #2560): the
+    // coil's when it has every winding of the circuit; for a coil lacking some (the core adviser's one-winding
+    // stand-in), the design requirements' (Alf, 2026-11-25). Without either, the test throws MISSING_DATA when reached.
+    auto balanceTurnsRatios = [&]() -> std::vector<double> {
+        if (numberWindings < operatingPoint->get_excitations_per_winding().size() && requiredTurnsRatios) {
+            return requiredTurnsRatios.value();
+        }
+        return coil.get_turns_ratios();
+    };
     MagnetizingCurrentStamp stamp;
     // The MAS getters return copies, so the primary excitation's presence tests are read once, and the
     // excitation is copied only by the branches that edit it (nothing changes the operating point before them).
@@ -579,7 +589,9 @@ static MagnetizingCurrentStamp stamp_magnetizing_current(OperatingPoint* operati
                  numberWindings < operatingPoint->get_excitations_per_winding().size()
                      ? std::optional<std::vector<IsolationSide>>()
                      : std::optional<std::vector<IsolationSide>>(coil.get_isolation_sides()))) {
-        auto magnetizingCurrent = Inputs::get_multiport_inductor_magnetizing_current(*operatingPoint, magnetizingInductance, coil.get_turns_ratios(),
+        // From the voltage, the turns reach only the balance test (balanceTurnsRatios); the ampere-turn sum keeps the coil's.
+        auto magnetizingCurrent = Inputs::get_multiport_inductor_magnetizing_current(*operatingPoint, magnetizingInductance,
+            Inputs::is_multiport_inductor_magnetizing_current_from_voltage(primaryExcitation) ? balanceTurnsRatios() : coil.get_turns_ratios(),
             numberWindings < operatingPoint->get_excitations_per_winding().size()
                 ? std::optional<std::vector<IsolationSide>>()
                 : std::optional<std::vector<IsolationSide>>(coil.get_isolation_sides()), &stamp.peakAnchorCurrent);
@@ -599,8 +611,13 @@ static MagnetizingCurrentStamp stamp_magnetizing_current(OperatingPoint* operati
         stamp.biasFluxImposed = !addOffset;
         stamp.fromVoltage = true;
 
-        auto magnetizingCurrent = Inputs::calculate_magnetizing_current(*operatingPoint, 0, magnetizingInductance, turnsRatios, false,
-                                                                        sampledVoltageWaveform, &stamp.peakAnchorCurrent);
+        // The coil's isolation sides sign the windings' net ampere-turns (ABT #2560) when it has a winding for every
+        // excitation; otherwise MKF's index convention, as for the multiport inductor above. Their turns: balanceTurnsRatios.
+        auto magnetizingCurrent = Inputs::calculate_magnetizing_current(*operatingPoint, 0, magnetizingInductance, balanceTurnsRatios(), false,
+                                                                        sampledVoltageWaveform, &stamp.peakAnchorCurrent,
+            numberWindings < operatingPoint->get_excitations_per_winding().size()
+                ? std::optional<std::vector<IsolationSide>>()
+                : std::optional<std::vector<IsolationSide>>(coil.get_isolation_sides()));
 
         auto sampledMagnetizingCurrentWaveform = Inputs::calculate_sampled_waveform(magnetizingCurrent.get_waveform().value(), excitation.get_frequency());
         // Replace the stored waveform with the resampled (power-of-2)
@@ -1026,7 +1043,7 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
                 // The primary excitation's frequency: the stamp below replaces the excitation with a copy that keeps it.
                 const double excitationFrequency = operatingPoint->get_excitations_per_winding()[0].get_frequency();
 
-                auto stamp = stamp_magnetizing_current(operatingPoint, core, coil, _topology, modifiedMagnetizingInductance, frequency);
+                auto stamp = stamp_magnetizing_current(operatingPoint, core, coil, _topology, _requiredTurnsRatios, modifiedMagnetizingInductance, frequency);
                 biasFluxImposed = stamp.biasFluxImposed;
 
                 // The stamped magnetizing current, read once (the MAS getters return copies).
@@ -1642,6 +1659,7 @@ static SaturationVerdict sizing_saturation_verdict(Core& core, const SignalDescr
 }
 
 std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core core, Coil coil, int64_t numberTurns, Inputs* inputs) {
+    RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     if (inputs->get_operating_points().empty()) {
         throw InvalidInputException(ErrorCode::MISSING_DATA,
                                     "check_sizing_saturation: the inputs have no operating point, so there is no flux to check on core '" +
@@ -1669,6 +1687,7 @@ std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core
 }
 
 int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, DimensionalValues preferredValue) {
+    RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     const size_t numberOperatingPoints = inputs->get_operating_points().size();
     double desiredMagnetizingInductance = resolve_dimensional_values(
         inputs->get_design_requirements().get_magnetizing_inductance(), preferredValue);
@@ -2050,6 +2069,7 @@ double MagnetizingInductance::calculate_gap_from_saturation_constraint(Core core
                                                                        Inputs* inputs,
                                                                        double targetMagneticFluxDensity,
                                                                        double magnetizingCurrentPeak) {
+    RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     double desiredMagnetizingInductance = resolve_dimensional_values(inputs->get_design_requirements().get_magnetizing_inductance(), DimensionalValues::NOMINAL);
     double effectiveArea = core.get_processed_description()->get_effective_parameters().get_effective_area();
     
@@ -2195,6 +2215,7 @@ std::vector<CoreGap> MagnetizingInductance::calculate_gapping_from_number_turns_
                                                                                                Inputs* inputs,
                                                                                                GappingType gappingType,
                                                                                                size_t decimals) {
+    RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     double frequency = Defaults().coreAdviserFrequencyReference;
     double temperature = Defaults().ambientTemperature;
     // A primary with a current and no voltage: everything this function does to the operating point it also stores
@@ -2273,7 +2294,7 @@ std::vector<CoreGap> MagnetizingInductance::calculate_gapping_from_number_turns_
     // converter model's minimum Lm): read against the target's reluctance it scaled B by the ratio of the two
     // inductances (a forward transformer gapped to 364 uH, its current derived for 84.2 uH: 0.65 T for 0.15 T).
     if (excitationHasVoltage) {
-        stamp_magnetizing_current(&operatingPoint, core, coil, _topology, desiredMagnetizingInductance, frequency);
+        stamp_magnetizing_current(&operatingPoint, core, coil, _topology, _requiredTurnsRatios, desiredMagnetizingInductance, frequency);
         read_primary_excitation();
     }
 
@@ -2817,6 +2838,7 @@ std::pair<double, double> MagnetizingInductance::calculate_optimal_gap_and_turns
     double maxFluxDensity,
     double peakCurrent) 
 {
+    RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     auto constants = OpenMagnetics::Constants();
     double targetInductance = resolve_dimensional_values(
         inputs->get_design_requirements().get_magnetizing_inductance(), 

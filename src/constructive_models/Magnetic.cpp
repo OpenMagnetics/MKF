@@ -304,7 +304,8 @@ bool fits_maximum_dimensions(const std::vector<double>& magneticDimensions, Maxi
 }
 
 double Magnetic::calculate_saturation_current(OperatingPoint& operatingPoint,
-                                              double temperature, bool proportion) {
+                                              double temperature, bool proportion,
+                                              std::optional<std::vector<double>> requiredTurnsRatios) {
     // Operating-point variant: same B_sat·N·A_e/L identity, but L is
     // taken at the supplied operating point (DC-bias-rolled-off μ).
     // Use this when comparing against I_peak from the same OP — keeps
@@ -315,6 +316,7 @@ double Magnetic::calculate_saturation_current(OperatingPoint& operatingPoint,
     auto effectiveArea = get_mutable_core().get_effective_area();
 
     OpenMagnetics::MagnetizingInductance magnetizingInductanceCalc;
+    magnetizingInductanceCalc.set_required_turns_ratios(std::move(requiredTurnsRatios));
     auto inductanceOutput =
         magnetizingInductanceCalc.calculate_inductance_from_number_turns_and_gapping(
             get_mutable_core(), get_mutable_coil(), &operatingPoint);

@@ -3175,7 +3175,8 @@ Inputs inputs_autocomplete(Inputs inputs, std::optional<Magnetic> magnetic, json
                 requiredTurnsRatios.push_back(resolve_dimensional_values(turnsRatio));
             }
             if (magnetizingInductance) {
-                auto magnetizingCurrent = Inputs::calculate_magnetizing_current(operatingPoint, windingIndex, magnetizingInductance.value(), requiredTurnsRatios, true);
+                auto magnetizingCurrent = Inputs::calculate_magnetizing_current(operatingPoint, windingIndex, magnetizingInductance.value(), requiredTurnsRatios, true,
+                                                                                std::nullopt, nullptr, inputs.get_design_requirements().get_isolation_sides());
 
                 if (excitation.get_voltage() && excitation.get_voltage()->get_processed() && excitation.get_voltage()->get_processed()->get_duty_cycle()) {
                     auto processed = magnetizingCurrent.get_processed().value();

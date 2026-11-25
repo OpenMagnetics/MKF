@@ -827,6 +827,9 @@ std::pair<bool, double> MagneticFilterMagnetizingInductance::evaluate_magnetic(M
     for (size_t operatingPointIndex = 0; operatingPointIndex < inputs->get_operating_points().size(); ++operatingPointIndex) {
         auto operatingPoint = inputs->get_operating_points()[operatingPointIndex];
         OpenMagnetics::MagnetizingInductance magnetizingInductanceModel("ZHANG");
+        // ABT #2560 (Alf, 2026-11-25): the core adviser's one-winding stand-in coil has no turns ratios, so the
+        // balance test of the magnetizing current's DC reads the design requirements'.
+        magnetizingInductanceModel.set_required_turns_ratios(magnetizing_model_turns_ratios(*inputs));
 
         // ABT #2124 (Alf, 2026-10-28): a saturated part fails this filter on the verdict the other filters give
         // (ResultsAnalyzer::check_saturation, ABT #1855), at the point's temperature with the model's DC point. It

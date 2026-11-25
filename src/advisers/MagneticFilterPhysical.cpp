@@ -66,6 +66,7 @@ std::pair<bool, double> MagneticFilterSaturation::evaluate_magnetic(Magnetic* ma
             OpenMagnetics::MagnetizingInductance magnetizingInductanceObj;
 
             magnetizingInductanceObj.set_topology(magnetizing_model_topology(*inputs));
+            magnetizingInductanceObj.set_required_turns_ratios(magnetizing_model_turns_ratios(*inputs));
             // The model gives its numbers for a saturated core too (ABT #1855): the verdict is the saturation
             // check below on the flux density it returns, as analyze_results makes it.
             std::pair<MagnetizingInductanceOutput, SignalDescriptor> result =
@@ -195,7 +196,8 @@ std::pair<bool, double> MagneticFilterSaturation::evaluate_magnetic(Magnetic* ma
             double saturationCurrent;
             if (magnetic->get_mutable_core().resolve_material().get_material() == MAS::MaterialType::POWDER) {
                 OperatingPoint atOperatingPoint = operatingPoint;
-                saturationCurrent = magnetic->calculate_saturation_current(atOperatingPoint, hotTemperature, /*proportion=*/false);
+                saturationCurrent = magnetic->calculate_saturation_current(atOperatingPoint, hotTemperature, /*proportion=*/false,
+                                                                           magnetizing_model_turns_ratios(*inputs));
             }
             else {
                 saturationCurrent = magnetic->calculate_saturation_current(hotTemperature, /*proportion=*/false);

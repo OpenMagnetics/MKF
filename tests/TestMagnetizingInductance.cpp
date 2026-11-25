@@ -3783,16 +3783,19 @@ TEST_CASE("Test_Gapping_Of_A_Flyback_Near_The_Knee_Meets_Its_Target_Under_The_In
     settings.reset();
 }
 
-TEST_CASE("Test_Gapping_Under_DC_Bias_Refuses_A_Target_Inside_A_Step_Of_The_Inductance_Model", "[physical-model][magnetizing-inductance][gapping][dc-bias][abt-2550]") {
-    // The gap solve of Henry's LLC 150 W run (E 19/8/5 DMR25, 33:4:4 turns, 287 uH, 239 kHz), captured as it was called.
-    // The magnetizing current's DC is anchored on the primary's current while it carries the magnetizing MMF alone, so
-    // it depends on L; DMR25's permeability rises with that bias at a few A/m, and the model's DC solve has two
-    // operating points near a 0.0923 mm gap: L falls from 287.31 to 284.81 uH between two gaps 1e-16 m apart, and the
-    // target's 0.1 % band lies inside the step. The regula falsi closed its bracket on the step and spent its 80
-    // evaluations on one gap, then threw GAP_INVALID_DIMENSIONS, which read as an invalid input and ended the run.
-    // No gap gives the target: that is a refusal of this design, with its own code GAP_TARGET_NOT_REACHABLE, which
-    // callers switch on (never on the message).
-    settings.reset();
+namespace OpenMagnetics {
+Core get_core_with_ground_gapping(Core core, double gapLength);
+}
+
+namespace {
+// The ABT #2550 capture: Henry's LLC 150 W transformer (E 19/8/5 DMR25, 33:4:4, 239 kHz), with the settings it was
+// solved under. The inputs are processed by their constructor, as in the captured gap solve.
+struct LlcDmr25Fixture {
+    OpenMagnetics::Core core;
+    OpenMagnetics::Coil coil;
+    OpenMagnetics::Inputs inputs;
+};
+LlcDmr25Fixture load_llc_dmr25_fixture() {
     auto path = std::filesystem::path{std::source_location::current().file_name()}
                     .parent_path().append("testData").append("llc_e19_dmr25_gap_step_abt2550.json");
     REQUIRE(std::filesystem::exists(path));
@@ -3803,19 +3806,172 @@ TEST_CASE("Test_Gapping_Under_DC_Bias_Refuses_A_Target_Inside_A_Step_Of_The_Indu
     settings.set_coil_use_real_winding_geometry(fixture["settings"]["coilUseRealWindingGeometry"].get<bool>());
     settings.set_coil_litz_deformation(fixture["settings"]["coilLitzDeformation"].get<bool>());
     settings.set_core_losses_requested_model(CoreLossesModels::IGSE);
-    OpenMagnetics::Core core(fixture["core"]);
-    OpenMagnetics::Coil coil(fixture["coil"]);
-    OpenMagnetics::Inputs inputs(fixture["inputs"]);
+    return {OpenMagnetics::Core(fixture["core"]), OpenMagnetics::Coil(fixture["coil"]), OpenMagnetics::Inputs(fixture["inputs"])};
+}
+}
+
+TEST_CASE("Test_Llc_Transformer_Magnetizing_Inductance_Is_Continuous_In_The_Gap_Without_A_DC_Bias", "[physical-model][magnetizing-inductance][dc-bias][abt-2560]") {
+    // ABT #2560 (Alf, 2026-11-24, "no DC for a balanced bipolar current"): the LLC's primary voltage is volt-second
+    // balanced and its windings' net ampere-turns average zero (the centre-tapped halves carry +3.13 A and -3.13 A), so
+    // its magnetizing current gets no DC anchor and the core sits at H_dc = 0. Before, the DC was anchored where the
+    // primary carries the magnetizing MMF alone, at the converter's L_m against this core's: an L-dependent bias that,
+    // on DMR25 (mu rising with H at a few A/m), gave the DC solve two roots. L(gap) stepped from 287.31 to 284.81 uH
+    // between these two gaps, 1e-16 m apart (H_dc 1.87 -> 0.90 A/m), and at 0.03 and 0.2 mm the solve settled on the
+    // saturated mu_r = 1 state: 0.83 uH, H_dc 2.0e5 A/m.
+    settings.reset();
+    auto fixture = load_llc_dmr25_fixture();
     MagnetizingInductance model(ReluctanceModels::ZHANG);
-    std::optional<ErrorCode> code;
-    try {
-        model.calculate_gapping_from_number_turns_and_inductance(core, coil, &inputs, GappingType::GROUND, 5);
+    const auto designOperatingPoint = fixture.inputs.get_operating_points()[0];
+    auto inductance_and_bias = [&](double gap) {
+        auto operatingPoint = designOperatingPoint;
+        auto result = model.calculate_inductance_and_magnetic_flux_density(get_core_with_ground_gapping(fixture.core, gap), fixture.coil, &operatingPoint);
+        auto dcBiasPoint = model.get_last_dc_bias_point();
+        REQUIRE(dcBiasPoint);
+        return std::make_pair(resolve_dimensional_values(result.first.get_magnetizing_inductance()), dcBiasPoint->magneticFieldDcBias);
+    };
+    // A flat magnetizing current read through the core: rounding leaves at most femtoamperes of mean, so H_dc is zero
+    // to within 1e-6 A/m, six orders below the 1.87 A/m of the step.
+    const double noBias = 1e-6;
+    {
+        auto [belowInductance, belowBias] = inductance_and_bias(9.232188587560001e-05);
+        auto [aboveInductance, aboveBias] = inductance_and_bias(9.232188587570001e-05);
+        INFO("L " << belowInductance * 1e6 << " -> " << aboveInductance * 1e6 << " uH, H_dc " << belowBias << " -> " << aboveBias << " A/m");
+        // 1e-16 m on a 0.0923 mm gap moves a continuous L(gap) by about 1e-12 of itself.
+        CHECK(fabs(aboveInductance / belowInductance - 1) < 1e-9);
+        CHECK(fabs(belowBias) < noBias);
+        CHECK(fabs(aboveBias) < noBias);
     }
-    catch (const OpenMagneticsException& e) {
-        INFO(e.what());
-        code = e.code();
+    for (double gap : {0.03e-3, 0.2e-3}) {
+        auto [inductance, bias] = inductance_and_bias(gap);
+        INFO("gap " << gap * 1e3 << " mm: L " << inductance * 1e6 << " uH, H_dc " << bias << " A/m");
+        // The saturated state was 0.83 uH; the unbiased core gives hundreds of uH at these gaps.
+        CHECK(inductance > 100e-6);
+        CHECK(fabs(bias) < noBias);
     }
+    settings.reset();
+}
+
+TEST_CASE("Test_Gapping_Under_DC_Bias_Settles_On_An_Llc_Transformer_Without_A_DC_Bias", "[physical-model][magnetizing-inductance][gapping][dc-bias][abt-2560]") {
+    // ABT #2560: the gap solve of the ABT #2550 capture (287 uH with 33 turns) settles once the LLC's magnetizing current
+    // carries no DC: L(gap) has no step for its bracket to close on.
+    settings.reset();
+    auto fixture = load_llc_dmr25_fixture();
+    MagnetizingInductance model(ReluctanceModels::ZHANG);
+    std::vector<CoreGap> gaps;
+    REQUIRE_NOTHROW(gaps = model.calculate_gapping_from_number_turns_and_inductance(fixture.core, fixture.coil, &fixture.inputs, GappingType::GROUND, 5));
+    REQUIRE(!gaps.empty());
+    auto operatingPoint = fixture.inputs.get_operating_points()[0];
+    OpenMagnetics::Core gappedCore = fixture.core;
+    gappedCore.get_mutable_functional_description().set_gapping(gaps);
+    gappedCore.process_gap_or_throw();
+    double inductance = resolve_dimensional_values(model.calculate_inductance_and_magnetic_flux_density(gappedCore, fixture.coil, &operatingPoint).first.get_magnetizing_inductance());
+    INFO("gap " << gaps[0].get_length() * 1e3 << " mm, L " << inductance * 1e6 << " uH");
+    // The returned gap is rounded to 0.01 mm; the design's band is 258.3-315.7 uH.
+    CHECK(inductance > 258.3e-6);
+    CHECK(inductance < 315.7e-6);
+    settings.reset();
+}
+
+TEST_CASE("Test_Magnetizing_Current_Keeps_Its_DC_Anchor_When_The_Currents_Carry_A_Real_DC", "[processor][inputs][magnetizing-current][dc-bias][abt-2560]") {
+    // ABT #2560: only a volt-second balanced voltage whose windings' net ampere-turns average zero loses its DC anchor.
+    // A flyback (DCM: dead-time anchor; CCM: peak anchor) and a forward (its reset anchor) keep theirs bit for bit:
+    // the DCs below are base dc14c67b's, from Inputs::calculate_magnetizing_current at the stated L (closed-axis
+    // trapezoid average, compared bit for bit). The balanced ones are measured as the sampled waveform they are (open
+    // axis, the frequency given: the convention the integration constant is removed in, ABT #1713). There the ABT #2550
+    // LLC had a 10.5 mA DC anchor on base and has none. The ABT #1469 DAB had none on base already (-6e-18 A); its
+    // 0.31 mA closed-axis "DC" was the trapezoid's reading of a mean-free sampled waveform, not an anchor.
+    settings.reset();
+    auto magnetizing_current_dc = [](const std::string& name, size_t operatingPointIndex, double magnetizingInductance) {
+        auto path = std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("testData").append(name);
+        REQUIRE(std::filesystem::exists(path));
+        std::ifstream file(path);
+        json fixture = json::parse(file);
+        json inputs = fixture.contains("inputs") ? fixture["inputs"] : fixture;
+        std::vector<double> turnsRatios;
+        for (auto& turnsRatio : inputs["designRequirements"]["turnsRatios"]) {
+            turnsRatios.push_back(resolve_dimensional_values(turnsRatio.get<DimensionWithTolerance>()));
+        }
+        std::optional<std::vector<IsolationSide>> isolationSides;
+        if (inputs["designRequirements"].contains("isolationSides") && !inputs["designRequirements"]["isolationSides"].is_null()) {
+            isolationSides = inputs["designRequirements"]["isolationSides"].get<std::vector<IsolationSide>>();
+        }
+        auto operatingPoint = inputs["operatingPoints"][operatingPointIndex].get<OperatingPoint>();
+        auto magnetizingCurrent = OpenMagnetics::Inputs::calculate_magnetizing_current(operatingPoint, 0, magnetizingInductance, turnsRatios, false,
+                                                                                      std::nullopt, nullptr, isolationSides);
+        const auto waveform = magnetizingCurrent.get_waveform().value();
+        double peak = 0;
+        for (auto value : waveform.get_data()) {
+            peak = std::max(peak, fabs(value));
+        }
+        const double frequency = operatingPoint.get_excitations_per_winding()[0].get_frequency();
+        return std::make_tuple(OpenMagnetics::Inputs::calculate_waveform_average(waveform), peak,
+                               OpenMagnetics::Inputs::calculate_waveform_average(waveform, frequency));
+    };
+    CHECK(std::get<0>(magnetizing_current_dc("Test_Magnetizing_Current_Dcm_Flyback_Balanced.json", 0, 100e-6)) == 1.9891732283464538);
+    CHECK(std::get<0>(magnetizing_current_dc("fast_adviser_flyback_65W_bug.json", 0, 400e-6)) == 0.70878189991568286);
+    CHECK(std::get<0>(magnetizing_current_dc("fast_adviser_flyback_65W_bug.json", 1, 400e-6)) == 0.16916800921053957);
+    CHECK(std::get<0>(magnetizing_current_dc("abt2289_flyback_eq26_secondary_bundles.json", 0, 300e-6)) == 0.46198374413847576);
+    CHECK(std::get<0>(magnetizing_current_dc("abt2289_flyback_eq26_secondary_bundles.json", 1, 300e-6)) == -0.33373247392069172);
+    CHECK(std::get<0>(magnetizing_current_dc("forward-228w-19v-transformer.json", 0, 1.2e-3)) == 0.23856893490682998);
+    CHECK(std::get<0>(magnetizing_current_dc("forward-200k-5v-50a-transformer.json", 0, 500e-6)) == 0.19474489867900599);
+    for (auto [name, magnetizingInductance] : std::vector<std::pair<std::string, double>>{{"llc_e19_dmr25_gap_step_abt2550.json", 287e-6},
+                                                                                          {"abt1469_dab_1k5w_400v_48v_transformer.json", 1e-3}}) {
+        auto [closedAverage, peak, dc] = magnetizing_current_dc(name, 0, magnetizingInductance);
+        INFO(name << ": DC " << dc << " A, peak " << peak << " A");
+        // A mean-free integral: its average is rounding, far below a billionth of its peak.
+        CHECK(fabs(dc) < 1e-9 * peak);
+    }
+    settings.reset();
+}
+
+TEST_CASE("Test_Magnetizing_Inductance_Of_A_Stand_In_Coil_Reads_The_Design_Turns_Ratios", "[physical-model][magnetizing-inductance][dc-bias][abt-2560]") {
+    // ABT #2560 (Alf, 2026-11-25, "use the requirements' ratios"): the core adviser judges a transformer's cores with a
+    // one-winding stand-in coil, which has no turns for the windings it lacks. The balance test of the magnetizing
+    // current's DC sums every winding's ampere-turns, so it reads the design requirements' turns ratios; without them
+    // it throws MISSING_DATA instead of guessing them. On the ABT #2550 LLC (33:4:4), the stand-in then carries the
+    // same magnetizing current, and so the same inductance, as the coil with every winding.
+    settings.reset();
+    auto fixture = load_llc_dmr25_fixture();
+    REQUIRE(fixture.inputs.get_design_requirements().get_turns_ratios().size() == 2);
+    REQUIRE(fixture.coil.get_functional_description().size() == 3);
+    OpenMagnetics::Coil standIn;
+    standIn.set_bobbin(fixture.coil.get_bobbin());
+    standIn.get_mutable_functional_description().push_back(fixture.coil.get_functional_description()[0]);
+    const auto core = get_core_with_ground_gapping(fixture.core, 0.1e-3);
+    const auto designOperatingPoint = fixture.inputs.get_operating_points()[0];
+    auto inductance = [&](MagnetizingInductance& model, const OpenMagnetics::Coil& coil) {
+        auto operatingPoint = designOperatingPoint;
+        return resolve_dimensional_values(model.calculate_inductance_and_magnetic_flux_density(core, coil, &operatingPoint).first.get_magnetizing_inductance());
+    };
+
+    MagnetizingInductance fullModel(ReluctanceModels::ZHANG);
+    const double fullInductance = inductance(fullModel, fixture.coil);
+
+    MagnetizingInductance standInModel(ReluctanceModels::ZHANG);
+    standInModel.set_required_turns_ratios(magnetizing_model_turns_ratios(fixture.inputs));
+    const double standInInductance = inductance(standInModel, standIn);
+    INFO("full coil " << fullInductance * 1e6 << " uH, stand-in " << standInInductance * 1e6 << " uH");
+    CHECK(fabs(standInInductance / fullInductance - 1) < 1e-9);
+
+    auto missing_data_code = [&](MagnetizingInductance& model) {
+        std::optional<ErrorCode> code;
+        try {
+            inductance(model, standIn);
+        }
+        catch (const OpenMagneticsException& e) {
+            INFO(e.what());
+            code = e.code();
+        }
+        return code;
+    };
+    // No turns ratios given: the stand-in cannot sum its windings' ampere-turns.
+    MagnetizingInductance withoutRatios(ReluctanceModels::ZHANG);
+    auto code = missing_data_code(withoutRatios);
     REQUIRE(code);
-    CHECK(code.value() == ErrorCode::GAP_TARGET_NOT_REACHABLE);
+    CHECK(code.value() == ErrorCode::MISSING_DATA);
+    // Design requirements without turns ratios: none to give.
+    auto inputsWithoutRatios = fixture.inputs;
+    inputsWithoutRatios.get_mutable_design_requirements().set_turns_ratios({});
+    CHECK(!magnetizing_model_turns_ratios(inputsWithoutRatios));
     settings.reset();
 }

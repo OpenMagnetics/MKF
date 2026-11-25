@@ -351,6 +351,7 @@ Mas CoreAdviser::post_process_core(Magnetic magnetic, Inputs inputs, const Magne
         auto operatingPoint = inputs.get_operating_point(operatingPointIndex);
 
         _magneticSimulator.set_topology(magnetizing_model_topology(inputs));
+        _magneticSimulator.set_required_turns_ratios(magnetizing_model_turns_ratios(inputs));
         MagnetizingInductanceOutput magnetizingInductanceOutput = _magneticSimulator.calculate_magnetizing_inductance(operatingPoint, magnetic);
         // calculate_magnetizing_inductance() re-evaluated the magnetizing current — the flux /
         // saturation driver, which scales with 1/Lm — at THIS core's achieved inductance (Np^2 /
@@ -424,7 +425,8 @@ Inputs pre_process_inputs(Inputs inputs) {
             for (auto& turnsRatio : inputs.get_design_requirements().get_turns_ratios()) {
                 turnsRatios.push_back(resolve_dimensional_values(turnsRatio));
             }
-            auto magnetizingCurrent = Inputs::calculate_magnetizing_current(operatingPoint, 0, magnetizingInductance, turnsRatios, false);
+            auto magnetizingCurrent = Inputs::calculate_magnetizing_current(operatingPoint, 0, magnetizingInductance, turnsRatios, false, std::nullopt, nullptr,
+                                                                            inputs.get_design_requirements().get_isolation_sides());
             operatingPoint.get_mutable_excitations_per_winding()[0].set_magnetizing_current(magnetizingCurrent);
         }
     }

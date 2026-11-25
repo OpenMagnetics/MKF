@@ -33,6 +33,7 @@ Mas MagneticSimulator::simulate(const Inputs& inputs, const Magnetic& magnetic, 
     // with the extremes asked, not once per harmonic and thermal iteration (ABT #2410).
     LogOnceScope logOnceScope;
     set_topology(magnetizing_model_topology(inputs));
+    set_required_turns_ratios(magnetizing_model_turns_ratios(inputs));
     Mas mas;
     std::vector<Outputs> outputs;
     std::vector<OperatingPoint> simulatedOperatingPoints;

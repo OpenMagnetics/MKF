@@ -53,6 +53,24 @@ class MagnetizingInductance {
     // operating point alone cannot tell them apart; the topology decides which magnetizing
     // current drives the core.
     std::optional<Topology> _topology;
+    // The design's turns ratios (designRequirements.turnsRatios, resolved: magnetizing_model_turns_ratios). A coil
+    // with fewer windings than the circuit (the core adviser's one-winding stand-in) has no turns for the windings it
+    // lacks, and the balance test of the magnetizing current's DC (Inputs::is_ampere_turn_current_balanced, ABT #2560)
+    // reads them from here (Alf, 2026-11-25: "use the requirements' ratios"). A coil with every winding uses its own.
+    std::optional<std::vector<double>> _requiredTurnsRatios;
+    // Sets _requiredTurnsRatios from an Inputs for the life of a calculation that is given one, and restores the
+    // previous value after it, so the Inputs-taking methods below need no setter call from their caller.
+    struct RequiredTurnsRatiosScope {
+        MagnetizingInductance& model;
+        std::optional<std::vector<double>> previous;
+        RequiredTurnsRatiosScope(MagnetizingInductance& magnetizingInductance, const Inputs& inputs)
+            : model(magnetizingInductance), previous(magnetizingInductance._requiredTurnsRatios) {
+            model._requiredTurnsRatios = magnetizing_model_turns_ratios(inputs);
+        }
+        ~RequiredTurnsRatiosScope() { model._requiredTurnsRatios = std::move(previous); }
+        RequiredTurnsRatiosScope(const RequiredTurnsRatiosScope&) = delete;
+        RequiredTurnsRatiosScope& operator=(const RequiredTurnsRatiosScope&) = delete;
+    };
 
     // The turns solve of calculate_number_turns_from_gapping_and_inductance at ONE operating point of
     // inputs (its frequency, temperature and DC bias), verified there (finite, not saturated, meets the
@@ -65,6 +83,9 @@ class MagnetizingInductance {
     // Callers that hold the design's Inputs set the topology before calculating, for every
     // design, so an object reused across designs never keeps a previous design's value.
     void set_topology(std::optional<Topology> topology) { _topology = topology; }
+    // Set beside the topology, for every design: the design requirements' turns ratios (magnetizing_model_turns_ratios),
+    // read only for a coil with fewer windings than the operating point (see _requiredTurnsRatios).
+    void set_required_turns_ratios(std::optional<std::vector<double>> turnsRatios) { _requiredTurnsRatios = std::move(turnsRatios); }
 
     MagnetizingInductance() {
         _models["gapReluctance"] = to_string(Defaults().reluctanceModelDefault);

@@ -4049,6 +4049,7 @@ TEST_CASE("Test_MagnetizingInductance_Transformer_Stand_In_Coil_Flux_Equals_Full
     auto fullCoil = OpenMagneticsTesting::get_quick_coil({28, 4}, {1, 1}, "ETD 34/17/11");
 
     OpenMagnetics::MagnetizingInductance magnetizingInductance("ZHANG");
+    magnetizingInductance.set_required_turns_ratios(magnetizing_model_turns_ratios(inputs));
     auto standInOperatingPoint = inputs.get_operating_point(0);
     auto fullOperatingPoint = inputs.get_operating_point(0);
     auto standIn = magnetizingInductance.calculate_inductance_and_magnetic_flux_density(core, standInCoil, &standInOperatingPoint);

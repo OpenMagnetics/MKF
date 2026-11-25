@@ -197,6 +197,11 @@ class MagneticSimulator {
         void set_topology(std::optional<Topology> topology) {
             _magnetizingInductanceModel.set_topology(topology);
         }
+        // The design's turns ratios for a coil lacking windings (see
+        // MagnetizingInductance::set_required_turns_ratios), set like the topology.
+        void set_required_turns_ratios(std::optional<std::vector<double>> turnsRatios) {
+            _magnetizingInductanceModel.set_required_turns_ratios(std::move(turnsRatios));
+        }
 
         // One output per operating point. A point with no thermal operating point
         // (NoThermalOperatingPointException, ABT #1876, Alf 2026-10-14) gets its core and winding losses

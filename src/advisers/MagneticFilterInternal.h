@@ -67,6 +67,7 @@ inline double stamped_magnetizing_current_peak(const OperatingPoint& operatingPo
 inline double model_magnetizing_current_peak(const Core& core, const Coil& coil, const Inputs& inputs, OperatingPoint operatingPoint) {
     MagnetizingInductance magnetizingInductanceModel;
     magnetizingInductanceModel.set_topology(magnetizing_model_topology(inputs));
+    magnetizingInductanceModel.set_required_turns_ratios(magnetizing_model_turns_ratios(inputs));
     magnetizingInductanceModel.calculate_inductance_and_magnetic_flux_density(core, coil, &operatingPoint);
     return stamped_magnetizing_current_peak(operatingPoint);
 }
