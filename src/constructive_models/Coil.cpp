@@ -17903,7 +17903,19 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
         for (size_t parallelIndex = 0; parallelIndex < numberParallels; ++parallelIndex) {
             double remainingSlots = slots - slotIndex;
             const double numberTurns = double(turnsPerParallel[parallelIndex]);
-            double remainingTurnsBeforeThisParallel = numberTurns * remainingParallelsProportion[parallelIndex];
+            // ABT #2574: the turns still to place are a whole number, and so is every slot's share; the
+            // proportion is that share over the parallel's turns, never the remaining proportion itself.
+            // That one is the caller's running difference of shares and carries its rounding: after
+            // 3/13 + 3/13 + 3/13 + 3/13 + 1/13 it read -1.67e-16, and handing it out as the last layer's
+            // share wrote a negative parallelsProportion, below the MAS minimum of 0, into a 13-turn,
+            // 4-parallel litz coil.
+            const long long remainingWholeTurns = std::llround(numberTurns * remainingParallelsProportion[parallelIndex]);
+            if (remainingWholeTurns < 0) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                    "Parallel " + std::to_string(parallelIndex) + " has a negative number of turns left to place (" +
+                    std::to_string(remainingWholeTurns) + ")");
+            }
+            double remainingTurnsBeforeThisParallel = double(remainingWholeTurns);  // +0.0 when none are left, never -0.0
             double numberTurnsToAddToCurrentParallel = ceil(roundFloat(remainingTurnsBeforeThisParallel / remainingSlots * slotRelativeProportion, 10));
             // double numberTurnsToAddToCurrentParallel = ceil(numberTurns * totalParallelsProportion[parallelIndex] / slots);
             double remainingTurnsAfterThisParallel = remainingTurnsBeforeThisParallel - numberTurnsToAddToCurrentParallel;
@@ -17911,7 +17923,7 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
             if (remainingTurnsAfterThisParallel < remainingSlotsAfterThisOne) {
                 numberTurnsToAddToCurrentParallel = ceil(roundFloat(remainingTurnsBeforeThisParallel / remainingSlots, 10));
             }
-            double proportionParallelsThisSection = std::min(remainingParallelsProportion[parallelIndex], numberTurnsToAddToCurrentParallel / numberTurns);
+            double proportionParallelsThisSection = std::min(remainingTurnsBeforeThisParallel, numberTurnsToAddToCurrentParallel) / numberTurns;
             physicalTurnsThisSlot += numberTurnsToAddToCurrentParallel;
             slotParallelsProportion[parallelIndex] = proportionParallelsThisSection;
         }
