@@ -1465,3 +1465,104 @@ TEST_CASE("Test_Flyback_Waveform_On_A_Floor_Has_The_Peak_To_Peak_Of_Its_Ramp", "
         CHECK_THAT(processed.get_peak_to_peak().value(), Catch::Matchers::WithinAbs(0.07, 1e-12));
     }
 }
+
+namespace {
+// ABT #2575's probe: a 60 Hz sine of linePeak with a +/-2 A, 18 kHz triangle riding on it, given by
+// knots every half switching period (the triangle's corners) divided `subdivision` times. Every knot
+// count describes the SAME piecewise-linear triangle; only the line sine's chords change.
+Waveform line_choke_current(size_t subdivision, double linePeak) {
+    const double line = 60, switching = 18e3, ripple = 2;
+    const size_t intervals = size_t(2 * switching / line) * subdivision;
+    std::vector<double> time, data;
+    for (size_t k = 0; k <= intervals; ++k) {
+        const double t = double(k) / (2 * switching * double(subdivision));
+        // The triangle's corners sit on whole half periods; read its phase from the knot index, exactly.
+        const double phase = double(k % (2 * subdivision)) / double(subdivision);  // 0..2
+        const double triangle = phase < 1 ? -ripple + 2 * ripple * phase : ripple - 2 * ripple * (phase - 1);
+        time.push_back(t);
+        data.push_back(linePeak * std::sin(2 * std::numbers::pi * line * t) + triangle);
+    }
+    Waveform waveform;
+    waveform.set_time(time);
+    waveform.set_data(data);
+    return waveform;
+}
+constexpr double lineChokePeak = 125 * std::numbers::sqrt2;
+// Amplitude of the n-th (odd) harmonic of a triangle of peak 2 A: 8 x 2 / (pi^2 n^2).
+double triangle_harmonic(size_t n) { return 16 / (std::numbers::pi * std::numbers::pi * double(n * n)); }
+}  // namespace
+
+
+TEST_CASE("Test_Harmonics_Of_Dense_Knots_Do_Not_Depend_On_The_Knot_Count", "[processor][waveform-processor][harmonics][bug]") {
+    // ABT #2575: 601, 1201 and 2401 knots of one waveform gave its 18 kHz harmonic as 1.212, 1.510 and
+    // 1.593 A against the exact 16 / pi^2 = 1.621 A: knots denser than the 128-point grid were resampled
+    // at 1024, 2048 and 4096 points, and the samples' interpolant kept none of the corners between two
+    // samples. Tolerance: 1e-9 relative (the method's remainder is ~1e-15).
+    for (size_t subdivision : {1, 2, 4, 8}) {
+        CAPTURE(subdivision);
+        auto waveform = line_choke_current(subdivision, lineChokePeak);
+        auto harmonics = WaveformProcessor::calculate_harmonics_data(waveform, 60, false);
+        const auto& amplitudes = harmonics.get_amplitudes();
+        const size_t intervals = 600 * subdivision;
+        // The list keeps the length it had: harmonics 0..M/2, M the knot count's power of 2.
+        size_t numberSamples = 1;
+        while (numberSamples < intervals + 1) numberSamples *= 2;
+        REQUIRE(amplitudes.size() == numberSamples / 2 + 1);
+        CHECK_THAT(harmonics.get_frequencies()[300], Catch::Matchers::WithinRel(18e3, 1e-12));
+        CHECK_THAT(amplitudes[300], Catch::Matchers::WithinRel(triangle_harmonic(1), 1e-9));
+        if (amplitudes.size() > 900) {
+            CHECK_THAT(amplitudes[900], Catch::Matchers::WithinRel(triangle_harmonic(3), 1e-9));
+        }
+        // The line sine through `intervals` uniform knots is the interpolant of its samples:
+        // amplitude linePeak x sinc^2(pi / intervals), exactly.
+        const double x = std::numbers::pi / double(intervals);
+        CHECK_THAT(amplitudes[1], Catch::Matchers::WithinRel(lineChokePeak * std::pow(std::sin(x) / x, 2), 1e-9));
+    }
+}
+
+TEST_CASE("Test_Harmonics_Of_Dense_Knots_Have_No_Aliases", "[processor][waveform-processor][harmonics][bug]") {
+    // ABT #2575: without the line sine, the triangle's 900th harmonic (beyond the 1024-point grid's
+    // 512) folded onto the 124th, 1024 - 900, as a 7.44 kHz line. A triangle of 300 periods has
+    // harmonics at multiples of 300 only.
+    auto waveform = line_choke_current(1, 0);
+    auto harmonics = WaveformProcessor::calculate_harmonics_data(waveform, 60, false);
+    const auto& amplitudes = harmonics.get_amplitudes();
+    REQUIRE(amplitudes.size() == 513);
+    CHECK_THAT(amplitudes[300], Catch::Matchers::WithinRel(triangle_harmonic(1), 1e-9));
+    for (size_t k = 1; k < amplitudes.size(); ++k) {
+        if (k == 300) continue;
+        CAPTURE(k);
+        CHECK(amplitudes[k] < 1e-9);
+    }
+}
+
+TEST_CASE("Test_Harmonics_Of_Dense_Uneven_Knots_Match_The_Closed_Form", "[processor][waveform-processor][harmonics]") {
+    // The O(M log M) series of dense knots against the O(knots x harmonics) closed form, on an uneven
+    // axis with a step and repeated knots: 300 knots, harmonics 0..256.
+    std::mt19937 generator(2575);
+    std::uniform_real_distribution<double> unit(0, 1);
+    const double period = 1e-5;
+    std::vector<double> time{0};
+    for (size_t i = 0; i < 298; ++i) time.push_back(unit(generator) * period);
+    time.push_back(period);
+    std::sort(time.begin(), time.end());
+    time[150] = time[149];  // a step
+    time[200] = time[199];  // and a repeated knot below
+    std::vector<double> data;
+    for (size_t i = 0; i < time.size(); ++i) data.push_back(std::sin(2 * std::numbers::pi * time[i] / period) + 0.3 * (unit(generator) - 0.5));
+    data[200] = data[199];
+    data.back() = data.front() + 0.1;  // the period closes with a step too
+    Waveform waveform;
+    waveform.set_time(time);
+    waveform.set_data(data);
+    const auto series = WaveformProcessor::calculate_fourier_series(waveform, 1 / period);
+    const auto reference = WaveformProcessor::calculate_exact_fourier_coefficients(time, data, 256);
+    REQUIRE(series.coefficients.size() == reference.size());
+    CHECK(series.period == period);
+    CHECK(series.timeOrigin == 0);
+    for (size_t k = 0; k < reference.size(); ++k) {
+        CAPTURE(k);
+        CHECK(std::abs(series.coefficients[k] - reference[k]) < 1e-12);
+    }
+}
+

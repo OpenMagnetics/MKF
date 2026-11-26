@@ -1718,6 +1718,322 @@ std::vector<std::complex<double>> uniform_samples_exact_coefficients(const Wavef
     }
     return coefficients;
 }
+
+// The DFT of x (size a power of 2), in place: decimation in frequency like fft, but each stage walks its blocks with
+// unit stride and reads its twiddles from a table e^{-2 pi j m / N} built once per size and thread (fft walks every
+// block once per twiddle, N / len apart, which for N in the thousands misses the cache on every butterfly). For the
+// moment spectra of dense_knots_exact_coefficients only: it rounds differently from fft, so the paths that have
+// always used fft keep it.
+void fft_unit_stride(std::vector<std::complex<double>>& x) {
+    const size_t N = x.size();
+    if (N < 2) {
+        return;
+    }
+    // Per stage of half-length h (N/2, N/4, ..., 1) its h twiddles e^{-2 pi j m / (2 h)}, stored one stage after the
+    // other so every stage reads them in order; and the bit-reversal permutation as swap pairs.
+    thread_local std::vector<double> twiddles;
+    thread_local std::vector<std::pair<uint32_t, uint32_t>> swaps;
+    thread_local size_t tablesSize = 0;
+    if (tablesSize != N) {
+        twiddles.clear();
+        for (size_t half = N / 2; half >= 1; half /= 2) {
+            for (size_t m = 0; m < half; ++m) {
+                const double angle = -kWaveformPi * static_cast<double>(m) / static_cast<double>(half);
+                twiddles.push_back(std::cos(angle));
+                twiddles.push_back(std::sin(angle));
+            }
+        }
+        unsigned int bits = 0;
+        while ((size_t(1) << bits) < N) {
+            ++bits;
+        }
+        swaps.clear();
+        for (size_t a = 0; a < N; ++a) {
+            size_t b = 0;
+            for (unsigned int bit = 0; bit < bits; ++bit) {
+                b |= ((a >> bit) & 1u) << (bits - 1 - bit);
+            }
+            if (b > a) {
+                swaps.emplace_back(static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            }
+        }
+        tablesSize = N;
+    }
+    double* values = reinterpret_cast<double*>(x.data());
+    const double* table = twiddles.data();
+    for (size_t half = N / 2; half >= 1; half /= 2) {
+        const size_t length = 2 * half;
+        for (size_t start = 0; start < N; start += length) {
+            double* top = values + 2 * start;
+            double* bottom = values + 2 * (start + half);
+            for (size_t j = 0; j < half; ++j) {
+                const double ur = top[2 * j], ui = top[2 * j + 1];
+                const double vr = bottom[2 * j], vi = bottom[2 * j + 1];
+                const double wr = table[2 * j], wi = table[2 * j + 1];
+                const double dr = ur - vr, di = ui - vi;
+                top[2 * j] = ur + vr;
+                top[2 * j + 1] = ui + vi;
+                bottom[2 * j] = dr * wr - di * wi;
+                bottom[2 * j + 1] = dr * wi + di * wr;
+            }
+        }
+        table += 2 * half;
+    }
+    for (const auto& [a, b] : swaps) {
+        std::swap(x[a], x[b]);
+    }
+}
+
+// Gauss-Legendre nodes and weights on [0, 1], exact for polynomials up to degree 2 n - 1.
+// Newton on P_n from the Chebyshev guesses; computed once per n.
+void gauss_legendre_unit_interval(size_t n, std::vector<double>& nodes, std::vector<double>& weights) {
+    nodes.assign(n, 0);
+    weights.assign(n, 0);
+    auto legendre = [n](double at, double& value, double& slope) {
+        double p0 = 1, p1 = at;
+        for (size_t order = 2; order <= n; ++order) {
+            double p2 = ((2.0 * static_cast<double>(order) - 1) * at * p1 - (static_cast<double>(order) - 1.0) * p0) / static_cast<double>(order);
+            p0 = p1;
+            p1 = p2;
+        }
+        value = p1;
+        slope = static_cast<double>(n) * (at * p1 - p0) / (at * at - 1);
+    };
+    for (size_t i = 0; i < n; ++i) {
+        double x = std::cos(kWaveformPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(n) + 0.5));
+        double value = 0, derivative = 0;
+        bool converged = false;
+        for (int iteration = 0; iteration < 100 && !converged; ++iteration) {
+            legendre(x, value, derivative);
+            double step = value / derivative;
+            x -= step;
+            converged = std::fabs(step) < 1e-15;
+        }
+        if (!converged) {
+            throw CalculationException(ErrorCode::CALCULATION_DIVERGED, "Gauss-Legendre node " + std::to_string(i) + " of " + std::to_string(n) + " did not converge");
+        }
+        legendre(x, value, derivative);
+        nodes[i] = 0.5 * (1 - x);
+        weights[i] = 1.0 / ((1 - x * x) * derivative * derivative);  // 2 / ((1 - x^2) P_n'^2) on [-1, 1], halved for [0, 1]
+    }
+}
+
+// Exact Fourier coefficients c_0..c_{M/2} of the PERIODIC piecewise-linear waveform through the
+// knots (time, data) on a CLOSED axis (last knot at t0 + T), M a power of 2, in O(P M log M + P
+// knots) rather than the closed form's O(knots x M) (ABT #2575). The waveform is split as
+// x = x_s + e:
+//  - x_s is the linear interpolant of x at the M instants t_m = t0 + m T / M, whose series is
+//    exact by uniform_samples_exact_coefficients (DFT_M times sinc^2);
+//  - e = x - x_s is piecewise linear and lives only in the cells [t_m, t_m+1] that hold a knot
+//    (it is 0 at every instant where x_s samples x). With u = (t - tc_m) / h in [-1/2, 1/2] around
+//    the cell centre tc_m = t0 + (m + 1/2) h, h = T / M, and theta_k = 2 pi k / M,
+//      c_k(e) = 1/T e^{-j theta_k / 2} sum_p (-j theta_k)^p / p! DFT_M[mu_p](k),
+//      mu_p[m] = int_cell e(t) u^p dt,
+//    and |theta_k u| <= pi / 2 for k <= M / 2, so the series is cut after p = 21, where its
+//    remainder is below 3e-16 of int |e|.
+// Resampling x at M points and keeping only x_s (what this replaces) misplaced every corner that
+// fell between two instants: an 18 kHz triangle given by its 601 corners per 60 Hz line period
+// read 25 % low in 1024 samples, and its 900th harmonic aliased to the 124th.
+std::vector<std::complex<double>> dense_knots_exact_coefficients(const std::vector<double>& time, const std::vector<double>& data, size_t numberSamples) {
+    if (numberSamples < 2 || (numberSamples & (numberSamples - 1)) != 0) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: the grid size is not a power of 2: " + std::to_string(numberSamples));
+    }
+    if (time.size() != data.size() || data.size() < 2) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: the waveform has " + std::to_string(time.size()) +
+                                    " time values for " + std::to_string(data.size()) + " data values (at least 2 needed)");
+    }
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (!std::isfinite(time[i]) || !std::isfinite(data[i])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: knot " + std::to_string(i) + " is not finite");
+        }
+        if (i > 0 && time[i] < time[i - 1]) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: time runs backwards at knot " + std::to_string(i));
+        }
+    }
+    const double t0 = time.front();
+    const double period = time.back() - t0;
+    if (!(period > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: the knots span no time, period = " + std::to_string(period));
+    }
+    const size_t M = numberSamples;
+    const double numberSamplesDouble = static_cast<double>(M);
+    std::vector<double> grid(M + 1);
+    for (size_t m = 0; m < M; ++m) {
+        grid[m] = t0 + period * (static_cast<double>(m) / numberSamplesDouble);
+    }
+    grid[M] = time.back();
+
+    // x at the grid instants, each read on the first segment of positive length that reaches it.
+    std::vector<double> gridValues(M + 1);
+    {
+        size_t segment = 0;
+        for (size_t m = 0; m < M; ++m) {
+            while (segment + 1 < data.size() && (time[segment + 1] < grid[m] || time[segment + 1] == time[segment])) {
+                ++segment;
+            }
+            if (segment + 1 >= data.size()) {
+                throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: grid instant " + std::to_string(m) + " lies on no segment of the waveform");
+            }
+            gridValues[m] = kWaveformLerp(data[segment], data[segment + 1], (grid[m] - time[segment]) / (time[segment + 1] - time[segment]));
+        }
+        gridValues[M] = gridValues[0];  // periodic
+    }
+
+    Waveform samples;
+    samples.set_data(std::vector<double>(gridValues.begin(), gridValues.begin() + static_cast<std::ptrdiff_t>(M)));
+    std::vector<std::complex<double>> coefficients = uniform_samples_exact_coefficients(samples);
+
+    constexpr size_t numberMoments = 22;  // p = 0..21
+    static const std::pair<std::vector<double>, std::vector<double>> quadrature = [] {
+        std::pair<std::vector<double>, std::vector<double>> nodesAndWeights;
+        gauss_legendre_unit_interval(12, nodesAndWeights.first, nodesAndWeights.second);  // exact to degree 23 >= 1 + 21 (numberNodes)
+        return nodesAndWeights;
+    }();
+    const auto& nodes = quadrature.first;
+    const auto& weights = quadrature.second;
+    constexpr size_t numberNodes = 12;
+
+    // mu_p[m], stored p-major. The pieces are the segments of x cut at the grid instants.
+    std::vector<double> moments(numberMoments * M, 0.0);
+    bool anyCorrection = false;
+    // The pieces of a cell come one after another (the cell index only grows), so a cell's moments are summed in
+    // registers, in the same order as into the array, and stored once when the next cell starts. Summed in the
+    // p-major array itself, the 22 moments of a cell sit M doubles apart: every node's 22 updates fell in one cache
+    // set and missed.
+    double cellMoments[numberMoments] = {};
+    size_t momentsCell = 0;
+    bool momentsCellOpen = false;
+    auto store_cell_moments = [&]() {
+        if (momentsCellOpen) {
+            for (size_t p = 0; p < numberMoments; ++p) {
+                moments[p * M + momentsCell] = cellMoments[p];
+            }
+        }
+    };
+    // Every piece (a segment of x cut at the grid instants) with x - x_s at its two ends, in time order.
+    auto walk_pieces = [&](auto&& visit) {
+        size_t cell = 0;
+        for (size_t segment = 0; segment + 1 < data.size(); ++segment) {
+            const double segmentStart = time[segment];
+            const double segmentEnd = time[segment + 1];
+            const double segmentLength = segmentEnd - segmentStart;
+            if (segmentLength == 0) {
+                continue;  // a step: no area
+            }
+            double a = segmentStart;
+            while (a < segmentEnd) {
+                while (cell + 1 < M && grid[cell + 1] <= a) {
+                    ++cell;
+                }
+                const double b = std::min(segmentEnd, grid[cell + 1]);
+                if (!(b > a)) {
+                    throw InvalidInputException(ErrorCode::INVALID_INPUT, "Dense-knot Fourier coefficients: segment " + std::to_string(segment) +
+                                                " does not advance through cell " + std::to_string(cell));
+                }
+                const double cellStart = grid[cell];
+                const double cellLength = grid[cell + 1] - cellStart;
+                auto residual = [&](double t) {
+                    const double x = kWaveformLerp(data[segment], data[segment + 1], (t - segmentStart) / segmentLength);
+                    const double xs = kWaveformLerp(gridValues[cell], gridValues[cell + 1], (t - cellStart) / cellLength);
+                    return x - xs;
+                };
+                visit(cell, cellStart, cellLength, a, b, residual(a), residual(b));
+                a = b;
+            }
+        }
+    };
+
+    // |c_k(e)| <= 1/T int |e| dt for every k, and int |e| <= sum of (b - a) (|e_a| + |e_b|) / 2 over the pieces (e is
+    // linear on each). When that bound is within the rounding of the series itself (64 ulp of the largest |x|, the
+    // DFT's own error is about log2 M ulp of it), the knots lie on the grid up to rounding (x_s already IS x: uniform
+    // samples given as dense knots) and the correction is not computed.
+    double largestMagnitude = 0;
+    for (double value : data) {
+        largestMagnitude = std::max(largestMagnitude, std::fabs(value));
+    }
+    double residualBound = 0;
+    walk_pieces([&](size_t, double, double, double a, double b, double ea, double eb) {
+        residualBound += (b - a) * (std::fabs(ea) + std::fabs(eb)) / 2;
+    });
+    if (residualBound / period <= 64 * std::numeric_limits<double>::epsilon() * largestMagnitude) {
+        return coefficients;
+    }
+
+    walk_pieces([&](size_t cell, double cellStart, double cellLength, double a, double b, double ea, double eb) {
+        if (ea != 0 || eb != 0) {
+            anyCorrection = true;
+            if (!momentsCellOpen || momentsCell != cell) {
+                store_cell_moments();
+                std::fill(std::begin(cellMoments), std::end(cellMoments), 0.0);
+                momentsCell = cell;
+                momentsCellOpen = true;
+            }
+            const double centre = cellStart + 0.5 * cellLength;
+            const double pieceLength = b - a;
+            // The nodes side by side: each moment is the sum over the nodes of weight x e x u^p, the powers of u
+            // advanced for all nodes at once (independent lanes rather than one chain of 22 products per node).
+            double nodeTerm[numberNodes];
+            double nodeU[numberNodes];
+            for (size_t g = 0; g < numberNodes; ++g) {
+                const double s = nodes[g];
+                nodeU[g] = (a + s * pieceLength - centre) / cellLength;
+                nodeTerm[g] = weights[g] * pieceLength * kWaveformLerp(ea, eb, s);
+            }
+            static_assert(numberNodes == 12, "the pairwise sum below adds 12 nodes");
+            for (size_t p = 0; p < numberMoments; ++p) {
+                // A fixed pairwise sum (depth 4, not a chain of 12 additions).
+                const double sum = ((nodeTerm[0] + nodeTerm[1]) + (nodeTerm[2] + nodeTerm[3])) +
+                                   ((nodeTerm[4] + nodeTerm[5]) + (nodeTerm[6] + nodeTerm[7])) +
+                                   ((nodeTerm[8] + nodeTerm[9]) + (nodeTerm[10] + nodeTerm[11]));
+                for (size_t g = 0; g < numberNodes; ++g) {
+                    nodeTerm[g] *= nodeU[g];
+                }
+                cellMoments[p] += sum;
+            }
+        }
+    });
+    store_cell_moments();
+    if (!anyCorrection) {
+        return coefficients;
+    }
+
+    // DFT of the real moment arrays two at a time: z = mu_p + j mu_{p+1}.
+    const size_t numberHarmonics = M / 2;
+    std::vector<std::vector<std::complex<double>>> momentSpectra(numberMoments, std::vector<std::complex<double>>(numberHarmonics + 1));
+    std::vector<std::complex<double>> packed(M);
+    for (size_t p = 0; p < numberMoments; p += 2) {
+        for (size_t m = 0; m < M; ++m) {
+            packed[m] = std::complex<double>(moments[p * M + m], moments[(p + 1) * M + m]);
+        }
+        fft_unit_stride(packed);
+        for (size_t k = 0; k <= numberHarmonics; ++k) {
+            const std::complex<double> zk = packed[k];
+            const std::complex<double> zmk = std::conj(packed[(M - k) % M]);
+            momentSpectra[p][k] = 0.5 * (zk + zmk);
+            momentSpectra[p + 1][k] = std::complex<double>(0, -0.5) * (zk - zmk);
+        }
+    }
+    for (size_t k = 0; k <= numberHarmonics; ++k) {
+        const double theta = 2 * kWaveformPi * static_cast<double>(k) / numberSamplesDouble;
+        // factor = (-j theta)^p / p!, advanced by real arithmetic: (fr + j fi) (-j theta / (p + 1)).
+        double factorRe = 1.0;
+        double factorIm = 0.0;
+        double sumRe = 0;
+        double sumIm = 0;
+        for (size_t p = 0; p < numberMoments; ++p) {
+            const std::complex<double> spectrum = momentSpectra[p][k];
+            sumRe += factorRe * spectrum.real() - factorIm * spectrum.imag();
+            sumIm += factorRe * spectrum.imag() + factorIm * spectrum.real();
+            const double scale = theta / static_cast<double>(p + 1);
+            const double nextRe = factorIm * scale;
+            factorIm = -factorRe * scale;
+            factorRe = nextRe;
+        }
+        const std::complex<double> sum(sumRe, sumIm);
+        coefficients[k] += std::polar(1.0, -0.5 * theta) * sum / period;
+    }
+    return coefficients;
+}
 } // namespace
 
 WaveformProcessor::FourierSeries WaveformProcessor::calculate_fourier_series(const Waveform& waveform, double frequency, size_t numberPointsSampledWaveforms) {
@@ -1765,15 +2081,25 @@ WaveformProcessor::FourierSeries WaveformProcessor::calculate_fourier_series(con
             series.period = (time.back() - time.front()) * static_cast<double>(time.size()) / static_cast<double>(time.size() - 1);
         }
         else if (waveform.get_data().size() > numberPointsSampledWaveforms) {
-            // Denser than the sampling grid (imports, 2N+1-sample converter models): the closed
-            // form would cost O(knots x harmonics) with thousands of both, so these are sampled
-            // at their own power-of-2 resolution and the samples' interpolant is used. It
-            // differs from the knots only where a knot falls between two samples.
-            auto sampledWaveform = calculate_sampled_waveform(waveform, frequency, std::nullopt, numberPointsSampledWaveforms);
-            coefficients = uniform_samples_exact_coefficients(sampledWaveform);
-            const auto sampledTime = sampledWaveform.get_time().value();
-            series.timeOrigin = sampledTime.front();
-            series.period = (sampledTime.back() - sampledTime.front()) * static_cast<double>(sampledTime.size()) / static_cast<double>(sampledTime.size() - 1);
+            // Denser than the sampling grid (imports, 2N+1-sample converter models): the exact
+            // series of the knots, harmonics 0..M/2 with M the knot count's power of 2 (the
+            // resolution they used to be resampled at, so the list keeps its length). The closed
+            // form costs O(knots x harmonics) with thousands of both; dense_knots_exact_coefficients
+            // gives the same series in O(M log M). Resampling and keeping the samples' interpolant
+            // misplaced every knot that fell between two samples, so a harmonic depended on how
+            // many knots described the same waveform (ABT #2575).
+            std::vector<double> knotTime = time;
+            std::vector<double> knotData = waveform.get_data();
+            const size_t numberSamples = size_is_power_of_2(knotData.size()) ? knotData.size() : round_up_size_to_power_of_2(knotData);
+            if (check_time_axis_spans_one_period(knotTime, frequency)) {
+                // Open axis: one more step closes the period on the first knot, as calculate_sampled_waveform does.
+                const double lastStep = knotTime[knotTime.size() - 1] - knotTime[knotTime.size() - 2];
+                knotTime.push_back(knotTime.back() + lastStep);
+                knotData.push_back(knotData.front());
+            }
+            coefficients = dense_knots_exact_coefficients(knotTime, knotData, numberSamples);
+            series.timeOrigin = knotTime.front();
+            series.period = knotTime.back() - knotTime.front();
         }
         else {
             coefficients = calculate_exact_fourier_coefficients(time, waveform.get_data(), numberPointsSampledWaveforms / 2);

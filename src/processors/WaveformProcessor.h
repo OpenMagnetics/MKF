@@ -68,7 +68,7 @@ class WaveformProcessor {
     // The ONE source of every harmonic's amplitude (calculate_harmonics_data: |c_0|, 2 |c_k|) and
     // phase (calculate_harmonic_phasor), so the two can never disagree (ABT #1880). The method
     // and period rule are those listed under calculate_harmonics_data below: open uniform axis
-    // = samples (period N dt), closed axis = knots (period = span), denser = resampled, no axis
+    // = samples (period N dt), closed axis = knots (period = span), denser = knots too, no axis
     // = plain DFT of the samples (period 1 / frequency).
     struct FourierSeries {
         std::vector<std::complex<double>> coefficients;
@@ -126,9 +126,10 @@ class WaveformProcessor {
     //    exact series of the periodic linear interpolant of the samples, which is the N-point
     //    DFT times sinc^2(pi k / N), K = N/2; N points on an uneven time axis, or on a CLOSED
     //    uniform axis ([t0, t0 + T], last point = first), are knots, as above (ABT #1879);
-    //  - denser knots than N that are not a sampled waveform: sampled at their own power-of-2
-    //    resolution first (a closed form over thousands of knots costs O(knots x harmonics)),
-    //    then as above;
+    //  - denser knots than N that are not a sampled waveform: the exact series of the knots,
+    //    K = M/2 with M the knot count rounded up to a power of 2, computed in O(M log M) (the
+    //    knots' interpolant on M uniform instants plus the exact remainder of every knot between
+    //    two of them, ABT #2575);
     //  - no time axis: samples only, no knots to be exact about: the plain DFT, harmonics
     //    0..N/2-1, as before.
     // The coefficients come from calculate_fourier_series, the same ones that give the phases
