@@ -2217,6 +2217,10 @@ Harmonics Inputs::calculate_harmonics_data(const Waveform& waveform, const Wavef
     return calculate_harmonics_data(waveform.get_time() ? waveform : sampledWaveform, frequency);
 }
 
+double Inputs::calculate_harmonics_rms(const Harmonics& harmonics, double minimumFrequency, std::optional<double> harmonicAmplitudeThreshold) {
+    return WaveformProcessor::calculate_harmonics_rms(harmonics, minimumFrequency, harmonicAmplitudeThreshold);
+}
+
 OperatingPointExcitation Inputs::prune_harmonics(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex) {
     if (mas_access::current_ref(excitation)) {
         excitation.set_current(prune_harmonics(excitation.get_current().value(), windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex));

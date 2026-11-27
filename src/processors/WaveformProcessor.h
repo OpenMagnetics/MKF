@@ -140,6 +140,18 @@ class WaveformProcessor {
                                                    double harmonicAmplitudeThreshold = 0.05,
                                                    size_t numberPointsSampledWaveforms = 128);
 
+    // RMS of the harmonics at or above minimumFrequency (Hz, > 0): sqrt(sum a_k^2 / 2) over the
+    // listed harmonics with f_k >= minimumFrequency, a_k their MAS (peak) amplitudes. A line-
+    // frequency choke's switching ripple is the RMS of its current's harmonics from N times the
+    // line frequency up. With harmonicAmplitudeThreshold, only the main harmonics count: those
+    // get_main_harmonic_indexes keeps (amplitude x sqrt(f) at least the threshold times the largest),
+    // the rule calculate_harmonics_data trims an imported waveform's list with. Throws
+    // CalculationException(HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY) when no harmonic counts: the list
+    // has none at or above minimumFrequency, or none of those is a main harmonic.
+    static double calculate_harmonics_rms(const MAS::Harmonics& harmonics,
+                                          double minimumFrequency,
+                                          std::optional<double> harmonicAmplitudeThreshold = std::nullopt);
+
     static MAS::ProcessedWaveform calculate_processed_data(MAS::Waveform waveform,
                                                            double frequency,
                                                            bool includeAdvancedData = true,

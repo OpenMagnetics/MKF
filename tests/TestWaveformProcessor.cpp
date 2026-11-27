@@ -10,6 +10,7 @@
 #include "processors/WaveformProcessor.h"
 #include "processors/Inputs.h"
 #include "physical_models/MagneticField.h"
+#include "support/Exceptions.h"
 #include "json.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -1566,3 +1568,42 @@ TEST_CASE("Test_Harmonics_Of_Dense_Uneven_Knots_Match_The_Closed_Form", "[proces
     }
 }
 
+TEST_CASE("Test_Harmonics_Rms_At_Or_Above_A_Frequency", "[processor][waveform-processor][harmonics][inputs]") {
+    // A line choke's switching ripple: the RMS of its current's harmonics from 10 x 60 Hz up.
+    auto waveform = line_choke_current(4, lineChokePeak);  // 2401 knots: harmonics 0..2048
+    auto harmonics = WaveformProcessor::calculate_harmonics_data(waveform, 60, false);
+    REQUIRE(harmonics.get_amplitudes().size() == 2049);
+
+    SECTION("Every listed harmonic") {
+        // The triangle's harmonics 300, 900 and 1500 are listed; the line sine's chords add only at
+        // 2400 +/- 1, beyond the list, and dust elsewhere.
+        double expected = 0;
+        for (size_t n : {1, 3, 5}) expected += triangle_harmonic(n) * triangle_harmonic(n) / 2;
+        expected = std::sqrt(expected);
+        CHECK_THAT(WaveformProcessor::calculate_harmonics_rms(harmonics, 600), Catch::Matchers::WithinRel(expected, 1e-9));
+        CHECK_THAT(OpenMagnetics::Inputs::calculate_harmonics_rms(harmonics, 600), Catch::Matchers::WithinRel(expected, 1e-9));
+        // Within 0.1 % of the whole triangle's RMS, 2 / sqrt(3).
+        CHECK_THAT(WaveformProcessor::calculate_harmonics_rms(harmonics, 600), Catch::Matchers::WithinRel(2 / std::sqrt(3.0), 1e-3));
+    }
+    SECTION("Main harmonics only") {
+        // amplitude x sqrt(f): 1369 at 60 Hz, 217 at 18 kHz, 42 at 54 kHz; 5 % of 1369 keeps 18 kHz alone.
+        CHECK_THAT(WaveformProcessor::calculate_harmonics_rms(harmonics, 600, 0.05), Catch::Matchers::WithinRel(triangle_harmonic(1) / std::sqrt(2.0), 1e-9));
+    }
+    SECTION("No harmonic to count throws a typed error") {
+        auto code_of = [&](double minimumFrequency, std::optional<double> threshold) -> std::optional<ErrorCode> {
+            try {
+                WaveformProcessor::calculate_harmonics_rms(harmonics, minimumFrequency, threshold);
+            }
+            catch (const OpenMagneticsException& exception) {
+                return exception.code();
+            }
+            return std::nullopt;
+        };
+        CHECK(code_of(2049 * 60.0, std::nullopt) == ErrorCode::HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY);
+        CHECK(code_of(800 * 60.0, 0.05) == ErrorCode::HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY);
+        CHECK(code_of(0, std::nullopt) == ErrorCode::INVALID_INPUT);
+        CHECK(code_of(600, -1.0) == ErrorCode::INVALID_INPUT);
+        Harmonics empty;
+        CHECK_THROWS_AS(WaveformProcessor::calculate_harmonics_rms(empty, 600), CalculationException);
+    }
+}

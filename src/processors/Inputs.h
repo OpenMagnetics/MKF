@@ -89,6 +89,11 @@ class Inputs : public MAS::Inputs {
     // sampling), else of `sampledWaveform`, its uniform resample: a data-only waveform has no
     // knots to be exact about (ABT #1460).
     static Harmonics calculate_harmonics_data(const Waveform& waveform, const Waveform& sampledWaveform, double frequency);
+    // RMS of the harmonics at or above minimumFrequency, e.g. a line-frequency choke's switching
+    // ripple: WaveformProcessor::calculate_harmonics_rms. Throws
+    // CalculationException(HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY) when there is none to count.
+    static double calculate_harmonics_rms(const Harmonics& harmonics, double minimumFrequency,
+                                          std::optional<double> harmonicAmplitudeThreshold = std::nullopt);
     static OperatingPointExcitation prune_harmonics(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
     static SignalDescriptor prune_harmonics(SignalDescriptor signalDescriptor, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
     static OperatingPoint prune_harmonics(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);

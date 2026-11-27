@@ -106,6 +106,7 @@ enum class ErrorCode : int {
     CALCULATION_INVALID_INPUT = 402,
     CALCULATION_ERROR = 403,
     CALCULATION_DIVERGENCE = 404,
+    HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY = 405,  // a harmonics RMS asked above every listed (main) harmonic
     
     // Input/Output errors (500-599)
     IO_FILE_NOT_FOUND = 500,
@@ -182,6 +183,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::CALCULATION_INVALID_INPUT: return "CALCULATION_INVALID_INPUT";
         case ErrorCode::CALCULATION_ERROR: return "CALCULATION_ERROR";
         case ErrorCode::CALCULATION_DIVERGENCE: return "CALCULATION_DIVERGENCE";
+        case ErrorCode::HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY: return "HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY";
         case ErrorCode::IO_FILE_NOT_FOUND: return "IO_FILE_NOT_FOUND";
         case ErrorCode::IO_PARSE_ERROR: return "IO_PARSE_ERROR";
         case ErrorCode::IO_SCHEMA_VALIDATION_FAILED: return "IO_SCHEMA_VALIDATION_FAILED";

@@ -2252,6 +2252,48 @@ Harmonics WaveformProcessor::calculate_harmonics_data(const Waveform& waveform, 
     return computed;
 }
 
+double WaveformProcessor::calculate_harmonics_rms(const Harmonics& harmonics, double minimumFrequency, std::optional<double> harmonicAmplitudeThreshold) {
+    if (!std::isfinite(minimumFrequency) || minimumFrequency <= 0) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Harmonics RMS: the minimum frequency must be positive and finite, got " + std::to_string(minimumFrequency));
+    }
+    const auto& amplitudes = harmonics.get_amplitudes();
+    const auto& frequencies = harmonics.get_frequencies();
+    if (amplitudes.size() != frequencies.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Harmonics RMS: the list has " + std::to_string(amplitudes.size()) + " amplitudes but " +
+                                    std::to_string(frequencies.size()) + " frequencies");
+    }
+    if (harmonicAmplitudeThreshold && (!std::isfinite(harmonicAmplitudeThreshold.value()) || harmonicAmplitudeThreshold.value() < 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Harmonics RMS: the harmonic amplitude threshold must be non-negative and finite, got " +
+                                    std::to_string(harmonicAmplitudeThreshold.value()));
+    }
+    std::vector<size_t> candidates;
+    if (harmonicAmplitudeThreshold) {
+        candidates = get_main_harmonic_indexes(harmonics, harmonicAmplitudeThreshold.value());
+    }
+    else {
+        candidates.resize(amplitudes.size());
+        std::iota(candidates.begin(), candidates.end(), size_t(0));
+    }
+    double sumOfSquares = 0;
+    size_t counted = 0;
+    for (size_t index : candidates) {
+        if (!std::isfinite(amplitudes[index]) || !std::isfinite(frequencies[index])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Harmonics RMS: harmonic " + std::to_string(index) + " is not finite");
+        }
+        if (frequencies[index] < minimumFrequency) {
+            continue;
+        }
+        sumOfSquares += amplitudes[index] * amplitudes[index] / 2;
+        ++counted;
+    }
+    if (counted == 0) {
+        throw CalculationException(ErrorCode::HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY,
+            "Harmonics RMS: no " + std::string(harmonicAmplitudeThreshold ? "main " : "") + "harmonic at or above " + si_quantity(minimumFrequency, "Hz") +
+            " among the " + std::to_string(amplitudes.size()) + " listed");
+    }
+    return std::sqrt(sumOfSquares);
+}
+
 ProcessedWaveform WaveformProcessor::calculate_processed_data(SignalDescriptor excitation,
                                             Waveform sampledWaveform,
                                             bool includeAdvancedData,
