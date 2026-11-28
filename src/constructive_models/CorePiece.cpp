@@ -1729,12 +1729,32 @@ class CorePieceRs : public CorePieceSlab {
 };
 
 class CorePieceU : public CorePiece {
+  protected:
+    // ABT #2591: a record that carries H gives the leg width directly, for BOTH legs (the U and U+I datasheets draw
+    // two equal legs), and the window between them is what A leaves: A - 2H. E is not used then: in those records
+    // it is a minimum or a reference value (UI 93/76/x: minimum 34.6; Magnetics 0P42530UC: "12.7 Ref."), and taking
+    // it made the return leg A - E - H (30.4 mm against 28.0 on UI 93/76/16). Checked against the published
+    // effective parameters: U 93/76/16 le/Ae 354.0 mm / 448.0 mm2 (Ferroxcube 354 / 448; was 350.6 / 459.8),
+    // UI 93/76/16 258.0 / 448.0 (Magnetics I 93/28/16 set 257 / 450; was 254.8 / 457.7).
+    static bool has_leg_width(std::map<std::string, double>& dimensions) {
+        return dimensions.find("H") != dimensions.end() && roundFloat(dimensions["H"]) != 0;
+    }
+    static double leg_width(std::map<std::string, double>& dimensions) {
+        return has_leg_width(dimensions) ? dimensions["H"] : (dimensions["A"] - dimensions["E"]) / 2;
+    }
+    static double window_between_legs(std::map<std::string, double>& dimensions) {
+        return has_leg_width(dimensions) ? dimensions["A"] - 2 * dimensions["H"] : dimensions["E"];
+    }
+
   public:
     void process_winding_window() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
         WindingWindowElement windingWindow;
         double windingWindowWidth;
-        if (dimensions.find("E") == dimensions.end() || (roundFloat(dimensions["E"]) == 0)) {
+        if (has_leg_width(dimensions)) {
+            windingWindowWidth = window_between_legs(dimensions);
+        }
+        else if (dimensions.find("E") == dimensions.end() || (roundFloat(dimensions["E"]) == 0)) {
             if (dimensions.find("F") == dimensions.end() || (roundFloat(dimensions["F"]) == 0)) {
                 windingWindowWidth = dimensions["A"] - dimensions["C"] -
                                      dimensions["H"];
@@ -1769,12 +1789,7 @@ class CorePieceU : public CorePiece {
         ColumnElement lateralColumn;
         mainColumn.set_type(ColumnType::CENTRAL);
         mainColumn.set_shape(ColumnShape::RECTANGULAR);
-        if (dimensions.find("H") == dimensions.end() || (roundFloat(dimensions["H"]) == 0)) {
-            mainColumn.set_width(roundFloat((dimensions["A"] - dimensions["E"]) / 2));
-        }
-        else {
-            mainColumn.set_width(roundFloat(dimensions["H"]));
-        }
+        mainColumn.set_width(roundFloat(leg_width(dimensions)));
         mainColumn.set_depth(roundFloat(dimensions["C"]));
         mainColumn.set_height(roundFloat(dimensions["D"]));
         mainColumn.set_area(roundFloat(mainColumn.get_width() * mainColumn.get_depth()));
@@ -1786,8 +1801,9 @@ class CorePieceU : public CorePiece {
         lateralColumn.set_depth(roundFloat(dimensions["C"]));
         lateralColumn.set_height(roundFloat(dimensions["D"]));
         lateralColumn.set_area(roundFloat(lateralColumn.get_width() * lateralColumn.get_depth()));
+        // Centre to centre: half a leg, the window, half a leg ((A + E) / 2 without H, A - H with it).
         lateralColumn.set_coordinates({
-            roundFloat((dimensions["A"] + dimensions["E"]) / 2), 0, 0});
+            roundFloat(leg_width(dimensions) + window_between_legs(dimensions)), 0, 0});
         windingWindows.push_back(lateralColumn);
         set_columns(windingWindows);
     }
@@ -1799,20 +1815,12 @@ class CorePieceU : public CorePiece {
 
         double h = dimensions["B"] - dimensions["D"];
         double q = dimensions["C"];
-        double s;
-        double p;
-        if (dimensions.find("H") == dimensions.end() || (roundFloat(dimensions["H"]) == 0)) {
-            s = (dimensions["A"] - dimensions["E"]) / 2;
-            p = (dimensions["A"] - dimensions["E"]) / 2;
-        }
-        else {
-            s = dimensions["H"];
-            p = dimensions["A"] - dimensions["E"] -
-                dimensions["H"];
-        }
+        double s = leg_width(dimensions);
+        double p = s;
+        double window = window_between_legs(dimensions);
 
         lengths.push_back(2 * dimensions["D"]);
-        lengths.push_back(2 * dimensions["E"]);
+        lengths.push_back(2 * window);
         lengths.push_back(2 * dimensions["D"]);
         lengths.push_back(std::numbers::pi / 4 * (p + h));
         lengths.push_back(std::numbers::pi / 4 * (s + h));
@@ -1839,17 +1847,9 @@ class CorePieceU : public CorePiece {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
         double h = dimensions["B"] - dimensions["D"];
         double q = dimensions["C"];
-        double s;
-        double p;
-        if (dimensions.find("H") == dimensions.end() || (roundFloat(dimensions["H"]) == 0)) {
-            s = (dimensions["A"] - dimensions["E"]) / 2;
-            p = (dimensions["A"] - dimensions["E"]) / 2;
-        }
-        else {
-            s = dimensions["H"];
-            p = dimensions["A"] - dimensions["E"] - dimensions["H"];
-        }
-        return (dimensions["D"] / p + dimensions["E"] / h + dimensions["D"] / s +
+        double s = leg_width(dimensions);
+        double p = s;
+        return (dimensions["D"] / p + window_between_legs(dimensions) / h + dimensions["D"] / s +
                 right_angle_bend_squares(p, h) + right_angle_bend_squares(s, h)) / q;
     }
 
@@ -2577,16 +2577,10 @@ class CorePieceUi : public CorePieceU {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        double legWidthOne, legWidthTwo;
-        if (dimensions.find("H") == dimensions.end() || (roundFloat(dimensions["H"]) == 0)) {
-            legWidthOne = (dimensions["A"] - dimensions["E"]) / 2;
-            legWidthTwo = (dimensions["A"] - dimensions["E"]) / 2;
-        }
-        else {
-            legWidthOne = dimensions["H"];
-            legWidthTwo = dimensions["A"] - dimensions["E"] - dimensions["H"];
-        }
-        return piece_and_plate_shape_constants(dimensions["D"], dimensions["E"], dimensions["C"],
+        double legWidthOne = leg_width(dimensions);
+        double legWidthTwo = legWidthOne;
+        double window = window_between_legs(dimensions);
+        return piece_and_plate_shape_constants(dimensions["D"], window, dimensions["C"],
                                                legWidthTwo, legWidthOne,
                                                dimensions["B"] - dimensions["D"], dimensions["B2"]);
     }
@@ -2595,19 +2589,13 @@ class CorePieceUi : public CorePieceU {
     // plate of span E, four corners) with the corners as exact right-angle bends. Whole core, like those constants.
     std::optional<double> get_exact_shape_constant_c1() override {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        double legWidthOne, legWidthTwo;
-        if (dimensions.find("H") == dimensions.end() || (roundFloat(dimensions["H"]) == 0)) {
-            legWidthOne = (dimensions["A"] - dimensions["E"]) / 2;
-            legWidthTwo = (dimensions["A"] - dimensions["E"]) / 2;
-        }
-        else {
-            legWidthOne = dimensions["H"];
-            legWidthTwo = dimensions["A"] - dimensions["E"] - dimensions["H"];
-        }
+        double legWidthOne = leg_width(dimensions);
+        double legWidthTwo = legWidthOne;
+        double window = window_between_legs(dimensions);
         double pieceYoke = dimensions["B"] - dimensions["D"];
         double plate = dimensions["B2"];
         return (dimensions["D"] / legWidthOne + dimensions["D"] / legWidthTwo +
-                dimensions["E"] / pieceYoke + dimensions["E"] / plate +
+                window / pieceYoke + window / plate +
                 right_angle_bend_squares(legWidthOne, pieceYoke) + right_angle_bend_squares(legWidthTwo, pieceYoke) +
                 right_angle_bend_squares(legWidthOne, plate) + right_angle_bend_squares(legWidthTwo, plate)) /
                dimensions["C"];

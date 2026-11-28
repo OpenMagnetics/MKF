@@ -214,6 +214,42 @@ TEST_CASE("Test_Ui_Effective_Parameters_Match_Vendor_Catalogue", "[core][shape-f
     settings.reset();
 }
 
+// ABT #2591: a U or U+I record that carries H gives BOTH legs as H (the datasheets draw two equal legs) and the
+// window between them as A - 2H; E is not used then, since some records only give it as a minimum or a reference
+// (UI 93/76/x: minimum 34.6). The return leg used to be A - E - H, 30.4 mm against 28.0 on UI 93/76/16, while the
+// drawn column was H wide. Checked on every H-carrying U/UI record, and on UI 93/76/16 against the catalogue set
+// I 93/28/16 (le 257 mm, Ae 450 mm2) within 1 % (the old return leg gave Ae 457.7 mm2, 1.7 % high).
+TEST_CASE("Test_U_Cores_With_H_Have_Two_Equal_Legs_And_The_Window_A_Leaves", "[core][shape-families][ui]") {
+    settings.reset();
+    clear_databases();
+
+    for (const std::string shapeName : {"UI 93/76/16", "UI 93/76/20", "UI 93/76/30", "UI 80/71.5/32", "U 11/4/6",
+                                        "U 22/21/6", "U 25/13/13", "U 25/16/12", "U 93/76/32"}) {
+        INFO(shapeName);
+        auto shape = find_core_shape_by_name(shapeName);
+        auto dimensions = flatten_dimensions(shape.get_dimensions().value());
+        REQUIRE(dimensions.count("H"));
+        double legWidth = dimensions["H"];
+        double window = dimensions["A"] - 2 * legWidth;
+
+        auto piece = CorePiece::factory(shape, true);
+        REQUIRE(piece != nullptr);
+        auto columns = piece->get_columns();
+        REQUIRE(columns.size() == 2);
+        CHECK_THAT(columns[0].get_width(), Catch::Matchers::WithinAbs(legWidth, 1e-6));
+        CHECK_THAT(columns[1].get_width(), Catch::Matchers::WithinAbs(legWidth, 1e-6));
+        CHECK_THAT(columns[1].get_coordinates()[0] - columns[0].get_coordinates()[0],
+                   Catch::Matchers::WithinAbs(legWidth + window, 1e-6));
+        CHECK_THAT(piece->get_winding_window().get_width().value(), Catch::Matchers::WithinAbs(window, 1e-6));
+    }
+
+    auto piece = CorePiece::factory(find_core_shape_by_name("UI 93/76/16"), true);
+    auto [c1, c2, minimumArea] = piece->get_shape_constants();
+    CHECK_THAT(c1 * c1 / c2 * 1000, Catch::Matchers::WithinRel(257.0, 0.01));
+    CHECK_THAT(c1 / c2 * 1e6, Catch::Matchers::WithinRel(450.0, 0.01));
+    settings.reset();
+}
+
 // ABT #264: the PIECE_AND_PLATE branch of the geometrical-description switch used to be an empty
 // `break`, so a piece-and-plate core produced NO geometry for CAD/3D consumers to draw. It must
 // emit the shaped half plus the closing plate, using MAS's own PLATE element type rather than a
