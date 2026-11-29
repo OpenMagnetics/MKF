@@ -1415,6 +1415,111 @@ TEST_CASE("Test_Gmres_Batch_Throws_When_The_Operator_Returns_NaN", "[magnetic-fi
     CHECK_THROWS_AS(OpenMagnetics::solve_gmres_batch(apply, identity, rightHandSides, 1e-10, 10, 100), OpenMagnetics::NaNResultException);
 }
 
+
+// ABT #2594 (Quicksilver): a hierarchical matrix whose pure parts are built on several threads (EntryPurity) is the same,
+// bit for bit, as one built in order on one thread: its products, the impure entries' order-dependent values, and which
+// exception an entry throws.
+namespace {
+std::vector<std::array<double, 2>> purity_test_points(size_t count) {
+    std::vector<std::array<double, 2>> points;
+    uint64_t state = 0x2594;
+    auto next = [&state]() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) / 9007199254740992.0;
+    };
+    for (size_t index = 0; index < count; ++index) {
+        points.push_back({next() * 0.05, next() * 0.02});
+    }
+    return points;
+}
+std::vector<std::complex<double>> purity_test_product(const OpenMagnetics::HierarchicalMatrix& matrix) {
+    std::vector<std::complex<double>> x(matrix.columns());
+    for (size_t column = 0; column < x.size(); ++column) {
+        x[column] = std::complex<double>(std::sin(static_cast<double>(column)), std::cos(0.5 * static_cast<double>(column)));
+    }
+    std::vector<std::complex<double>> y(matrix.rows(), 0.0);
+    matrix.multiply_add(x, y);
+    return y;
+}
+}  // namespace
+
+TEST_CASE("Hierarchical matrix: pure parts built on threads give the matrix built in order", "[hierarchical-matrix][parallel][abt-2594]") {
+    const auto points = purity_test_points(700);
+    const size_t memoRows = 60;
+    // Entries of rows and columns below memoRows go through a first-evaluated-wins memo keyed by a rounded distance, as
+    // conductorMeanLog does: their values depend on the order they are evaluated in.
+    auto build = [&](bool withPurity) {
+        std::map<int64_t, double> memo;
+        auto entry = [&](size_t row, size_t column) {
+            const double dx = points[row][0] - points[column][0];
+            const double dy = points[row][1] - points[column][1];
+            const double distance = std::sqrt(dx * dx + dy * dy) + 1e-4;
+            if (row < memoRows && column < memoRows) {
+                const auto key = static_cast<int64_t>(std::llround(distance * 1e3));
+                auto found = memo.find(key);
+                if (found != memo.end()) {
+                    return found->second;
+                }
+                const double value = -std::log(distance) + 1e-9 * static_cast<double>(row);
+                memo.emplace(key, value);
+                return value;
+            }
+            return -std::log(distance);
+        };
+        std::optional<OpenMagnetics::HierarchicalMatrix::EntryPurity> purity;
+        if (withPurity) {
+            purity.emplace();
+            purity->impureRows.assign(points.size(), 0);
+            purity->impureColumns.assign(points.size(), 0);
+            for (size_t index = 0; index < memoRows; ++index) {
+                purity->impureRows[index] = 1;
+                purity->impureColumns[index] = 1;
+            }
+        }
+        return OpenMagnetics::HierarchicalMatrix(points, points, entry, 1e-6, {}, purity);
+    };
+    const auto inOrder = purity_test_product(build(false));
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        const auto shared = purity_test_product(build(true));
+        REQUIRE(shared.size() == inOrder.size());
+        size_t different = 0;
+        for (size_t row = 0; row < shared.size(); ++row) {
+            if (shared[row] != inOrder[row]) {
+                ++different;
+            }
+        }
+        CHECK(different == 0);
+    }
+
+    // Several self entries throw (every self entry is evaluated: it lies in a dense block): the one the build in order
+    // meets first throws, whichever thread reaches another first.
+    auto first_exception = [&](bool withPurity) {
+        auto entry = [&](size_t row, size_t column) {
+            if (row == column && (row == 5 || row == 200 || row == 400 || row == 650)) {
+                throw OpenMagnetics::CalculationException(OpenMagnetics::ErrorCode::CALCULATION_INVALID_RESULT, "entry " + std::to_string(row));
+            }
+            const double dx = points[row][0] - points[column][0];
+            const double dy = points[row][1] - points[column][1];
+            return -std::log(std::sqrt(dx * dx + dy * dy) + 1e-4);
+        };
+        std::optional<OpenMagnetics::HierarchicalMatrix::EntryPurity> purity;
+        if (withPurity) {
+            purity = OpenMagnetics::HierarchicalMatrix::EntryPurity{std::vector<char>(points.size(), 0), std::vector<char>(points.size(), 0)};
+        }
+        try {
+            OpenMagnetics::HierarchicalMatrix(points, points, entry, 1e-6, {}, purity);
+        }
+        catch (const OpenMagnetics::CalculationException& exception) {
+            return std::string(exception.what());
+        }
+        return std::string("nothing thrown");
+    };
+    const auto expected = first_exception(false);
+    REQUIRE(expected != "nothing thrown");
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        CHECK(first_exception(true) == expected);
+    }
+}
 }  // namespace
 
 // ABT #2478 (Alf, 2026-11-30): a stored layout with two turns at one position (a file edited by hand) made the
