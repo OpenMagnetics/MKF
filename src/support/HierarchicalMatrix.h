@@ -48,7 +48,8 @@ class HierarchicalMatrix {
     // `count` matrices over the same points from a kernel that gives all their entries at once (the two components of a
     // field): they share the clustering and the block partition, and a dense block evaluates the kernel once for all.
     static std::vector<HierarchicalMatrix> build_set(const std::vector<std::array<double, 2>>& rowPoints, const std::vector<std::array<double, 2>>& columnPoints,
-                                                     const MultiEntry& entry, size_t count, double tolerance, const PointForm& form = {});
+                                                     const MultiEntry& entry, size_t count, double tolerance, const PointForm& form = {},
+                                                     const std::optional<EntryPurity>& purity = std::nullopt);
 
     size_t rows() const { return _rows; }
     size_t columns() const { return _columns; }
@@ -85,8 +86,9 @@ class HierarchicalMatrix {
     static std::vector<Cluster> build_clusters(const std::vector<std::array<double, 2>>& points, std::vector<size_t>& order, const PointForm& form);
     // The blocks of a pair of clusters, appended to `blocks` in build order.
     void build_blocks(size_t rowCluster, size_t columnCluster, const Entry& entry, const BlockEntries* enclosing, std::vector<Block>& blocks);
-    static void build_set_blocks(std::vector<HierarchicalMatrix>& matrices, size_t rowCluster, size_t columnCluster, const MultiEntry& entry,
-                                 const BlockEntries* enclosing);
+    static void build_set_blocks(const std::vector<HierarchicalMatrix>& matrices, size_t rowCluster, size_t columnCluster, const MultiEntry& entry,
+                                 const BlockEntries* enclosing, BuildTasks* tasks, std::vector<std::vector<Block>>& blocksPerMatrix);
+    BuildTasks* flag_impure_clusters(const std::optional<EntryPurity>& purity, std::optional<BuildTasks>& own);
     bool admissible(size_t rowCluster, size_t columnCluster) const;
     bool split_rows(size_t rowCluster, size_t columnCluster) const;
     // The block's entry at (i, j), in block coordinates (i-th row and j-th column of the block in cluster order).
@@ -120,6 +122,9 @@ class SharedBuildTasks {
     SharedBuildTasks& operator=(const SharedBuildTasks&) = delete;
     // Threads a build may use, the calling one included: 1 in a build of MKF without threads.
     static unsigned available_threads();
+    // Calls task(0 .. count - 1) across the threads of the team the calling thread adopted (or of a team of its own, or on
+    // the calling thread alone in a build without threads) and returns when every call has returned. A task must not throw.
+    static void run_each(size_t count, const std::function<void(size_t)>& task);
     // The calling thread's builds share the team while this lives.
     class Adoption {
       public:

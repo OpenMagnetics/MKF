@@ -5407,11 +5407,31 @@ std::optional<double> split_log_excess_far(const SplitSection& target, const Spl
     return std::nullopt;
 }
 
+// cos and sin of an angle, as std::cos and std::sin give them: the sections of a split repeat a few angles (a toroid's
+// turns), so the last ones are kept per thread, keyed by the angle's bits.
+std::pair<double, double> split_cosine_sine(double angle) {
+    struct Entry {
+        uint64_t bits = ~uint64_t(0);
+        double cosine = 0;
+        double sine = 0;
+    };
+    constexpr size_t slots = 128;
+    thread_local std::array<Entry, slots> cache;
+    uint64_t bits;
+    std::memcpy(&bits, &angle, sizeof bits);
+    Entry& entry = cache[((bits * 0x9e3779b97f4a7c15ULL) >> 57) % slots];
+    if (entry.bits != bits) {
+        entry.cosine = std::cos(angle);
+        entry.sine = std::sin(angle);
+        entry.bits = bits;
+    }
+    return {entry.cosine, entry.sine};
+}
+
 // The section seen in a frame turned by `angle`: its centre's coordinates there, and its own angle less `angle`.
 SplitSection split_in_frame(const SplitSection& section, double angle) {
     SplitSection turned = section;
-    const double cosine = std::cos(angle);
-    const double sine = std::sin(angle);
+    const auto [cosine, sine] = split_cosine_sine(angle);
     turned.x = section.x * cosine + section.y * sine;
     turned.y = -section.x * sine + section.y * cosine;
     turned.angle = section.angle - angle;
@@ -5442,8 +5462,10 @@ double split_mean_log(const SplitSection& target, const SplitSection& source) {
         // The far series of split_mean_log_aligned with each section's complex moments turned by its angle.
         const std::complex<double> inverse = 1.0 / std::complex<double>(dx, dy);
         const std::complex<double> inverse2 = inverse * inverse;
-        const std::complex<double> targetTurn = std::polar(1.0, 2 * targetAngle);
-        const std::complex<double> sourceTurn = std::polar(1.0, 2 * sourceAngle);
+        const auto [targetTurnCosine, targetTurnSine] = split_cosine_sine(2 * targetAngle);
+        const auto [sourceTurnCosine, sourceTurnSine] = split_cosine_sine(2 * sourceAngle);
+        const std::complex<double> targetTurn(targetTurnCosine, targetTurnSine);  // std::polar(1, 2 targetAngle)
+        const std::complex<double> sourceTurn(sourceTurnCosine, sourceTurnSine);
         const std::complex<double> m2 = target.moment2() * targetTurn + source.moment2() * sourceTurn;
         const std::complex<double> m4 = target.moment4() * targetTurn * targetTurn + 6.0 * target.moment2() * source.moment2() * targetTurn * sourceTurn +
                                         source.moment4() * sourceTurn * sourceTurn;
@@ -5464,10 +5486,8 @@ double split_mean_log(const SplitSection& target, const SplitSection& source) {
     const double separation = std::max(std::sqrt(d2) - reach, 0.0);
     const double targetReach = target.reach();
     const size_t pieces = separation >= targetReach ? 1 : static_cast<size_t>(std::ceil(std::min(4.0, targetReach / std::max(separation, targetReach / 4))));
-    const double cosine = std::cos(target.angle);
-    const double sine = std::sin(target.angle);
-    const double sourceCosine = std::cos(source.angle);
-    const double sourceSine = std::sin(source.angle);
+    const auto [cosine, sine] = split_cosine_sine(target.angle);
+    const auto [sourceCosine, sourceSine] = split_cosine_sine(source.angle);
     SplitSection centredSource = source;
     centredSource.x = 0;
     centredSource.y = 0;
@@ -6125,7 +6145,9 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
             const auto [fieldX, fieldY] = column_field(row, column, every_image, true);
             values[0] = fieldX;
             values[1] = fieldY;
-        }, 2, tolerance, [&](const std::array<double, 2>& point) { return toroidRegions.form_at(point); });
+        }, 2, tolerance, [&](const std::array<double, 2>& point) { return toroidRegions.form_at(point); },
+           // Every entry is the field of its column's sources at its row's point alone (HierarchicalMatrix::EntryPurity).
+           HierarchicalMatrix::EntryPurity{std::vector<char>(rowPoints.size(), 0), std::vector<char>(columnPoints.size(), 0)});
         result->fieldX = std::move(components[0]);
         result->fieldY = std::move(components[1]);
     }
@@ -6611,17 +6633,26 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         if (first_band_resolved && bands.size() > 1) {
             if (team) {
                 std::vector<std::thread> bandThreads;
-                for (size_t bandIndex = 2; bandIndex < bands.size(); ++bandIndex) {
-                    bandThreads.emplace_back([&, bandIndex]() {
-                        Settings::GetInstance() = settings;
-                        FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
-                        solve_band(bandIndex);
-                    });
+                auto join_all = [&bandThreads]() {
+                    for (auto& bandThread : bandThreads) {
+                        bandThread.join();
+                    }
+                };
+                try {
+                    for (size_t bandIndex = 2; bandIndex < bands.size(); ++bandIndex) {
+                        bandThreads.emplace_back([&, bandIndex]() {
+                            Settings::GetInstance() = settings;
+                            FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
+                            solve_band(bandIndex);
+                        });
+                    }
+                }
+                catch (...) {
+                    join_all();  // the threads started so far, before the exception leaves
+                    throw;
                 }
                 solve_band(1);
-                for (auto& bandThread : bandThreads) {
-                    bandThread.join();
-                }
+                join_all();
             }
             else {
                 for (size_t bandIndex = 1; bandIndex < bands.size(); ++bandIndex) {
@@ -8237,35 +8268,109 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             freshOperators.fieldPerElementPerGroup.assign(numberGroups, {});
             freshOperators.fieldPerReactionPerGroup.assign(numberGroups, {});
             for (size_t group = 0; group < numberGroups; ++group) {
+                const size_t groupElements = freshOperators.elementsPerGroup[group].size();
+                const size_t groupCells = freshOperators.cellsPerGroup[group].size();
+                freshOperators.potentialPerGroup[group].assign(groupElements * groupElements, 0.0);
+                freshOperators.reactionPotentialPerGroup[group].assign(groupElements * groupCells, 0.0);
+                freshOperators.fieldPerElementPerGroup[group].assign(groupCells * groupElements, 0.0);
+                freshOperators.fieldPerReactionPerGroup[group].assign(groupCells * groupCells, 0.0);
+            }
+            // An entry the operators did not evaluate is evaluated here (a group pair in one of their low-rank blocks). The
+            // entries whose value depends on the order they are evaluated in, or that write what another reads (the element
+            // potential's impure pairs, see potentialPurity, and in a round-post window the reaction potential), are
+            // evaluated first, here, group after group in the order below; then the groups' other entries, each group on a
+            // thread of the team. Of the entries that throw, the first in that order throws, as when all are evaluated in it.
+            const bool reactionPotentialImpure = elementWindow.has_value();
+            auto potential_impure = [&](size_t target, size_t source) {
+                return !potentialPurity || (potentialPurity->impureRows[target] && potentialPurity->impureColumns[source]);
+            };
+            struct GroupFailure {
+                size_t position = std::numeric_limits<size_t>::max();  // in the group's order below
+                std::exception_ptr thrown;
+            };
+            // Walks a group's entries in order and evaluates those not known that are impure (`impure` true) or pure; stops at
+            // the first that throws.
+            auto fill_group = [&](size_t group, bool impure, GroupFailure& failure) {
                 const auto& groupElements = freshOperators.elementsPerGroup[group];
                 const auto& cells = freshOperators.cellsPerGroup[group];
                 auto& potential = freshOperators.potentialPerGroup[group];
                 auto& reactionPotential = freshOperators.reactionPotentialPerGroup[group];
                 auto& fieldPerElement = freshOperators.fieldPerElementPerGroup[group];
                 auto& fieldPerReaction = freshOperators.fieldPerReactionPerGroup[group];
-                // An entry the operators did not evaluate is evaluated here (a group pair in one of their low-rank blocks).
-                for (size_t target : groupElements) {
-                    for (size_t source : groupElements) {
-                        const size_t index = potential.size();
-                        potential.push_back(potentialRecords[group].known[index] ? potentialRecords[group].values[index] : potential_entry(target, source));
+                size_t position = 0;
+                try {
+                    size_t potentialIndex = 0;
+                    size_t reactionIndex = 0;
+                    for (size_t target : groupElements) {
+                        for (size_t source : groupElements) {
+                            const size_t index = potentialIndex++;
+                            if (potentialRecords[group].known[index]) {
+                                if (!impure) {
+                                    potential[index] = potentialRecords[group].values[index];
+                                }
+                            }
+                            else if (potential_impure(target, source) == impure) {
+                                potential[index] = potential_entry(target, source);
+                            }
+                            ++position;
+                        }
+                        for (size_t cell : cells) {
+                            const size_t index = reactionIndex++;
+                            if (reactionPotentialRecords[group].known[index]) {
+                                if (!impure) {
+                                    reactionPotential[index] = reactionPotentialRecords[group].values[index];
+                                }
+                            }
+                            else if (reactionPotentialImpure == impure) {
+                                reactionPotential[index] = cellHasSheets[cell] ? reaction_potential_entry(target, cell) : 0.0;
+                            }
+                            ++position;
+                        }
                     }
+                    if (impure) {
+                        return;  // the fields are pure
+                    }
+                    size_t fieldIndex = 0;
+                    size_t faceIndex = 0;
                     for (size_t cell : cells) {
-                        const size_t index = reactionPotential.size();
-                        reactionPotential.push_back(reactionPotentialRecords[group].known[index] ? reactionPotentialRecords[group].values[index]
-                                                                                                   : (cellHasSheets[cell] ? reaction_potential_entry(target, cell) : 0.0));
+                        for (size_t source : groupElements) {
+                            const size_t index = fieldIndex++;
+                            fieldPerElement[index] = fieldPerElementRecords[group].known[index] ? fieldPerElementRecords[group].values[index]
+                                                                                                : (cellHasSheets[cell] ? field_per_element_entry(cell, source) : 0.0);
+                            ++position;
+                        }
+                        for (size_t other : cells) {
+                            // The face sheets of `other`, its own turn's included.
+                            const size_t index = faceIndex++;
+                            fieldPerReaction[index] = faceFieldRecords[group].known[index] ? faceFieldRecords[group].values[index]
+                                                                                           : (cellHasSheets[cell] && cellHasSheets[other] ? face_field(cell, other) : 0.0);
+                            ++position;
+                        }
                     }
                 }
-                for (size_t cell : cells) {
-                    for (size_t source : groupElements) {
-                        const size_t index = fieldPerElement.size();
-                        fieldPerElement.push_back(fieldPerElementRecords[group].known[index] ? fieldPerElementRecords[group].values[index]
-                                                                                             : (cellHasSheets[cell] ? field_per_element_entry(cell, source) : 0.0));
+                catch (...) {
+                    failure.position = position;
+                    failure.thrown = std::current_exception();
+                }
+            };
+            std::vector<GroupFailure> impureFailures(numberGroups);
+            for (size_t group = 0; group < numberGroups; ++group) {
+                fill_group(group, true, impureFailures[group]);
+                if (impureFailures[group].thrown) {
+                    break;  // nothing after it is evaluated in order
+                }
+            }
+            std::vector<GroupFailure> pureFailures(numberGroups);
+            SharedBuildTasks::run_each(numberGroups, [&](size_t group) { fill_group(group, false, pureFailures[group]); });
+            for (size_t group = 0; group < numberGroups; ++group) {
+                const GroupFailure* first = nullptr;
+                for (const auto* failure : {&impureFailures[group], &pureFailures[group]}) {
+                    if (failure->thrown && (!first || failure->position < first->position)) {
+                        first = failure;
                     }
-                    for (size_t other : cells) {
-                        // The face sheets of `other`, its own turn's included.
-                        const size_t index = fieldPerReaction.size();
-                        fieldPerReaction.push_back(faceFieldRecords[group].known[index] ? faceFieldRecords[group].values[index] : (cellHasSheets[cell] && cellHasSheets[other] ? face_field(cell, other) : 0.0));
-                    }
+                }
+                if (first) {
+                    std::rethrow_exception(first->thrown);
                 }
             }
             freshOperators.key = std::move(geometryKey);
