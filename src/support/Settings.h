@@ -186,6 +186,10 @@ class Settings
         size_t _magneticFieldNumberPointsX = 25;
         size_t _magneticFieldNumberPointsY = 50;
         int _magneticFieldMirroringDimension;
+        // Threads one calculation may use, the calling one included (the width-cell split's operator builds and bands,
+        // HierarchicalMatrix). 1: no thread is started. It never changes a result, only how fast it comes, so it is
+        // not part of the fingerprint. A caller that already spreads its work over the cores sets 1.
+        size_t _maximumThreads = 8;
         // Image lattice of the rectangular-window field models (CoilMesherCenterModel). false: images
         // m, n in [-M, M] (M = mirroring dimension), the historical lattice used by the loss models.
         // true: M complete 2A x 2B mirror cells on each side, m, n in [-2M-1, 2M] (ABT #1240).
@@ -647,6 +651,9 @@ class Settings
 
         int get_magnetic_field_mirroring_dimension() const;
         void set_magnetic_field_mirroring_dimension(int value);
+        size_t get_maximum_threads() const;
+        // Throws for 0: a calculation runs on at least the calling thread.
+        void set_maximum_threads(size_t value);
 
         bool get_magnetic_field_mirroring_complete_cells() const;
         void set_magnetic_field_mirroring_complete_cells(bool value);

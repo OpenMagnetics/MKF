@@ -27,14 +27,14 @@ constexpr size_t leafSize = 32;
 constexpr double admissibility = 2.0;
 // Entries checked per low-rank block against the kernel.
 constexpr size_t checkedEntries = 12;
-// Threads that build the parts of a matrix whose entries are all pure (EntryPurity), the calling one included.
-constexpr unsigned maximumBuildThreads = 8;
 constexpr size_t minimumSharedEntries = SharedBuildTasks::minimumSharedEntries;
 unsigned build_threads() {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     return 1;  // a build without threads: the calling thread builds every part, the same way
 #else
-    return std::min(std::max(1u, std::thread::hardware_concurrency()), maximumBuildThreads);
+    // Settings::get_maximum_threads, the calling thread included, and no more than the machine has.
+    const size_t allowed = Settings::GetInstance().get_maximum_threads();
+    return static_cast<unsigned>(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), allowed));
 #endif
 }
 } // namespace

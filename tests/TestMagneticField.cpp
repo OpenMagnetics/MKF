@@ -1479,6 +1479,15 @@ TEST_CASE("Hierarchical matrix: pure parts built on threads give the matrix buil
         return OpenMagnetics::HierarchicalMatrix(points, points, entry, 1e-6, {}, purity);
     };
     const auto inOrder = purity_test_product(build(false));
+    // One thread (Settings::set_maximum_threads(1)) builds the same matrix as several; no thread at all is refused.
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    const size_t threads = settings.get_maximum_threads();
+    CHECK_THROWS_AS(settings.set_maximum_threads(0), OpenMagnetics::InvalidInputException);
+    CHECK(settings.get_maximum_threads() == threads);
+    settings.set_maximum_threads(1);
+    const auto oneThread = purity_test_product(build(true));
+    settings.set_maximum_threads(threads);
+    CHECK(oneThread == inOrder);
     for (int repeat = 0; repeat < 3; ++repeat) {
         const auto shared = purity_test_product(build(true));
         REQUIRE(shared.size() == inOrder.size());

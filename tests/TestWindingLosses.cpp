@@ -6631,6 +6631,39 @@ double total_per_harmonic(const std::vector<double>& losses) {
 }
 }  // namespace
 
+// ABT #2594 (Quicksilver): the toroid's near pairs of bars are evaluated in their target's frame and kept per thread by
+// the pair's key, the split's bands and operator parts on several threads (Settings::get_maximum_threads). The losses are
+// the same, bit for bit, on one thread and on several, and when the per-thread cache is already warm.
+TEST_CASE("Width cells: a toroid's losses do not depend on the threads that compute them", "[physical-model][winding-losses][parallel][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    // 18 kHz: enough width cells that the operators' parts are shared among threads.
+    auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(18000, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    auto per_turn_proximity = [&]() {
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        std::vector<double> values;
+        const auto perTurn = losses.get_winding_losses_per_turn().value();  // a copy: never bind into a temporary
+        for (const auto& turn : perTurn) {
+            const auto proximity = turn.get_proximity_effect_losses().value();
+            for (double value : proximity.get_losses_per_harmonic()) {
+                values.push_back(value);
+            }
+        }
+        return values;
+    };
+    const auto several = per_turn_proximity();
+    REQUIRE(!several.empty());
+    settings.set_maximum_threads(1);
+    const auto one = per_turn_proximity();
+    const auto oneAgain = per_turn_proximity();
+    settings.reset();
+    const auto severalAgain = per_turn_proximity();
+    CHECK(one == several);
+    CHECK(oneAgain == several);
+    CHECK(severalAgain == several);
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,

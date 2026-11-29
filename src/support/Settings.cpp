@@ -337,6 +337,7 @@ namespace {
         _magneticFieldNumberPointsX = 25;
         _magneticFieldNumberPointsY = 50;
         _magneticFieldMirroringDimension = Defaults().magneticFieldMirroringDimension;
+        _maximumThreads = 8;
         _magneticFieldMirroringCompleteCells = false;
         _magneticFieldMirroringNeutralCells = false;
         _windingLossesModelSet = WindingLossesModelSets::CUSTOM;
@@ -1066,6 +1067,16 @@ namespace {
     }
     void Settings::set_magnetic_field_mirroring_dimension(int value) {
         _magneticFieldMirroringDimension = value;
+    }
+
+    size_t Settings::get_maximum_threads() const {
+        return _maximumThreads;
+    }
+    void Settings::set_maximum_threads(size_t value) {
+        if (value < 1) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Settings: maximum threads must be at least 1 (the calling thread), got " + std::to_string(value));
+        }
+        _maximumThreads = value;
     }
 
     bool Settings::get_magnetic_field_mirroring_complete_cells() const {
