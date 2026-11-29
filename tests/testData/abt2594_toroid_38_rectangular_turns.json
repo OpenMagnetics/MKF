@@ -1,0 +1,1421 @@
+{
+ "magnetic": {
+  "coil": {
+   "bobbin": {
+    "processedDescription": {
+     "columnCornerRadius": 0.0003,
+     "columnDepth": 0.02,
+     "columnShape": "rectangular",
+     "columnThickness": 0.0,
+     "columnWidth": 0.012499999999999997,
+     "coordinates": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "wallThickness": 0.0,
+     "windingWindows": [
+      {
+       "angle": 360.0,
+       "area": 0.003848451000647497,
+       "coordinates": [
+        0.035,
+        0.0,
+        0.0
+       ],
+       "radialHeight": 0.035,
+       "sectionsAlignment": "spread",
+       "sectionsOrientation": "contiguous",
+       "shape": "round"
+      }
+     ]
+    }
+   },
+   "functionalDescription": [
+    {
+     "isolationSide": "primary",
+     "name": "Primary",
+     "numberParallels": 1,
+     "numberTurns": 38,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": 750.0,
+       "grade": 1,
+       "material": {
+        "aliases": [],
+        "composition": "Polyurethane",
+        "dielectricStrength": [
+         {
+          "thickness": 0.0001,
+          "value": 25000000.0
+         }
+        ],
+        "manufacturerInfo": {
+         "name": "MWS Wire"
+        },
+        "name": "Polyurethane 155",
+        "relativePermittivity": 3.7,
+        "resistivity": [
+         {
+          "value": 1e+16
+         }
+        ],
+        "temperatureClass": 155.0
+       },
+       "type": "enamelled"
+      },
+      "conductingArea": {
+       "nominal": 3.109e-05
+      },
+      "conductingHeight": {
+       "nominal": 0.0045000000000000005
+      },
+      "conductingWidth": {
+       "nominal": 0.0071
+      },
+      "edgeRadius": {
+       "nominal": 0.001
+      },
+      "material": "copper",
+      "name": "Rectangular 7.10x4.50 - Grade 1",
+      "numberConductors": 1,
+      "outerHeight": {
+       "maximum": 0.00461,
+       "minimum": 0.004560000000000001
+      },
+      "outerWidth": {
+       "maximum": 0.00721,
+       "minimum": 0.0071600000000000006
+      },
+      "standard": "IEC 60317",
+      "type": "rectangular"
+     }
+    }
+   ],
+   "groupsDescription": [
+    {
+     "coordinateSystem": "polar",
+     "coordinates": [
+      0.035,
+      0.0
+     ],
+     "dimensions": [
+      0.035,
+      360.0
+     ],
+     "name": "Default group",
+     "partialWindings": [
+      {
+       "parallelsProportion": [
+        1.0
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "sectionsOrientation": "contiguous",
+     "type": "wound"
+    }
+   ],
+   "layersDescription": [
+    {
+     "coordinateSystem": "polar",
+     "coordinates": [
+      0.003592500000000002,
+      359.65091393618695
+     ],
+     "dimensions": [
+      0.007185000000000007,
+      359.30182787237396
+     ],
+     "fillingFactor": 0.8828963061339146,
+     "insulationMaterial": {
+      "aliases": [],
+      "composition": "Polyimide",
+      "density": 1420.0,
+      "dielectricStrength": [
+       {
+        "temperature": 23.0,
+        "thickness": 2.5e-05,
+        "value": 303000000.0
+       },
+       {
+        "temperature": 23.0,
+        "thickness": 5e-05,
+        "value": 240000000.0
+       },
+       {
+        "temperature": 23.0,
+        "thickness": 7.5e-05,
+        "value": 201000000.0
+       },
+       {
+        "temperature": 23.0,
+        "thickness": 0.000125,
+        "value": 154000000.0
+       }
+      ],
+      "manufacturerInfo": {
+       "name": "DuPont"
+      },
+      "meltingPoint": 520.0,
+      "name": "Kapton HN",
+      "provenance": [
+       {
+        "fields": [
+         "density"
+        ],
+        "retrievedDate": "2026-10-03",
+        "source": "manufacturerDatasheet",
+        "sourceName": "DuPont Kapton HN Polyimide Film technical data sheet (copy hosted by Epec)",
+        "sourceUrl": "https://www.epectec.com/downloads/DuPont-Kapton-HN-Polyimide-Film.pdf",
+        "verification": "valuesReadFromSource",
+        "verificationDate": "2026-10-03",
+        "verificationMethod": "Table 1 Physical Properties at 23 C: Density 1.42 g/cc, ASTM D-1505-90, identical for all four listed gauges (25/50/75/125 um); 1.42 g/cm3 x 1000 = 1420 kg/m3."
+       }
+      ],
+      "relativePermittivity": 3.4,
+      "resistivity": [
+       {
+        "value": 1500000000000000.0
+       }
+      ],
+      "specificHeat": 1090.0,
+      "temperatureClass": 180.0,
+      "thermalConductivity": 0.2
+     },
+     "name": "Primary section 0 layer 0",
+     "orientation": "overlapping",
+     "partialWindings": [
+      {
+       "parallelsProportion": [
+        1.0
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "section": "Primary section 0",
+     "turnsAlignment": "centered",
+     "type": "conduction",
+     "windingStyle": "windByConsecutiveTurns"
+    }
+   ],
+   "sectionsDescription": [
+    {
+     "coordinateSystem": "polar",
+     "coordinates": [
+      0.003592500000000002,
+      359.65091393618695
+     ],
+     "dimensions": [
+      0.007185000000000007,
+      359.30182787237396
+     ],
+     "fillingFactor": 0.3252847833555317,
+     "group": "Default group",
+     "layersOrientation": "overlapping",
+     "margin": [
+      0.0,
+      0.0
+     ],
+     "name": "Primary section 0",
+     "partialWindings": [
+      {
+       "parallelsProportion": [
+        1.0
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "type": "conduction",
+     "windingStyle": "windByConsecutiveTurns"
+    }
+   ],
+   "turnsDescription": [
+    {
+     "additionalCoordinates": [
+      [
+       -0.06337614054047062,
+       -0.005241265729241003
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.03130064290639353,
+      -0.002588592261526702
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.1525723432160427,
+     "name": "Primary parallel 0 turn 0",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 184.72765563018694,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.06165408823077392,
+       -0.01558138186047519
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.03045014390231603,
+      -0.007695439726113529
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 1",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 194.18296688998626,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.05825677510318297,
+       -0.025498121711748895
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.02877225559701568,
+      -0.012593187210154556
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 2",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 203.63827814978558,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.05327651272586938,
+       -0.034722028282061494
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.026312569460828602,
+      -0.017148753442133062
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 3",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 213.0935894095849,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.04684862445958607,
+       -0.043002470190614324
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.023137919923174113,
+      -0.021238354876938627
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 4",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 222.5489006693842,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.039147768460236626,
+       -0.05011445181615481
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.019334568351847815,
+      -0.024750869134188506
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 5",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 232.00421192918353,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.030383191878985978,
+       -0.05586472686315328
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.015005859164826864,
+      -0.027590854408216174
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 6",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 241.45952318898284,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.02079304521247334,
+       -0.06009704923739633
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.010269411762562512,
+      -0.029681142806518467
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 7",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 250.9148344487822,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.010637911293229371,
+       -0.06269641855455049
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.005253924581390912,
+      -0.030964937150639537
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 8",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 260.3701457085815,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.000193724750142052,
+       -0.06359220492301852
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -9.567810811159335e-05,
+      -0.03140735426535684
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 9",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 269.82545696838076,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.01025572566907567,
+       -0.06276006809469427
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005065168124409233,
+      -0.030996372822016918
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 10",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 279.28076822818014,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.020426508187015344,
+       -0.0602226188365783
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.010088383942818486,
+      -0.02974315998128448
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 11",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 288.7360794879794,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.0300422629720979,
+       -0.05604880455250866
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.014837478858295632,
+      -0.027681767959789536
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 12",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 298.19139074777877,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.03884171136968424,
+       -0.050352035848852644
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.01918341077710985,
+      -0.024868208765543732
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 13",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 307.646702007578,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.04658575534844245,
+       -0.043287104948992204
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.02300809232387792,
+      -0.021378932243353743
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 14",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 317.1020132673774,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.053063974256280094,
+       -0.03504597968924313
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.02620759950393706,
+      -0.017308748784682217
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 15",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 326.55732452717666,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.058100342356421954,
+       -0.025852587381470372
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.028694995519272286,
+      -0.012768253145945369
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 16",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 336.01263578697603,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.061558011787115736,
+       -0.01595673027494417
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.030402693009456114,
+      -0.0078808193750884
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 17",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 345.4679470467753,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.06334303098270395,
+       -0.005627297946102196
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.03128429053094744,
+      -0.002779248500093639
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 18",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 354.92325830657467,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.0634068975193673,
+       0.0048550389512806045
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.031315833374054004,
+      0.0023978399317898433
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 19",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 364.3785695663739,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.06174787601978505,
+       0.015205455050581483
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.030496464458723897,
+      0.007509774415239817
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 20",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 373.83388082617324,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.058411045306693075,
+       0.02514270952839906
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.028848447623068176,
+      0.012417653803722038
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 21",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 383.28919208597256,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.05348707352408628,
+       0.034396787961654046
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.02641656267182042,
+      0.016988121522280925
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 22",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 392.7445033457719,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.047109754508392006,
+       0.04271623914167817
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.023266888622436956,
+      0.02109698912359567
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 23",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 402.1998146055712,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.03945237235117301,
+       0.0498750074898681
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.01948500821039378,
+      0.02463261072827822
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 24",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 411.65512586537056,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.030722992935223948,
+       0.05567857542495299
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.015173682440744527,
+      0.027498916659342083
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 25",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 421.1104371251698,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.021158810382130588,
+       0.059969248781880216
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.01045005837287049,
+      0.029618023841127546
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 26",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 430.56574838496914,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.011019702029246648,
+       0.06263044166726446
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.0054424860083117374,
+      0.03093235203309524
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 27",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 440.02105964476846,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       0.0005811670598279954,
+       0.06358984432359124
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.0002870307729928493,
+      0.03140618839632335
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 28",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 449.4763709045678,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.00987315934259879,
+       0.06282138792517764
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.004876223643553431,
+      0.03102665788041069
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 29",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 458.9316821643671,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.020059212910731525,
+       0.06034595291858387
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.009906981632956724,
+      0.02980407306349685
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 30",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 468.38699342416635,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.029700218869022865,
+       0.05623080166049687
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.014668547771023875,
+      0.02777165393956922
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 31",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 477.8423046839657,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.03853421243962092,
+       0.05058775076941219
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.019031541096786484,
+      0.024984625266978238
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 32",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 487.29761594376504,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.046321156932031794,
+       0.04357013285185257
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.02287741064343734,
+      0.021518716004946495
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 33",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 496.75292720356435,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.05284946600423652,
+       0.03536863015889996
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.02610165669737876,
+      0.017468101611285147
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 34",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 506.2082384633636,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.05794175287281824,
+       0.0262060933806483
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.028616670257546713,
+      0.012942845113066976
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 35",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 515.663549723163,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.0614596502549377,
+       0.016331486361955416
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.030354113541407497,
+      0.008065906481316427
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 36",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 525.1188609829624,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": [
+      [
+       -0.06330757007501465,
+       0.006013121273274642
+      ]
+     ],
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      -0.031266776854676624,
+      0.0029698015707885893
+     ],
+     "crossSectionalShape": "rectangular",
+     "dimensions": [
+      0.007185,
+      0.0045850000000000005
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.15257234321604266,
+     "name": "Primary parallel 0 turn 37",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 534.5741722427616,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    }
+   ]
+  },
+  "core": {
+   "functionalDescription": {
+    "gapping": [],
+    "material": {
+     "application": [
+      "power",
+      "interferenceSuppression"
+     ],
+     "curieTemperature": 500.0,
+     "density": 6200.0,
+     "family": "TMSC",
+     "manufacturerInfo": {
+      "datasheetUrl": "https://www.tdgcore.com/en/technical-support/data-download-145.html",
+      "name": "TDG"
+     },
+     "material": "powder",
+     "materialComposition": "FeSi",
+     "name": "TMSC 26",
+     "permeability": {
+      "initial": {
+       "modifiers": {
+        "default": {
+         "magneticFieldDcBiasFactor": {
+          "a": 0.01,
+          "b": 2.68e-07,
+          "c": 1.785
+         },
+         "method": "tdg"
+        }
+       },
+       "value": 26.0
+      }
+     },
+     "provenance": [
+      {
+       "fields": [
+        "materialComposition"
+       ],
+       "retrievedDate": "2026-11-02",
+       "source": "manufacturerDatabase",
+       "sourceName": "TDG 'Powder Core Material' workbook (supplied by TDG), sheet TMSC",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "Sheet TMSC is headed '\u94c1\u7845' (Fe-Si); composition stored as printed. Note: Curie 500 C and the TMS* naming match TDG's FeSiAl (Sendust) grades; the composition has not been confirmed by TDG."
+      },
+      {
+       "fields": [
+        "permeability.initial.modifiers.default.magneticFieldDcBiasFactor.a",
+        "permeability.initial.modifiers.default.magneticFieldDcBiasFactor.b",
+        "permeability.initial.modifiers.default.magneticFieldDcBiasFactor.c",
+        "density",
+        "saturation",
+        "curieTemperature",
+        "permeability.initial"
+       ],
+       "source": "manufacturerDatabase",
+       "sourceName": "TDG Metal Powder Core Material workbook (TDG-supplied spreadsheet)",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "sheet \"TMSC\", DC-bias coefficient table (mu | a | b | c, model mu% = 0.01/(a + b*(H/79.577)^c), H in A/m), row 26: a 0.01, b 2.68e-07, c 1.785; sheet \"Material Comparison\", row TMSC: density 6.2 g/cm3, Bs 1.20 T (no temperature or field stated), Tc 500 C; sheet \"TMSC\" DC-bias coefficient table lists the 26 grade."
+      },
+      {
+       "fields": [
+        "resistivity"
+       ],
+       "retrievedDate": "2026-11-02",
+       "source": "manufacturerDatasheet",
+       "sourceName": "TDG Metal Magnetic Powder Cores catalogue (2024 edition)",
+       "sourceUrl": "https://www.tdgcore.com/uploads/file/20251110/1762741756399916.pdf",
+       "verification": "citationOnly",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "Not stated by TDG for TMSC 26: the catalogue material table (PDF page 4), the series pages, the TDG-supplied powder workbook (sheet \"Material Comparison\") and the 2025 automotive brochure were searched; none gives resistivity for this grade."
+      }
+     ],
+     "recommendations": {
+      "maximumFrequency": 2000000.0,
+      "minimumFrequency": 0.0
+     },
+     "resistivity": [
+      {
+       "temperature": 25.0,
+       "value": 100.0
+      }
+     ],
+     "saturation": [
+      {
+       "magneticField": 7957.0,
+       "magneticFluxDensity": 1.2,
+       "temperature": 100.0
+      }
+     ],
+     "type": "commercial",
+     "volumetricLosses": {
+      "default": [
+       {
+        "a": 2.1106,
+        "b": 3.1263,
+        "c": 0.19,
+        "d": 1.625,
+        "method": "tdg"
+       }
+      ]
+     }
+    },
+    "numberStacks": 1,
+    "shape": {
+     "dimensions": {
+      "A": {
+       "nominal": 0.12
+      },
+      "B": {
+       "nominal": 0.07
+      },
+      "C": {
+       "nominal": 0.04
+      }
+     },
+     "family": "t",
+     "magneticCircuit": "closed",
+     "name": "T 120/70/40",
+     "type": "standard"
+    },
+    "type": "toroidal"
+   },
+   "geometricalDescription": [
+    {
+     "coordinates": [
+      0.0,
+      0.0,
+      -0.0
+     ],
+     "material": "TMSC 26",
+     "rotation": [
+      1.5707963267948966,
+      1.5707963267948966,
+      0.0
+     ],
+     "shape": {
+      "dimensions": {
+       "A": {
+        "nominal": 0.12
+       },
+       "B": {
+        "nominal": 0.07
+       },
+       "C": {
+        "nominal": 0.04
+       }
+      },
+      "family": "t",
+      "magneticCircuit": "closed",
+      "name": "T 120/70/40",
+      "type": "standard"
+     },
+     "type": "toroidal"
+    }
+   ],
+   "name": "T 120/70/40 TMSC 26",
+   "processedDescription": {
+    "columns": [
+     {
+      "area": 0.001,
+      "coordinates": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "depth": 0.04,
+      "height": 0.2984513020910303,
+      "shape": "rectangular",
+      "type": "central",
+      "width": 0.024999999999999994
+     }
+    ],
+    "depth": 0.04,
+    "effectiveParameters": {
+     "effectiveArea": 0.0009999999999999998,
+     "effectiveLength": 0.29142978194842245,
+     "effectiveVolume": 0.0002914297819484224,
+     "minimumArea": 0.0009999999999999998
+    },
+    "height": 0.12,
+    "width": 0.12,
+    "windingWindows": [
+     {
+      "angle": 360.0,
+      "area": 0.003848451000647497,
+      "coordinates": [
+       0.024999999999999994,
+       0.0
+      ],
+      "radialHeight": 0.035
+     }
+    ]
+   }
+  }
+ }
+}

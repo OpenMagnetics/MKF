@@ -6613,3 +6613,41 @@ TEST_CASE("Width cells: a strip cut into end pieces from end to end is booked fr
     }
     settings.reset();
 }
+
+namespace {
+// ABT #2594: a line choke's coil, magnetic only: T 120/70/40 TMSC 26, 38 turns of Rectangular 7.10x4.50 (1 mm edge radius).
+OpenMagnetics::Magnetic abt2594_choke() {
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt2594_toroid_38_rectangular_turns.json");
+    std::ifstream file(path);
+    return OpenMagnetics::Magnetic(json::parse(file).at("magnetic"));
+}
+
+double total_per_harmonic(const std::vector<double>& losses) {
+    double total = 0;
+    for (double loss : losses) {
+        total += loss;
+    }
+    return total;
+}
+}  // namespace
+
+// ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
+// carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
+// proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,
+// 25 C: R_ac / R_dc 1.017 (MKF had 1.044).
+TEST_CASE("Width cells: a rounded rectangular wire at 60 Hz matches OMFEM's R_ac / R_dc", "[physical-model][winding-losses][martinez-flat][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(60, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+    auto winding = losses.get_winding_losses_per_winding().value().at(0);
+    const double ohmic = winding.get_ohmic_losses()->get_losses();
+    const double skin = total_per_harmonic(winding.get_skin_effect_losses()->get_losses_per_harmonic());
+    const double proximity = total_per_harmonic(winding.get_proximity_effect_losses()->get_losses_per_harmonic());
+    REQUIRE(ohmic > 0);
+    const double acOverDc = (ohmic + skin + proximity) / ohmic;
+    INFO("R_ac / R_dc " << acOverDc << " (ohmic " << ohmic << " W, skin " << skin << " W, proximity " << proximity << " W)");
+    CHECK_THAT(acOverDc, Catch::Matchers::WithinRel(1.017, 0.005));
+    settings.reset();
+}

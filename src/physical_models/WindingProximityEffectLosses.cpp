@@ -1858,7 +1858,15 @@ double WindingProximityEffectLossesMartinezModel::calculate_flat_cell_losses(dou
     // the outer bars of a stack, the current also runs down the end faces, over a perimeter of 2 (W + t) instead of 2 W, and
     // the turn's whole loss falls below the 1-D sheet (2-D OMFEM, ETD 49 stack, outer bar at 500 kHz: R_ac/R_dc 5.12 against
     // the sheet's 5.37). The total stays the turn's loss; the sheet over-states its skin share, and this term corrects it.
-    const double uniformSheet = flat.conductorLengthRatio * flat.width * std::norm(turnCurrent / flat.width);
+    // The skin step books that sheet on the wire's real section (WindingOhmicLosses' DC loss times FERREIRA's factor of the
+    // thickness), so the sheet taken off is as wide as the cells' area over the thickness, not the sharp rectangle's width:
+    // at DC the cells share the current by their area and carry exactly |I|^2 / (2 sigma A), and the sheet then matches it.
+    // With the full width, a rounded wire kept (W t / A - 1) of its sheet loss as proximity at every frequency: 2.7 % of DC
+    // on a 7.10 x 4.50 mm wire with 1 mm edges, R_ac/R_dc 1.044 at 60 Hz against 2-D OMFEM's 1.017 (ABT #2594).
+    if (!(flat.cellArea > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Width cells: the turn's cells have no area");
+    }
+    const double uniformSheet = flat.conductorLengthRatio * std::norm(turnCurrent) * flat.thickness / flat.cellArea;
     losses -= uniformSheet * (functionF / 2 + functionG);
     losses *= surfaceResistanceOverTwo;
     return losses;
