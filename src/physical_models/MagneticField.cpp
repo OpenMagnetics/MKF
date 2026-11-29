@@ -1372,6 +1372,56 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         parallelCurrentSplit = calculate_parallel_current_split(magnetic, operatingPoint, operatingPoint.get_conditions().get_ambient_temperature(),
                                                                 customCurrentDirectionPerWinding);
     }
+    // ABT #2594: a split whose flat turns are cut per band of harmonics is evaluated cut by cut: each pass evaluates the
+    // harmonics solved on one cut, with that cut's cells and samples, and the passes' fields are joined in band order.
+    if (parallelCurrentSplit && parallelCurrentSplit->flatTurnsPerGeometry.size() > 1) {
+        if (_bandedSplit) {
+            throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: a pass over one cut of the flat turns was handed a split of several cuts");
+        }
+        if (externalInducedField) {
+            const auto index = parallelCurrentSplit->find_frequency_index(externalInducedField->get_frequency());
+            parallelCurrentSplit = parallelCurrentSplit->restricted_to_geometry(index ? parallelCurrentSplit->geometryPerFrequency[index.value()] : 0);
+        }
+        else {
+            const ParallelCurrentSplit whole = std::move(parallelCurrentSplit.value());
+            struct BandedPass {
+                MagneticField& field;
+                BandedPass(MagneticField& owner, const ParallelCurrentSplit* split, size_t geometry) : field(owner) {
+                    field._bandedSplit = split;
+                    field._bandedGeometry = geometry;
+                }
+                ~BandedPass() { field._bandedSplit = nullptr; }
+            };
+            WindingWindowMagneticStrengthFieldPhasorOutput joined;
+            for (size_t geometry = 0; geometry < whole.flatTurnsPerGeometry.size(); ++geometry) {
+                WindingWindowMagneticStrengthFieldPhasorOutput pass;
+                {
+                    BandedPass guard(*this, &whole, geometry);
+                    pass = calculate_magnetic_field_strength_field(operatingPoint, magnetic, std::nullopt, customCurrentDirectionPerWinding, coilMesherModel,
+                                                                   whole.restricted_to_geometry(geometry));
+                }
+                if (geometry == 0) {
+                    joined = std::move(pass);
+                    continue;
+                }
+                if (pass.get_quadrature_field_per_frequency().size() != pass.get_field_per_frequency().size()) {
+                    throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: a pass gave " + std::to_string(pass.get_field_per_frequency().size()) +
+                                               " in-phase and " + std::to_string(pass.get_quadrature_field_per_frequency().size()) + " quadrature fields");
+                }
+                auto& fields = joined.get_mutable_field_per_frequency();
+                fields.insert(fields.end(), pass.get_field_per_frequency().begin(), pass.get_field_per_frequency().end());
+                auto& quadratureFields = joined.get_mutable_quadrature_field_per_frequency();
+                quadratureFields.insert(quadratureFields.end(), pass.get_quadrature_field_per_frequency().begin(), pass.get_quadrature_field_per_frequency().end());
+            }
+            return joined;
+        }
+    }
+    // In a pass over one cut: whether a harmonic is evaluated in it (solved on its cut; one the split did not solve, in the
+    // first pass, as without bands).
+    auto in_banded_pass = [this](double frequency) {
+        const auto index = _bandedSplit->find_frequency_index(frequency);
+        return index ? _bandedSplit->geometryPerFrequency.at(index.value()) == _bandedGeometry : _bandedGeometry == 0;
+    };
 
     // ABT #835: DOWELL is a 1-D MMF STAIRCASE, not a 2-D kernel. Its step contribution
     // (fieldStep = I / windingBreadth, applied whole/half/not-at-all by comparing the
@@ -1571,11 +1621,16 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     else {
         auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
-        inducingFields = std::move(aux.fieldPerHarmonic);
-        currentPhasePerHarmonicPerWinding = std::move(aux.currentPhasePerHarmonicPerWinding);
-        gaugePhasePerHarmonic = std::move(aux.gaugePhasePerHarmonic);
-        meshAmplitudePerHarmonicPerWinding = std::move(aux.amplitudePerHarmonicPerWinding);
-        currentAmplitudePerHarmonicPerWinding = std::move(aux.currentAmplitudePerHarmonicPerWinding);
+        for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
+            if (_bandedSplit && !in_banded_pass(aux.fieldPerHarmonic[auxIndex].get_frequency())) {
+                continue;
+            }
+            inducingFields.push_back(std::move(aux.fieldPerHarmonic[auxIndex]));
+            currentPhasePerHarmonicPerWinding.push_back(std::move(aux.currentPhasePerHarmonicPerWinding.at(auxIndex)));
+            gaugePhasePerHarmonic.push_back(aux.gaugePhasePerHarmonic.at(auxIndex));
+            meshAmplitudePerHarmonicPerWinding.push_back(std::move(aux.amplitudePerHarmonicPerWinding.at(auxIndex)));
+            currentAmplitudePerHarmonicPerWinding.push_back(std::move(aux.currentAmplitudePerHarmonicPerWinding.at(auxIndex)));
+        }
     }
     if (currentPhasePerHarmonicPerWinding.size() != inducingFields.size() || gaugePhasePerHarmonic.size() != inducingFields.size()) {
         throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducingFields.size()) + " inducing harmonics but " +
@@ -1726,6 +1781,18 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     }
     else {
         inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold());
+        if (_bandedSplit) {
+            std::erase_if(inducedFields, [&](const Field& inducedField) { return !in_banded_pass(inducedField.get_frequency()); });
+            if (inducedFields.size() != inducingFields.size()) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
+                                           std::to_string(inducingFields.size()) + " inducing harmonics in a pass over one cut of the flat turns");
+            }
+            for (size_t harmonicIndex = 0; harmonicIndex < inducedFields.size(); ++harmonicIndex) {
+                if (inducedFields[harmonicIndex].get_frequency() != inducingFields[harmonicIndex].get_frequency()) {
+                    throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: the induced and inducing harmonics of a pass are not the same");
+                }
+            }
+        }
     }
 
     // The width-resolved "widthsample" points drive the perpendicular-field integral
@@ -1872,7 +1939,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // compressed over the evaluated points (FlatTurnCells::operatorTolerance), so it depends on the whole point set,
         // hidden points included, and leaving those out would move the other points' fields within that tolerance.
         dipoleSiteReadsTurnPoint.assign(dipoleSites.size(), false);
-        const bool flatCellOperatorOverPoints = parallelCurrentSplit && !parallelCurrentSplit->flatTurns.empty();
+        const bool flatCellOperatorOverPoints = parallelCurrentSplit && parallelCurrentSplit->has_flat_turns();
         if (!inducedFields.empty() && !flatCellOperatorOverPoints) {
             for (size_t site = 0; site < dipoleSites.size(); ++site) {
                 siteByCrossing.emplace(std::make_tuple(dipoleSites[site].turnIndex, dipoleSites[site].x, dipoleSites[site].y), site);
@@ -1910,7 +1977,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
 
     // The screened width-cell model (FlatTurnCells): the resolved flat turns are their cells and face sheets, with the
     // currents the split solved, and each cell gets a "cellsample" point at its centre, where its slab's external field is read.
-    const bool flatCellSources = parallelCurrentSplit && !parallelCurrentSplit->flatTurns.empty();
+    const bool flatCellSources = parallelCurrentSplit && parallelCurrentSplit->has_flat_turns();
     if (flatCellSources) {
         if (parallelCurrentSplit->model == ParallelCurrentSplitModel::RING_IMPEDANCE) {
             // The ring's frame: the CENTER mesher's toroid construction under the pure 2-D kernel, as the split solved it.
@@ -1941,7 +2008,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 }), inducedData.end());
                 // Each cell's two samples, on the conductor's two faces at the cell (the +normal face first): the slab books
                 // the mean of the total field along its faces (see build_flat_cell_field_operator, ABT #2528).
-                for (const auto& flat : parallelCurrentSplit->flatTurns) {
+                for (const auto& flat : parallelCurrentSplit->single_flat_turns()) {
                     const double normalX = flat.wideAlongX ? -std::sin(flat.angle) : std::cos(flat.angle);
                     const double normalY = flat.wideAlongX ? std::cos(flat.angle) : std::sin(flat.angle);
                     for (size_t cellIndex = 0; cellIndex < flat.cellCentres.size(); ++cellIndex) {
@@ -2175,9 +2242,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             add_point(inducedPoint);
         }
         // The resolved flat turns are left out of the sum.
-        key.numbers.push_back(flatCellSources ? static_cast<double>(parallelCurrentSplit->flatTurns.size()) : 0.0);
+        key.numbers.push_back(flatCellSources ? static_cast<double>(parallelCurrentSplit->single_flat_turns().size()) : 0.0);
         if (flatCellSources) {
-            for (const auto& flat : parallelCurrentSplit->flatTurns) {
+            for (const auto& flat : parallelCurrentSplit->single_flat_turns()) {
                 key.numbers.push_back(static_cast<double>(flat.turnIndex));
             }
         }
@@ -5856,7 +5923,7 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
                                                                             const std::vector<FieldPoint>& inducedPoints, const std::vector<bool>& skipPoint,
                                                                             const std::optional<AxisymmetricWindow>& axisymmetricWindow) {
     constexpr double tolerance = FlatTurnCells::operatorTolerance;  // the split's own operator accuracy
-    const auto sources = build_flat_cell_sources(split.flatTurns, turns, wirePerWinding, windingPerTurn, core, axisymmetricWindow.has_value());
+    const auto sources = build_flat_cell_sources(split.single_flat_turns(), turns, wirePerWinding, windingPerTurn, core, axisymmetricWindow.has_value());
     const auto toroidRegions = ToroidRegions::of(core);
     // The operators depend on the sources and the points alone, not on frequency or temperature: a repeated call on the
     // same design reuses them from a per-thread cache, keyed by every input they are computed from and compared exactly.
@@ -6342,6 +6409,53 @@ size_t ParallelCurrentSplit::frequency_index(double frequency) const {
     return index.value();
 }
 
+const std::vector<FlatTurnCells>& ParallelCurrentSplit::flat_turns_at(size_t frequencyIndex) const {
+    if (frequencyIndex >= geometryPerFrequency.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Parallel current split: no cut of the flat turns for solved frequency " + std::to_string(frequencyIndex) +
+                                   " of " + std::to_string(geometryPerFrequency.size()));
+    }
+    return flatTurnsPerGeometry.at(geometryPerFrequency[frequencyIndex]);
+}
+
+const std::vector<FlatTurnCells>& ParallelCurrentSplit::single_flat_turns() const {
+    if (flatTurnsPerGeometry.size() != 1) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Parallel current split: " + std::to_string(flatTurnsPerGeometry.size()) +
+                                   " cuts of the flat turns where one was expected");
+    }
+    return flatTurnsPerGeometry.front();
+}
+
+ParallelCurrentSplit ParallelCurrentSplit::restricted_to_geometry(size_t geometry) const {
+    if (geometry >= flatTurnsPerGeometry.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Parallel current split: no cut " + std::to_string(geometry) + " of the flat turns");
+    }
+    ParallelCurrentSplit restricted;
+    restricted.model = model;
+    restricted.flatTurnsPerGeometry = {flatTurnsPerGeometry[geometry]};
+    restricted.flatTurnPerTurn = flatTurnPerTurn;
+    restricted.returnFlatTurnPerTurn = returnFlatTurnPerTurn;
+    restricted.strandPerTurn = strandPerTurn;
+    restricted.windingPerStrand = windingPerStrand;
+    for (size_t index = 0; index < frequencies.size(); ++index) {
+        if (geometryPerFrequency.at(index) != geometry) {
+            continue;
+        }
+        restricted.frequencies.push_back(frequencies[index]);
+        restricted.geometryPerFrequency.push_back(0);
+        restricted.listedFrequenciesPerFrequency.push_back(listedFrequenciesPerFrequency.at(index));
+        restricted.currentPerTurnPerFrequency.push_back(currentPerTurnPerFrequency.at(index));
+        restricted.currentPerWindingPerFrequency.push_back(currentPerWindingPerFrequency.at(index));
+        restricted.zeroHarmonicPerWindingPerFrequency.push_back(zeroHarmonicPerWindingPerFrequency.at(index));
+        restricted.cellCurrentPerFrequency.push_back(cellCurrentPerFrequency.at(index));
+        restricted.cellFieldPerFrequency.push_back(cellFieldPerFrequency.at(index));
+        restricted.cellReactionPerFrequency.push_back(cellReactionPerFrequency.at(index));
+        if (!slotPieceCurrentFromCellsPerFrequency.empty()) {
+            restricted.slotPieceCurrentFromCellsPerFrequency.push_back(slotPieceCurrentFromCellsPerFrequency.at(index));
+        }
+    }
+    return restricted;
+}
+
 ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magnetic& magnetic) {
     auto core = magnetic.get_core();
     if (!core.get_processed_description()) {
@@ -6365,10 +6479,157 @@ ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magn
     return ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE;
 }
 
+namespace {
+// The harmonic frequencies (> 0) the parallel current split resolves, as the windings list them: the field's common
+// harmonics (an index there is read in every winding that lists it) and the skin model's pruned ones, both at the
+// harmonic threshold they prune with.
+std::vector<double> split_resolved_harmonic_frequencies(const OperatingPoint& operatingPoint, const std::vector<Harmonics>& harmonicsPerWinding, double threshold) {
+    std::vector<double> resolved;
+    for (auto harmonicIndex : CoilMesher().get_common_harmonic_indexes(operatingPoint, threshold)) {
+        for (const auto& harmonics : harmonicsPerWinding) {
+            const auto& frequencies = harmonics.get_frequencies();
+            if (harmonicIndex < frequencies.size() && frequencies[harmonicIndex] > 0) {
+                resolved.push_back(frequencies[harmonicIndex]);
+            }
+        }
+    }
+    auto pruned = Inputs::prune_harmonics(operatingPoint, threshold);
+    for (const auto& excitation : pruned.get_excitations_per_winding()) {
+        auto prunedCurrent = excitation.get_current();
+        if (prunedCurrent && prunedCurrent->get_harmonics()) {
+            const auto prunedFrequencies = prunedCurrent->get_harmonics()->get_frequencies();  // a copy: the optional is a temporary
+            for (double prunedFrequency : prunedFrequencies) {
+                if (prunedFrequency > 0) {
+                    resolved.push_back(prunedFrequency);
+                }
+            }
+        }
+    }
+    return resolved;
+}
+}  // namespace
+
 std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_split(Magnetic magnetic, OperatingPoint operatingPoint, double temperature,
                                                                                    std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding,
                                                                                    std::optional<std::vector<bool>> resolveFlatTurnsPerWinding,
                                                                                    std::optional<ParallelCurrentSplitModel> requestedModel) {
+    const bool anyFlatTurnsRequested = resolveFlatTurnsPerWinding &&
+        std::find(resolveFlatTurnsPerWinding->begin(), resolveFlatTurnsPerWinding->end(), true) != resolveFlatTurnsPerWinding->end();
+    if (!anyFlatTurnsRequested || requestedModel) {
+        return calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
+                                                        requestedModel, std::nullopt);
+    }
+    // ABT #2594: the flat turns' cells are cut per band of harmonics (FlatTurnCells::harmonicBandRatio), each band's
+    // harmonics solved on its own cells. The bands are made from the harmonics that carry current; one that carries none
+    // (its split is zero, whatever the cells) falls in the band its frequency lies in.
+    const auto& excitations = operatingPoint.get_excitations_per_winding();
+    std::vector<Harmonics> harmonicsPerWinding;
+    for (const auto& excitation : excitations) {
+        auto current = excitation.get_current();
+        if (!current || !current->get_harmonics()) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Parallel current split: a winding's current has no harmonics");
+        }
+        harmonicsPerWinding.push_back(current->get_harmonics().value());
+    }
+    const auto resolved = split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, Settings::GetInstance().get_harmonic_amplitude_threshold());
+    std::vector<double> carrying;
+    for (double frequency : resolved) {
+        for (const auto& harmonics : harmonicsPerWinding) {
+            const auto& frequencies = harmonics.get_frequencies();
+            const auto& amplitudes = harmonics.get_amplitudes();
+            bool found = false;
+            for (size_t index = 0; index < frequencies.size() && index < amplitudes.size(); ++index) {
+                if (frequencies[index] == frequency && amplitudes[index] != 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                carrying.push_back(frequency);
+                break;
+            }
+        }
+    }
+    std::sort(carrying.begin(), carrying.end());
+    carrying.erase(std::unique(carrying.begin(), carrying.end()), carrying.end());
+    std::vector<std::pair<double, double>> bands;  // lowest and highest carrying harmonic of each band
+    for (double frequency : carrying) {
+        if (bands.empty() || frequency > bands.back().first * FlatTurnCells::harmonicBandRatio * (1 + 1e-12)) {
+            bands.push_back({frequency, frequency});
+        }
+        else {
+            bands.back().second = frequency;
+        }
+    }
+    if (bands.empty()) {
+        // No harmonic carries current: every split is zero and no cut changes a result. The cells are cut for the
+        // excitations' highest frequency, as one band.
+        double excitationFrequency = 0;
+        for (const auto& excitation : excitations) {
+            excitationFrequency = std::max(excitationFrequency, excitation.get_frequency());
+        }
+        if (!(excitationFrequency > 0)) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Width cells: the operating point has no positive excitation frequency");
+        }
+        return calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
+                                                        requestedModel, FlatCellBand{excitationFrequency, 0, std::numeric_limits<double>::infinity()});
+    }
+    std::optional<ParallelCurrentSplit> merged;
+    for (size_t bandIndex = 0; bandIndex < bands.size(); ++bandIndex) {
+        const FlatCellBand band{std::sqrt(bands[bandIndex].first * bands[bandIndex].second),
+                                bandIndex == 0 ? 0.0 : std::sqrt(bands[bandIndex - 1].second * bands[bandIndex].first),
+                                bandIndex + 1 == bands.size() ? std::numeric_limits<double>::infinity() : std::sqrt(bands[bandIndex].second * bands[bandIndex + 1].first)};
+        auto split = calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
+                                                              requestedModel, band);
+        if (!split || !split->has_flat_turns()) {
+            if (bandIndex != 0) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a band of harmonics resolved no flat turns where the first did");
+            }
+            return split;  // no turn is resolved into cells: the split does not depend on the band
+        }
+        if (split->frequencies.empty()) {
+            continue;
+        }
+        if (!merged) {
+            merged = std::move(split);
+            continue;
+        }
+        if (split->model != merged->model || split->flatTurnPerTurn != merged->flatTurnPerTurn || split->returnFlatTurnPerTurn != merged->returnFlatTurnPerTurn ||
+            split->strandPerTurn != merged->strandPerTurn || split->windingPerStrand != merged->windingPerStrand ||
+            split->slotPieceCurrentFromCellsPerFrequency.empty() != merged->slotPieceCurrentFromCellsPerFrequency.empty() ||
+            split->flatTurnsPerGeometry.size() != 1 || split->flatTurnsPerGeometry.front().size() != merged->flatTurnsPerGeometry.front().size()) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: two bands of harmonics resolved different turns");
+        }
+        const size_t geometry = merged->flatTurnsPerGeometry.size();
+        merged->flatTurnsPerGeometry.push_back(std::move(split->flatTurnsPerGeometry.front()));
+        for (size_t index = 0; index < split->frequencies.size(); ++index) {
+            if (!(split->frequencies[index] > merged->frequencies.back())) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: the bands' harmonics are not in frequency order");
+            }
+            merged->frequencies.push_back(split->frequencies[index]);
+            merged->geometryPerFrequency.push_back(geometry);
+        }
+        auto append = [](auto& to, auto& from) { to.insert(to.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end())); };
+        append(merged->listedFrequenciesPerFrequency, split->listedFrequenciesPerFrequency);
+        append(merged->currentPerTurnPerFrequency, split->currentPerTurnPerFrequency);
+        append(merged->currentPerWindingPerFrequency, split->currentPerWindingPerFrequency);
+        append(merged->zeroHarmonicPerWindingPerFrequency, split->zeroHarmonicPerWindingPerFrequency);
+        append(merged->cellCurrentPerFrequency, split->cellCurrentPerFrequency);
+        append(merged->cellFieldPerFrequency, split->cellFieldPerFrequency);
+        append(merged->cellReactionPerFrequency, split->cellReactionPerFrequency);
+        append(merged->slotPieceCurrentFromCellsPerFrequency, split->slotPieceCurrentFromCellsPerFrequency);
+    }
+    if (!merged) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: no band of harmonics solved a harmonic");
+    }
+    return merged;
+}
+
+std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_split_in_band(Magnetic magnetic, OperatingPoint operatingPoint, double temperature,
+                                                                                           std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding,
+                                                                                           std::optional<std::vector<bool>> resolveFlatTurnsPerWinding,
+                                                                                           std::optional<ParallelCurrentSplitModel> requestedModel,
+                                                                                           const std::optional<FlatCellBand>& band) {
     if (requestedModel && requestedModel.value() != ParallelCurrentSplitModel::EQUAL) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: only the EQUAL model can be requested; the others follow the geometry");
     }
@@ -6504,6 +6765,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // The flat turns resolved across their width (FlatTurnCells): only in the neutral window frame, whose images and wall
     // sources the cells and their face sheets are imaged in.
     split.flatTurnPerTurn.assign(turns.size(), std::nullopt);
+    std::vector<FlatTurnCells> flatTurnsOfBand;
     // The gap mouths the cells are cut finer beside (FlatTurnCells::refine_cell_widths_near_gaps): both faces of every gap.
     std::vector<FlatTurnCells::GapMouth> gapMouths;
     if (impedanceModel && !ringModel && resolveFlatTurnsPerWinding) {
@@ -6519,14 +6781,15 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
         }
     }
-    if (impedanceModel && resolveFlatTurnsPerWinding) {
-        // The highest fundamental of the windings: the edge cells' skin depth (calculate_cell_widths).
-        double fundamentalFrequency = 0;
-        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            fundamentalFrequency = std::max(fundamentalFrequency, excitation.get_frequency());
+    // Only a winding flagged for width cells is cut: with every flag off there is nothing to cut and no band is named.
+    if (impedanceModel && anyFlatTurnsRequested) {
+        // The frequency the cells are cut for: the band's (calculate_cell_widths, FlatTurnCells::harmonicBandRatio).
+        if (!band) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Width cells: the flat turns are resolved, but no band of harmonics names the frequency to cut their cells for");
         }
-        if (!(fundamentalFrequency > 0)) {
-            throw InvalidInputException(ErrorCode::MISSING_DATA, "Width cells: the operating point has no positive excitation frequency");
+        const double cutFrequency = band->cutFrequency;
+        if (!(cutFrequency > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Width cells: the cells are to be cut for a frequency of " + std::to_string(cutFrequency) + " Hz");
         }
         const bool toroidalCoil = magnetic.get_mutable_coil().resolve_bobbin().get_winding_window_shape() == WindingWindowShape::ROUND;
         std::map<std::string, double> columnAxisPerSection;
@@ -6583,8 +6846,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
             flat.centreX = turns[turnIndex].get_coordinates()[0];
             flat.centreY = turns[turnIndex].get_coordinates()[1];
-            // The edge cells resolve half a skin depth at the fundamental when that is under a thickness (calculate_cell_widths).
-            const double edgeCellWidth = std::min(thin, WindingSkinEffectLosses::calculate_skin_depth(wire, fundamentalFrequency, temperature) / 4);
+            // The edge cells resolve a quarter of the skin depth at the band's frequency when that is under a thickness
+            // (calculate_cell_widths).
+            const double edgeCellWidth = std::min(thin, WindingSkinEffectLosses::calculate_skin_depth(wire, cutFrequency, temperature) / 4);
             flat.cellWidths = FlatTurnCells::calculate_cell_widths(wide, thin, edgeCellWidth);
             const double alongCentre = flat.along(flat.centreX, flat.centreY);
             if (!ringModel) {
@@ -6648,14 +6912,14 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 }
             }
             FlatTurnCells::cut_end_cells_into_pieces(flat, edgeCellWidth);
-            split.flatTurnPerTurn[turnIndex] = split.flatTurns.size();
-            split.flatTurns.push_back(std::move(flat));
+            split.flatTurnPerTurn[turnIndex] = flatTurnsOfBand.size();
+            flatTurnsOfBand.push_back(std::move(flat));
         }
     }
-    if (!anyParallels && split.flatTurns.empty()) {
+    if (!anyParallels && flatTurnsOfBand.empty()) {
         return std::nullopt;
     }
-    if (split.flatTurns.empty()) {
+    if (flatTurnsOfBand.empty()) {
         split.flatTurnPerTurn.clear();
     }
 
@@ -6968,7 +7232,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // sheets (their field inside the conductor is the slab's own screening, which the slab formula of the loss kernel
     // already holds); its images are kept, as for the turns. H is an unknown: H_c = sum J (fields of the elements and the
     // walls) + sum D (fields of the other turns' face sheets and every image).
-    const bool flatCells = !split.flatTurns.empty();
+    const bool flatCells = !flatTurnsOfBand.empty();
     struct SplitElement {
         size_t turnIndex;
         SplitSection section;
@@ -7061,23 +7325,23 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         elementWindow = AxisymmetricWindow::from_core(core);
     }
     if (flatCells) {
-        for (const auto& flat : split.flatTurns) {
+        for (const auto& flat : flatTurnsOfBand) {
             for (size_t cellIndex = 0; cellIndex < flat.cellWidths.size(); ++cellIndex) {
                 cellWidth.push_back(flat.cellWidths[cellIndex]);
-                flatTurnPerCell.push_back(static_cast<size_t>(&flat - split.flatTurns.data()));
+                flatTurnPerCell.push_back(static_cast<size_t>(&flat - flatTurnsOfBand.data()));
                 cellIndexPerGlobalCell.push_back(cellIndex);
                 cellHasSheets.push_back(flat.cellScreened.at(cellIndex) ? 1 : 0);
             }
         }
         numberCells = cellWidth.size();
-        cellSources = build_flat_cell_sources(split.flatTurns, turns, wires, windingPerTurn, core,
+        cellSources = build_flat_cell_sources(flatTurnsOfBand, turns, wires, windingPerTurn, core,
                                               settings.get_magnetic_field_mirroring_neutral_cells() && AxisymmetricWindow::applies(core, magnetic.get_coil()));
         for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
             firstElementPerTurn[turnIndex] = elements.size();
             // Per unit length from the wire itself: a turn's length does not enter (the real winding can leave a turn of zero length).
             const double resistancePerLength = WindingOhmicLosses::calculate_dc_resistance_per_meter(wires[windingPerTurn[turnIndex]], temperature);
             if (split.flatTurnPerTurn[turnIndex]) {
-                const auto& flat = split.flatTurns[split.flatTurnPerTurn[turnIndex].value()];
+                const auto& flat = flatTurnsOfBand[split.flatTurnPerTurn[turnIndex].value()];
                 for (const auto& source : cellSources) {
                     if (source.turnIndex != turnIndex || source.kind != 0) {
                         continue;
@@ -7231,8 +7495,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             if (source.kind == 0) {
                 cellX[source.globalCell] = source.section.x;
                 cellY[source.globalCell] = source.section.y;
-                cellAlongX[source.globalCell] = split.flatTurns[source.flatIndex].wideAlongX;
-                cellAngle[source.globalCell] = split.flatTurns[source.flatIndex].angle;
+                cellAlongX[source.globalCell] = flatTurnsOfBand[source.flatIndex].wideAlongX;
+                cellAngle[source.globalCell] = flatTurnsOfBand[source.flatIndex].angle;
                 cellTurn[source.globalCell] = source.turnIndex;
             }
             else {
@@ -7990,27 +8254,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // The harmonics the loss and field models resolve, with the threshold they prune with: the field's common harmonics
     // (an index there is read in every winding that has it) and the skin model's pruned ones.
     std::set<int64_t> resolvedOrders;
-    for (auto harmonicIndex : CoilMesher().get_common_harmonic_indexes(operatingPoint, settings.get_harmonic_amplitude_threshold())) {
-        for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
-            const auto& frequencies = harmonicsPerWinding[windingIndex].get_frequencies();
-            if (harmonicIndex < frequencies.size() && frequencies[harmonicIndex] > 0) {
-                resolvedOrders.insert(order_of(frequencies[harmonicIndex]));
-            }
-        }
-    }
-    {
-        auto pruned = Inputs::prune_harmonics(operatingPoint, settings.get_harmonic_amplitude_threshold());
-        for (const auto& excitation : pruned.get_excitations_per_winding()) {
-            auto prunedCurrent = excitation.get_current();
-            if (prunedCurrent && prunedCurrent->get_harmonics()) {
-                const auto prunedFrequencies = prunedCurrent->get_harmonics()->get_frequencies();  // a copy: the optional is a temporary
-                for (double prunedFrequency : prunedFrequencies) {
-                    if (prunedFrequency > 0) {
-                        resolvedOrders.insert(order_of(prunedFrequency));
-                    }
-                }
-            }
-        }
+    for (double frequency : split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, settings.get_harmonic_amplitude_threshold())) {
+        resolvedOrders.insert(order_of(frequency));
     }
 
     // Each winding's complex current at a harmonic is its MAS amplitude a (the amplitude the field mesher and the loss
@@ -8125,6 +8370,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         const double frequency = static_cast<double>(order) * fundamentalFrequency;
         const double angularFrequency = 2 * std::numbers::pi * frequency;
         if (flatCells) {
+            if (!(frequency > band->lowerBound && frequency <= band->upperBound)) {
+                continue;  // another band's harmonic, solved on that band's cells
+            }
             pendingFlatHarmonics.push_back(PendingFlatHarmonic{frequency, std::move(listedFrequencies), std::move(windingCurrent), std::move(zeroHarmonicPerWinding)});
             continue;
         }
@@ -8196,7 +8444,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         auto reaction_per_field_at = [&](double frequency) {
             std::vector<Complex> reactionPerField(numberCells);
             for (size_t cell = 0; cell < numberCells; ++cell) {
-                const auto& flat = split.flatTurns[flatTurnPerCell[cell]];
+                const auto& flat = flatTurnsOfBand[flatTurnPerCell[cell]];
                 const double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wires[windingPerTurn[flat.turnIndex]], frequency, temperature);
                 const std::complex<double> slab = std::complex<double>(1, 1) * flat.cellHeights.at(cellIndexPerGlobalCell[cell]) / (2 * skinDepth);  // a rounded end's cell is thinner
                 // A slab whose faces carry H_s screens its inside to H_s tanh(s) / s on average: the face sheets, D / w = H_s - H
@@ -8633,9 +8881,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                         throw NaNResultException("Parallel current split: NaN strand current at " + std::to_string(frequency) + " Hz");
                     }
                 }
-                std::vector<std::vector<std::complex<double>>> cellCurrent(split.flatTurns.size());
-                std::vector<std::vector<std::complex<double>>> cellField(split.flatTurns.size());
-                std::vector<std::vector<std::complex<double>>> cellReaction(split.flatTurns.size());
+                std::vector<std::vector<std::complex<double>>> cellCurrent(flatTurnsOfBand.size());
+                std::vector<std::vector<std::complex<double>>> cellField(flatTurnsOfBand.size());
+                std::vector<std::vector<std::complex<double>>> cellReaction(flatTurnsOfBand.size());
                 for (size_t element = 0; element < numberElements; ++element) {
                     if (!elements[element].globalCell) {
                         continue;
@@ -8697,12 +8945,12 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
             currentPerTurn = std::move(currentPerCoilTurn);
         }
-        if (!split.flatTurns.empty()) {
+        if (!flatTurnsOfBand.empty()) {
             split.flatTurnPerTurn.assign(coilTurns.size(), std::nullopt);
             split.returnFlatTurnPerTurn.assign(coilTurns.size(), std::nullopt);
             bool anyReturn = false;
-            for (size_t flatIndex = 0; flatIndex < split.flatTurns.size(); ++flatIndex) {
-                auto& flat = split.flatTurns[flatIndex];
+            for (size_t flatIndex = 0; flatIndex < flatTurnsOfBand.size(); ++flatIndex) {
+                auto& flat = flatTurnsOfBand[flatIndex];
                 const size_t conductor = flat.turnIndex;
                 flat.turnIndex = coilTurnPerTurn[conductor];
                 if (crossingPerTurn[conductor] == 0) {
@@ -8725,6 +8973,10 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 }
             }
         }
+    }
+    if (!flatTurnsOfBand.empty()) {
+        split.flatTurnsPerGeometry.push_back(std::move(flatTurnsOfBand));
+        split.geometryPerFrequency.assign(split.frequencies.size(), 0);
     }
     return split;
 }

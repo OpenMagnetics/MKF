@@ -1752,8 +1752,9 @@ double WindingProximityEffectLossesMartinezModel::calculate_flat_cell_losses(dou
         // No eddy currents at DC: the field induces nothing and the current is uniform.
         return 0;
     }
-    const auto& flat = _parallelCurrentSplit->flatTurns.at(_flatTurnIndex.value());
     const size_t frequencyIndex = _parallelCurrentSplit->frequency_index(frequency);
+    // The cells this harmonic was solved on (its band's cut, ABT #2594).
+    const auto& flat = _parallelCurrentSplit->flat_turns_at(frequencyIndex).at(_flatTurnIndex.value());
     const auto& cellCurrents = _parallelCurrentSplit->cellCurrentPerFrequency.at(frequencyIndex).at(_flatTurnIndex.value());
     const size_t numberCells = flat.cellWidths.size();
     if (cellCurrents.size() != numberCells) {

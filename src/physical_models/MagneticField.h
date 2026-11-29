@@ -10,6 +10,7 @@
 #include "support/CoilMesher.h"
 #include <MAS.hpp>
 #include <cmath>
+#include <numbers>
 #include <complex>
 #include <filesystem>
 #include <fstream>
@@ -220,8 +221,8 @@ struct FlatTurnCells {
     double conductorLengthRatio = 0;
     // The cuts: the end cells and every cell from the ends inwards are edgeCellWidth wide for endCellCount cells, then
     // each grows by cellGrowth up to maximumCellWidthInThicknesses thicknesses. The innermost remainder joins the last cell
-    // when it is under half of it. Fixed geometry, the same at every harmonic. edgeCellWidth is one thickness, or half a
-    // skin depth at the operating point's fundamental when that is less (ABT #2384, Alf 2026-11-20, "find a converging
+    // when it is under half of it. Fixed geometry, the same at every harmonic of a band. edgeCellWidth is one thickness, or half a
+    // skin depth at its band of harmonics (harmonicBandRatio) when that is less (ABT #2384, Alf 2026-11-20, "find a converging
     // kernel"): the current a field perpendicular to the conductor drives peaks within a skin depth of its ends, and the
     // cells must resolve it. On the multi-window E 42 primary (0.8 mm bars, 3.9 skin depths at 100 kHz) the loss stops
     // moving at a quarter skin depth; half a skin depth is within 3 % of that at about 2.5x the cost of one thickness.
@@ -230,6 +231,12 @@ struct FlatTurnCells {
     // planar adviser candidates 0.08 %. The end cells are the physics (one end cell, or end cells 2t wide, move Sixteen by
     // 11-43 %) and stay as they are.
     static constexpr double cellGrowth = 2.0;
+    // The harmonics are cut in bands (ABT #2594): sorted by frequency, a band takes every harmonic up to this ratio above its
+    // lowest, and its cells are cut for the skin depth at the geometric mean of its lowest and highest harmonic. So a
+    // harmonic's cells follow its own frequency (its edge cell is within 2^(1/8), 9 %, of a quarter of its skin depth),
+    // whatever the operating point's fundamental: an 18 kHz ripple on a 60 Hz line choke was priced on cells cut for 60 Hz
+    // (prox 2.6x the cells cut for 18 kHz on one tone), and a lone harmonic is cut exactly as it was.
+    static constexpr double harmonicBandRatio = std::numbers::sqrt2;
     static constexpr double maximumCellWidthInThicknesses = 10;
     // A point's coordinate along the wide axis of the conductor's frame.
     double along(double x, double y) const;
@@ -257,12 +264,12 @@ struct FlatTurnCells {
     // The pieces an end cell is cut into across the thickness, from one face to the other: from each face edgeCellWidth,
     // edgeCellWidth, then each cellGrowth times the last, the same grading as the cells along the width; the middle piece
     // takes the rest (joined to its neighbour when under half of it). Empty when the thickness is not over two edge cells
-    // (one skin depth at the fundamental): a full-thickness cell then holds the current across it.
+    // (one skin depth at the band): a full-thickness cell then holds the current across it.
     static std::vector<double> calculate_end_piece_heights(double thickness, double edgeCellWidth);
     // The cells cut into pieces: from each end inwards, every cell no wider than endPieceWidthInEdgeCells edge cells (one
-    // skin depth at the fundamental), up to the first wider one. Wider cells keep the slab's face profile across their width.
+    // skin depth at the band), up to the first wider one. Wider cells keep the slab's face profile across their width.
     static constexpr double endPieceWidthInEdgeCells = 4;
-    // The first piece from each face, in edge cells: two (half a skin depth at the fundamental). Against 2-D OMFEM with the
+    // The first piece from each face, in edge cells: two (half a skin depth at the band). Against 2-D OMFEM with the
     // wires' real rounded edges (51 catalogue designs, 2026-11-25) the winding R_ac/R_dc mean error is 6.2 % with this and
     // the gap rule below, 6.2 % with first pieces of one edge cell and 6.6 % at an eighth of a skin depth. Timed in-process
     // against the earlier model at the same load: 2.97x its runtime (median) with this, 4.09x with one edge cell.
@@ -307,10 +314,22 @@ struct FlatTurnCells {
 struct ParallelCurrentSplit {
     // The model that produced this split (see ParallelCurrentSplitModel).
     ParallelCurrentSplitModel model = ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE;
-    // The flat turns resolved across their width (empty when none is), and per turn its index there.
-    std::vector<FlatTurnCells> flatTurns;
+    // The flat turns resolved across their width, cut once per band of harmonics (empty when no turn is resolved): every
+    // harmonic's cells are cut for its own skin depth (FlatTurnCells::harmonicBandRatio, ABT #2594), and
+    // geometryPerFrequency names the cut each solved frequency was solved on. Every cut resolves the same turns in the same
+    // order, so flatTurnPerTurn and returnFlatTurnPerTurn hold for all of them.
+    std::vector<std::vector<FlatTurnCells>> flatTurnsPerGeometry;
+    std::vector<size_t> geometryPerFrequency;
+    bool has_flat_turns() const { return !flatTurnsPerGeometry.empty(); }
+    // The cut a solved frequency (an index in `frequencies`) was solved on.
+    const std::vector<FlatTurnCells>& flat_turns_at(size_t frequencyIndex) const;
+    // The only cut of a split solved on one; throws when its harmonics were solved on several (restricted_to_geometry).
+    const std::vector<FlatTurnCells>& single_flat_turns() const;
+    // This split with only the harmonics solved on cut `geometry`, which becomes its only cut.
+    ParallelCurrentSplit restricted_to_geometry(size_t geometry) const;
+    // Per turn its index in each cut.
     std::vector<std::optional<size_t>> flatTurnPerTurn;
-    // Per turn, the index in flatTurns of its return crossing's cells (empty when no resolved turn has a return crossing).
+    // Per turn, the index in each cut of its return crossing's cells (empty when no resolved turn has a return crossing).
     std::vector<std::optional<size_t>> returnFlatTurnPerTurn;
     // Per solved frequency, per flat turn, per cell: the cell's current in the field frame (the winding's current
     // direction applied: the current that sources the field, along +z), the field along its faces at its centre from
@@ -349,6 +368,23 @@ struct ParallelCurrentSplit {
 
 class MagneticField {
     private:
+        // ABT #2594: the band of harmonics a split is solved for, and the frequency its flat turns' cells are cut for
+        // (FlatTurnCells::harmonicBandRatio): the harmonics at frequencies in (lowerBound, upperBound].
+        struct FlatCellBand {
+            double cutFrequency;
+            double lowerBound;
+            double upperBound;
+        };
+        static std::optional<ParallelCurrentSplit> calculate_parallel_current_split_in_band(Magnetic magnetic, OperatingPoint operatingPoint, double temperature,
+                                                                                            std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding,
+                                                                                            std::optional<std::vector<bool>> resolveFlatTurnsPerWinding,
+                                                                                            std::optional<ParallelCurrentSplitModel> requestedModel,
+                                                                                            const std::optional<FlatCellBand>& band);
+        // While the field step evaluates one cut of a split cut in bands (calculate_magnetic_field_strength_field): the
+        // whole split and the cut. Only the harmonics solved on that cut are evaluated (those the split did not solve, on
+        // the first cut).
+        const ParallelCurrentSplit* _bandedSplit = nullptr;
+        size_t _bandedGeometry = 0;
     protected:
         MagneticFieldStrengthModels _magneticFieldStrengthModel;
         MagneticFieldStrengthFringingEffectModels _magneticFieldStrengthFringingEffectModel;

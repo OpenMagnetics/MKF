@@ -5296,13 +5296,13 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_Field_Step_Reads_The_Split_Field", "[w
         auto [magnetic, operatingPoint] = sixteen_parallel_planar_fixture("Test_Winding_Losses_Sixteen_Turns_Planar_Sinusoidal_No_Fringing.json", frequency);
         auto split = WindingLosses().calculate_magnetic_field(magnetic, operatingPoint, 22).parallelCurrentSplit;
         REQUIRE(split);
-        REQUIRE(split->flatTurns.size() == 16);
+        REQUIRE(split->single_flat_turns().size() == 16);
         // One centre point per screened cell, in order (an end piece has no field row of its own).
         std::vector<FieldPoint> centres;
         std::vector<std::pair<size_t, size_t>> cellPerPoint;
         const auto turns = magnetic.get_coil().get_turns_description().value();
-        for (size_t flatIndex = 0; flatIndex < split->flatTurns.size(); ++flatIndex) {
-            const auto& flat = split->flatTurns[flatIndex];
+        for (size_t flatIndex = 0; flatIndex < split->single_flat_turns().size(); ++flatIndex) {
+            const auto& flat = split->single_flat_turns()[flatIndex];
             for (size_t cellIndex = 0; cellIndex < flat.cellCentres.size(); ++cellIndex) {
                 if (!flat.cellScreened.at(cellIndex)) {
                     continue;
@@ -5341,7 +5341,7 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_Field_Step_Reads_The_Split_Field", "[w
             }
             for (size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex) {
                 const auto [flatIndex, cellIndex] = cellPerPoint[pointIndex];
-                const auto& flat = split->flatTurns[flatIndex];
+                const auto& flat = split->single_flat_turns()[flatIndex];
                 const auto& quadraturePoint = quadrature[0].get_data()[pointIndex];
                 const std::complex<double> stepField = flat.wideAlongX ? std::complex<double>(points[pointIndex].get_real(), quadraturePoint.get_real()) :
                                                                          std::complex<double>(points[pointIndex].get_imaginary(), quadraturePoint.get_imaginary());
@@ -5394,14 +5394,14 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_On_A_Toroid_In_The_Ring_Frame", "[wind
     CHECK(split.model == ParallelCurrentSplitModel::RING_IMPEDANCE);
     const auto turns = magnetic.get_coil().get_turns_description().value();
     REQUIRE(turns.size() == 10);
-    REQUIRE(split.flatTurns.size() == 20);
+    REQUIRE(split.single_flat_turns().size() == 20);
     REQUIRE(split.flatTurnPerTurn.size() == turns.size());
     REQUIRE(split.returnFlatTurnPerTurn.size() == turns.size());
     for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
         REQUIRE(split.flatTurnPerTurn[turnIndex]);
         REQUIRE(split.returnFlatTurnPerTurn[turnIndex]);
-        const auto& bore = split.flatTurns[split.flatTurnPerTurn[turnIndex].value()];
-        const auto& outside = split.flatTurns[split.returnFlatTurnPerTurn[turnIndex].value()];
+        const auto& bore = split.single_flat_turns()[split.flatTurnPerTurn[turnIndex].value()];
+        const auto& outside = split.single_flat_turns()[split.returnFlatTurnPerTurn[turnIndex].value()];
         const double angle = turns[turnIndex].get_rotation().value() / 180 * std::numbers::pi;
         CHECK(bore.turnIndex == turnIndex);
         CHECK(outside.turnIndex == turnIndex);
@@ -5458,8 +5458,8 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_On_A_Toroid_In_The_Ring_Frame", "[wind
         // ABT #2528, the step's own samples sit on the faces; rewritten 2026-11-25, approved by Alf, fixture unchanged).
         std::vector<FieldPoint> centres;
         std::vector<std::pair<size_t, size_t>> cellPerPoint;
-        for (size_t flatIndex = 0; flatIndex < split.flatTurns.size(); ++flatIndex) {
-            const auto& flat = split.flatTurns[flatIndex];
+        for (size_t flatIndex = 0; flatIndex < split.single_flat_turns().size(); ++flatIndex) {
+            const auto& flat = split.single_flat_turns()[flatIndex];
             for (size_t cellIndex = 0; cellIndex < flat.cellCentres.size(); ++cellIndex) {
                 if (!flat.cellScreened.at(cellIndex)) {
                     continue;
@@ -5486,7 +5486,7 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_On_A_Toroid_In_The_Ring_Frame", "[wind
         REQUIRE(points.size() == centres.size());
         for (size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex) {
             const auto [flatIndex, cellIndex] = cellPerPoint[pointIndex];
-            const auto& flat = split.flatTurns[flatIndex];
+            const auto& flat = split.single_flat_turns()[flatIndex];
             // Along the faces: the cell's wide axis, turned by its angle.
             const double wideX = std::cos(flat.angle);
             const double wideY = std::sin(flat.angle);
@@ -6649,5 +6649,66 @@ TEST_CASE("Width cells: a rounded rectangular wire at 60 Hz matches OMFEM's R_ac
     const double acOverDc = (ohmic + skin + proximity) / ohmic;
     INFO("R_ac / R_dc " << acOverDc << " (ohmic " << ohmic << " W, skin " << skin << " W, proximity " << proximity << " W)");
     CHECK_THAT(acOverDc, Catch::Matchers::WithinRel(1.017, 0.005));
+    settings.reset();
+}
+
+// ABT #2594: the flat turns' cells were cut for the excitation's fundamental, so a harmonic's loss depended on which
+// frequency the operating point was labelled with: an 18 kHz tone on this coil lost 9.40 mW labelled 18 kHz and 24.10 mW
+// labelled 60 Hz. The cells are cut per band of harmonics: the same current loses the same, whatever the label.
+TEST_CASE("Width cells: a tone loses the same whatever fundamental the operating point is labelled with", "[physical-model][winding-losses][martinez-flat][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    const double tone = 1800;  // the 30th harmonic of 60 Hz: one period of the label holds whole periods of the tone
+    std::vector<double> proximityPerLabel;
+    for (double label : {tone, 60.0}) {
+        auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(tone, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+        auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+        excitation.set_frequency(label);
+        auto current = excitation.get_current().value();
+        Harmonics harmonics;
+        if (label == tone) {
+            harmonics.set_frequencies({0.0, tone});
+            harmonics.set_amplitudes({0.0, 1.0});
+        }
+        else {
+            harmonics.set_frequencies({0.0, label, tone});
+            harmonics.set_amplitudes({0.0, 0.0, 1.0});
+        }
+        // One period of the label, sampled finely enough for the tone.
+        Waveform waveform;
+        std::vector<double> time;
+        std::vector<double> data;
+        const size_t samples = static_cast<size_t>(std::round(64 * tone / label));
+        for (size_t sample = 0; sample <= samples; ++sample) {
+            const double t = sample / (label * samples);
+            time.push_back(t);
+            data.push_back(std::sin(2 * std::numbers::pi * tone * t));
+        }
+        waveform.set_time(time);
+        waveform.set_data(data);
+        current.set_waveform(waveform);
+        current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+        current.set_harmonics(harmonics);
+        excitation.set_current(current);
+        operatingPoint.set_excitations_per_winding({excitation});
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        auto proximity = losses.get_winding_losses_per_winding().value().at(0).get_proximity_effect_losses().value();
+        const auto& frequencies = proximity.get_harmonic_frequencies();
+        const auto& perHarmonic = proximity.get_losses_per_harmonic();
+        double atTone = 0;
+        size_t found = 0;
+        for (size_t index = 0; index < frequencies.size(); ++index) {
+            if (frequencies[index] == tone) {
+                atTone = perHarmonic.at(index);
+                ++found;
+            }
+        }
+        REQUIRE(found == 1);
+        REQUIRE(atTone > 0);
+        proximityPerLabel.push_back(atTone);
+    }
+    INFO("labelled " << tone << " Hz: " << proximityPerLabel[0] << " W, labelled 60 Hz: " << proximityPerLabel[1] << " W");
+    CHECK_THAT(proximityPerLabel[1], Catch::Matchers::WithinRel(proximityPerLabel[0], 1e-6));
     settings.reset();
 }
