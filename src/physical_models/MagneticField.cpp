@@ -49,6 +49,8 @@ namespace std {
 #include "support/Exceptions.h"
 
 #include <unordered_map>
+#include <thread>
+#include <exception>
 namespace OpenMagnetics {
 
 // Where a toroid inducing source acts (CoilMesherCenterModel::generate_mesh_inducing_turn).
@@ -6574,13 +6576,66 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         return calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
                                                         requestedModel, FlatCellBand{excitationFrequency, 0, std::numeric_limits<double>::infinity()});
     }
+    // Each band is solved on its own: the first here, the others each on a thread of its own once the first has shown that
+    // there are flat turns to cut (it also loads whatever the solve reads on first use), every thread with this one's
+    // Settings and interpolation samples. Their matrices share one team of threads. The bands are then taken in order, as
+    // one after the other: a band that threw throws where it would have.
+    std::vector<std::optional<ParallelCurrentSplit>> splitPerBand(bands.size());
+    std::vector<std::exception_ptr> thrownPerBand(bands.size());
+    {
+        const unsigned threads = SharedBuildTasks::available_threads();
+        std::optional<SharedBuildTasks> team;
+        if (threads > 1) {
+            team.emplace(threads - 1);
+        }
+        const Settings settings = Settings::GetInstance();
+        const size_t interpolationSamples = FlatTurnCells::frequencyInterpolationSamples;
+        auto solve_band = [&](size_t bandIndex) {
+            std::optional<SharedBuildTasks::Adoption> adoption;
+            if (team) {
+                adoption.emplace(team.value());
+            }
+            const FlatCellBand band{std::sqrt(bands[bandIndex].first * bands[bandIndex].second),
+                                    bandIndex == 0 ? 0.0 : std::sqrt(bands[bandIndex - 1].second * bands[bandIndex].first),
+                                    bandIndex + 1 == bands.size() ? std::numeric_limits<double>::infinity() : std::sqrt(bands[bandIndex].second * bands[bandIndex + 1].first)};
+            try {
+                splitPerBand[bandIndex] = calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding,
+                                                                                   resolveFlatTurnsPerWinding, requestedModel, band);
+            }
+            catch (...) {
+                thrownPerBand[bandIndex] = std::current_exception();
+            }
+        };
+        solve_band(0);
+        const bool first_band_resolved = !thrownPerBand[0] && splitPerBand[0] && splitPerBand[0]->has_flat_turns();
+        if (first_band_resolved && bands.size() > 1) {
+            if (team) {
+                std::vector<std::thread> bandThreads;
+                for (size_t bandIndex = 2; bandIndex < bands.size(); ++bandIndex) {
+                    bandThreads.emplace_back([&, bandIndex]() {
+                        Settings::GetInstance() = settings;
+                        FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
+                        solve_band(bandIndex);
+                    });
+                }
+                solve_band(1);
+                for (auto& bandThread : bandThreads) {
+                    bandThread.join();
+                }
+            }
+            else {
+                for (size_t bandIndex = 1; bandIndex < bands.size(); ++bandIndex) {
+                    solve_band(bandIndex);
+                }
+            }
+        }
+    }
     std::optional<ParallelCurrentSplit> merged;
     for (size_t bandIndex = 0; bandIndex < bands.size(); ++bandIndex) {
-        const FlatCellBand band{std::sqrt(bands[bandIndex].first * bands[bandIndex].second),
-                                bandIndex == 0 ? 0.0 : std::sqrt(bands[bandIndex - 1].second * bands[bandIndex].first),
-                                bandIndex + 1 == bands.size() ? std::numeric_limits<double>::infinity() : std::sqrt(bands[bandIndex].second * bands[bandIndex + 1].first)};
-        auto split = calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
-                                                              requestedModel, band);
+        if (thrownPerBand[bandIndex]) {
+            std::rethrow_exception(thrownPerBand[bandIndex]);
+        }
+        auto& split = splitPerBand[bandIndex];
         if (!split || !split->has_flat_turns()) {
             if (bandIndex != 0) {
                 throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a band of harmonics resolved no flat turns where the first did");
@@ -8126,7 +8181,30 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             };
             // Every kernel below is gated by toroidRegions.reaches, so it changes form with the point's region or window.
             const HierarchicalMatrix::PointForm form = [&](const std::array<double, 2>& point) { return toroidRegions.form_at(point); };
-            freshOperators.elementPotential = HierarchicalMatrix(elementPoints, elementPoints, recorded_potential_entry, splitOperatorTolerance, form);
+            // Which entries depend on nothing but their pair (HierarchicalMatrix::EntryPurity), so that the parts of the
+            // operators made of them can be built on several threads. None in a round-post window (each image's reference
+            // flux is found when first needed) nor in the symmetric potential (a pair takes its transpose's value when that
+            // was evaluated first); in the element potential, not a pair that goes through conductorMeanLog (the first of a
+            // relative geometry in the build's order gives the value for all): a target of an axis-aligned rectangle and a
+            // source with such a rectangle among its conductor's terms.
+            std::optional<HierarchicalMatrix::EntryPurity> potentialPurity;
+            if (!elementWindow && !symmetricPotential) {
+                potentialPurity.emplace();
+                potentialPurity->impureRows.assign(numberElements, 0);
+                potentialPurity->impureColumns.assign(numberElements, 0);
+                for (size_t element = 0; element < numberElements; ++element) {
+                    const auto& section = elements[element].section;
+                    potentialPurity->impureRows[element] = !section.round && section.angle == 0;
+                    for (size_t k = 0; k < elements[element].images.size(); ++k) {
+                        const auto& image = elements[element].images[k].first;
+                        const bool conductor = elements[element].isImage.empty() ? !imageFlagsPerTurn[elements[element].turnIndex].at(k) : !elements[element].isImage[k];
+                        if (conductor && !image.round && image.angle == 0) {
+                            potentialPurity->impureColumns[element] = 1;
+                        }
+                    }
+                }
+            }
+            freshOperators.elementPotential = HierarchicalMatrix(elementPoints, elementPoints, recorded_potential_entry, splitOperatorTolerance, form, potentialPurity);
             freshOperators.sheetCells.clear();
             for (size_t cell = 0; cell < numberCells; ++cell) {
                 if (cellHasSheets[cell]) {
@@ -8138,15 +8216,22 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             for (size_t cell : sheetCells) {
                 sheetCellPoints.push_back(cellPoints[cell]);
             }
+            auto every_entry_pure = [](size_t rows, size_t columns) {
+                return HierarchicalMatrix::EntryPurity{std::vector<char>(rows, 0), std::vector<char>(columns, 0)};
+            };
+            std::optional<HierarchicalMatrix::EntryPurity> reactionPotentialPurity;
+            if (!elementWindow) {
+                reactionPotentialPurity = every_entry_pure(numberElements, sheetCellPoints.size());
+            }
             freshOperators.elementReactionPotential = HierarchicalMatrix(
                 elementPoints, sheetCellPoints, [&](size_t target, size_t sheet) { return recorded_reaction_potential_entry(target, sheetCells[sheet]); },
-                splitOperatorTolerance, form);
+                splitOperatorTolerance, form, reactionPotentialPurity);
             freshOperators.cellFieldPerElement = HierarchicalMatrix(
                 sheetCellPoints, elementPoints, [&](size_t sheet, size_t source) { return recorded_field_per_element_entry(sheetCells[sheet], source); },
-                splitOperatorTolerance, form);
+                splitOperatorTolerance, form, every_entry_pure(sheetCellPoints.size(), numberElements));
             freshOperators.cellFieldPerReaction = HierarchicalMatrix(
                 sheetCellPoints, sheetCellPoints, [&](size_t sheet, size_t other) { return recorded_face_field(sheetCells[sheet], sheetCells[other]); },
-                splitOperatorTolerance, form);
+                splitOperatorTolerance, form, every_entry_pure(sheetCellPoints.size(), sheetCellPoints.size()));
             freshOperators.potentialPerGroup.assign(numberGroups, {});
             freshOperators.reactionPotentialPerGroup.assign(numberGroups, {});
             freshOperators.fieldPerElementPerGroup.assign(numberGroups, {});

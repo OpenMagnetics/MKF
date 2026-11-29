@@ -1,11 +1,20 @@
 #include "support/HierarchicalMatrix.h"
 #include "support/Exceptions.h"
+#include "support/Settings.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace OpenMagnetics {
@@ -18,7 +27,114 @@ constexpr size_t leafSize = 32;
 constexpr double admissibility = 2.0;
 // Entries checked per low-rank block against the kernel.
 constexpr size_t checkedEntries = 12;
+// Threads that build the parts of a matrix whose entries are all pure (EntryPurity), the calling one included, and the
+// fewest entries a part spans to be handed to another thread (a smaller one is built where it is met).
+constexpr unsigned maximumBuildThreads = 8;
+constexpr size_t minimumSharedEntries = 4096;
+unsigned build_threads() {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    return 1;  // a build without threads: the calling thread builds every part, the same way
+#else
+    return std::min(std::max(1u, std::thread::hardware_concurrency()), maximumBuildThreads);
+#endif
+}
 } // namespace
+
+// Threads that run parts of a build: a part is submitted, any thread of the team runs it, and whoever waits for one runs
+// other waiting parts meanwhile. A part never throws (it keeps its exception for whoever waits for it). Each worker works
+// under a copy of the creating thread's Settings (Settings::GetInstance is per thread).
+class BuildTasks {
+  public:
+    struct Task {
+        std::function<void()> run;
+        bool done = false;  // under the team's mutex
+    };
+    explicit BuildTasks(unsigned threads) {
+        const Settings settings = Settings::GetInstance();
+        for (unsigned worker = 1; worker < threads; ++worker) {
+            _workers.emplace_back([this, settings]() {
+                Settings::GetInstance() = settings;
+                std::unique_lock<std::mutex> lock(_mutex);
+                while (true) {
+                    _changed.wait(lock, [this]() { return _stop || !_queue.empty(); });
+                    if (_stop) {
+                        return;
+                    }
+                    run_one(lock);
+                }
+            });
+        }
+    }
+    ~BuildTasks() {
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _stop = true;
+        }
+        _changed.notify_all();
+        for (auto& worker : _workers) {
+            worker.join();
+        }
+    }
+    bool shares() const { return !_workers.empty(); }
+    void submit(Task& task) {
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _queue.push_back(&task);
+        }
+        _changed.notify_one();
+    }
+    // Returns when `task` has run, running waiting tasks meanwhile.
+    void wait(Task& task) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        while (!task.done) {
+            if (!_queue.empty()) {
+                run_one(lock);
+                continue;
+            }
+            _changed.wait(lock, [&]() { return task.done || !_queue.empty(); });
+        }
+    }
+
+  private:
+    // Runs the oldest waiting task (the lock held on entry and on return, released while it runs).
+    void run_one(std::unique_lock<std::mutex>& lock) {
+        Task* task = _queue.front();
+        _queue.pop_front();
+        lock.unlock();
+        task->run();
+        lock.lock();
+        task->done = true;
+        _changed.notify_all();
+    }
+    std::vector<std::thread> _workers;
+    std::mutex _mutex;
+    std::condition_variable _changed;
+    std::deque<Task*> _queue;
+    bool _stop = false;
+};
+
+namespace {
+// The team the calling thread's builds share (SharedBuildTasks::Adoption), if any.
+thread_local BuildTasks* adoptedTasks = nullptr;
+} // namespace
+
+SharedBuildTasks::SharedBuildTasks(unsigned threads) : _tasks(new BuildTasks(threads + 1)) {}
+
+SharedBuildTasks::~SharedBuildTasks() {
+    delete _tasks;
+}
+
+unsigned SharedBuildTasks::available_threads() {
+    return build_threads();
+}
+
+SharedBuildTasks::Adoption::Adoption(SharedBuildTasks& team) : _previous(adoptedTasks) {
+    adoptedTasks = team._tasks;
+}
+
+SharedBuildTasks::Adoption::~Adoption() {
+    adoptedTasks = _previous;
+}
 
 std::vector<HierarchicalMatrix::Cluster> HierarchicalMatrix::build_clusters(const std::vector<std::array<double, 2>>& points, std::vector<size_t>& order, const PointForm& form) {
     order.resize(points.size());
@@ -166,7 +282,7 @@ class BlockEntries {
 };
 
 HierarchicalMatrix::HierarchicalMatrix(const std::vector<std::array<double, 2>>& rowPoints, const std::vector<std::array<double, 2>>& columnPoints,
-                                       const Entry& entry, double tolerance, const PointForm& form)
+                                       const Entry& entry, double tolerance, const PointForm& form, const std::optional<EntryPurity>& purity)
     : _rows(rowPoints.size()), _columns(columnPoints.size()), _tolerance(tolerance) {
     if (!(tolerance > 0) || !(tolerance < 1)) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Hierarchical matrix: the tolerance must lie between 0 and 1");
@@ -174,7 +290,45 @@ HierarchicalMatrix::HierarchicalMatrix(const std::vector<std::array<double, 2>>&
     _rowClusters = build_clusters(rowPoints, _rowOrder, form);
     _columnClusters = build_clusters(columnPoints, _columnOrder, form);
     if (_rows > 0 && _columns > 0) {
-        build_blocks(0, 0, entry, nullptr);
+        std::optional<BuildTasks> tasks;
+        if (purity) {
+            if (purity->impureRows.size() != _rows || purity->impureColumns.size() != _columns) {
+                throw InvalidInputException(ErrorCode::INVALID_INPUT, "Hierarchical matrix: the entries' purity does not match the matrix");
+            }
+            // A cluster is impure when it holds a flagged point: its descendants' ranges lie within its own.
+            auto flag = [](std::vector<Cluster>& clusters, const std::vector<size_t>& order, const std::vector<char>& impure) {
+                for (auto& cluster : clusters) {
+                    for (size_t index = cluster.begin; index < cluster.end && !cluster.impure; ++index) {
+                        cluster.impure = impure[order[index]] != 0;
+                    }
+                }
+            };
+            flag(_rowClusters, _rowOrder, purity->impureRows);
+            flag(_columnClusters, _columnOrder, purity->impureColumns);
+            if (adoptedTasks) {
+                _tasks = adoptedTasks;
+            }
+            else if (build_threads() > 1) {
+                tasks.emplace(build_threads());
+                _tasks = &tasks.value();
+            }
+        }
+        else {
+            for (auto& cluster : _rowClusters) {
+                cluster.impure = true;
+            }
+            for (auto& cluster : _columnClusters) {
+                cluster.impure = true;
+            }
+        }
+        try {
+            build_blocks(0, 0, entry, nullptr, _blocks);
+        }
+        catch (...) {
+            _tasks = nullptr;
+            throw;
+        }
+        _tasks = nullptr;
     }
 }
 
@@ -201,7 +355,7 @@ bool HierarchicalMatrix::split_rows(size_t rowCluster, size_t columnCluster) con
     return rows.first >= 0 && (columns.first < 0 || rowDiagonal >= columnDiagonal);
 }
 
-void HierarchicalMatrix::build_blocks(size_t rowCluster, size_t columnCluster, const Entry& entry, const BlockEntries* enclosing) {
+void HierarchicalMatrix::build_blocks(size_t rowCluster, size_t columnCluster, const Entry& entry, const BlockEntries* enclosing, std::vector<Block>& blocks) {
     const Cluster& rows = _rowClusters[rowCluster];
     const Cluster& columns = _columnClusters[columnCluster];
     const size_t numberRows = rows.end - rows.begin;
@@ -219,7 +373,7 @@ void HierarchicalMatrix::build_blocks(size_t rowCluster, size_t columnCluster, c
         block.rowCluster = rowCluster;
         block.columnCluster = columnCluster;
         if (approximate(block, block_entry)) {
-            _blocks.push_back(std::move(block));
+            blocks.push_back(std::move(block));
             return;
         }
     }
@@ -233,20 +387,60 @@ void HierarchicalMatrix::build_blocks(size_t rowCluster, size_t columnCluster, c
                 block.dense[i * numberColumns + j] = block_entry(i, j);
             }
         }
-        _blocks.push_back(std::move(block));
+        blocks.push_back(std::move(block));
         return;
     }
+    std::array<std::pair<size_t, size_t>, 2> parts;
     if (split_rows(rowCluster, columnCluster)) {
-        const int first = rows.first;
-        const int second = rows.second;
-        build_blocks(static_cast<size_t>(first), columnCluster, entry, &entries);
-        build_blocks(static_cast<size_t>(second), columnCluster, entry, &entries);
+        parts = {{{static_cast<size_t>(rows.first), columnCluster}, {static_cast<size_t>(rows.second), columnCluster}}};
     }
     else {
-        const int first = columns.first;
-        const int second = columns.second;
-        build_blocks(rowCluster, static_cast<size_t>(first), entry, &entries);
-        build_blocks(rowCluster, static_cast<size_t>(second), entry, &entries);
+        parts = {{{rowCluster, static_cast<size_t>(columns.first)}, {rowCluster, static_cast<size_t>(columns.second)}}};
+    }
+    // A part whose entries are all pure and that is large is handed to the team; the others are built here, in order (the
+    // impure entries keep the order of the build). The parts' blocks follow in build order, and of the exceptions the
+    // first part's, as the build in order would meet it.
+    std::array<std::vector<Block>, 2> partBlocks;
+    std::array<std::exception_ptr, 2> thrown;
+    std::array<std::optional<BuildTasks::Task>, 2> shared;
+    for (size_t part = 0; part < parts.size(); ++part) {
+        const auto [partRows, partColumns] = parts[part];
+        const Cluster& rowPart = _rowClusters[partRows];
+        const Cluster& columnPart = _columnClusters[partColumns];
+        const bool pure = !(rowPart.impure && columnPart.impure);
+        if (_tasks && _tasks->shares() && pure && (rowPart.end - rowPart.begin) * (columnPart.end - columnPart.begin) >= minimumSharedEntries) {
+            shared[part].emplace();
+            shared[part]->run = [this, &entry, &entries, &partBlocks, &thrown, part, partRows, partColumns]() {
+                try {
+                    build_blocks(partRows, partColumns, entry, &entries, partBlocks[part]);
+                }
+                catch (...) {
+                    thrown[part] = std::current_exception();
+                }
+            };
+            _tasks->submit(shared[part].value());
+            continue;
+        }
+        try {
+            build_blocks(partRows, partColumns, entry, &entries, partBlocks[part]);
+        }
+        catch (...) {
+            thrown[part] = std::current_exception();
+            break;  // the build in order stops here
+        }
+    }
+    for (auto& task : shared) {
+        if (task) {
+            _tasks->wait(task.value());
+        }
+    }
+    for (size_t part = 0; part < parts.size(); ++part) {
+        if (thrown[part]) {
+            std::rethrow_exception(thrown[part]);
+        }
+        for (auto& block : partBlocks[part]) {
+            blocks.push_back(std::move(block));
+        }
     }
 }
 
