@@ -41,6 +41,30 @@ struct DcBiasPoint {
     bool noDcOperatingPoint = false;
 };
 
+// The target a turns solve meets, for calculate_number_turns_from_gapping_and_inductance's
+// TurnsTarget overload. Each names one bound of the magnetizing inductance requirement, which must be
+// present in it (the solve throws when it is not), and the turn count that meets it at every operating point:
+//  - AT_LEAST_MINIMUM: the SMALLEST count whose inductance is at or above the minimum;
+//  - NEAREST_NOMINAL: the count whose inductance is nearest the nominal (with several operating
+//    points, whose largest deviation over them is smallest);
+//  - AT_MOST_MAXIMUM: the LARGEST count whose inductance is at or below the maximum.
+// The DimensionalValues overload is the solve without it: the requirement resolved at the preferred
+// value (resolve_dimensional_values, which falls back to another bound), and a nominal-preferred
+// target answered with the nearest count even when that bound is the requirement's minimum.
+enum class TurnsTarget : int {
+    AT_LEAST_MINIMUM,
+    NEAREST_NOMINAL,
+    AT_MOST_MAXIMUM
+};
+
+// The turns calculate_number_turns_for_targets solves for every bound the requirement carries; a
+// bound the requirement does not carry is empty.
+struct TurnsForTargets {
+    std::optional<int> atLeastMinimum;
+    std::optional<int> nearestNominal;
+    std::optional<int> atMostMaximum;
+};
+
 class MagnetizingInductance {
   private:
     std::map<std::string, std::string> _models;
@@ -75,8 +99,13 @@ class MagnetizingInductance {
     // The turns solve of calculate_number_turns_from_gapping_and_inductance at ONE operating point of
     // inputs (its frequency, temperature and DC bias), verified there (finite, not saturated, meets the
     // target). The public solve combines it over every operating point.
+    // fewestTurnsAtMinimum (TurnsTarget::AT_LEAST_MINIMUM only): with a MINIMUM preferred value, step the
+    // count that clears the floor down to the fewest turns that still clear it.
     int calculate_number_turns_at_operating_point(Core core, Coil coil, Inputs* inputs, size_t operatingPointIndex,
-                                                  DimensionalValues preferredValue);
+                                                  DimensionalValues preferredValue, bool fewestTurnsAtMinimum);
+    // The solve of both public overloads: the DimensionalValues one passes fewestTurnsAtMinimum false.
+    int solve_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, DimensionalValues preferredValue,
+                                                       bool fewestTurnsAtMinimum);
 
   protected:
   public:
@@ -141,6 +170,17 @@ class MagnetizingInductance {
     // The combined count is then checked for saturation at every point (SaturationException carrying it,
     // as the single-point solve does) and, for MINIMUM, for meeting the floor at every point.
     int calculate_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, DimensionalValues preferredValue = DimensionalValues::NOMINAL);
+
+    // The same solve against the bound target names (see TurnsTarget): the requirement must carry that
+    // bound (InvalidInputException MISSING_DATA when it does not, INVALID_ARGUMENT when it is not
+    // positive), and the answer meets it at every operating point. Fails as the DimensionalValues solve
+    // does: SaturationException when the count saturates the core, CalculationException when no count
+    // meets the bound.
+    int calculate_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, TurnsTarget target);
+
+    // The TurnsTarget solve for each bound the requirement carries (minimum, nominal, maximum); a bound it
+    // does not carry is left empty. A bound that cannot be met throws, as its single solve does.
+    TurnsForTargets calculate_number_turns_for_targets(Core core, Coil coil, Inputs* inputs);
 
     // The saturation check calculate_number_turns_from_gapping_and_inductance refuses its answer on
     // (ABT #1855), for numberTurns of coil's first winding on core: every operating point of inputs,

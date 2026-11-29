@@ -3563,6 +3563,88 @@ TEST_CASE("Test_Number_Turns_From_Inductance_Maximum_Holds_At_Every_Operating_Po
     }
 }
 
+TEST_CASE("Test_Number_Turns_Target_At_Least_Minimum_Is_Fewest_Clearing_Floor", "[physical-model][magnetizing-inductance][turns-target]") {
+    // A minimum-only requirement on a powder toroid (T 120/70/40, KDM KPH-HT 26, >= 155 uH, at 0 A dc with a 4 A
+    // peak-to-peak ripple). The default solve resolves the requirement to its minimum and rounds to the NEAREST
+    // count, which lies under the floor here; TurnsTarget::AT_LEAST_MINIMUM answers the fewest turns that clear it.
+    const json requirement = {{"minimum", 155e-6}};
+    auto magnetic = powder_toroid("T 120/70/40", "KDM KPH-HT 26");
+    MagnetizingInductance model(ReluctanceModels::ZHANG);
+    auto inputs = buck_like_inputs({0.0}, requirement);
+
+    int nearestTurns = model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs);
+    INFO("default (nearest) " << nearestTurns << " turns, " << inductance_at(model, magnetic, nearestTurns, inputs, 0) * 1e6 << " uH");
+    // The premise: the nearest count is under the minimum.
+    REQUIRE(inductance_at(model, magnetic, nearestTurns, inputs, 0) < 155e-6);
+
+    int numberTurns = model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::AT_LEAST_MINIMUM);
+    INFO("at least the minimum: " << numberTurns << " turns");
+    CHECK(inductance_at(model, magnetic, numberTurns, inputs, 0) >= 155e-6);
+    CHECK(inductance_at(model, magnetic, numberTurns - 1, inputs, 0) < 155e-6);
+
+    // The requirement carries only a minimum: the other targets have no bound to meet.
+    CHECK_THROWS_AS(model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::NEAREST_NOMINAL),
+                    InvalidInputException);
+    try {
+        model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::AT_MOST_MAXIMUM);
+        FAIL("a maximum target on a requirement without a maximum must throw");
+    }
+    catch (const InvalidInputException& exception) {
+        CHECK(exception.code() == ErrorCode::MISSING_DATA);
+    }
+    auto targets = model.calculate_number_turns_for_targets(magnetic.get_core(), magnetic.get_coil(), &inputs);
+    REQUIRE(targets.atLeastMinimum.has_value());
+    CHECK(targets.atLeastMinimum.value() == numberTurns);
+    CHECK_FALSE(targets.nearestNominal.has_value());
+    CHECK_FALSE(targets.atMostMaximum.has_value());
+}
+
+TEST_CASE("Test_Number_Turns_Target_Bounds_Hold_At_Every_Operating_Point", "[physical-model][magnetizing-inductance][turns-target][multi-operating-point]") {
+    // The fixture of the multi-operating-point tests above: T 21/12/14 (75-Series 26), 22 uH nominal, 17.6 uH minimum,
+    // 26.4 uH maximum, a light point at 1 A dc and a heavy one at 10 A dc, in both orders.
+    const json requirement = {{"nominal", 22e-6}, {"minimum", 17.6e-6}, {"maximum", 26.4e-6}};
+    auto magnetic = powder_toroid("T 21/12/14");
+    MagnetizingInductance model(ReluctanceModels::ZHANG);
+    for (const auto& order : std::vector<std::vector<double>>{{1.0, 10.0}, {10.0, 1.0}}) {
+        auto inputs = buck_like_inputs(order, requirement);
+        INFO("first point " << order[0] << " A dc");
+
+        int fewest = model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::AT_LEAST_MINIMUM);
+        int nearest = model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::NEAREST_NOMINAL);
+        int largest = model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, TurnsTarget::AT_MOST_MAXIMUM);
+        INFO("at least minimum " << fewest << ", nearest nominal " << nearest << ", at most maximum " << largest);
+
+        // AT_LEAST_MINIMUM: at or above the minimum at every point, and one turn fewer falls under it somewhere.
+        bool fewerFallsUnder = false;
+        for (size_t operatingPointIndex = 0; operatingPointIndex < order.size(); ++operatingPointIndex) {
+            CHECK(inductance_at(model, magnetic, fewest, inputs, operatingPointIndex) >= 17.6e-6);
+            fewerFallsUnder = fewerFallsUnder || inductance_at(model, magnetic, fewest - 1, inputs, operatingPointIndex) < 17.6e-6;
+        }
+        CHECK(fewerFallsUnder);
+
+        // AT_MOST_MAXIMUM: at or below the maximum at every point, and one turn more exceeds it somewhere.
+        bool moreExceeds = false;
+        for (size_t operatingPointIndex = 0; operatingPointIndex < order.size(); ++operatingPointIndex) {
+            CHECK(inductance_at(model, magnetic, largest, inputs, operatingPointIndex) <= 26.4e-6);
+            moreExceeds = moreExceeds || inductance_at(model, magnetic, largest + 1, inputs, operatingPointIndex) > 26.4e-6;
+        }
+        CHECK(moreExceeds);
+
+        // NEAREST_NOMINAL is the default solve when the requirement carries a nominal.
+        CHECK(nearest == model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs));
+        CHECK(fewest <= nearest);
+        CHECK(nearest <= largest);
+
+        auto targets = model.calculate_number_turns_for_targets(magnetic.get_core(), magnetic.get_coil(), &inputs);
+        REQUIRE(targets.atLeastMinimum.has_value());
+        REQUIRE(targets.nearestNominal.has_value());
+        REQUIRE(targets.atMostMaximum.has_value());
+        CHECK(targets.atLeastMinimum.value() == fewest);
+        CHECK(targets.nearestNominal.value() == nearest);
+        CHECK(targets.atMostMaximum.value() == largest);
+    }
+}
+
 TEST_CASE("Test_Sizing_Saturation_Checks_Every_Operating_Point", "[physical-model][magnetizing-inductance][multi-operating-point]") {
     // A turn count that is safe at a light point and saturates at a heavy one saturates the design, whichever point comes first.
     const json requirement = {{"minimum", 17.6e-6}};

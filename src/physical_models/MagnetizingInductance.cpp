@@ -1687,12 +1687,76 @@ std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core
 }
 
 int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, DimensionalValues preferredValue) {
+    return solve_number_turns_from_gapping_and_inductance(std::move(core), std::move(coil), inputs, preferredValue, false);
+}
+
+int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, TurnsTarget target) {
+    // The bound the target names must be in the requirement: resolve_dimensional_values would answer a
+    // missing bound with another one, which is the DimensionalValues solve, not this one.
+    const auto requirement = inputs->get_design_requirements().get_magnetizing_inductance();
+    std::optional<double> bound;
+    std::string boundName;
+    DimensionalValues preferredValue;
+    switch (target) {
+        case TurnsTarget::AT_LEAST_MINIMUM:
+            boundName = "minimum";
+            preferredValue = DimensionalValues::MINIMUM;
+            bound = requirement.get_minimum();
+            break;
+        case TurnsTarget::NEAREST_NOMINAL:
+            boundName = "nominal";
+            preferredValue = DimensionalValues::NOMINAL;
+            bound = requirement.get_nominal();
+            break;
+        case TurnsTarget::AT_MOST_MAXIMUM:
+            boundName = "maximum";
+            preferredValue = DimensionalValues::MAXIMUM;
+            bound = requirement.get_maximum();
+            break;
+        default:
+            throw InvalidInputException(ErrorCode::INVALID_ARGUMENT, "calculate_number_turns_from_gapping_and_inductance: unknown TurnsTarget " +
+                                        std::to_string(static_cast<int>(target)));
+    }
+    if (!bound) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "calculate_number_turns_from_gapping_and_inductance: the magnetizing inductance requirement has no " +
+                                    boundName + " for core '" + core.get_name().value_or("unnamed") + "'");
+    }
+    if (!(bound.value() > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_ARGUMENT, "calculate_number_turns_from_gapping_and_inductance: the magnetizing inductance requirement's " +
+                                    boundName + " is " + std::to_string(bound.value()) + " H, not a positive inductance, for core '" +
+                                    core.get_name().value_or("unnamed") + "'");
+    }
+    if (coil.get_functional_description().empty()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "calculate_number_turns_from_gapping_and_inductance: the coil has no winding to solve the turns of, core '" +
+                                    core.get_name().value_or("unnamed") + "'");
+    }
+    return solve_number_turns_from_gapping_and_inductance(std::move(core), std::move(coil), inputs, preferredValue,
+                                                          target == TurnsTarget::AT_LEAST_MINIMUM);
+}
+
+TurnsForTargets MagnetizingInductance::calculate_number_turns_for_targets(Core core, Coil coil, Inputs* inputs) {
+    const auto requirement = inputs->get_design_requirements().get_magnetizing_inductance();
+    TurnsForTargets turns;
+    if (requirement.get_minimum()) {
+        turns.atLeastMinimum = calculate_number_turns_from_gapping_and_inductance(core, coil, inputs, TurnsTarget::AT_LEAST_MINIMUM);
+    }
+    if (requirement.get_nominal()) {
+        turns.nearestNominal = calculate_number_turns_from_gapping_and_inductance(core, coil, inputs, TurnsTarget::NEAREST_NOMINAL);
+    }
+    if (requirement.get_maximum()) {
+        turns.atMostMaximum = calculate_number_turns_from_gapping_and_inductance(core, coil, inputs, TurnsTarget::AT_MOST_MAXIMUM);
+    }
+    return turns;
+}
+
+int MagnetizingInductance::solve_number_turns_from_gapping_and_inductance(Core core, Coil coil, Inputs* inputs, DimensionalValues preferredValue,
+                                                                         bool fewestTurnsAtMinimum) {
     RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     const size_t numberOperatingPoints = inputs->get_operating_points().size();
     double desiredMagnetizingInductance = resolve_dimensional_values(
         inputs->get_design_requirements().get_magnetizing_inductance(), preferredValue);
     if (numberOperatingPoints <= 1 || desiredMagnetizingInductance <= 0 || coil.get_functional_description().empty()) {
-        return calculate_number_turns_at_operating_point(core, coil, inputs, 0, preferredValue);
+        return calculate_number_turns_at_operating_point(core, coil, inputs, 0, preferredValue, fewestTurnsAtMinimum);
     }
 
     // The inductance filter checks the requirement at EVERY operating point, each with its own DC bias
@@ -1704,7 +1768,8 @@ int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Co
     int64_t refusedTurns = 0;
     for (size_t operatingPointIndex = 0; operatingPointIndex < numberOperatingPoints; ++operatingPointIndex) {
         try {
-            perPointTurns.push_back(calculate_number_turns_at_operating_point(core, coil, inputs, operatingPointIndex, preferredValue));
+            perPointTurns.push_back(calculate_number_turns_at_operating_point(core, coil, inputs, operatingPointIndex, preferredValue,
+                                                                              fewestTurnsAtMinimum));
         }
         catch (const SaturationException& e) {
             if (!e.number_turns()) {
@@ -1739,6 +1804,8 @@ int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Co
     int numberTurns;
     if (preferredValue == DimensionalValues::MINIMUM) {
         // A floor: the most any point needs (Alf: "solve per operating point and take the largest N").
+        // With fewestTurnsAtMinimum each point's answer is the fewest turns clearing the floor there, so
+        // this is the fewest clearing it at every point.
         numberTurns = mostTurns;
     }
     else if (preferredValue == DimensionalValues::MAXIMUM) {
@@ -1813,7 +1880,7 @@ int MagnetizingInductance::calculate_number_turns_from_gapping_and_inductance(Co
 }
 
 int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, Coil coil, Inputs* inputs, size_t operatingPointIndex,
-                                                                     DimensionalValues preferredValue) {
+                                                                     DimensionalValues preferredValue, bool fewestTurnsAtMinimum) {
     // Single source of truth for "turns for a target inductance": the EXACT
     // inverse of calculate_inductance_from_number_turns_and_gapping (the model
     // the inductance filter uses), so the two can never disagree. The previous
@@ -1918,6 +1985,15 @@ int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, 
             double inductance = inductanceAtTurns(numberTurnsPrimary);
             if (inductance <= 0 || inductance >= desiredMagnetizingInductance) break;
             numberTurnsPrimary += 1;
+        }
+        if (fewestTurnsAtMinimum) {
+            // TurnsTarget::AT_LEAST_MINIMUM: the FEWEST turns clearing the floor. The Newton steps can stop
+            // above that count (their budget ends, or L is not proportional to N^2 under bias), and the
+            // bump above only climbs: step down while one turn fewer still clears it.
+            while (numberTurnsPrimary > 1 && inductanceAtTurns(numberTurnsPrimary) >= desiredMagnetizingInductance &&
+                   inductanceAtTurns(numberTurnsPrimary - 1) >= desiredMagnetizingInductance) {
+                numberTurnsPrimary -= 1;
+            }
         }
     }
     else if (preferredValue == DimensionalValues::MAXIMUM) {
