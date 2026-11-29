@@ -27,10 +27,9 @@ constexpr size_t leafSize = 32;
 constexpr double admissibility = 2.0;
 // Entries checked per low-rank block against the kernel.
 constexpr size_t checkedEntries = 12;
-// Threads that build the parts of a matrix whose entries are all pure (EntryPurity), the calling one included, and the
-// fewest entries a part spans to be handed to another thread (a smaller one is built where it is met).
+// Threads that build the parts of a matrix whose entries are all pure (EntryPurity), the calling one included.
 constexpr unsigned maximumBuildThreads = 8;
-constexpr size_t minimumSharedEntries = 4096;
+constexpr size_t minimumSharedEntries = SharedBuildTasks::minimumSharedEntries;
 unsigned build_threads() {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     return 1;  // a build without threads: the calling thread builds every part, the same way
@@ -49,33 +48,29 @@ class BuildTasks {
         std::function<void()> run;
         bool done = false;  // under the team's mutex
     };
-    explicit BuildTasks(unsigned threads) {
-        const Settings settings = Settings::GetInstance();
-        try {
-            for (unsigned worker = 1; worker < threads; ++worker) {
-                _workers.emplace_back([this, settings]() {
-                    Settings::GetInstance() = settings;
-                    std::unique_lock<std::mutex> lock(_mutex);
-                    while (true) {
-                        _changed.wait(lock, [this]() { return _stop || !_queue.empty(); });
-                        if (_stop) {
-                            return;
-                        }
-                        run_one(lock);
-                    }
-                });
-            }
-        }
-        catch (...) {
-            stop();  // the workers started so far, before the exception leaves
-            throw;
-        }
-    }
+    // The workers start with the first task submitted: a build that shares nothing starts no thread.
+    explicit BuildTasks(unsigned threads) : _threads(threads), _settings(Settings::GetInstance()) {}
     ~BuildTasks() { stop(); }
-    bool shares() const { return !_workers.empty(); }
+    bool shares() const { return _threads > 1; }
     void submit(Task& task) {
         {
             std::lock_guard<std::mutex> lock(_mutex);
+            if (!_started) {
+                _started = true;
+                for (unsigned worker = 1; worker < _threads; ++worker) {
+                    _workers.emplace_back([this]() {
+                        Settings::GetInstance() = _settings;
+                        std::unique_lock<std::mutex> lock(_mutex);
+                        while (true) {
+                            _changed.wait(lock, [this]() { return _stop || !_queue.empty(); });
+                            if (_stop) {
+                                return;
+                            }
+                            run_one(lock);
+                        }
+                    });
+                }
+            }
             _queue.push_back(&task);
         }
         _changed.notify_one();
@@ -114,6 +109,9 @@ class BuildTasks {
         task->done = true;
         _changed.notify_all();
     }
+    const unsigned _threads;
+    const Settings _settings;  // the creating thread's, for the workers
+    bool _started = false;
     std::vector<std::thread> _workers;
     std::mutex _mutex;
     std::condition_variable _changed;

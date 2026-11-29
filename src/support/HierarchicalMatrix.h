@@ -120,6 +120,9 @@ class SharedBuildTasks {
     ~SharedBuildTasks();
     SharedBuildTasks(const SharedBuildTasks&) = delete;
     SharedBuildTasks& operator=(const SharedBuildTasks&) = delete;
+    // The fewest kernel entries a part of a build spans to be handed to another thread (a smaller one is built where it is
+    // met: handing it over would cost more than it saves).
+    static constexpr size_t minimumSharedEntries = 4096;
     // Threads a build may use, the calling one included: 1 in a build of MKF without threads.
     static unsigned available_threads();
     // Calls task(0 .. count - 1) across the threads of the team the calling thread adopted (or of a team of its own, or on

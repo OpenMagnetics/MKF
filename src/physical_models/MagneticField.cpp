@@ -8361,7 +8361,20 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 }
             }
             std::vector<GroupFailure> pureFailures(numberGroups);
-            SharedBuildTasks::run_each(numberGroups, [&](size_t group) { fill_group(group, false, pureFailures[group]); });
+            size_t groupEntries = 0;
+            for (size_t group = 0; group < numberGroups; ++group) {
+                const size_t groupElements = freshOperators.elementsPerGroup[group].size();
+                const size_t groupCells = freshOperators.cellsPerGroup[group].size();
+                groupEntries += (groupElements + groupCells) * (groupElements + groupCells);
+            }
+            if (groupEntries >= SharedBuildTasks::minimumSharedEntries) {
+                SharedBuildTasks::run_each(numberGroups, [&](size_t group) { fill_group(group, false, pureFailures[group]); });
+            }
+            else {
+                for (size_t group = 0; group < numberGroups; ++group) {
+                    fill_group(group, false, pureFailures[group]);
+                }
+            }
             for (size_t group = 0; group < numberGroups; ++group) {
                 const GroupFailure* first = nullptr;
                 for (const auto* failure : {&impureFailures[group], &pureFailures[group]}) {
