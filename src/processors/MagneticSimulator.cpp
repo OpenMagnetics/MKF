@@ -215,8 +215,31 @@ TemperatureOutput MagneticSimulator::calculate_temperature(OperatingPoint& opera
 }
 
 namespace {
+    // ABT #2124: serialising the whole magnetic for every solve cost the catalogue search ~13M instructions a
+    // candidate, for a memo that there never hits. Solves are filed by loss_solve_key (everything but the
+    // magnetic's full description); a magnetic is serialised only when another solve shares that key, so a
+    // hit is still exactly an equal magnetic, operating point, model set and Settings.
+    std::string magnetic_memo_key(const Magnetic& magnetic) {
+        json magneticJson;
+        to_json(magneticJson, magnetic);
+        return magneticJson.dump();
+    }
+    struct LossSolveMemoEntry {
+        std::optional<Magnetic> magnetic;  // the magnetic as solved, until another solve shares its key
+        std::optional<std::string> magneticKey;  // its full description, built from it then
+        SolvedLosses solved;
+
+        const std::string& full_key() {
+            if (!magneticKey) {
+                magneticKey = magnetic_memo_key(magnetic.value());
+                magnetic.reset();
+            }
+            return magneticKey.value();
+        }
+    };
     struct LossSolveMemo {
-        std::unordered_map<std::string, SolvedLosses> entries;
+        std::unordered_map<std::string, std::vector<LossSolveMemoEntry>> entries;
+        size_t numberEntries = 0;
         size_t hits = 0;
         size_t misses = 0;
     };
@@ -240,13 +263,20 @@ LossSolveMemoScope::Statistics LossSolveMemoScope::get_statistics() {
     if (!activeLossSolveMemo) {
         return {};
     }
-    return {activeLossSolveMemo->hits, activeLossSolveMemo->misses, activeLossSolveMemo->entries.size()};
+    return {activeLossSolveMemo->hits, activeLossSolveMemo->misses, activeLossSolveMemo->numberEntries};
 }
 
 std::string MagneticSimulator::loss_solve_key(const OperatingPoint& operatingPoint, const Magnetic& magnetic,
                                               WindingLossesScope windingLossesScope) const {
+    // What tells candidates apart cheaply: all of it is in the magnetic's full description, so equal magnetics
+    // always share it.
     json magneticJson;
-    to_json(magneticJson, magnetic);
+    magneticJson["reference"] = magnetic.get_reference();
+    json windings = json::array();
+    for (const auto& winding : magnetic.get_coil().get_functional_description()) {
+        windings.push_back({winding.get_name(), winding.get_number_turns(), winding.get_number_parallels()});
+    }
+    magneticJson["windings"] = windings;
     json operatingPointJson;
     to_json(operatingPointJson, operatingPoint);
     json modelsJson;
@@ -293,16 +323,36 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
     SolvedLosses solved;
     try {
         if (activeLossSolveMemo) {
-            std::string key = loss_solve_key(operatingPoint, magnetic, windingLossesScope);
-            auto found = activeLossSolveMemo->entries.find(key);
-            if (found != activeLossSolveMemo->entries.end()) {
+            // References into an unordered_map stay valid while the solve below adds entries of its own.
+            auto& sharingKey = activeLossSolveMemo->entries[loss_solve_key(operatingPoint, magnetic, windingLossesScope)];
+            std::optional<std::string> magneticKey;
+            const SolvedLosses* found = nullptr;
+            for (auto& entry : sharingKey) {
+                if (!magneticKey) {
+                    magneticKey = magnetic_memo_key(magnetic);
+                }
+                if (entry.full_key() == magneticKey.value()) {
+                    found = &entry.solved;
+                    break;
+                }
+            }
+            if (found != nullptr) {
                 ++activeLossSolveMemo->hits;
-                solved = found->second;
+                solved = *found;
             }
             else {
                 ++activeLossSolveMemo->misses;
+                LossSolveMemoEntry entry;
+                if (magneticKey) {
+                    entry.magneticKey = std::move(magneticKey);
+                }
+                else {
+                    entry.magnetic = magnetic;  // as solved: the solve below may change the magnetic it is given
+                }
                 solved = solve_losses_at_operating_temperature(operatingPoint, magnetic, windingLossesScope);
-                activeLossSolveMemo->entries.emplace(std::move(key), solved);
+                entry.solved = solved;
+                sharingKey.push_back(std::move(entry));
+                ++activeLossSolveMemo->numberEntries;
             }
         }
         else {

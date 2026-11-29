@@ -2080,6 +2080,28 @@ namespace {
                 CHECK(statistics.hits == 2);
                 CHECK(statistics.entries == 3);
             }
+
+            // ABT #2124: the memo files solves by everything but the magnetic's full description and compares that
+            // only between solves filed together. A magnetic with the same reference and windings and a longer gap
+            // is filed with the original and is still a different solve; a repeat of either is found among them.
+            {
+                auto originalMagnetic = magnetic;
+                for (auto& gap : magnetic.get_mutable_core().get_mutable_functional_description().get_mutable_gapping()) {
+                    gap.set_length(gap.get_length() * 1.5);
+                }
+                auto longerGapSolve = solve(operatingPoint);
+                CHECK(!same(longerGapSolve, fresh));
+                statistics = LossSolveMemoScope::get_statistics();
+                CHECK(statistics.misses == 4);
+                CHECK(statistics.hits == 2);
+                CHECK(statistics.entries == 4);
+                CHECK(same(solve(operatingPoint), longerGapSolve));
+                magnetic = originalMagnetic;
+                CHECK(same(solve(operatingPoint), fresh));
+                statistics = LossSolveMemoScope::get_statistics();
+                CHECK(statistics.misses == 4);
+                CHECK(statistics.hits == 4);
+            }
         }
         // The memo ends with the outermost scope.
         CHECK(LossSolveMemoScope::get_statistics().entries == 0);

@@ -161,6 +161,8 @@ class MagneticSimulator {
 
         SolvedLosses solve_losses_at_operating_temperature(const OperatingPoint& operatingPoint, Magnetic& magnetic,
                                                            WindingLossesScope windingLossesScope);
+        // Everything a loss solve depends on except the magnetic's full description, which the memo compares only
+        // between solves that share this key (ABT #2124).
         std::string loss_solve_key(const OperatingPoint& operatingPoint, const Magnetic& magnetic,
                                    WindingLossesScope windingLossesScope) const;
 
