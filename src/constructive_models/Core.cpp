@@ -645,16 +645,24 @@ std::optional<std::vector<CoreGeometricalDescriptionElement>> Core::create_geome
             for (auto& operation : pieceMachining) {
                 operation.get_mutable_coordinates()[1] = roundFloat(operation.get_coordinates()[1] - legTip);
             }
+            // ABT #2601: a U piece is not symmetric about its wound leg. In the frame a piece is drawn in, its
+            // return leg is at -x; the rotation by pi about y that a two-piece U set gives its bottom half
+            // brings it to +x, where CorePieceU::process_columns puts the lateral column (A - H) and the
+            // winding window. The UI piece takes that same rotation, and so does its plate, which has the
+            // piece's footprint. E and PQ pieces are symmetric, so EI and PQI keep (0, 0, 0).
+            const std::vector<double> pieceAndPlateRotation = pieceFamily == CoreShapeFamily::UI
+                ? std::vector<double>({0, std::numbers::pi, 0})
+                : std::vector<double>({0, 0, 0});
             for (auto i = 0; i < numberStacks; ++i) {
                 bottomPiece.set_coordinates(std::vector<double>({0, roundFloat(legTip - spacerThickness / 2), currentDepth}));
-                bottomPiece.set_rotation(std::vector<double>({0, 0, 0}));
+                bottomPiece.set_rotation(pieceAndPlateRotation);
                 if (pieceMachining.size() > 0) {
                     bottomPiece.set_machining(pieceMachining);
                 }
                 geometricalDescription.push_back(bottomPiece);
 
                 platePiece.set_coordinates(std::vector<double>({0, roundFloat(legTip + spacerThickness / 2), currentDepth}));
-                platePiece.set_rotation(std::vector<double>({0, 0, 0}));
+                platePiece.set_rotation(pieceAndPlateRotation);
                 platePiece.set_machining(std::nullopt);
                 geometricalDescription.push_back(platePiece);
 

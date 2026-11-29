@@ -250,6 +250,51 @@ TEST_CASE("Test_U_Cores_With_H_Have_Two_Equal_Legs_And_The_Window_A_Leaves", "[c
     settings.reset();
 }
 
+// ABT #2601: a UI core's U piece (and its plate, which has the piece's footprint) is emitted with the rotation a
+// two-piece U set gives its bottom half, (0, pi, 0), so its return leg stands at +x where the lateral column and the
+// winding window are. It was (0, 0, 0), which draws the return leg at -x. E and PQ pieces are symmetric: EI and PQI
+// keep (0, 0, 0).
+TEST_CASE("Test_Ui_Piece_And_Plate_Turn_Their_Return_Leg_To_The_Lateral_Column", "[core][shape-families][ui]") {
+    settings.reset();
+    clear_databases();
+    auto rotationsOf = [](const std::string& shapeName) {
+        auto core = OpenMagneticsTesting::get_quick_core(shapeName, json::array(), 1, "3C97");
+        std::vector<std::pair<CoreGeometricalDescriptionElementType, std::vector<double>>> rotations;
+        auto elements = core.get_geometrical_description().value();
+        for (const auto& element : elements) {
+            rotations.push_back({element.get_type(), element.get_rotation().value()});
+        }
+        return rotations;
+    };
+
+    auto uSet = rotationsOf("U 25/16/12");
+    std::vector<double> uBottomHalf;
+    for (const auto& [type, rotation] : uSet) {
+        if (type == CoreGeometricalDescriptionElementType::HALF_SET && rotation[0] == 0) uBottomHalf = rotation;
+    }
+    REQUIRE(uBottomHalf.size() == 3);
+
+    size_t pieces = 0;
+    for (const auto& [type, rotation] : rotationsOf("UI 93/76/16")) {
+        if (type == CoreGeometricalDescriptionElementType::HALF_SET || type == CoreGeometricalDescriptionElementType::PLATE) {
+            ++pieces;
+            CHECK(rotation == uBottomHalf);
+            CHECK_THAT(rotation[1], Catch::Matchers::WithinAbs(std::numbers::pi, 1e-12));
+        }
+    }
+    CHECK(pieces == 2);
+
+    for (const std::string symmetric : {"EI 12.7/4.7/1.4/12.7/2.29/6.35/1.45", "PQI 16/7.8"}) {
+        INFO(symmetric);
+        for (const auto& [type, rotation] : rotationsOf(symmetric)) {
+            if (type == CoreGeometricalDescriptionElementType::HALF_SET || type == CoreGeometricalDescriptionElementType::PLATE) {
+                CHECK(rotation == std::vector<double>({0, 0, 0}));
+            }
+        }
+    }
+    settings.reset();
+}
+
 // ABT #264: the PIECE_AND_PLATE branch of the geometrical-description switch used to be an empty
 // `break`, so a piece-and-plate core produced NO geometry for CAD/3D consumers to draw. It must
 // emit the shaped half plus the closing plate, using MAS's own PLATE element type rather than a
