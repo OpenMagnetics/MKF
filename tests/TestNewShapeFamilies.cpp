@@ -295,6 +295,57 @@ TEST_CASE("Test_Ui_Piece_And_Plate_Turn_Their_Return_Leg_To_The_Lateral_Column",
     settings.reset();
 }
 
+// A UI core is wound on a former around one leg, as a U two-piece set is (Alf, 2026-11-29). With bobbin "basic"
+// (the web's spelling) autocomplete gave every UI the bobbinless null former: wall and column 0, sections spread
+// across the 37 mm window, so the Secondary sat 24.5 mm out from the leg with nothing under it. The UI now gets the
+// fitted quick former and its sections stack on the leg; the named bobbinless WE flat-cable UI keeps none.
+TEST_CASE("Test_Ui_Basic_Bobbin_Is_A_Former_On_The_Leg", "[core][shape-families][ui][bobbin]") {
+    settings.reset();
+    clear_databases();
+    auto autocompleted = [](const std::string& shapeName, const std::string& bobbinName) {
+        json magneticJson = {
+            {"core", {{"functionalDescription", {{"type", "piece and plate"}, {"material", "3C91"}, {"shape", shapeName},
+                                                 {"gapping", json::array()}, {"numberStacks", 1}}}}},
+            {"coil", {{"bobbin", bobbinName},
+                      {"functionalDescription", json::array({
+                          {{"name", "Primary"}, {"numberTurns", 20}, {"numberParallels", 1}, {"isolationSide", "primary"},
+                           {"wire", "Round 0.355 - Grade 1"}},
+                          {{"name", "Secondary"}, {"numberTurns", 8}, {"numberParallels", 2}, {"isolationSide", "secondary"},
+                           {"wire", "Round 0.5 - Grade 1"}}})}}}};
+        return magnetic_autocomplete(OpenMagnetics::Magnetic(magneticJson));
+    };
+
+    for (const std::string bobbinName : {"basic", "Basic"}) {
+        INFO(bobbinName);
+        auto magnetic = autocompleted("UI 93/76/16", bobbinName);
+        auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
+        auto processed = bobbin.get_processed_description().value();
+        CHECK(processed.get_wall_thickness() > 0);
+        CHECK(processed.get_column_thickness() > 0);
+        CHECK(processed.get_winding_windows()[0].get_sections_alignment().value() == CoilAlignment::CENTERED);
+
+        // Every conduction section sits on the leg side of the window: none starts past the first section's outer edge
+        // plus the insulation between them.
+        auto sections = magnetic.get_mutable_coil().get_sections_description_conduction();
+        REQUIRE(sections.size() == 2);
+        const auto& window = processed.get_winding_windows()[0];
+        const double windowInnerEdge = window.get_coordinates().value()[0] - window.get_width().value() / 2;
+        double outerEdge = windowInnerEdge;
+        for (const auto& section : sections) {
+            outerEdge = std::max(outerEdge, section.get_coordinates()[0] + section.get_dimensions()[0] / 2);
+        }
+        CHECK(outerEdge - windowInnerEdge < window.get_width().value() / 2);
+    }
+
+    // The WE flat-cable UI is built without a former: the quick former "basic" asks for is the bobbinless one (its
+    // 0.5 mm window takes a flat cable, not these round wires, so it is checked on the former alone).
+    auto flatCableCore = OpenMagneticsTesting::get_quick_core("UI 56/5/12", json::array(), 1, "3C91");
+    auto flatProcessed = OpenMagnetics::Bobbin::create_quick_bobbin(flatCableCore, false).get_processed_description().value();
+    CHECK(flatProcessed.get_wall_thickness() == 0);
+    CHECK(flatProcessed.get_column_thickness() == 0);
+    settings.reset();
+}
+
 // ABT #264: the PIECE_AND_PLATE branch of the geometrical-description switch used to be an empty
 // `break`, so a piece-and-plate core produced NO geometry for CAD/3D consumers to draw. It must
 // emit the shaped half plus the closing plate, using MAS's own PLATE element type rather than a

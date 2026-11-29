@@ -3867,8 +3867,16 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
         quickBobbinPins = settings.get_coil_quick_bobbin_pins_orientation();
     }
 
+    // A UI core is a U with its return leg closed by a plate (PIECE_AND_PLATE), wound on a former around one leg
+    // exactly as a U two-piece set is (Alf, 2026-11-29). The planar E+plate sets that share the core type are not.
+    const bool woundLikeTwoPieceSet = magnetic.get_mutable_core().get_type() == CoreType::TWO_PIECE_SET ||
+                                      magnetic.get_mutable_core().get_shape_family() == CoreShapeFamily::UI;
+
     if (std::holds_alternative<std::string>(magnetic.get_mutable_coil().get_bobbin())) {
-        if (std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "Basic") {
+        // "basic" and "Basic" are the same request, the fitted quick former (Alf, 2026-11-29): the lowercase
+        // spelling used to fall through to the per-core-type default below.
+        if (std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "Basic" ||
+            std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "basic") {
             bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), false, quickBobbinPins);
         }
         else if (std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "Dummy" || std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "None") {
@@ -3883,7 +3891,7 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
     }
 
     if (!bobbin.get_functional_description() && !bobbin.get_processed_description()) {
-        if (magnetic.get_mutable_core().get_type() == CoreType::TWO_PIECE_SET && magnetic.get_wire(0).get_type() != WireType::RECTANGULAR && magnetic.get_wire(0).get_type() != WireType::PLANAR) {
+        if (woundLikeTwoPieceSet && magnetic.get_wire(0).get_type() != WireType::RECTANGULAR && magnetic.get_wire(0).get_type() != WireType::PLANAR) {
             bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), false, quickBobbinPins);
         }
         else {
@@ -3941,7 +3949,11 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
             processedDescription.get_mutable_winding_windows()[0].set_sections_alignment(coilAlignment);
         }
         else {
-            if (magnetic.get_mutable_core().get_type() == CoreType::TWO_PIECE_SET) {
+            // A UI on its former stacks its sections on the leg as a U does; a UI without one (the bobbinless WE
+            // flat-cable products) keeps the spread alignment of a bare window.
+            const bool onFormer = processedDescription.get_wall_thickness() > 0 || processedDescription.get_column_thickness() > 0;
+            if (magnetic.get_mutable_core().get_type() == CoreType::TWO_PIECE_SET ||
+                (magnetic.get_mutable_core().get_shape_family() == CoreShapeFamily::UI && onFormer)) {
                 if (magnetic.get_mutable_coil().is_edge_wound_coil()) {
                     processedDescription.get_mutable_winding_windows()[0].set_sections_alignment(CoilAlignment::SPREAD);
                 }
