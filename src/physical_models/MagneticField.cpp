@@ -1927,6 +1927,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             throw NotImplementedException("Width cells: foil screening strips beside resolved flat turns are not implemented");
         }
         if (!externalInducedField) {
+            bool anyPointBeforeCells = false;
+            for (const auto& inducedField : inducedFields) {
+                anyPointBeforeCells = anyPointBeforeCells || !inducedField.get_data().empty();
+            }
             for (auto& inducedField : inducedFields) {
                 auto& inducedData = inducedField.get_mutable_data();
                 // A resolved turn's loss is read off its cell samples alone, so its other surface points are not computed.
@@ -1955,6 +1959,34 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                         }
                     }
                 }
+            }
+            // ABT #2604: a strip no wider than about two skin depths is cut into end pieces from end to end
+            // (FlatTurnCells::cut_end_cells_into_pieces); its pieces are booked from their own split currents and have no
+            // samples. When every turn is such a strip, the field step has no point to evaluate H at: its H per turn is
+            // empty, and the loss step books each turn from its pieces (calculate_flat_cell_losses).
+            bool anyPointAfterCells = false;
+            for (const auto& inducedField : inducedFields) {
+                anyPointAfterCells = anyPointAfterCells || !inducedField.get_data().empty();
+            }
+            if (anyPointBeforeCells && !anyPointAfterCells) {
+                for (size_t turnIndex = 0; turnIndex < parallelCurrentSplit->flatTurnPerTurn.size(); ++turnIndex) {
+                    if (!parallelCurrentSplit->flatTurnPerTurn[turnIndex]) {
+                        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: turn " + std::to_string(turnIndex) +
+                                                   " is not resolved into cells, yet the field step has no point left to evaluate");
+                    }
+                }
+                for (const auto& flat : parallelCurrentSplit->flatTurns) {
+                    if (std::find(flat.cellScreened.begin(), flat.cellScreened.end(), true) != flat.cellScreened.end()) {
+                        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: turn " + std::to_string(flat.turnIndex) +
+                                                   " has full-thickness cells, yet the field step has no cell sample left to evaluate");
+                    }
+                }
+                WindingWindowMagneticStrengthFieldPhasorOutput piecesOnlyOutput;
+                piecesOnlyOutput.set_field_per_frequency(complexFieldPerHarmonic);
+                piecesOnlyOutput.set_quadrature_field_per_frequency(quadratureComplexFieldPerHarmonic);
+                piecesOnlyOutput.set_method_used(to_string(_magneticFieldStrengthModel));
+                piecesOnlyOutput.set_origin(ResultOrigin::SIMULATION);
+                return piecesOnlyOutput;
             }
         }
     }

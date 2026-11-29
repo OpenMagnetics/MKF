@@ -783,6 +783,14 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
         if (parallelCurrentSplit && !parallelCurrentSplit->returnFlatTurnPerTurn.empty()) {
             returnFlatTurnIndex = parallelCurrentSplit->returnFlatTurnPerTurn.at(turnIndex);
         }
+        // ABT #2604: a return crossing cut into end pieces from end to end has no field points of its own; it is booked
+        // from its pieces all the same.
+        if (returnFlatTurnIndex && !hasSecondaryCrossing && turnHasSecondCrossing) {
+            const auto& returnScreened = parallelCurrentSplit->flatTurns.at(returnFlatTurnIndex.value()).cellScreened;
+            if (std::find(returnScreened.begin(), returnScreened.end(), true) == returnScreened.end()) {
+                hasSecondaryCrossing = true;
+            }
+        }
         if (returnFlatTurnIndex && !hasSecondaryCrossing) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, "Turn " + turn.get_name() + " has cells at a return crossing it has no field points at");
         }
@@ -1872,7 +1880,10 @@ double WindingProximityEffectLossesMartinezModel::calculate_turn_losses_from_pha
 // (|H|^2 = Re^2 + Im^2), and each low/high-frequency bridge acts on the SUMMED forms. Without
 // quadrature data every quadrature sum is exactly 0: bit-identical to the single-field model.
 double WindingProximityEffectLossesMartinezModel::calculate_turn_losses_impl(const Wire& wire, double frequency, const std::vector<ComplexFieldPoint>& data, const std::vector<ComplexFieldPoint>* quadratureData, double temperature) {
-    if (data.empty()) {
+    // ABT #2604: a turn resolved into width cells is booked from its cells even with no field point: a strip cut into end
+    // pieces from end to end has no samples (its pieces are booked from their own split currents), and returning 0 for it
+    // dropped its whole proximity loss.
+    if (data.empty() && !_flatTurnIndex) {
         return 0;
     }
     auto& resistivityModel = get_cached_resistivity_model();

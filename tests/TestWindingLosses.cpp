@@ -6576,3 +6576,40 @@ TEST_CASE("Test_Winding_Losses_Rectangular_Wire_DC_Only_Operating_Point", "[phys
 
     settings.reset();
 }
+
+TEST_CASE("Width cells: a strip cut into end pieces from end to end is booked from its pieces", "[winding-losses][martinez-flat][physical-model][abt-2604]") {
+    // ABT #2604: the catalogue analogue of a PFC choke (EQ 50/32/15, High Flux 60, ungapped, 43 turns of Rectangular
+    // 2x1.18), the fixture of the circuit export's winding-ladder test. Between about 3.2 and 22 kHz every width column of
+    // this 2 mm strip is no wider than a skin depth, so FlatTurnCells cuts the whole conductor into end pieces: no
+    // full-thickness cell, no cell sample. The field step then threw "Empty complexField" (no point left to evaluate), and
+    // where other turns kept points the proximity model returned 0 for the pieced turn. The pieces carry the turn's loss
+    // through their split currents, so R(f) must run on through the band as it does on either side of it.
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    double temperature = 25;
+    auto magnetic = OpenMagneticsTesting::get_quick_magnetic("EQ 50/32/15", json::array(), {43}, 1, "High Flux 60");
+    auto wire = find_wire_by_name("Rectangular 2x1.18 - Grade 1");
+    magnetic.set_coil(OpenMagnetics::Coil::create_quick_coil("EQ 50/32/15", {43}, {1}, {wire}));
+
+    // Just outside the band (cells with samples) and inside it (pieces only).
+    double belowBand = OpenMagnetics::WindingLosses::calculate_effective_resistance_of_winding(magnetic, 0, 3100, temperature);
+    double aboveBand = OpenMagnetics::WindingLosses::calculate_effective_resistance_of_winding(magnetic, 0, 22500, temperature);
+    double inBand = 0;
+    REQUIRE_NOTHROW(inBand = OpenMagnetics::WindingLosses::calculate_effective_resistance_of_winding(magnetic, 0, 8000, temperature));
+    // On a log-log line between the two neighbours (R grows as a power of f between them); without the pieces' proximity
+    // loss the in-band value falls to the DC plus skin resistance.
+    double fraction = std::log(8000.0 / 3100) / std::log(22500.0 / 3100);
+    double interpolated = belowBand * std::pow(aboveBand / belowBand, fraction);
+    INFO("R(3.1 kHz) " << belowBand << " Ohm, R(8 kHz) " << inBand << " Ohm, R(22.5 kHz) " << aboveBand << " Ohm, log-log line " << interpolated << " Ohm");
+    CHECK(inBand > belowBand);
+    CHECK(inBand < aboveBand);
+    CHECK_THAT(inBand, Catch::Matchers::WithinRel(interpolated, 0.15));
+
+    // The circuit export's resistance sweep crosses the band.
+    std::optional<OpenMagnetics::Curve2D> sweep;
+    REQUIRE_NOTHROW(sweep = OpenMagnetics::Sweeper().sweep_winding_resistance_over_frequency(magnetic, 0.1, 1e5, 40, 0, temperature));
+    for (size_t index = 1; index < sweep->get_y_points().size(); ++index) {
+        CHECK(sweep->get_y_points()[index] >= sweep->get_y_points()[index - 1] * (1 - 0.02));
+    }
+    settings.reset();
+}
