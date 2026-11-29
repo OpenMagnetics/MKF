@@ -23892,11 +23892,14 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                     }
                 }
                 const std::vector<int64_t>* blockedSlotsPointer = blockedSlotsPerLayerIndex.empty() ? nullptr : &blockedSlotsPerLayerIndex;
+                // ABT #2596: the turns each counted ring takes, for the no-fit reason below.
+                std::vector<int64_t> turnsPerRing;
 
                 // We correct the radial height to exactly what we need, so afterwards we can calculate exactly how many turns we need
                 if (windingOrientation == WindingOrientation::OVERLAPPING) {
                     auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight + _marginsPerSection[marginIndex][0], currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer);
                     numberLayers = aux.first;
+                    turnsPerRing = aux.second;
                     currentSectionRadialHeight = toroidal_rings_depth(wirePerWinding[windingIndex],   // ABT #2546
                         availableRadialHeight - currentSectionCenterRadialHeight - _marginsPerSection[marginIndex][0], numberLayers);
 
@@ -23934,6 +23937,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                         return false;
                     }
                     numberLayers = capacities.turnsPerRing.size();
+                    turnsPerRing = capacities.turnsPerRing;
                     const double outermostRingRadius = availableRadialHeight - currentSectionCenterRadialHeight - wireWidth / 2;
                     marginAngle0 = toroidal_bar_margin_angle(_marginsPerSection[marginIndex][0], outermostRingRadius, wirePerWinding[windingIndex]);
                     marginAngle1 = toroidal_bar_margin_angle(_marginsPerSection[marginIndex][1], outermostRingRadius, wirePerWinding[windingIndex]);
@@ -23945,6 +23949,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                 else {
                     auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight, currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer);
                     numberLayers = aux.first;
+                    turnsPerRing = aux.second;
                     if (_strict) {
                         currentSectionRadialHeight = toroidal_rings_depth(wirePerWinding[windingIndex], availableRadialHeight - currentSectionCenterRadialHeight, numberLayers);
                     }
@@ -23985,11 +23990,36 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                         return false;
                     }
                     if (stackStart + stackDepth > availableRadialHeight * (1 + 1e-9)) {
+                        // ABT #2596: the ring count above goes on past the bore's centre, crediting each such
+                        // "ring" with one turn, so "needs 11 rings, 41.3 mm deep" meant "7 turns short in the 4
+                        // rings the window holds" and read like an over-reservation. Say the latter: the rings
+                        // that fit, the turns they take, the shortfall, and the slots real winding's lead
+                        // corridors take from them.
+                        size_t ringsThatFit = 0;
+                        while (ringsThatFit < numberLayers) {
+                            const double depth = toroidal_rings_depth(wirePerWinding[windingIndex], availableRadialHeight - stackStart, ringsThatFit + 1);
+                            if (!std::isfinite(depth) || stackStart + depth > availableRadialHeight * (1 + 1e-9)) {
+                                break;
+                            }
+                            ++ringsThatFit;
+                        }
+                        int64_t turnsHeld = 0;
+                        int64_t corridorSlots = 0;
+                        for (size_t ring = 0; ring < ringsThatFit && ring < turnsPerRing.size(); ++ring) {
+                            turnsHeld += turnsPerRing[ring];
+                            if (ring < blockedSlotsPerLayerIndex.size()) {
+                                corridorSlots += blockedSlotsPerLayerIndex[ring];
+                            }
+                        }
                         std::ostringstream reason;
                         reason << "winding '" << get_name(windingIndex) << "' does not fit its round winding window: "
                                << physicalTurnsThisSection << " turns of a " << wireWidth * 1e3 << " mm wire need "
-                               << numberLayers << " rings, " << (stackStart + stackDepth) * 1e3
-                               << " mm deep, in a window of " << availableRadialHeight * 1e3 << " mm radial height";
+                               << numberLayers << " rings, but the " << ringsThatFit << " ring(s) a window of "
+                               << availableRadialHeight * 1e3 << " mm radial height holds take " << turnsHeld
+                               << " of them (" << physicalTurnsThisSection - turnsHeld << " short)";
+                        if (corridorSlots > 0) {
+                            reason << ", after " << corridorSlots << " turn slot(s) kept free for the connection leads";
+                        }
                         _lastFitFailure = reason.str();
                         return false;
                     }
