@@ -9,6 +9,7 @@
 // The fixture is a Kool Mu 60 powder toroid, a single-winding choke whose permeability rolls off with bias.
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,8 @@
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <iomanip>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -25,10 +28,12 @@
 #include "processors/Sweeper.h"
 #include "physical_models/StrayCapacitance.h"
 #include "physical_models/Impedance.h"
+#include "physical_models/ComplexPermeability.h"
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/WindingLosses.h"
 #include "support/Exceptions.h"
 #include "support/Settings.h"
+#include "support/Utils.h"
 #include "TestingUtils.h"
 
 // Kirchhoff's in-process libngspice runner, compiled into the test binary by
@@ -170,6 +175,7 @@ TEST_CASE("ngspice saturating inductor: the emitted deck runs in ngspice and fol
     deck += ".options reltol=1e-4\n";
     deck += ".tran 20n " + std::to_string(1.1 * rampTime) + " 0 20n\n";
     deck += ".end\n";
+    INFO("deck:\n" << deck);
     auto result = Kirchhoff::run_ngspice_in_process(deck);
     INFO("ngspice error: " << result.error);
     REQUIRE(result.success);
@@ -252,6 +258,7 @@ TEST_CASE("ngspice export: the core network in parallel with Lmag dissipates MKF
     // The series-resistance fit placed in parallel shorts Lmag: the check refuses it.
     CoreShuntNetwork seriesNetwork;
     seriesNetwork.topology = CoreLossTopology::RIDLEY;
+    seriesNetwork.plan = network.plan;  // the material's own plan (ABT #2522: the check refuses a network claiming another)
     seriesNetwork.coefficients = CircuitSimulatorExporter::calculate_core_resistance_coefficients(magnetic, temperature, CoreLossTopology::RIDLEY);
     REQUIRE(seriesNetwork.coefficients.size() == 7);
     CHECK_THROWS_AS(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, seriesNetwork), CalculationException);
@@ -281,8 +288,10 @@ CoreNetworkTarget core_network_target(OpenMagnetics::Magnetic magnetic) {
     auto core = magnetic.get_core();
     auto coil = magnetic.get_coil();
     double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
-    auto targets = CircuitSimulatorExporter::core_network_target_inductances(magnetic, sweep.get_x_points(), inductance, temperature);
-    return {sweep.get_x_points(), sweep.get_y_points(), targets, inductance};
+    // Both halves of the target from the causal branch of the sweep's loss (Alf, 2026-11-27): its series resistance
+    // R_s = Re Z and its inductance L_t = Im Z / w, never the sweep's R_s,in paired with the branch's L_t.
+    auto branch = CircuitSimulatorExporter::core_network_target_branch(magnetic, sweep.get_x_points(), sweep.get_y_points(), inductance, temperature);
+    return {sweep.get_x_points(), branch.seriesResistances, branch.inductances, inductance};
 }
 
 }  // namespace
@@ -291,9 +300,21 @@ TEST_CASE("ngspice export: a powder whose mu' rolls off is accepted within the 5
     // Alf's decision (2026-11-23): the inductance tolerance is 5 % (was 2 %). MPP 300 on T 40/24/16 with 30 turns:
     // mu' falls about 8 % over 1 kHz - 300 kHz, and the Rosano network that reproduces the loss keeps a worst
     // inductance error between 2 % and 5 %.
+    // MPP 300's Magnetics loss law has b = 2.103 (not a square law), so its network is fitted at a reference flux and
+    // the export has no default for one (Alf, 2026-11-26). The design has no operating point here; Alf's decision of
+    // 2026-11-26 passes an explicit, stated caller flux of 50 mT. The design is unchanged.
     auto magnetic = make_wound("T 40/24/16", json::array(), 30, "MPP 300");
     auto target = core_network_target(magnetic);
-    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    // Alf's decision of 2026-11-27: the stated caller flux is the flux the test judges at, MKF's flux density for the
+    // sweep's own excitation (Sweeper::sweep_core_resistance_over_frequency: a sinusoidal 1 A rms magnetizing current
+    // through Lmag, CoreLossesModel::get_core_losses_series_resistance), not 50 mT.
+    auto sweepExcitation = OpenMagnetics::Inputs::process_operating_point(
+        OpenMagnetics::Inputs::create_operating_point_with_sinusoidal_current_mask(target.frequencies.front(), target.magnetizingInductance, temperature, {}, {std::sqrt(2.0)}),
+        target.magnetizingInductance);
+    double judgedFlux = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, sweepExcitation, std::nullopt).value().magneticFluxDensityAcPeak;
+    INFO("caller flux " << judgedFlux << " T");
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, judgedFlux);
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO, reference);
     auto errors = CircuitSimulatorExporter::core_shunt_network_errors(network, target.frequencies, target.seriesResistances,
                                                                       target.magnetizingInductance, target.targetInductances);
     INFO("mean resistance error " << 100 * errors.meanResistanceError << " %, worst inductance error " << 100 * errors.worstReactanceError << " % at " << errors.worstFrequency << " Hz");
@@ -331,22 +352,31 @@ OpenMagnetics::Magnetic make_synthetic_constant_q_choke() {
 
 TEST_CASE("ngspice export: the core network target is the causal inductance of MKF's core loss", "[circuit][export][core-losses][abt-2522]") {
     // Alf's decision (2026-11-23, after round 5): the inductance the network must reproduce follows from the loss by
-    // Kramers-Kronig, not from mu'. For an ungapped core the branch is the core's complex inductance a - j b, with
-    // b = R_s / w, and the local relation da / d ln w = -(2/pi) b. With R_s proportional to f, b is constant and
-    //   L_t(f) = Lmag - (2/pi) (R_s(f0) / w0) ln(f / f0),
-    // anchored at Lmag at the window start.
+    // Kramers-Kronig, not from mu'. Since Alf's decision of 2026-11-27 Kramers-Kronig acts on the branch's reluctance
+    // (core_network_target_branch): with y = R_s / (w Lmag^2) (R''/N^2) and x = R'/N^2, dx / d ln w = (2/pi) y where R_s is
+    // proportional to f (q = 0). Here y is constant, so
+    //   x(f) = 1/Lmag + (2/pi) y ln(f / f0),  L_t(f) = x / (x^2 + y^2),
+    // anchored at x = 1/Lmag at the window start (Alf, 2026-11-27: this test asserts that exact closed form at 1e-9; it
+    // asserted the series form before, L_t = Lmag - (2/pi) (R_s(f0) / w0) ln(f / f0)). The design is unchanged.
     auto magnetic = make_synthetic_constant_q_choke();
     auto target = core_network_target(magnetic);
     const auto& frequencies = target.frequencies;
     REQUIRE(frequencies.front() == 10.0);
     REQUIRE(frequencies.back() == 1e7);
-    double resistancePerHertz = target.seriesResistances.front() / frequencies.front();
+    // R_s is the INPUT of the branch, MKF's loss sweep R_s,in, taken straight from the sweep (Alf, 2026-11-28): the
+    // helper returns the branch's own R_s = Re Z, which is not proportional to f.
+    auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
+    auto sweep = Sweeper().sweep_core_resistance_over_frequency(magnetic, fitStart, fitStop, 20, temperature);
+    const auto inputResistances = sweep.get_y_points();
+    REQUIRE(sweep.get_x_points() == frequencies);
+    double resistancePerHertz = inputResistances.front() / frequencies.front();
     for (size_t i = 0; i < frequencies.size(); ++i) {
-        REQUIRE(std::fabs(target.seriesResistances[i] / frequencies[i] / resistancePerHertz - 1) < 1e-9);
+        REQUIRE(std::fabs(inputResistances[i] / frequencies[i] / resistancePerHertz - 1) < 1e-9);
     }
-    double lossInductance = target.seriesResistances.front() / (2 * std::numbers::pi * frequencies.front());
+    double y = inputResistances.front() / (2 * std::numbers::pi * frequencies.front() * std::pow(target.magnetizingInductance, 2));
     for (size_t i = 0; i < frequencies.size(); ++i) {
-        double expected = target.magnetizingInductance - (2 / std::numbers::pi) * lossInductance * std::log(frequencies[i] / frequencies.front());
+        double x = 1 / target.magnetizingInductance + (2 / std::numbers::pi) * y * std::log(frequencies[i] / frequencies.front());
+        double expected = x / (x * x + y * y);
         INFO("f = " << frequencies[i] << " Hz: L_t " << target.targetInductances[i] << " H, expected " << expected << " H");
         CHECK(std::fabs(target.targetInductances[i] / expected - 1) < 1e-9);
     }
@@ -411,27 +441,20 @@ TEST_CASE("ngspice export: the stage search stops once one more stage no longer 
     }
 }
 
-TEST_CASE("ngspice export: a gap that leaves the core too small a share of the reluctance to dissipate MKF's core loss throws", "[circuit][export][core-losses][abt-2522]") {
-    // Alf's decision (2026-11-23, round 6): the gap is lossless; only the core's share of the reluctance carries the
-    // loss. ETD 39 in 3C97 with a 1 mm gap and 30 turns: the core is under 4 % of the reluctance, so Lmag's loss must
-    // come from a core whose own Q is about 1 near 1.4 MHz; past that no core inductance in series with the gap
-    // dissipates MKF's Steinmetz R_s, and the export throws instead of emitting a network that would.
-    auto magnetic = make_wound("ETD 39", OpenMagneticsTesting::get_ground_gap(0.001), 30, "3C97");
-    auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
-    auto sweep = Sweeper().sweep_core_resistance_over_frequency(magnetic, fitStart, fitStop, 20, temperature);
-    auto core = magnetic.get_core();
-    auto coil = magnetic.get_coil();
-    double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
-    auto branch = Impedance().build_magnetizing_branch_model(magnetic, temperature);
-    REQUIRE(branch.tanks.size() == 1);
-    double coreShare = 1 - inductance * branch.tanks[0].gapReluctanceRatio / branch.tanks[0].inductance;
-    INFO("core share of the reluctance " << coreShare);
-    REQUIRE(coreShare < 0.05);
-    CHECK_THROWS_WITH(CircuitSimulatorExporter::core_network_target_inductances(magnetic, sweep.get_x_points(), sweep.get_y_points(), inductance, temperature),
-                      Catch::Matchers::ContainsSubstring("shunts it too much"));
-    SaturationSetting saturation(true);
-    CHECK_THROWS_WITH(CircuitSimulatorExporterNgspiceModel().export_magnetic_as_subcircuit(magnetic, 100000, temperature),
-                      Catch::Matchers::ContainsSubstring("shunts it too much"));
+TEST_CASE("ngspice export: a tabulated mu'' of 0 is no loss, and the core network window starts at the first measured one", "[circuit][export][core-losses][abt-2522]") {
+    // ABT #2522: Mix 40 tabulates mu'' = 0 at 10, 20 and 40 kHz (below the measurement's resolution) and its first loss,
+    // 2.24, at 100 kHz. The window used to start at the first INTERPOLATED loss (40.6 kHz), where the table's straight
+    // line from 0 to 2.24 made R_s rise as f^4.6, which no network in parallel with Lmag follows (an RL network's
+    // conductance does not rise with frequency): the export threw (worst inductance error 7.6 %, or a fitted element of 0).
+    // The window now starts at the first tabulated loss, and the network meets the export's tolerances.
+    auto magnetic = make_wound("ETD 39", OpenMagneticsTesting::get_residual_gap(), 20, "Mix 40");
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic, std::nullopt);
+    REQUIRE(plan.source == CoreLossNetworkSource::COMPLEX_PERMEABILITY);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    CHECK(branch.windowStart == Catch::Approx(100000.0).epsilon(1e-12));
+    CoreShuntNetwork network;
+    REQUIRE_NOTHROW(network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO));
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
 }
 
 TEST_CASE("circuit export: unemittable networks throw instead of being dropped", "[circuit][export][abt-2522]") {
@@ -467,7 +490,11 @@ TEST_CASE("ngspice export: the Rosano RLC stage's capacitor is bounded to the fi
     auto magnetic = make_wound("P 70/14.5", OpenMagneticsTesting::get_residual_gap(), 21, "Edge 60");
     auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
     double minimumAngularFrequency = 2 * std::numbers::pi * fitStart;
-    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    // Edge 60's Magnetics loss law has b = 2.263 (not a square law), so its network is fitted at a reference flux and
+    // the export has no default for one (Alf, 2026-11-26). The design has no operating point here; Alf's decision of
+    // 2026-11-26 passes an explicit, stated caller flux of 50 mT. The design is unchanged.
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, 0.05);
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO, reference);
     std::ostringstream elements;
     for (auto element : network.coefficients) {
         elements << element << " ";
@@ -914,4 +941,802 @@ TEST_CASE("Winding ladder fits a toroid of flat wire whose resistance rises from
     }
     INFO("mean ladder error " << 100 * meanError << " %");
     CHECK(meanError < 0.02);
+}
+
+TEST_CASE("Small-signal core network: Lmag in parallel with it reproduces the series resistance of the tabulated mu''", "[circuit][export][core-losses][abt-2522]") {
+    // Alf's decision (2026-11-25): the linear core network is fitted to the material's complex permeability, with no
+    // operating point. ETD 39 in 3C97 with a 1 mm gap and 20 turns. The branch is checked against the series form
+    // computed here by hand from ComplexPermeability and the branch's reluctance split,
+    // Z = j w L0 mu / (1 + mu g), mu = mu' - j mu'', L0 = N^2/R_core(mu=1), g = R_gap/R_core(mu=1),
+    // and the emitted network (Lmag in parallel with it) must meet R_s within the 10 % mean tolerance over the window.
+    auto magnetic = make_wound("ETD 39", OpenMagneticsTesting::get_ground_gap(0.001), 20, "3C97");
+    REQUIRE(CircuitSimulatorExporter::has_small_signal_core_data(magnetic));
+    auto branch = CircuitSimulatorExporter::small_signal_core_branch(magnetic, temperature);
+    auto material = magnetic.get_core().resolve_material();
+    auto tank = Impedance().build_magnetizing_branch_model(magnetic, temperature).tanks.at(0);
+    auto [tableMinimum, tableMaximum] = ComplexPermeability().get_frequency_range(material);
+    INFO("window " << branch.windowStart << " Hz to " << branch.windowStop << " Hz, anchor scale " << branch.anchorScale);
+    CHECK(branch.windowStart >= tableMinimum);
+    CHECK(branch.windowStop <= tableMaximum);
+    CHECK(branch.windowStop > 10 * branch.windowStart);
+    CHECK_THAT(branch.anchorScale, Catch::Matchers::WithinRel(1.0, 0.05));
+    for (size_t index = 0; index < branch.frequencies.size(); ++index) {
+        double frequency = branch.frequencies[index];
+        auto [real, imaginary] = ComplexPermeability().get_tabulated_complex_permeability(material, frequency);
+        std::complex<double> mu(real, -imaginary);
+        auto z = std::complex<double>(0, 2 * std::numbers::pi * frequency * tank.inductance) * mu / (1.0 + mu * tank.gapReluctanceRatio) * branch.anchorScale;
+        INFO("f " << frequency << " Hz: mu' " << real << ", mu'' " << imaginary);
+        CHECK_THAT(branch.seriesResistances[index], Catch::Matchers::WithinRel(z.real(), 1e-9));
+        CHECK_THAT(branch.inductances[index], Catch::Matchers::WithinRel(z.imag() / (2 * std::numbers::pi * frequency), 1e-9));
+    }
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK(network.plan.source == CoreLossNetworkSource::COMPLEX_PERMEABILITY);
+    CHECK(network.plan.status == CoreLossNetworkStatus::FITTED);
+    CHECK(network.windowStart == branch.windowStart);
+    CHECK(network.windowStop == branch.windowStop);
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+    auto errors = CircuitSimulatorExporter::core_shunt_network_errors(network, branch.frequencies, branch.seriesResistances, branch.magnetizingInductance, branch.inductances);
+    INFO("mean R_s error " << 100 * errors.meanResistanceError << " %, worst L error " << 100 * errors.worstReactanceError << " %");
+    CHECK(errors.meanResistanceError <= 0.10);
+    CHECK(errors.worstReactanceError <= 0.05);
+    auto ngspice = CircuitSimulatorExporterNgspiceModel().export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(ngspice, Catch::Matchers::ContainsSubstring("(CoreLossNetworkSource::COMPLEX_PERMEABILITY, CoreLossNetworkStatus::FITTED, material 3C97)"));
+}
+
+TEST_CASE("Small-signal core network: a ferrite's window ends before mu' rises towards its resonance", "[circuit][export][core-losses][abt-2522]") {
+    // 3C97's mu' rises from 3186 at 100 kHz to 4246 at 1 MHz and changes sign above 2.2 MHz. An RL(C) network in
+    // parallel with Lmag cannot raise the inductance, so with a residual gap (the core carries the whole reluctance)
+    // the window stops where the branch inductance first exceeds its start value by the 5 % tolerance.
+    auto magnetic = make_wound("ETD 39", OpenMagneticsTesting::get_residual_gap(), 20, "3C97");
+    auto branch = CircuitSimulatorExporter::small_signal_core_branch(magnetic, temperature);
+    INFO("window " << branch.windowStart << " Hz to " << branch.windowStop << " Hz");
+    CHECK(branch.windowStop < 1e6);
+    for (auto inductance : branch.inductances) {
+        CHECK(inductance <= 1.05 * branch.inductances.front());
+    }
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+}
+
+TEST_CASE("Core-loss network: a material without tabulated complex permeability takes its network from its Magnetics square law, with its typed source", "[circuit][export][core-losses][abt-2522]") {
+    // Agent 5's test (2026-11-25) asserted NO_SMALL_SIGNAL_DATA for this design; Alf's design of 2026-11-26 gives a
+    // material without small-signal data a network from its loss formula. Same design (T 40/24/16, 30 turns, Kool Mu 60):
+    // its Magnetics flux exponent is within 0.05 of 2, so the network is a square law and needs no flux.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Kool Mµ 60");
+    REQUIRE(!magnetic.get_core().resolve_material().get_permeability().get_complex());
+    CHECK(!CircuitSimulatorExporter::has_small_signal_core_data(magnetic));
+    CHECK_THROWS_AS(CircuitSimulatorExporter::small_signal_core_branch(magnetic, temperature), MaterialDataMissingException);
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK(network.plan.source == CoreLossNetworkSource::MAGNETICS_SQUARE_LAW);
+    CHECK(network.plan.status == CoreLossNetworkStatus::FITTED);
+    CHECK(!network.coefficients.empty());
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+    CoreShuntNetwork forged = network;
+    forged.coefficients = {1.0, 1.0, 1e-3};
+    CHECK_THROWS_AS(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, forged), CalculationException);
+    const std::string statusLine = "(CoreLossNetworkSource::MAGNETICS_SQUARE_LAW, CoreLossNetworkStatus::FITTED, material Kool Mµ 60)";
+    for (auto dialect : {CircuitSimulatorExporterModels::NGSPICE, CircuitSimulatorExporterModels::LTSPICE}) {
+        auto netlist = CircuitSimulatorExporter(dialect).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+        CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring(statusLine));
+        CHECK(netlist.find("Rcore") != std::string::npos);
+    }
+    auto nl5 = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(nl5, Catch::Matchers::ContainsSubstring(statusLine));
+    CHECK_THAT(nl5, Catch::Matchers::ContainsSubstring("BehaviouralCoreLossStatus::UNSUPPORTED_BY_SIMULATOR"));
+    CHECK(nl5.find("Rcore") != std::string::npos);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// ABT #2522, Alf's decisions of 2026-11-26: the core-loss reference flux (no default), the one-frequency loss factor,
+// the exact eddy networks, and the behavioural element that NL5 cannot carry.
+namespace {
+
+OperatingPoint sinusoidal_operating_point(const OpenMagnetics::Magnetic& magnetic, double frequency, double currentPeakToPeak, double dcCurrent = 0) {
+    double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(magnetic).get_magnetizing_inductance());
+    return OpenMagnetics::Inputs::create_quick_operating_point_only_current(frequency, inductance, temperature, WaveformLabel::SINUSOIDAL, currentPeakToPeak, 0.5, dcCurrent)
+        .get_operating_points()[0];
+}
+
+// MKF's volumetric core loss (W/m3) of `model` for the sinusoidal current whose flux, as MKF computes it, has an AC peak
+// of fluxDensityPeak at f (the loss-factor model prices the magnetizing current, so the excitation carries MKF's own
+// flux density and magnetizing current). The current is scaled from MKF's flux at 1 A peak-to-peak (a linear core at
+// these fluxes); the flux of the scaled point is returned with the loss, so the comparison is at MKF's own flux.
+std::pair<double, double> mkf_volumetric_losses_for_flux(const OpenMagnetics::Magnetic& magnetic, CoreLossesModels model, double frequency, double fluxDensityPeak) {
+    auto acPeak = [&](double currentPeakToPeak) {
+        OperatingPoint operatingPoint = sinusoidal_operating_point(magnetic, frequency, currentPeakToPeak);
+        auto [inductanceOutput, fluxDensity] = MagnetizingInductance().calculate_inductance_and_magnetic_flux_density(magnetic, &operatingPoint);
+        auto excitation = operatingPoint.get_excitations_per_winding()[0];
+        excitation.set_magnetic_flux_density(fluxDensity);
+        excitation.set_magnetizing_current(excitation.get_current().value());
+        return std::pair{fluxDensity.get_processed()->get_peak().value() - fluxDensity.get_processed()->get_offset(), excitation};
+    };
+    double perAmpere = acPeak(1.0).first;
+    auto [flux, excitation] = acPeak(fluxDensityPeak / perAmpere);
+    auto losses = CoreLossesModel::factory(model)->get_core_losses(magnetic.get_core(), excitation, temperature);
+    return {losses.get_volumetric_losses().value(), flux};
+}
+
+// The core loss of an exported ngspice subcircuit (one winding) under a sinusoidal flux of about fluxDensityPeak at f:
+// mean of v(magnetizing node, P1-) times the drive current over the last of 8 periods (Lmag is lossless, so that is the
+// power of the core network and the behavioural element). Returns {volumetric loss W/m3, the simulated B peak T}.
+std::pair<double, double> ngspice_core_volumetric_losses(const OpenMagnetics::Magnetic& magnetic, const std::string& subcircuit, double frequency, double fluxDensityPeak) {
+    auto core = magnetic.get_core();
+    auto effective = core.get_processed_description()->get_effective_parameters();
+    double numberTurns = static_cast<double>(magnetic.get_coil().get_functional_description()[0].get_number_turns());
+    double omega = 2 * std::numbers::pi * frequency;
+    double voltagePeak = fluxDensityPeak * numberTurns * effective.get_effective_area() * omega;
+    std::string name = subcircuit.substr(subcircuit.find(".subckt ") + 8);
+    name = name.substr(0, name.find_first_of(" \n"));
+    const size_t periods = 8;
+    const size_t pointsPerPeriod = 400;
+    double period = 1 / frequency;
+    std::string deck = "* ABT #2522 core-loss check\n" + subcircuit + "\n";
+    deck += "Vdrive in 0 SIN(0 " + std::to_string(voltagePeak) + " " + std::to_string(frequency) + " 0 0 90)\n";
+    deck += "X1 in 0 " + name + "\n";
+    deck += ".options reltol=1e-5\n";
+    // std::to_string prints 6 decimals: a 25 ns step would read "0.000000" (ngspice then never ends). Full precision.
+    auto exact = [](double value) { std::ostringstream text; text << std::setprecision(17) << value; return text.str(); };
+    // UIC: start from zero inductor currents and a zero flux node. Without it ngspice solves the DC point at t = 0, where the
+    // cosine drive is at its peak and Lmag is a short: Vpk / Rdc (hundreds of A) then stays in the inductor for the whole run
+    // (L/R >> 8 periods), its Rdc drop offsets the magnetizing node by -Vpk and the power integral reads that DC term.
+    deck += ".tran " + exact(period / pointsPerPeriod) + " " + exact(periods * period) + " 0 " + exact(period / pointsPerPeriod) + " uic\n";
+    deck += ".end\n";
+    INFO("deck:\n" << deck);
+    auto result = Kirchhoff::run_ngspice_in_process(deck);
+    INFO("ngspice error: " << result.error);
+    REQUIRE(result.success);
+    auto find = [&](std::initializer_list<const char*> names) {
+        for (auto vectorName : names) {
+            auto it = result.vectors.find(vectorName);
+            if (it != result.vectors.end()) return it->second;
+        }
+        std::string available;
+        for (const auto& [vectorName, samples] : result.vectors) available += vectorName + " ";
+        INFO("vectors: " << available);
+        FAIL("vector not found");
+        return std::vector<double>{};
+    };
+    auto time = result.time;  // the runner returns the time axis apart from the vectors
+    auto node = find({"x1.node_r_lmag_1", "v(x1.node_r_lmag_1)"});
+    auto current = find({"vdrive#branch", "i(vdrive)"});
+    REQUIRE(time.size() == node.size());
+    REQUIRE(time.size() == current.size());
+    double start = (periods - 1) * period;
+    double energy = 0;
+    double voltageMaximum = 0;
+    for (size_t i = 1; i < time.size(); ++i) {
+        if (time[i - 1] < start) continue;
+        double dt = time[i] - time[i - 1];
+        double p0 = node[i - 1] * -current[i - 1];
+        double p1 = node[i] * -current[i];
+        energy += 0.5 * (p0 + p1) * dt;
+        voltageMaximum = std::max(voltageMaximum, std::fabs(node[i]));
+    }
+    double power = energy / period;
+    double simulatedFlux = voltageMaximum / (omega * numberTurns * effective.get_effective_area());
+    return {power / effective.get_effective_volume(), simulatedFlux};
+}
+
+}  // namespace
+
+TEST_CASE("Core-loss reference flux: a Magnetics law far from B^2 needs the design's flux, and never takes a default", "[circuit][export][core-losses][abt-2522]") {
+    // Kool Mu MAX 60: Magnetics b = 2.072, |b - 2| > 0.05, so R_s depends on B: without an operating point or a flux
+    // the export throws MISSING_CORE_LOSS_REFERENCE_FLUX (Alf, 2026-11-26: no global default).
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Kool Mµ MAX 60");
+    try {
+        CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+        FAIL("the plan of a non-square Magnetics law was built without a reference flux");
+    }
+    catch (const MissingCoreLossReferenceFluxException& error) {
+        CHECK(error.code() == ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX);
+    }
+    CHECK_THROWS_AS(CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature),
+                    MissingCoreLossReferenceFluxException);
+
+    auto operatingPoint = sinusoidal_operating_point(magnetic, 100000, 2.0);
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, operatingPoint, std::nullopt);
+    REQUIRE(reference);
+    CHECK(reference->origin == CoreLossReferenceFluxOrigin::OPERATING_POINT);
+    OperatingPoint evaluated = operatingPoint;
+    auto flux = MagnetizingInductance().calculate_inductance_and_magnetic_flux_density(magnetic, &evaluated).second;
+    CHECK_THAT(reference->magneticFluxDensityAcPeak, Catch::Matchers::WithinRel(flux.get_processed()->get_peak().value() - flux.get_processed()->get_offset(), 1e-12));
+    CHECK_THAT(reference->frequency.value(), Catch::Matchers::WithinRel(100000.0, 1e-12));
+
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic, reference);
+    CHECK(plan.source == CoreLossNetworkSource::MAGNETICS_AT_REFERENCE_FLUX);
+    CHECK(plan.referenceFluxDensity.value() == reference->magneticFluxDensityAcPeak);
+    // R_s at the reference flux carries MKF's Magnetics loss there: the branch is its parallel inductance L_p = N^2 / R' in
+    // parallel with R_p = (w B N A_e)^2 / (2 P_v V_e), the resistor that dissipates P_v V_e at the flux, so
+    // R_s = Re(j w L_p || R_p) exactly (Alf, 2026-11-27, reluctance-form target; it asserted the low-loss
+    // R_s = 2 P_v V_e L^2 / (B N A_e)^2 before). L_p is read from the branch (the causal R', Lmag at the window start), so
+    // the assertion checks that the branch's parallel conductance is 1 / R_p. The design is unchanged.
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    auto effective = magnetic.get_core().get_processed_description()->get_effective_parameters();
+    double B = reference->magneticFluxDensityAcPeak;
+    for (size_t i = 0; i < branch.frequencies.size(); ++i) {
+        double pv = CoreLossesProprietaryModel::get_volumetric_losses_parts(magnetic.get_core().resolve_material(), branch.frequencies[i], B, B).total;
+        double w = 2 * std::numbers::pi * branch.frequencies[i];
+        double parallelResistance = std::pow(w * B * 30 * effective.get_effective_area(), 2) / (2 * pv * effective.get_effective_volume());
+        auto admittance = 1.0 / std::complex<double>(branch.seriesResistances[i], w * branch.inductances[i]);
+        double parallelInductance = -1.0 / (w * admittance.imag());
+        auto expected = 1.0 / (1.0 / std::complex<double>(0, w * parallelInductance) + 1.0 / parallelResistance);
+        CHECK_THAT(branch.seriesResistances[i], Catch::Matchers::WithinRel(expected.real(), 1e-9));
+    }
+    auto netlist = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature, std::nullopt, std::nullopt,
+                                                                                                                   CircuitSimulatorExporterCurveFittingModes::LADDER, operatingPoint);
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("CoreLossReferenceFluxOrigin::OPERATING_POINT"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("CoreLossNetworkSource::MAGNETICS_AT_REFERENCE_FLUX"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("at 10 mT"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("DC bias B_dc"));
+
+    auto caller = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, 0.08);
+    CHECK(caller->origin == CoreLossReferenceFluxOrigin::CALLER);
+    CHECK(caller->magneticFluxDensityAcPeak == 0.08);
+    auto byCaller = CircuitSimulatorExporter(CircuitSimulatorExporterModels::LTSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature, std::nullopt, std::nullopt,
+                                                                                                                  CircuitSimulatorExporterCurveFittingModes::LADDER, std::nullopt, 0.08);
+    CHECK_THAT(byCaller, Catch::Matchers::ContainsSubstring("CoreLossReferenceFluxOrigin::CALLER"));
+    CHECK_THROWS_AS(CircuitSimulatorExporter::core_loss_reference_flux(magnetic, operatingPoint, 0.08), InvalidInputException);
+    CHECK_THROWS_AS(CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, -0.08), InvalidInputException);
+}
+
+TEST_CASE("Core-loss reference flux: a line-cycle operating point gives the switching ripple at the line-current peak", "[circuit][export][core-losses][abt-2522]") {
+    // Alf, 2026-11-26: for a line-frequency operating point (an active front end's 50 Hz line current with its switching
+    // ripple) the reference is half the switching ripple's peak-to-peak flux at the line-current peak, at the DC-biased
+    // permeability, at that cycle's switching frequency; not the line envelope. Kool Mu MAX 60, T 40/24/16, 30 turns
+    // (the reference-flux test's design), carrying one 50 Hz period of a 4 A peak sine with a 1 A peak-to-peak triangular
+    // ripple in each of its 256 cycles (12.8 kHz), 16384 samples.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Kool Mµ MAX 60");
+    const double lineFrequency = 50;
+    const size_t samples = 16384;
+    const size_t samplesPerCycle = 64;
+    json time = json::array(), data = json::array();
+    for (size_t k = 0; k < samples; ++k) {
+        double instant = static_cast<double>(k) / (static_cast<double>(samples) * lineFrequency);
+        double phase = static_cast<double>(k % samplesPerCycle) / static_cast<double>(samplesPerCycle);
+        time.push_back(instant);
+        data.push_back(4.0 * std::sin(2 * std::numbers::pi * lineFrequency * instant) + 1.0 * (phase < 0.5 ? -0.5 + 2 * phase : 1.5 - 2 * phase));
+    }
+    OperatingPoint operatingPoint(json{{"name", "active front end"}, {"conditions", {{"ambientTemperature", temperature}}},
+                                       {"excitationsPerWinding", {{{"name", "Primary"}, {"frequency", lineFrequency},
+                                                                   {"current", {{"waveform", {{"time", time}, {"data", data}}}}}}}}});
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, operatingPoint, std::nullopt);
+    REQUIRE(reference);
+    CHECK(reference->origin == CoreLossReferenceFluxOrigin::OPERATING_POINT);
+    REQUIRE(reference->lineFrequency);
+    CHECK(reference->lineFrequency.value() == lineFrequency);
+    CHECK_THAT(reference->frequency.value(), Catch::Matchers::WithinRel(lineFrequency * samples / samplesPerCycle, 1e-6));
+
+    // MKF's flux for the operating point; the switching cycle at the line-current peak (samples 4064-4127, the cycle that
+    // holds the sine's crest at sample 4096) and the whole record's AC amplitude (the line envelope, the old reference).
+    OperatingPoint evaluated = operatingPoint;
+    auto flux = MagnetizingInductance().calculate_inductance_and_magnetic_flux_density(magnetic, &evaluated).second;
+    auto fluxData = flux.get_waveform()->get_data();
+    REQUIRE(fluxData.size() >= samples);
+    size_t crest = samples / 4;
+    size_t cycleStart = crest - crest % samplesPerCycle;
+    auto [cycleMinimum, cycleMaximum] = std::minmax_element(fluxData.begin() + static_cast<std::ptrdiff_t>(cycleStart),
+                                                            fluxData.begin() + static_cast<std::ptrdiff_t>(cycleStart + samplesPerCycle + 1));
+    double rippleHalfPeakToPeak = (*cycleMaximum - *cycleMinimum) / 2;
+    double envelope = flux.get_processed()->get_peak().value() - flux.get_processed()->get_offset();
+    INFO("reference " << reference->magneticFluxDensityAcPeak * 1000 << " mT at " << reference->frequency.value() << " Hz, DC bias " <<
+         reference->magneticFluxDensityDcBias.value() * 1000 << " mT; ripple at the crest " << rippleHalfPeakToPeak * 1000 << " mT, line envelope " << envelope * 1000 << " mT");
+    CHECK_THAT(reference->magneticFluxDensityAcPeak, Catch::Matchers::WithinRel(rippleHalfPeakToPeak, 0.02));
+    CHECK(reference->magneticFluxDensityAcPeak < 0.2 * envelope);
+    CHECK_THAT(reference->magneticFluxDensityDcBias.value(), Catch::Matchers::WithinRel((*cycleMaximum + *cycleMinimum) / 2, 0.02));
+
+    auto netlist = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature, std::nullopt, std::nullopt,
+                                                                                                                   CircuitSimulatorExporterCurveFittingModes::LADDER, operatingPoint);
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("line-cycle operating point: switching ripple (half peak-to-peak) at the line-current peak, switching frequency 12800"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("line frequency 50"));
+}
+
+TEST_CASE("Core-loss network: a square law needs no flux, and uses the design's when given", "[circuit][export][core-losses][abt-2522]") {
+    // Kool Mu 60: Magnetics b = 1.988. Without a reference R_s is read at 1 T (b taken as 2, stated); with one at its flux.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Kool Mµ 60");
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+    CHECK(plan.source == CoreLossNetworkSource::MAGNETICS_SQUARE_LAW);
+    CHECK(plan.referenceFluxDensity.value() == 1.0);
+    CHECK(!plan.reference);
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, 0.05);
+    auto withReference = CircuitSimulatorExporter::core_loss_network_plan(magnetic, reference);
+    CHECK(withReference.referenceFluxDensity.value() == 0.05);
+    auto netlist = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("Core-loss reference flux: none given"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("the law taken as exactly B^2"));
+}
+
+TEST_CASE("Core-loss network: POCO's eddy term is an exact, flux-free network and its hysteresis term the behavioural element", "[circuit][export][core-losses][abt-2522]") {
+    // NPF 60 (POCO a (10B)^b f + c (10 B f/1000)^2 in mW/cm3): the eddy term 0.1 c B^2 f^2 W/m3 gives R_s = 0.2 c f^2 V_e L^2/(N A_e)^2,
+    // independent of B; the hysteresis term is an exact power law in B, so neither needs a flux for its coefficients.
+    // The element's sign(V) smoothing voltage V0 does (Alf, 2026-11-26: 1 % of the design's peak winding voltage), so an
+    // export that emits the element without a flux throws MISSING_CORE_LOSS_REFERENCE_FLUX.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "NPF 60");
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+    REQUIRE(plan.source == CoreLossNetworkSource::POCO_EDDY);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    auto effective = magnetic.get_core().get_processed_description()->get_effective_parameters();
+    double c = 0;
+    const auto volumetricLosses = magnetic.get_core().resolve_material().get_volumetric_losses();
+    for (const auto& entry : volumetricLosses.at("default")) {
+        if (std::holds_alternative<CoreLossesMethodData>(entry) && std::get<CoreLossesMethodData>(entry).get_method() == VolumetricCoreLossesMethodType::POCO) {
+            c = std::get<CoreLossesMethodData>(entry).get_c().value();
+        }
+    }
+    REQUIRE(c > 0);
+    // The eddy term is one constant resistor in parallel with Lmag: N^2 A_e^2 w^2 B^2 / (2 R_p) = 0.1 c B^2 f^2 V_e gives
+    // R_p = (2 pi N A_e)^2 / (0.2 c V_e), and the branch's series resistance is exactly R_s = Re(j w Lmag || R_p) (Alf, 2026-11-27,
+    // reluctance-form target; it asserted the low-loss R_s = (w Lmag)^2 / R_p before). The design is unchanged.
+    double eddyResistance = std::pow(2 * std::numbers::pi * 30 * effective.get_effective_area(), 2) / (0.2 * c * effective.get_effective_volume());
+    for (size_t i = 0; i < branch.frequencies.size(); ++i) {
+        double w = 2 * std::numbers::pi * branch.frequencies[i];
+        auto z = 1.0 / (1.0 / std::complex<double>(0, w * branch.magnetizingInductance) + 1.0 / eddyResistance);
+        CHECK_THAT(branch.seriesResistances[i], Catch::Matchers::WithinRel(z.real(), 1e-9));
+    }
+    auto hysteresis = CircuitSimulatorExporter::calculate_gse_core_loss_params(magnetic, 100000, temperature, GseCoreLossPart::HYSTERESIS);
+    CHECK(hysteresis.is_valid());
+    CHECK(!hysteresis.smoothingVoltage);
+    try {
+        CircuitSimulatorExporter::calculate_core_loss_model(magnetic, 100000, temperature, CoreLossTopology::ROSANO);
+        FAIL("the behavioural element was planned without a flux for its smoothing voltage");
+    }
+    catch (const MissingCoreLossReferenceFluxException& error) {
+        CHECK(error.code() == ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX);
+    }
+    auto model = CircuitSimulatorExporter::calculate_core_loss_model(magnetic, 100000, temperature, CoreLossTopology::ROSANO,
+                                                                     CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, 0.05));
+    CHECK(model.emitNetwork);
+    CHECK(model.behaviouralStatus == BehaviouralCoreLossStatus::HYSTERESIS_PART);
+    CHECK(model.behavioural.part == GseCoreLossPart::HYSTERESIS);
+    CHECK(model.behavioural.method == VolumetricCoreLossesMethodType::POCO);
+    CHECK_THAT(model.behavioural.alpha, Catch::Matchers::WithinRel(1.0, 1e-6));
+    REQUIRE(model.behavioural.smoothingVoltage);
+    CHECK_THAT(model.behavioural.smoothingVoltage.value(), Catch::Matchers::WithinRel(0.01 * 30 * effective.get_effective_area() * 2 * std::numbers::pi * 100000 * 0.05, 1e-12));
+    auto nl5 = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(nl5, Catch::Matchers::ContainsSubstring("BehaviouralCoreLossStatus::UNSUPPORTED_BY_SIMULATOR"));
+    CHECK_THAT(nl5, Catch::Matchers::ContainsSubstring("the hysteresis part is missing"));
+}
+
+TEST_CASE("Core-loss network: the Micrometals hysteresis term is not a power law in B and needs the design's flux", "[circuit][export][core-losses][abt-2522]") {
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Mix 52");
+    REQUIRE(!CircuitSimulatorExporter::has_small_signal_core_data(magnetic));
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK(network.plan.source == CoreLossNetworkSource::MICROMETALS_EDDY);
+    CHECK_THROWS_AS(CircuitSimulatorExporter::calculate_core_loss_model(magnetic, 100000, temperature, CoreLossTopology::ROSANO), MissingCoreLossReferenceFluxException);
+    // Since the element's smoothing voltage V0 needs a flux for every material (Alf, 2026-11-26), the model throws for POCO's
+    // exact power law too; the element's own coefficients are where the Micrometals form differs: they need the flux.
+    CHECK_THROWS_AS(CircuitSimulatorExporter::calculate_gse_core_loss_params(magnetic, 100000, temperature, GseCoreLossPart::HYSTERESIS), MissingCoreLossReferenceFluxException);
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, 0.05);
+    auto model = CircuitSimulatorExporter::calculate_core_loss_model(magnetic, 100000, temperature, CoreLossTopology::ROSANO, reference);
+    CHECK(model.behaviouralStatus == BehaviouralCoreLossStatus::HYSTERESIS_PART);
+    CHECK(model.behavioural.referenceFluxDensity == 0.05);
+}
+
+TEST_CASE("Core-loss network: a loss factor at one frequency is one parallel resistor matching its loss there", "[circuit][export][core-losses][abt-2522]") {
+    // 3E25: loss factor at 100 kHz only, no other loss form (Alf, 2026-11-26: FITTED_ONE_FREQUENCY, valid near 100 kHz).
+    auto magnetic = make_wound("T 40/24/16", json::array(), 10, "3E25");
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    REQUIRE(network.plan.status == CoreLossNetworkStatus::FITTED_ONE_FREQUENCY);
+    CHECK(network.plan.source == CoreLossNetworkSource::LOSS_FACTOR);
+    REQUIRE(network.coefficients.size() == 1);
+    CHECK(network.windowStart == 100000);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, network.plan);
+    std::complex<double> lmag(0, 2 * std::numbers::pi * 100000 * branch.magnetizingInductance);
+    std::complex<double> rp(network.coefficients[0], 0);
+    auto z = lmag * rp / (lmag + rp);
+    CHECK_THAT(z.real(), Catch::Matchers::WithinRel(branch.seriesResistances[0], 1e-9));
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+    CoreShuntNetwork forged = network;
+    forged.coefficients = {network.coefficients[0] * 1.01};
+    CHECK_THROWS_AS(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, forged), CalculationException);
+    auto netlist = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("Rcore_p Node_R_Lmag_1 P1-"));
+    CHECK_THAT(netlist, Catch::Matchers::ContainsSubstring("valid near that frequency only"));
+    auto nl5 = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5).export_magnetic_as_subcircuit(magnetic, 100000, temperature);
+    CHECK_THAT(nl5, Catch::Matchers::ContainsSubstring("Rcore_p"));
+}
+
+TEST_CASE("Core-loss network: Roshen coefficients alone are an unsupported loss form, with its typed status", "[circuit][export][core-losses][abt-2522]") {
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "DN150H");
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK(network.plan.source == CoreLossNetworkSource::NONE);
+    CHECK(network.plan.status == CoreLossNetworkStatus::UNSUPPORTED_LOSS_FORM);
+    CHECK(network.coefficients.empty());
+}
+
+TEST_CASE("Core-loss network in ngspice: the simulated core loss follows MKF's at two flux levels, one material per source", "[circuit][export][core-losses][abt-2522][ngspice]") {
+    // A sinusoidal voltage at f across the exported subcircuit; the power of the core elements (v of the magnetizing
+    // node times the winding current, Lmag being lossless) against MKF's loss model at the simulated flux.
+    struct Case { std::string material; int64_t turns; CoreLossesModels model; double frequency; bool needsReference; double tolerance; };
+    std::vector<Case> cases = {
+        {"NPF 60", 30, CoreLossesModels::PROPRIETARY, 100000, true, 0.10},           // POCO_EDDY network + GSE hysteresis (V0 needs the flux)
+        {"Kool Mµ MAX 60", 30, CoreLossesModels::PROPRIETARY, 100000, true, 0.10},   // MAGNETICS_AT_REFERENCE_FLUX
+        {"3E25", 10, CoreLossesModels::LOSS_FACTOR, 100000, false, 0.05},             // FITTED_ONE_FREQUENCY
+    };
+    for (const auto& c : cases) {
+        auto magnetic = make_wound("T 40/24/16", json::array(), c.turns, c.material);
+        for (double target : {0.02, 0.05}) {
+            // Exported at the flux it is driven at, as an operating point would give it: the network's reference flux
+            // (Kool Mu MAX) and the behavioural element's smoothing voltage V0 (NPF 60's alpha = 1 hysteresis) need one.
+            double referenceFlux = target;
+            std::optional<double> flux = c.needsReference ? std::optional<double>(referenceFlux) : std::nullopt;
+            auto subcircuit = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NGSPICE).export_magnetic_as_subcircuit(
+                magnetic, c.frequency, temperature, std::nullopt, std::nullopt, CircuitSimulatorExporterCurveFittingModes::LADDER, std::nullopt, flux);
+            auto [simulated, simulatedFlux] = ngspice_core_volumetric_losses(magnetic, subcircuit, c.frequency, target);
+            auto [mkfLosses, mkfFlux] = mkf_volumetric_losses_for_flux(magnetic, c.model, c.frequency, simulatedFlux);
+            INFO("MKF's flux " << mkfFlux * 1000 << " mT");
+            CHECK_THAT(mkfFlux, Catch::Matchers::WithinRel(simulatedFlux, 1e-3));
+            double expected = mkfLosses;
+            if (c.material == "NPF 60") {
+                // The loss the sign(V) smoothing removes (Alf, 2026-11-26: under 1 %): the element's cycle-average under the
+                // sinusoid it was set for, V = V_pk cos t, lambda ~ sin t, with V0 against the exact |V|^alpha.
+                auto model = CircuitSimulatorExporter::calculate_core_loss_model(magnetic, c.frequency, temperature, CoreLossTopology::ROSANO,
+                                                                                 CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, referenceFlux));
+                REQUIRE(model.behaviouralStatus == BehaviouralCoreLossStatus::HYSTERESIS_PART);
+                const auto& gse = model.behavioural;
+                REQUIRE(gse.smoothingVoltage);
+                CHECK_THAT(gse.smoothingVoltage.value(), Catch::Matchers::WithinRel(0.01 * 30 * magnetic.get_core().get_processed_description()->get_effective_parameters().get_effective_area() *
+                                                                                    2 * std::numbers::pi * c.frequency * referenceFlux, 1e-12));
+                CHECK_THAT(subcircuit, Catch::Matchers::ContainsSubstring("V/sqrt(V^2+V0^2): V0="));
+                double v0 = gse.smoothingVoltage.value() / gse.referencePeakVoltage.value();
+                double smoothed = 0, exact = 0;
+                for (size_t i = 0; i < 200000; ++i) {
+                    double t = (i + 0.5) * 2 * std::numbers::pi / 200000;
+                    double v = std::cos(t);
+                    double flux = std::pow(std::fabs(std::sin(t)), gse.beta - gse.alpha);
+                    smoothed += v * v * std::pow(v * v + v0 * v0, (gse.alpha - 2) / 2) * flux;
+                    exact += std::pow(std::fabs(v), gse.alpha) * flux;
+                }
+                INFO("alpha " << gse.alpha << " beta " << gse.beta << ": the smoothing removes " << 100 * (1 - smoothed / exact) << " % of the element's loss");
+                CHECK(1 - smoothed / exact < 0.01);
+                CHECK(1 - smoothed / exact > 0);
+            }
+            if (c.material == "Kool Mµ MAX 60") {
+                // The network is linear: its loss is MKF's at B_ref scaled by (B/B_ref)^2, i.e. MKF's times (B/B_ref)^(2-b).
+                double b = CircuitSimulatorExporter::core_loss_network_plan(magnetic, CircuitSimulatorExporter::core_loss_reference_flux(magnetic, std::nullopt, referenceFlux)).maximumFluxExponent;
+                expected *= std::pow(simulatedFlux / referenceFlux, 2 - b);
+            }
+            INFO(c.material << " at " << simulatedFlux * 1000 << " mT: ngspice " << simulated << " W/m3, MKF " << expected << " W/m3, ratio " << simulated / expected);
+            CHECK(std::fabs(simulated / expected - 1) <= c.tolerance);
+        }
+    }
+}
+
+TEST_CASE("Core-loss network target, reluctance form: a loss in f^2 at fixed flux is one constant resistor in parallel with Lmag", "[circuit][export][core-losses][abt-2522]") {
+    // Alf's decision of 2026-11-27: the loss at fixed flux sets the branch's imaginary reluctance, R'' = 2 P_v V_e / (w (B A_e)^2),
+    // and Kramers-Kronig in its local power-law form acts on the reluctance, dR'/d ln w = q cot(q pi/2) R''. A loss exactly in
+    // f^2 (q = 1) leaves R' constant: the branch is j w Lmag || R_p with R_p = (w Lmag)^2 / R_s,in at every frequency, however
+    // low the quality factor. Before, the series-form target asked Lmag || network for L_t = Lmag at Q = 3.87 (Somaloy 110i 5P
+    // at 200 kHz), which no RL network reaches (>= 6.25 % error). NPF 60 on T 40/24/16, 30 turns (the POCO test's design),
+    // with a forged R_s,in = k f^2 whose Q falls to 2 at the window's top.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "NPF 60");
+    auto core = magnetic.get_core();
+    auto coil = magnetic.get_coil();
+    double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
+    auto frequencies = logarithmic_spaced_array(1000, 300000, 20);
+    double topAngular = 2 * std::numbers::pi * frequencies.back();
+    double parallelResistance = 2 * topAngular * inductance;  // Q = R_p / (w Lmag) = 2 at the top
+    std::vector<double> seriesInput;
+    for (auto frequency : frequencies) {
+        double w = 2 * std::numbers::pi * frequency;
+        seriesInput.push_back(w * w * inductance * inductance / parallelResistance);
+    }
+    auto target = CircuitSimulatorExporter::core_network_target_branch(magnetic, frequencies, seriesInput, inductance, temperature);
+    REQUIRE(target.seriesResistances.size() == frequencies.size());
+    for (size_t i = 0; i < frequencies.size(); ++i) {
+        double w = 2 * std::numbers::pi * frequencies[i];
+        auto z = 1.0 / (1.0 / std::complex<double>(0, w * inductance) + 1.0 / parallelResistance);
+        INFO(frequencies[i] << " Hz");
+        CHECK_THAT(target.seriesResistances[i], Catch::Matchers::WithinRel(z.real(), 1e-9));
+        CHECK_THAT(target.inductances[i], Catch::Matchers::WithinRel(z.imag() / w, 1e-9));
+    }
+    CHECK(target.inductances.back() < 0.85 * inductance);  // Q = 2: Lmag / (1 + 1/4) at the top; the series form kept Lmag
+
+    // The material's own POCO eddy branch is the same constant resistor: the eddy term 0.1 c B^2 f^2 W/m3 (B peak) dissipated by
+    // R_p across V_peak = w N A_e B, (w N A_e B)^2 / (2 R_p) = 0.1 c B^2 f^2 V_e, gives R_p = (2 pi N A_e)^2 / (0.2 c V_e); the
+    // fitted network reproduces it (DC limit: j w Lmag; window top: R_p in parallel with Lmag).
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+    REQUIRE(plan.source == CoreLossNetworkSource::POCO_EDDY);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    auto effective = magnetic.get_core().get_processed_description()->get_effective_parameters();
+    double c = 0;
+    const auto volumetricLosses = magnetic.get_core().resolve_material().get_volumetric_losses();
+    for (const auto& entry : volumetricLosses.at("default")) {
+        if (std::holds_alternative<CoreLossesMethodData>(entry) && std::get<CoreLossesMethodData>(entry).get_method() == VolumetricCoreLossesMethodType::POCO) {
+            c = std::get<CoreLossesMethodData>(entry).get_c().value();
+        }
+    }
+    REQUIRE(c > 0);
+    double eddyResistance = std::pow(2 * std::numbers::pi * 30 * effective.get_effective_area(), 2) / (0.2 * c * effective.get_effective_volume());
+    for (size_t i = 0; i < branch.frequencies.size(); ++i) {
+        double w = 2 * std::numbers::pi * branch.frequencies[i];
+        auto z = 1.0 / (1.0 / std::complex<double>(0, w * branch.magnetizingInductance) + 1.0 / eddyResistance);
+        CHECK_THAT(branch.seriesResistances[i], Catch::Matchers::WithinRel(z.real(), 1e-9));
+        CHECK_THAT(branch.inductances[i], Catch::Matchers::WithinRel(z.imag() / w, 1e-9));
+    }
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+    auto errors = CircuitSimulatorExporter::core_shunt_network_errors(network, branch.frequencies, branch.seriesResistances,
+                                                                      branch.magnetizingInductance, branch.inductances);
+    INFO("mean resistance error " << 100 * errors.meanResistanceError << " %, worst inductance error " << 100 * errors.worstReactanceError << " %");
+    CHECK(errors.meanResistanceError < 0.01);
+    CHECK(errors.worstReactanceError < 0.01);
+    auto total = [&](double frequency) {
+        double w = 2 * std::numbers::pi * frequency;
+        return 1.0 / (1.0 / std::complex<double>(0, w * branch.magnetizingInductance) + 1.0 / CircuitSimulatorExporter::core_shunt_network_impedance(network, frequency));
+    };
+    double low = branch.frequencies.front() * 1e-3;
+    CHECK_THAT(total(low).imag() / (2 * std::numbers::pi * low), Catch::Matchers::WithinRel(branch.magnetizingInductance, 0.01));
+    CHECK(total(low).real() < 0.01 * total(low).imag());
+}
+
+TEST_CASE("Core-loss network target, reluctance form: a constant-Q loss raises the real reluctance by (2/pi) R'' per neper", "[circuit][export][core-losses][abt-2522]") {
+    // Alf's decision of 2026-11-27: where R'' is flat (q = 0, R_s,in proportional to f: a hysteresis-like loss of constant Q),
+    // dR'/d ln w = (2/pi) R'', so R'/N^2 = 1/Lmag + (2/pi) y ln(f/f0) with y = R''/N^2 = R_s,in / (w Lmag^2); the gap adds a
+    // constant to R' and drops out. ETD 39 in 3C97 with a 1 mm gap and 30 turns (the gap-share test's design), Q = 10.
+    auto magnetic = make_wound("ETD 39", OpenMagneticsTesting::get_ground_gap(0.001), 30, "3C97");
+    auto core = magnetic.get_core();
+    auto coil = magnetic.get_coil();
+    double inductance = resolve_dimensional_values(MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
+    auto frequencies = logarithmic_spaced_array(10000, 1000000, 15);
+    const double quality = 10;
+    std::vector<double> seriesInput;
+    for (auto frequency : frequencies) {
+        seriesInput.push_back(2 * std::numbers::pi * frequency * inductance / quality);
+    }
+    auto target = CircuitSimulatorExporter::core_network_target_branch(magnetic, frequencies, seriesInput, inductance, temperature);
+    double y = 1 / (quality * inductance);
+    for (size_t i = 0; i < frequencies.size(); ++i) {
+        double x = 1 / inductance + (2 / std::numbers::pi) * y * std::log(frequencies[i] / frequencies.front());
+        double w = 2 * std::numbers::pi * frequencies[i];
+        INFO(frequencies[i] << " Hz");
+        CHECK_THAT(target.seriesResistances[i], Catch::Matchers::WithinRel(w * y / (x * x + y * y), 1e-9));
+        CHECK_THAT(target.inductances[i], Catch::Matchers::WithinRel(x / (x * x + y * y), 1e-9));
+    }
+    // |q| >= 2 is outside the power-law relation: throws.
+    std::vector<double> steep;
+    for (auto frequency : frequencies) {
+        steep.push_back(std::pow(frequency / frequencies.front(), 3.5) * seriesInput.front());
+    }
+    CHECK_THROWS_AS(CircuitSimulatorExporter::core_network_target_branch(magnetic, frequencies, steep, inductance, temperature), CalculationException);
+}
+
+TEST_CASE("Core-loss reference flux: a line-cycle record's frequency is its mean cycle frequency, not one quantized cycle's", "[circuit][export][core-losses][abt-2522]") {
+    // Alf, 2026-11-27: the reference frequency of a line-cycle operating point is the record's number of switching cycles over
+    // their total duration. One cycle's 1 / T_k is quantized by the samples: here 12.5 samples per switching period, so the
+    // cycles bounded by sampled valleys last 12 or 13 samples (4 % either side of the mean). The line-cycle test's design
+    // (Kool Mu MAX 60, T 40/24/16, 30 turns), a 50 Hz 4 A sine with a 1 A peak-to-peak triangular ripple, 16384 samples.
+    auto magnetic = make_wound("T 40/24/16", json::array(), 30, "Kool Mµ MAX 60");
+    const double lineFrequency = 50;
+    const size_t samples = 16384;
+    const double samplesPerCycle = 12.5;
+    json time = json::array(), data = json::array();
+    for (size_t k = 0; k < samples; ++k) {
+        double instant = static_cast<double>(k) / (static_cast<double>(samples) * lineFrequency);
+        double phase = std::fmod(static_cast<double>(k) / samplesPerCycle, 1.0);
+        time.push_back(instant);
+        data.push_back(4.0 * std::sin(2 * std::numbers::pi * lineFrequency * instant) + 1.0 * (phase < 0.5 ? -0.5 + 2 * phase : 1.5 - 2 * phase));
+    }
+    OperatingPoint operatingPoint(json{{"name", "active front end"}, {"conditions", {{"ambientTemperature", temperature}}},
+                                       {"excitationsPerWinding", {{{"name", "Primary"}, {"frequency", lineFrequency},
+                                                                   {"current", {{"waveform", {{"time", time}, {"data", data}}}}}}}}});
+    auto reference = CircuitSimulatorExporter::core_loss_reference_flux(magnetic, operatingPoint, std::nullopt);
+    REQUIRE(reference);
+    REQUIRE(reference->lineFrequency);
+    double meanFrequency = lineFrequency * static_cast<double>(samples) / samplesPerCycle;
+    INFO("reference frequency " << reference->frequency.value() << " Hz, mean " << meanFrequency << " Hz");
+    CHECK_THAT(reference->frequency.value(), Catch::Matchers::WithinRel(meanFrequency, 2e-3));
+}
+
+namespace {
+
+// The mutual-resistance tests' transformer (TestMutualResistanceExport.cpp, Hmut): ETD 39, residual gap, 20 + 20 turns of
+// 3C97, wound. Its Rosano network fit has tied starts on a degenerate twin (R1 and a cell that is a flat resistor over
+// the window) and an RLC capacitor near 2e-11 F (ABT #2522, land/a18).
+OpenMagnetics::Magnetic make_mutual_resistance_transformer() {
+    auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 39", OpenMagneticsTesting::get_residual_gap(), {20, 20}, 1, "3C97");
+    auto coil = magnetic.get_coil();
+    coil.wind();
+    magnetic.set_coil(coil);
+    return magnetic;
+}
+
+// Element names the exporters give a Rosano network's coefficients, in coefficient order: SPICE Rcore_s1,
+// Rcore_s<k+2>/Lcore_s<k+2>, RLC Rcore/Lcore/Ccore_s<n+2>; NL5 the RLC as _rlc. Every exporter writes R1: it always keeps
+// coreNetworkSeriesResistanceResidualShare (1e-6) of the total shunt resistance, so the empty name for an R1 of 0 is not
+// reached by a fitted network.
+std::vector<std::string> rosano_element_names(const std::vector<double>& coefficients, bool nl5) {
+    bool rlcStage = coefficients.size() % 2 == 0;
+    size_t numberCells = rlcStage ? (coefficients.size() - 4) / 2 : (coefficients.size() - 1) / 2;
+    std::vector<std::string> names{coefficients[0] > 0 ? "Rcore_s1" : ""};
+    for (size_t cell = 0; cell < numberCells; ++cell) {
+        names.push_back("Rcore_s" + std::to_string(cell + 2));
+        names.push_back("Lcore_s" + std::to_string(cell + 2));
+    }
+    if (rlcStage) {
+        std::string stage = nl5 ? "rlc" : "s" + std::to_string(numberCells + 2);
+        names.push_back("Rcore_" + stage);
+        names.push_back("Lcore_" + stage);
+        names.push_back("Ccore_" + stage);
+    }
+    return names;
+}
+
+// The value of the SPICE element whose first token is `name` (its fourth token); NaN when absent.
+double spice_element_value(const std::string& deck, const std::string& name) {
+    std::istringstream in(deck);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream tokens(line);
+        std::string first, nodeA, nodeB, value;
+        tokens >> first >> nodeA >> nodeB >> value;
+        if (first == name) {
+            return std::stod(value);
+        }
+    }
+    return std::nan("");
+}
+
+// An attribute of the NL5 component named `name`; empty when absent.
+std::string nl5_attribute(const std::string& xml, const std::string& name, const std::string& attribute) {
+    auto start = xml.find("name=\"" + name + "\"");
+    if (start == std::string::npos) {
+        return "";
+    }
+    auto tagStart = xml.rfind("<Cmp", start);
+    auto tagEnd = xml.find('>', start);
+    std::string tag = xml.substr(tagStart, tagEnd - tagStart);
+    auto key = tag.find(" " + attribute + "=\"");
+    if (key == std::string::npos) {
+        return "";
+    }
+    auto valueStart = key + attribute.size() + 3;
+    return tag.substr(valueStart, tag.find('"', valueStart) - valueStart);
+}
+
+}  // namespace
+
+TEST_CASE("Core-loss network: an undetermined series resistance moves into the flat cell, and every exporter writes the residual R1", "[circuit][export][core-losses][abt-2522][nl5]") {
+    // Alf's decisions of 2026-11-29 (option A "canonical twin"; R1 keeps a residual share). On the mutual-resistance
+    // transformer the fit leaves R1 undetermined (only R1 plus a flat cell's resistance shapes the window) and returned
+    // R1 = 204 kOhm, which stalled the Hmut deck at 1e4 A. After the fit R1 moves into the flat cell, whose corner is set to
+    // 1 % of the window's lowest frequency; R1 keeps coreNetworkSeriesResistanceResidualShare of the total and every
+    // exporter writes it (a missing R1 left an inductor-only loop that ngspice reports singular).
+    auto magnetic = make_mutual_resistance_transformer();
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+    REQUIRE(plan.status == CoreLossNetworkStatus::FITTED);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    std::ostringstream elements;
+    for (auto element : network.coefficients) {
+        elements << element << " ";
+    }
+    INFO("window " << branch.frequencies.front() << " Hz to " << branch.frequencies.back() << " Hz, network " << elements.str());
+    REQUIRE(network.coefficients.size() >= 3);
+    bool rlcStage = network.coefficients.size() % 2 == 0;
+    size_t numberCells = rlcStage ? (network.coefficients.size() - 4) / 2 : (network.coefficients.size() - 1) / 2;
+    double cornerFrequency = CircuitSimulatorExporter::coreNetworkFlatCellCornerFraction * branch.frequencies.front();
+    size_t cellsAtCorner = 0;
+    std::optional<size_t> flatCell;
+    for (size_t cell = 0; cell < numberCells; ++cell) {
+        double corner = network.coefficients[1 + 2 * cell] / (2 * std::numbers::pi * network.coefficients[2 + 2 * cell]);
+        if (std::fabs(corner / cornerFrequency - 1) <= 1e-12) {
+            ++cellsAtCorner;
+            flatCell = cell;
+        }
+    }
+    CHECK(cellsAtCorner == 1);
+    REQUIRE(flatCell);
+    // R1 keeps the residual share of the total (R1 + flat cell); the cell carries the rest.
+    double seriesResistance = network.coefficients[0];
+    double cellResistance = network.coefficients[1 + 2 * flatCell.value()];
+    double total = seriesResistance + cellResistance;
+    const double share = CircuitSimulatorExporter::coreNetworkSeriesResistanceResidualShare;
+    CHECK(seriesResistance > 0);
+    CHECK(std::fabs(seriesResistance / (share * total) - 1) <= 1e-9);
+    CHECK(std::fabs(cellResistance / ((1 - share) * total) - 1) <= 1e-9);
+    CHECK_NOTHROW(CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, network));
+
+    // Every exporter writes R1 from the magnetizing node, with the network's value; the first cell follows it.
+    auto ngspice = CircuitSimulatorExporterNgspiceModel().export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    auto ltspice = CircuitSimulatorExporterLtspiceModel().export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    for (const auto& deck : {ngspice, ltspice}) {
+        CHECK_THAT(deck, Catch::Matchers::ContainsSubstring("Rcore_s1 Node_R_Lmag_1 Node_core_s1 "));
+        CHECK(std::fabs(spice_element_value(deck, "Rcore_s1") / seriesResistance - 1) <= 1e-11);
+        CHECK_THAT(deck, Catch::Matchers::ContainsSubstring("Rcore_s2 Node_core_s1 "));
+        CHECK_THAT(deck, Catch::Matchers::ContainsSubstring("Lcore_s2 Node_core_s1 "));
+    }
+    auto nl5 = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5).export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    std::string coreNode = nl5_attribute(nl5, "Lmag", "node0");
+    REQUIRE(!coreNode.empty());
+    CHECK(nl5_attribute(nl5, "Rcore_s1", "node0") == coreNode);
+    std::string seriesNode = nl5_attribute(nl5, "Rcore_s1", "node1");
+    REQUIRE(!seriesNode.empty());
+    CHECK(std::fabs(std::stod(nl5_attribute(nl5, "Rcore_s1", "r")) / seriesResistance - 1) <= 1e-11);
+    CHECK(nl5_attribute(nl5, "Rcore_s2", "node0") == seriesNode);
+    CHECK(nl5_attribute(nl5, "Lcore_s2", "node0") == seriesNode);
+}
+
+TEST_CASE("Core-loss network export: every element is written with 12 significant digits, in every dialect", "[circuit][export][core-losses][abt-2522][nl5]") {
+    // Alf's decision of 2026-11-29 (3a): elements were printed with 12 FIXED decimals, which wrote the mutual-resistance
+    // transformer's RLC capacitor 2.034e-11 F as 2.0e-11 and 15 elements of the 125 exported designs as an exact 0. Each
+    // element the ngspice, LTspice and NL5 exporters write must read back as the fitted coefficient within the rounding of
+    // 12 significant digits (5e-12 relative).
+    auto magnetic = make_mutual_resistance_transformer();
+    auto network = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, CoreLossTopology::ROSANO);
+    REQUIRE(network.coefficients.size() >= 3);
+    double smallest = std::numeric_limits<double>::infinity();
+    for (auto element : network.coefficients) {
+        if (element > 0) {
+            smallest = std::min(smallest, element);
+        }
+    }
+    INFO("smallest element " << smallest);
+    // The premise: an element below what 12 fixed decimals resolve to 12 significant digits (5e-13 absolute).
+    REQUIRE(smallest < 1e-6);
+    auto ngspice = CircuitSimulatorExporterNgspiceModel().export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    auto ltspice = CircuitSimulatorExporterLtspiceModel().export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    auto nl5 = CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5).export_magnetic_as_subcircuit(magnetic, 100000.0, temperature);
+    auto spiceNames = rosano_element_names(network.coefficients, false);
+    auto nl5Names = rosano_element_names(network.coefficients, true);
+    for (size_t index = 0; index < network.coefficients.size(); ++index) {
+        if (spiceNames[index].empty()) {
+            continue;
+        }
+        double expected = network.coefficients[index];
+        INFO(spiceNames[index] << " fitted " << expected);
+        CHECK(std::fabs(spice_element_value(ngspice, spiceNames[index]) / expected - 1) <= 1e-11);
+        CHECK(std::fabs(spice_element_value(ltspice, spiceNames[index]) / expected - 1) <= 1e-11);
+        std::string attribute = nl5Names[index].substr(0, 1) == "R" ? "r" : (nl5Names[index].substr(0, 1) == "L" ? "l" : "c");
+        std::string nl5Value = nl5_attribute(nl5, nl5Names[index], attribute);
+        INFO("NL5 " << nl5Names[index] << " " << attribute << "=\"" << nl5Value << "\"");
+        REQUIRE(!nl5Value.empty());
+        CHECK(nl5Value.find_first_of("eE") == std::string::npos);  // NL5 values stay positional
+        CHECK(std::fabs(std::stod(nl5Value) / expected - 1) <= 1e-11);
+    }
+}
+
+TEST_CASE("Core-loss network fit: among tied starts the first in start order wins, at every thread budget", "[circuit][export][core-losses][abt-2522]") {
+    // Alf's decision of 2026-11-29 (3b): the fit took the start with the strictly smallest error, so among starts that reach
+    // the same minimum the winner was chosen by the last bits of their errors and the network differed between builds
+    // (28 of the 125 exported designs). The mutual-resistance transformer's starts tie (land/a18: 9 of 18 at one minimum).
+    // The first tied start in the fixed start order must win, and the network must be the same bits at 1 and 4 threads.
+    auto magnetic = make_mutual_resistance_transformer();
+    auto plan = CircuitSimulatorExporter::core_loss_network_plan(magnetic);
+    REQUIRE(plan.status == CoreLossNetworkStatus::FITTED);
+    auto branch = CircuitSimulatorExporter::core_loss_branch(magnetic, temperature, plan);
+    size_t previousThreads = settings.get_circuit_simulator_core_network_fit_threads();
+    std::vector<CoreShuntNetworkSearch> searches;
+    for (size_t threads : {1, 4}) {
+        settings.set_circuit_simulator_core_network_fit_threads(threads);
+        searches.push_back(CircuitSimulatorExporter::search_core_shunt_network(branch.frequencies, branch.seriesResistances, branch.magnetizingInductance,
+                                                                                branch.inductances, CoreLossTopology::ROSANO));
+    }
+    settings.set_circuit_simulator_core_network_fit_threads(previousThreads);
+    const auto& search = searches.front();
+    REQUIRE(search.meetsTolerances);
+    REQUIRE(!search.startErrors.empty());
+    REQUIRE(search.chosenStarts.size() == search.startErrors.size());
+    // The network is the last stage count's (the search returns at the first that meets the tolerances).
+    const auto& errors = search.startErrors.back();
+    double minimum = *std::min_element(errors.begin(), errors.end());
+    REQUIRE(std::isfinite(minimum));
+    size_t smallest = static_cast<size_t>(std::min_element(errors.begin(), errors.end()) - errors.begin());
+    double tie = CircuitSimulatorExporter::coreNetworkStartTieTolerance * minimum +
+                 static_cast<double>(2 * branch.frequencies.size()) * std::pow(CircuitSimulatorExporter::coreNetworkStartTieResidual, 2);
+    std::vector<size_t> tied;
+    std::ostringstream listing;
+    for (size_t start = 0; start < errors.size(); ++start) {
+        listing << start << ": " << std::setprecision(17) << errors[start] << "\n";
+        if (std::isfinite(errors[start]) && errors[start] - minimum <= tie) {
+            tied.push_back(start);
+        }
+    }
+    INFO("start errors\n" << listing.str());
+    // The premises: the starts tie, and the strictly smallest error is not the first tied start (else both rules agree).
+    REQUIRE(tied.size() >= 2);
+    REQUIRE(smallest != tied.front());
+    REQUIRE(search.chosenStarts.back().has_value());
+    CHECK(search.chosenStarts.back().value() == tied.front());
+    CHECK(searches[1].chosenStarts == search.chosenStarts);
+    CHECK(searches[1].network.coefficients == search.network.coefficients);
 }

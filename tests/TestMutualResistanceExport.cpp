@@ -13,6 +13,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <complex>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -171,12 +173,29 @@ TEST_CASE("mutual resistance: 2-winding emitted Hmut reproduces the fitted model
     REQUIRE(std::isfinite(gainLow21));
     CHECK(std::abs(gainLow21 - gainLow) <= 1e-9);
 
-    // HF asymptote: export at a very high frequency so R_ij -> R0 + sum(Rk).
-    auto subHigh = export_transformer_subckt({20, 20}, 1e12);
+    // High frequency: the export now refuses a frequency above the material's declared data (ABT #2522,
+    // MATERIAL_FREQUENCY_OUT_OF_SPAN; 1e12 Hz, which put every inductor of the fit open, is far past 3C97's 30 MHz).
+    // Alf's decision (2026-11-26): the high-frequency half is evaluated at the HIGHEST frequency inside 3C97's data span,
+    // and the emitted gain is checked against the fitted model's closed form there,
+    //     R_ij(f) = R0 + parallel(jwL1, R1 + parallel(jwL2, R2 + parallel(jwL3, R3))) (its real part, the gain),
+    // computed independently from the public coefficients. The DC half above is unchanged.
+    double highFrequency = CircuitSimulatorExporter::material_data_maximum_frequency(magnetic);
+    double fittedAtHigh = [&] {
+        const auto& c = coeffs[0].coefficients;
+        std::complex<double> jw(0, 2 * std::numbers::pi * highFrequency);
+        auto parallel = [](std::complex<double> a, std::complex<double> b) { return a * b / (a + b); };
+        std::complex<double> tail(c[4], 0);
+        tail = parallel(jw * c[5], tail);
+        tail = parallel(jw * c[3], std::complex<double>(c[2], 0) + tail);
+        tail = parallel(jw * c[1], std::complex<double>(c[0], 0) + tail);
+        return dc + tail.real();
+    }();
+    INFO("fitted R_12 at the data limit " << highFrequency << " Hz = " << fittedAtHigh << " Ohm");
+    auto subHigh = export_transformer_subckt({20, 20}, highFrequency);
     double gainHigh = parse_element_gain(subHigh, "Hmut_1_2");
     REQUIRE(std::isfinite(gainHigh));
-    INFO("emitted Hmut_1_2 @ 1e12 Hz  = " << gainHigh << " Ohm (expect ~ R0 + R1 + R2 + R3)");
-    CHECK(std::abs(gainHigh - hf) <= 1e-2 * std::abs(hf) + 1e-9);
+    INFO("emitted Hmut_1_2 @ data limit = " << gainHigh << " Ohm (expect the fitted R_12 there)");
+    CHECK(std::abs(gainHigh - fittedAtHigh) <= 1e-2 * std::abs(fittedAtHigh) + 1e-9);
 
     // End-to-end: run BOTH emitted subcircuits through the in-process libngspice engine and
     // measure the realized mutual trans-impedance (winding 2 open, DC drive in winding 1 —
@@ -188,8 +207,8 @@ TEST_CASE("mutual resistance: 2-winding emitted Hmut reproduces the fitted model
     CHECK(std::abs(simLow - dc) <= 1e-2 * std::abs(dc) + 1e-9);
 
     double simHigh = measure_mutual_transimpedance_ngspice(subHigh, 1.0);
-    INFO("ngspice-simulated R12 (HF-asymptote export)   = " << simHigh << " Ohm");
-    CHECK(std::abs(simHigh - hf) <= 1e-2 * std::abs(hf) + 1e-9);
+    INFO("ngspice-simulated R12 (data-limit export)     = " << simHigh << " Ohm");
+    CHECK(std::abs(simHigh - fittedAtHigh) <= 1e-2 * std::abs(fittedAtHigh) + 1e-9);
 }
 
 TEST_CASE("mutual resistance: 3-winding uses the PD-safe behavioural realization", "[circuit][mutual][export][smoke-test]") {

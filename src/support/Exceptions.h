@@ -112,6 +112,7 @@ enum class ErrorCode : int {
     IO_SCHEMA_VALIDATION_FAILED = 502,
     MISSING_DATA = 503,
     INVALID_INPUT = 504,
+    MISSING_CORE_LOSS_REFERENCE_FLUX = 505,  // a circuit export of a non-square-law core loss got no operating point and no flux (ABT #2522)
     
     // Gap related errors (600-699)
     GAP_NOT_PROCESSED = 600,
@@ -121,6 +122,7 @@ enum class ErrorCode : int {
     // Model errors (700-799)
     MODEL_NOT_AVAILABLE = 700,
     MODEL_INVALID_PARAMETERS = 701,
+    UNSUPPORTED_CURVE_FITTING_MODE = 702,  // a circuit-export curve-fitting mode that does not exist (2 was FRACPOLE, ABT #2522)
     
     // Wire related errors (800-899)
     INVALID_WIRE_DATA = 800,
@@ -182,11 +184,13 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::IO_SCHEMA_VALIDATION_FAILED: return "IO_SCHEMA_VALIDATION_FAILED";
         case ErrorCode::MISSING_DATA: return "MISSING_DATA";
         case ErrorCode::INVALID_INPUT: return "INVALID_INPUT";
+        case ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX: return "MISSING_CORE_LOSS_REFERENCE_FLUX";
         case ErrorCode::GAP_NOT_PROCESSED: return "GAP_NOT_PROCESSED";
         case ErrorCode::GAP_INVALID_DIMENSIONS: return "GAP_INVALID_DIMENSIONS";
         case ErrorCode::GAP_SHAPE_NOT_SET: return "GAP_SHAPE_NOT_SET";
         case ErrorCode::MODEL_NOT_AVAILABLE: return "MODEL_NOT_AVAILABLE";
         case ErrorCode::MODEL_INVALID_PARAMETERS: return "MODEL_INVALID_PARAMETERS";
+        case ErrorCode::UNSUPPORTED_CURVE_FITTING_MODE: return "UNSUPPORTED_CURVE_FITTING_MODE";
         case ErrorCode::INVALID_WIRE_DATA: return "INVALID_WIRE_DATA";
         case ErrorCode::INVALID_BOBBIN_DATA: return "INVALID_BOBBIN_DATA";
         case ErrorCode::INVALID_COIL_CONFIGURATION: return "INVALID_COIL_CONFIGURATION";
@@ -350,6 +354,16 @@ public:
         : MaterialException(ErrorCode::MATERIAL_DATA_MISSING, 
                            "Material data missing for: " + materialName +
                            (missingData.empty() ? "" : " (missing: " + missingData + ")")) {}
+};
+
+// ABT #2522 (Alf, 2026-11-26): a circuit export's core loss that is not proportional to B^2 is evaluated at the design's
+// flux (its operating point) or a flux the caller passes; the export got neither. There is no default flux.
+class MissingCoreLossReferenceFluxException : public MaterialException {
+public:
+    explicit MissingCoreLossReferenceFluxException(const std::string& materialName, const std::string& use)
+        : MaterialException(ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX,
+                            "Material " + materialName + ": the circuit export's " + use +
+                            " is evaluated at the design's flux; pass the operating point or a core-loss reference flux density") {}
 };
 
 /**

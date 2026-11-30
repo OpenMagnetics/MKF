@@ -120,7 +120,8 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
     double frequency,
     double temperature,
     std::optional<std::string> filePathOrFile,
-    CircuitSimulatorExporterCurveFittingModes mode)
+    CircuitSimulatorExporterCurveFittingModes mode,
+    std::optional<CoreLossReferenceFlux> coreLossReference)
 {
     auto coil = magnetic.get_coil();
     size_t numWindings = coil.get_functional_description().size();
@@ -130,20 +131,23 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
 
     // Precompute ladder coefficients (if needed)
     std::vector<std::vector<double>> acCoeffs;
-    std::vector<FractionalPoleNetwork> fracNets;
-    std::optional<FractionalPoleNetwork> coreFracNet;
 
-    if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::FRACPOLE) {
-        fracNets = CircuitSimulatorExporter::calculate_fracpole_networks_per_winding(magnetic, temperature);
-        // ABT #1456: no catch -- a core network that cannot be built is an export error, not an omission.
-        coreFracNet = CircuitSimulatorExporter::calculate_core_fracpole_network(magnetic, temperature);
-    } else if (resolvedMode != CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) {
+    if (resolvedMode != CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) {
         acCoeffs = CircuitSimulatorExporter::calculate_ac_resistance_coefficients_per_winding(
             magnetic, temperature, CircuitSimulatorExporterCurveFittingModes::LADDER);
     }
 
+    // ABT #2522 (Alf's decisions of 2026-11-25/26): the same core-loss model as the SPICE exporters
+    // (CircuitSimulatorExporter::calculate_core_loss_model): the linear network in parallel with Lmag for the
+    // material's loss data form, checked. NL5's behavioural core-loss element is not exported: NL5's syntax for a
+    // current source driven by a branch voltage and its integral is not established from any available NL5 reference,
+    // so the model says BehaviouralCoreLossStatus::UNSUPPORTED_BY_SIMULATOR and the netlist states it. It replaces the
+    // historical SERIES fit of R_s, which this exporter placed in parallel with Lmag.
     auto coreLossTopology_nl5 = static_cast<CoreLossTopology>(Settings::GetInstance().get_circuit_simulator_core_loss_topology());
-    auto coreCoeffs = CircuitSimulatorExporter::calculate_core_resistance_coefficients(magnetic, temperature, coreLossTopology_nl5);
+    auto coreLossModel = CircuitSimulatorExporter::calculate_core_loss_model(magnetic, frequency, temperature, coreLossTopology_nl5, coreLossReference,
+                                                                             /*behaviouralSupported=*/false);
+    const auto& coreNetwork = coreLossModel.network;
+    const auto& coreCoeffs = coreNetwork.coefficients;
 
     double magnetizingInductance = resolve_dimensional_values(
         MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(magnetic)
@@ -204,19 +208,19 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
 
     auto add_R = [&](const std::string& name, int n0, int n1, double val, int px, int py, int angle=0) {
         Nl5Cmp c; c.type="R_R"; c.id=nextId++; c.name=name;
-        c.node0=n0; c.node1=n1; c.valParam="r"; c.valStr=to_string(val,12);
+        c.node0=n0; c.node1=n1; c.valParam="r"; c.valStr=to_string_significant_positional(val);
         c.px=px; c.py=py; c.angle=angle;
         cmps += nl5_cmp_to_xml(c);
     };
     auto add_L = [&](const std::string& name, int n0, int n1, double val, int px, int py, int angle=0) {
         Nl5Cmp c; c.type="L_L"; c.id=nextId++; c.name=name;
-        c.node0=n0; c.node1=n1; c.valParam="l"; c.valStr=to_string(val,12);
+        c.node0=n0; c.node1=n1; c.valParam="l"; c.valStr=to_string_significant_positional(val);
         c.px=px; c.py=py; c.angle=angle;
         cmps += nl5_cmp_to_xml(c);
     };
     auto add_C = [&](const std::string& name, int n0, int n1, double val, int px, int py, int angle=0) {
         Nl5Cmp c; c.type="C_C"; c.id=nextId++; c.name=name;
-        c.node0=n0; c.node1=n1; c.valParam="c"; c.valStr=to_string(val,12);
+        c.node0=n0; c.node1=n1; c.valParam="c"; c.valStr=to_string_significant_positional(val);
         c.px=px; c.py=py; c.angle=angle;
         cmps += nl5_cmp_to_xml(c);
     };
@@ -225,12 +229,12 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
     auto add_Lsat = [&](const std::string& name, int n0, int n1, double L0, double Lsat, double Iknee,
                         int px, int py, int angle=0) {
         Nl5Cmp c; c.type="L_Lsat"; c.id=nextId++; c.name=name;
-        c.node0=n0; c.node1=n1; c.valParam="l"; c.valStr=to_string(L0, 12);
+        c.node0=n0; c.node1=n1; c.valParam="l"; c.valStr=to_string_significant_positional(L0);
         // Lsat is the saturated (minimum) inductance
-        c.extra["Lsat"] = to_string(Lsat, 12);
+        c.extra["Lsat"] = to_string_significant_positional(Lsat);
         c.extra["Lsat_txt"] = nl5_to_eng(Lsat);
         // Iknee is the current at knee point (where saturation starts)
-        c.extra["Iknee"] = to_string(Iknee, 6);
+        c.extra["Iknee"] = to_string_significant_positional(Iknee);
         c.extra["Iknee_txt"] = nl5_to_eng(Iknee);
         c.extra["model"] = "Lsat";
         c.px=px; c.py=py; c.angle=angle;
@@ -290,26 +294,8 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
 
         int node_last = node_after_rdc;
 
-        // 2. AC loss network (FRACPOLE or LADDER)
-        if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::FRACPOLE && wi < fracNets.size()) {
-            // FRACPOLE: R/C stages
-            const auto& net = fracNets[wi];
-            for (size_t k = 0; k < net.stages.size(); ++k) {
-                int node_stage = 300 + is * 20 + static_cast<int>(k);
-                int px_R = 40 + static_cast<int>(k) * 16;
-                // Series R from last node to stage node
-                add_R("Rfp"+ws+"_"+std::to_string(k), node_last, node_stage,
-                      net.stages[k].R * net.opts.coef, px_R, base_y);
-                // Shunt C from stage node to ground
-                add_C("Cfp"+ws+"_"+std::to_string(k), node_stage, 0,
-                      net.stages[k].C / net.opts.coef, px_R+4, base_y+20, 90);
-                node_last = node_stage;
-            }
-            if (net.Cinf > 0.0) {
-                add_C("Cfpinf"+ws, node_last, 0, net.Cinf / net.opts.coef,
-                      40 + static_cast<int>(net.stages.size())*16, base_y+20, 90);
-            }
-        } else if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::LADDER
+        // 2. AC loss network (LADDER)
+        if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::LADDER
                    && !acCoeffs.empty() && wi < acCoeffs.size() && acCoeffs[wi].size() >= 2) {
             // LADDER: coefficients are [R1, L1, R2, L2, ...] and the fitted model
             // (ladder_model) is Z = Rdc + L1||(R1 + L2||(R2 + ...)). Rdc was already
@@ -365,65 +351,45 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
         add_L("Lmag", node_core, 0, magnetizingInductance, 160, static_cast<int>(numWindings) * 40);
     }
 
-    // 6. Core loss network in parallel with Lmag
-    if (!coreCoeffs.empty()) {
+    // 6. Core loss network in parallel with Lmag (node_core to ground), wired as core_shunt_network_impedance
+    // evaluates it (CoreShuntNetwork layouts). Every element was checked positive and finite by
+    // check_core_shunt_network; nothing is dropped here.
+    if (coreLossModel.emitNetwork && coreNetwork.plan.status == CoreLossNetworkStatus::FITTED_ONE_FREQUENCY) {
+        add_R("Rcore_p", node_core, 0, coreCoeffs.front(), 180, static_cast<int>(numWindings) * 40);
+    }
+    else if (coreLossModel.emitNetwork) {
+        int y_base = static_cast<int>(numWindings) * 40;
         if (coreLossTopology_nl5 == CoreLossTopology::ROSANO) {
-            // Rosano: three stages in series from node_core to ground
-            // Stage 1 (R): R1 series, Stage 2 (RL): L1||R2, Stage 3 (RLC): L2||(R3+C1)
-            // coefficients: [R1, R2, L1, R3, L2, C1]
-            int y_base = static_cast<int>(numWindings) * 40;
-            double R1 = coreCoeffs[0];
-            double R2 = coreCoeffs[1];
-            double L1 = coreCoeffs[2];
-            double R3 = coreCoeffs[3];
-            double L2 = coreCoeffs[4];
-            double C1 = coreCoeffs[5];
-
-            // Stage 1: R1 from core to node 901
-            if (R1 > 0) {
-                add_R("Rcore_s1", node_core, 901, R1, 180, y_base);
+            // R1 + sum_k (Lk || R(k+1)) [+ Lc || (Rc + Cc)], [R1, R2, L1, ..., R(n+1), Ln(, Rc, Lc, Cc)].
+            bool rlcStage = coreCoeffs.size() % 2 == 0;
+            size_t numberCells = rlcStage ? (coreCoeffs.size() - 4) / 2 : (coreCoeffs.size() - 1) / 2;
+            int nodeNext = 901;
+            add_R("Rcore_s1", node_core, nodeNext, coreCoeffs[0], 180, y_base);
+            int nodeHere = nodeNext;
+            for (size_t cell = 0; cell < numberCells; ++cell) {
+                std::string stage = "s" + std::to_string(cell + 2);
+                nodeNext = (!rlcStage && cell + 1 == numberCells) ? 0 : 902 + static_cast<int>(cell);
+                int y = y_base + 16 * static_cast<int>(cell + 1);
+                add_R("Rcore_" + stage, nodeHere, nodeNext, coreCoeffs[1 + 2 * cell], 180, y);
+                add_L("Lcore_" + stage, nodeHere, nodeNext, coreCoeffs[2 + 2 * cell], 184, y + 8);
+                nodeHere = nodeNext;
             }
-            // Stage 2: L1||R2 from node 901 to node 902
-            if (R2 > 0 && L1 > 0) {
-                add_R("Rcore_s2", 901, 902, R2, 180, y_base + 16);
-                add_L("Lcore_s2", 901, 902, L1, 184, y_base + 24);
-            }
-            // Stage 3: L2||(R3+C1) from node 902 to ground
-            if (R3 > 0 && L2 > 0 && C1 > 0) {
-                add_L("Lcore_s3", 902, 0, L2, 180, y_base + 32);
-                add_R("Rcore_s3", 902, 903, R3, 184, y_base + 40);
-                add_C("Ccore_s3", 903, 0, C1, 188, y_base + 48);
+            if (rlcStage) {
+                int y = y_base + 16 * static_cast<int>(numberCells + 1);
+                add_L("Lcore_rlc", nodeHere, 0, coreCoeffs[2 + 2 * numberCells], 180, y);
+                add_R("Rcore_rlc", nodeHere, 950, coreCoeffs[1 + 2 * numberCells], 184, y + 8);
+                add_C("Ccore_rlc", 950, 0, coreCoeffs[3 + 2 * numberCells], 188, y + 16);
             }
         } else {
-            // Ridley: fitted model is Z = R0 + L1||(R1 + L2||(R2 + L3||R3)) from
-            // node_core to ground. Coefficients are [R1, L1, ...] with a trailing
-            // R0 (measured DC core resistance) when the size is odd.
-            double coreR0 = (coreCoeffs.size() % 2 == 1) ? coreCoeffs.back() : 0.0;
-            int stageCount = static_cast<int>(coreCoeffs.size() / 2);
-            // Collect the leading run of valid stages; a broken stage terminates
-            // the ladder instead of being skipped (skipping would rewire it).
-            std::vector<std::pair<double, double>> coreStages;
-            for (int k = 0; k < stageCount; ++k) {
-                double R = coreCoeffs[k * 2];
-                double L = coreCoeffs[k * 2 + 1];
-                if (R <= 0 || L <= 0 || R > 1e6 || L > 1) {
-                    break;
-                }
-                coreStages.push_back({R, L});
-            }
-            int node_curr = node_core;
-            int y_base_core = static_cast<int>(numWindings) * 40;
-            if (coreR0 > 0 && !coreStages.empty()) {
-                add_R("Rcore0", node_core, 910, coreR0, 176, y_base_core);
-                node_curr = 910;
-            }
-            for (size_t k = 0; k < coreStages.size(); ++k) {
-                auto [R, L] = coreStages[k];
-                int y_offset = y_base_core + static_cast<int>(k) * 16 + 8;
-                int node_next = (k + 1 == coreStages.size()) ? 0 : (900 + static_cast<int>(k) + 1);
-                // L_k in parallel with (R_k + rest): L from this node to ground
-                add_L("Lcore" + std::to_string(k), node_curr, 0, L, 184, y_offset);
-                add_R("Rcore" + std::to_string(k + 1), node_curr, node_next, R, 180, y_offset + 8);
+            // Ridley: R0 + L1 || (R1 + L2 || (R2 + ... Ln || Rn)), [R1, L1, ..., Rn, Ln, R0].
+            size_t stageCount = coreCoeffs.size() / 2;
+            add_R("Rcore0", node_core, 910, coreCoeffs.back(), 176, y_base);
+            int node_curr = 910;
+            for (size_t k = 0; k < stageCount; ++k) {
+                int y_offset = y_base + static_cast<int>(k) * 16 + 8;
+                int node_next = (k + 1 == stageCount) ? 0 : (900 + static_cast<int>(k) + 1);
+                add_L("Lcore" + std::to_string(k), node_curr, 0, coreCoeffs[2 * k + 1], 184, y_offset);
+                add_R("Rcore" + std::to_string(k + 1), node_curr, node_next, coreCoeffs[2 * k], 180, y_offset + 8);
                 node_curr = node_next;
             }
         }
@@ -435,10 +401,8 @@ std::string CircuitSimulatorExporterNl5Model::export_magnetic_as_subcircuit(
     xml << "<NL5>\n";
     xml << "  <c>Generated by OpenMagnetics - do not edit manually</c>\n";
     xml << "  <c>Component: " << escape_xml(magnetic.get_reference()) << "</c>\n";
-    if (!coreCoeffs.empty()) {
-        auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
-        xml << "  <c>Core-loss network fitted over " << std::to_string(fitStart) << " Hz to " << std::to_string(fitStop)
-            << " Hz (the material's fitted Steinmetz span; 1 kHz to 300 kHz for a material without one)</c>\n";
+    for (const auto& line : core_loss_model_comment_lines(coreLossModel, magnetic)) {
+        xml << "  <c>" << escape_xml(line) << "</c>\n";
     }
     xml << "  <Version ver=\"3\" rev=\"18\" core=\"78\" build=\"99\" />\n";
     xml << "  <Doc>\n";

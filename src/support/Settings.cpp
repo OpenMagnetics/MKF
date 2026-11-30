@@ -57,11 +57,11 @@ namespace OpenMagnetics {
         _electricFieldOutputUnit = ElectricFieldOutputUnit::JOULES_PER_CUBIC_METER;
         _coilEnableUserWindingLossesModels = false;
         _coreAdviserMaximumMagneticsAfterFiltering = defaults.coreAdviserMaximumMagneticsAfterFiltering;
+        _circuitSimulatorCoreNetworkFitThreads = 1;
     _effectiveParameterStandard = EffectiveParameterStandard::IEC_60205;
         
-        // Circuit simulator export settings (0=LADDER, 1=ANALYTICAL, 2=FRACPOLE, 3=AUTO)
-        _circuitSimulatorCurveFittingMode = 0;  // Default to LADDER for backward compatibility
-        _circuitSimulatorFracpoleOptions = std::nullopt;
+        // Circuit simulator curve-fitting mode read by AUTO (CircuitSimulatorExporterCurveFittingModes: 0 is ANALYTICAL)
+        _circuitSimulatorCurveFittingMode = 0;
         _circuitSimulatorIncludeSaturation = false;  // Default to linear (no saturation)
         _circuitSimulatorCoreLossTopology = 1;  // Default to ROSANO
     }
@@ -228,11 +228,11 @@ namespace {
         add_to_fingerprint(text, _electricFieldOutputUnit);
         add_to_fingerprint(text, _coilEnableUserWindingLossesModels);
         add_to_fingerprint(text, _circuitSimulatorCurveFittingMode);
-        add_to_fingerprint(text, _circuitSimulatorFracpoleOptions);
         add_to_fingerprint(text, _circuitSimulatorIncludeSaturation);
         add_to_fingerprint(text, _circuitSimulatorIncludeMutualResistance);
         add_to_fingerprint(text, _circuitSimulatorIncludeStrayCapacitance);
         add_to_fingerprint(text, _circuitSimulatorIncludeSteinmetzCoreLoss);
+        add_to_fingerprint(text, _circuitSimulatorAutomaticBehaviouralCoreLoss);
         add_to_fingerprint(text, _circuitSimulatorCoreLossTopology);
         add_to_fingerprint(text, _verbose);
         add_to_fingerprint(text, _preferredCoreMaterialFerriteManufacturer);
@@ -354,6 +354,7 @@ namespace {
         _coreAdviserIncludeMargin = false;
         _coreAdviserEnableIntermediatePruning = true;
         _coreAdviserMaximumMagneticsAfterFiltering = Defaults().coreAdviserMaximumMagneticsAfterFiltering;
+        _circuitSimulatorCoreNetworkFitThreads = 1;
         // These must be reset too: a test that enables the temperature filter with
         // a low limit (e.g. Test_CoreAdviser_Temperature_Filter sets a thermally
         // impossible 24 °C) otherwise leaks "reject every core" into every later
@@ -412,11 +413,11 @@ namespace {
         _coreLossesDcBiasEnabled = true;
         _coreLossesFluxDensityDistribution = CoreLossesFluxDensityDistribution::EFFECTIVE_PARAMETERS;
         _circuitSimulatorCurveFittingMode = 0;
-        _circuitSimulatorFracpoleOptions = std::nullopt;
         _circuitSimulatorIncludeSaturation = false;
         _circuitSimulatorIncludeMutualResistance = false;
         _circuitSimulatorIncludeStrayCapacitance = true;
         _circuitSimulatorIncludeSteinmetzCoreLoss = false;
+        _circuitSimulatorAutomaticBehaviouralCoreLoss = true;
         _circuitSimulatorCoreLossTopology = 1;
 
         if (previousToroidalCores != _useToroidalCores
@@ -1165,6 +1166,16 @@ namespace {
         _coreAdviserMaximumMagneticsAfterFiltering = value;
     }
 
+    size_t Settings::get_circuit_simulator_core_network_fit_threads() const {
+        return _circuitSimulatorCoreNetworkFitThreads;
+    }
+    void Settings::set_circuit_simulator_core_network_fit_threads(size_t value) {
+        if (value == 0) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss network fit threads must be at least 1 (the calling thread)");
+        }
+        _circuitSimulatorCoreNetworkFitThreads = value;
+    }
+
     bool Settings::get_core_adviser_enable_temperature_filter() const {
         return _coreAdviserEnableTemperatureFilter;
     }
@@ -1496,12 +1507,6 @@ namespace {
         _circuitSimulatorCurveFittingMode = value;
     }
 
-    std::optional<std::map<std::string, double>> Settings::get_circuit_simulator_fracpole_options() const {
-        return _circuitSimulatorFracpoleOptions;
-    }
-    void Settings::set_circuit_simulator_fracpole_options(std::optional<std::map<std::string, double>> value) {
-        _circuitSimulatorFracpoleOptions = value;
-    }
 
     bool Settings::get_circuit_simulator_include_saturation() const {
         return _circuitSimulatorIncludeSaturation;
@@ -1529,6 +1534,13 @@ namespace {
     }
     void Settings::set_circuit_simulator_include_steinmetz_core_loss(bool value) {
         _circuitSimulatorIncludeSteinmetzCoreLoss = value;
+    }
+
+    bool Settings::get_circuit_simulator_automatic_behavioural_core_loss() const {
+        return _circuitSimulatorAutomaticBehaviouralCoreLoss;
+    }
+    void Settings::set_circuit_simulator_automatic_behavioural_core_loss(bool value) {
+        _circuitSimulatorAutomaticBehaviouralCoreLoss = value;
     }
 
     int Settings::get_circuit_simulator_core_loss_topology() const {

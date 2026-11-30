@@ -696,6 +696,11 @@ double MagnetizingInductance::calculate_bias_flux_density(const SignalDescriptor
     const auto& time = mas_access::time_ref(waveform).value();
     const auto& data = waveform.get_data();
     auto valleys = Inputs::find_switching_cycle_valleys(time, data);
+    if (valleys) {
+        // One switching period per cycle, as the core-loss split reads them (Inputs::regularize_switching_cycle_valleys,
+        // ABT #2522, Alf 2026-11-27).
+        valleys = Inputs::regularize_switching_cycle_valleys(time, data, valleys.value());
+    }
     if (!valleys) {
         // The excitation switches above this signal's fundamental, but the flux density itself carries no switching
         // cycles to average (a DMC's magnetizing current is its line swing alone): the swing is the envelope. Its
@@ -1447,6 +1452,9 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
         // name the topology) has no line cycle to bias its cycles with: its flux density stays as computed above.
         auto valleys = Inputs::find_switching_cycle_valleys(time, current);
         if (valleys) {
+            // One switching period per cycle, as the core-loss split reads them (Inputs::regularize_switching_cycle_valleys,
+            // ABT #2522, Alf 2026-11-27).
+            valleys = Inputs::regularize_switching_cycle_valleys(time, current, valleys.value());
             auto coreMaterial = core.resolve_material();
             // The material's magnetisation curve, fetched once for the record: every cycle's load line is read on it.
             // (shared with the bounded cache, ABT #838: this share keeps the curve alive for every cycle.)

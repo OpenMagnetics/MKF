@@ -211,6 +211,11 @@ class Settings
         bool _coreAdviserIncludeMargin = false;
         bool _coreAdviserEnableIntermediatePruning = true;
         size_t _coreAdviserMaximumMagneticsAfterFiltering;
+        // Threads the core-loss network fit of a circuit export may use (ABT #2522). The fit's starts run on up to this many
+        // threads, the calling one included; 1 runs them on the calling thread. Default 1: a worker thread starts with
+        // default Settings, so a caller that already runs exports in parallel is never oversubscribed, and builds without
+        // threads (WASM) never start one. The result does not depend on it (the starts are reduced in their fixed order).
+        size_t _circuitSimulatorCoreNetworkFitThreads;
         // Design mode gates on temperature by default: an advised design that runs hotter than
         // the limit is not viable, and returning it as if it were was ABT #1412. The limit is the
         // design requirements' operatingTemperature (its maximum) when the inputs give one, else
@@ -337,9 +342,10 @@ class Settings
 
         bool _coilEnableUserWindingLossesModels = false;
 
-        // Circuit simulator export settings (LADDER=0, ANALYTICAL=1, FRACPOLE=2, AUTO=3)
-        int _circuitSimulatorCurveFittingMode = 0;  // Default to LADDER
-        std::optional<std::map<std::string, double>> _circuitSimulatorFracpoleOptions;
+        // Circuit simulator curve-fitting mode, a CircuitSimulatorExporterCurveFittingModes value read when an export asks for AUTO:
+        // ANALYTICAL=0 (the default), LADDER=1, ROSANO=3, ROSANO_RLC=4. A stored 2 (was FRACPOLE, removed with ABT #2522), 5 (AUTO
+        // cannot resolve to itself) or any other value throws UNSUPPORTED_CURVE_FITTING_MODE.
+        int _circuitSimulatorCurveFittingMode = 0;
         
         // Circuit simulator saturation modeling (false = linear inductor, true = saturating inductor)
         bool _circuitSimulatorIncludeSaturation = false;  // Default to linear (no saturation)
@@ -360,6 +366,11 @@ class Settings
         // flux). Only the behavioural-capable exporters (ngspice/LTspice/NL5) emit the nonlinear element;
         // Simba/Plecs keep the linear ladder. Default to disabled.
         bool _circuitSimulatorIncludeSteinmetzCoreLoss = false;
+
+        // ABT #2522: emit the behavioural (large-signal) core-loss element where the material has no linear core-loss
+        // network, or a network that carries only the eddy-current part of its loss (BehaviouralCoreLossStatus), in all
+        // five exporters. The netlist states the element's status either way.
+        bool _circuitSimulatorAutomaticBehaviouralCoreLoss = true;
 
         // Circuit simulator core loss topology (0=RIDLEY RL stages, 1=ROSANO R/RL/RLC branches)
         int _circuitSimulatorCoreLossTopology = 1;  // Default to ROSANO
@@ -663,6 +674,8 @@ class Settings
 
         size_t get_core_adviser_maximum_magnetics_after_filtering() const;
         void set_core_adviser_maximum_magnetics_after_filtering(size_t value);
+        size_t get_circuit_simulator_core_network_fit_threads() const;
+        void set_circuit_simulator_core_network_fit_threads(size_t value);
 
         bool   get_core_adviser_enable_temperature_filter() const;
         void   set_core_adviser_enable_temperature_filter(bool value);
@@ -801,8 +814,6 @@ class Settings
         // Circuit simulator export settings
         int get_circuit_simulator_curve_fitting_mode() const;
         void set_circuit_simulator_curve_fitting_mode(int value);
-        std::optional<std::map<std::string, double>> get_circuit_simulator_fracpole_options() const;
-        void set_circuit_simulator_fracpole_options(std::optional<std::map<std::string, double>> value);
         bool get_circuit_simulator_include_saturation() const;
         void set_circuit_simulator_include_saturation(bool value);
         
@@ -814,6 +825,9 @@ class Settings
 
         bool get_circuit_simulator_include_steinmetz_core_loss() const;
         void set_circuit_simulator_include_steinmetz_core_loss(bool value);
+
+        bool get_circuit_simulator_automatic_behavioural_core_loss() const;
+        void set_circuit_simulator_automatic_behavioural_core_loss(bool value);
 
         int get_circuit_simulator_core_loss_topology() const;
         void set_circuit_simulator_core_loss_topology(int value);

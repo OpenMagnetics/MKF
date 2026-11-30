@@ -26,8 +26,9 @@ std::vector<std::string> to_string(std::vector<double> v, size_t precision);
 // lambda_sat*tanh(I/I_sat) + L_gap*I saturation law from B_sat and I_sat (not MKF's DC-bias curve), the historical
 // series core-resistance fit instead of the network fitted to MKF's magnetizing branch, and silent fall-backs to a
 // DC resistance when a winding fit failed or a saturation parameter was missing.
-std::string CircuitSimulatorExporterLtspiceModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode) {
-    return export_spice_subcircuit(magnetic, frequency, temperature, mode, SpiceDialect::LTSPICE);
+std::string CircuitSimulatorExporterLtspiceModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode,
+                                                                                std::optional<CoreLossReferenceFlux> coreLossReference) {
+    return export_spice_subcircuit(magnetic, frequency, temperature, mode, SpiceDialect::LTSPICE, coreLossReference);
 }
 
 std::string CircuitSimulatorExporterLtspiceModel::export_magnetic_as_symbol(Magnetic magnetic, std::optional<std::string> filePathOrFile) {

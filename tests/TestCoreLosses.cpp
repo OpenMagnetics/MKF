@@ -5407,13 +5407,12 @@ TEST_CASE("Subcircuit core-loss network is fitted over the material's span", "[c
         CHECK(windowStop == spanMaximum);
         CHECK_FALSE(CircuitSimulatorExporter::calculate_core_resistance_coefficients(magnetic, 25).empty());
 
-        auto network = CircuitSimulatorExporter::calculate_core_fracpole_network(magnetic, 25);
-        REQUIRE(network.fittedSpan);
-        CHECK(network.fittedSpan->first >= spanMinimum);
-        CHECK(network.fittedSpan->second <= spanMaximum);
-
         for (auto model : {CircuitSimulatorExporterModels::LTSPICE, CircuitSimulatorExporterModels::NL5}) {
-            std::string subcircuit = CircuitSimulatorExporter(model).export_magnetic_as_subcircuit(magnetic, 100000, 25);
+            // ABT #2522 (Alf, 2026-11-27): a loss law that is not a square law in B (TP5H, b 2.342) is fitted at a reference
+            // flux and the export has no default for one; the design has no operating point here, so the test passes an
+            // explicit, stated caller flux of 50 mT, as for the MPP 300 and Edge 60 tests. The design is unchanged.
+            std::string subcircuit = CircuitSimulatorExporter(model).export_magnetic_as_subcircuit(magnetic, 100000, 25, std::nullopt, std::nullopt,
+                                                                                                   CircuitSimulatorExporterCurveFittingModes::LADDER, std::nullopt, 0.05);
             CHECK_THAT(subcircuit, Catch::Matchers::ContainsSubstring("Core-loss network fitted over " + std::to_string(spanMinimum)));
         }
     }
@@ -6781,5 +6780,55 @@ TEST_CASE("Test_Roshen_Dynamic_BH_Loop_DC_Field_Of_A_Gapped_Core_Is_Its_Load_Lin
         CHECK(loop.magneticFieldStrengthDcBias < 0.5 * ampere);
         CHECK(loop.magneticFieldStrengthDcBias > 0);
     }
+    settings.reset();
+}
+
+TEST_CASE("A line-cycle record is split into one switching period per cycle, also where the flux does not reverse", "[physical-model][core-losses][line-cycle-core-losses][abt-2522]") {
+    // ABT #2522 (Alf, 2026-11-27): near a line zero crossing a record can (a) show no flux reversal for a few periods (the
+    // envelope falls faster than the ripple rises), so its valleys bound one "cycle" of several periods, and (b) show a
+    // reversal far smaller than the ripple, which closes a "cycle" of a few samples. Both were priced as one cycle at a
+    // wrong frequency. The boost PFC record of the powder case above (60 Hz, 1000 cycles, 0.4 T envelope, 0.05 T ripple) has
+    // (a) before each zero crossing; (b) is added as a wiggle of 0.5 % of the ripple just before cycle 250's closing valley.
+    settings.reset();
+    auto pfc = build_boost_pfc_line_cycle(60, 1000, 0.4, 0.05, 0.6);
+    double switchingPeriod = 1.0 / 60 / 1000;
+    auto waveform = pfc.record.get_magnetic_flux_density()->get_waveform().value();
+    auto time = waveform.get_time().value();
+    auto data = waveform.get_data();
+    // Corners: cycle k starts at sample 2k (its valley) and peaks at sample 2k + 1.
+    size_t closing = 2 * 251;
+    REQUIRE(time[closing] == Catch::Approx(251 * switchingPeriod).epsilon(1e-12));
+    double ripple = data[closing - 1] - data[closing];
+    double wiggleValley = data[closing] + 0.01 * ripple;
+    time.insert(time.begin() + static_cast<std::ptrdiff_t>(closing), {time[closing] - 0.1 * switchingPeriod, time[closing] - 0.05 * switchingPeriod});
+    data.insert(data.begin() + static_cast<std::ptrdiff_t>(closing), {wiggleValley, wiggleValley + 0.005 * ripple});
+    json excitationJson;
+    excitationJson["frequency"] = 60;
+    excitationJson["magneticFluxDensity"]["waveform"]["time"] = time;
+    excitationJson["magneticFluxDensity"]["waveform"]["data"] = data;
+    OperatingPointExcitation excitation(excitationJson);
+
+    // The premise: the raw valleys bound cycles of several periods and one far shorter than a period.
+    auto rawValleys = OpenMagnetics::Inputs::find_switching_cycle_valleys(time, data);
+    REQUIRE(rawValleys);
+    double longest = 0;
+    double shortest = 1;
+    for (size_t k = 0; k + 1 < rawValleys->size(); ++k) {
+        double duration = time[(*rawValleys)[k + 1]] - time[(*rawValleys)[k]];
+        longest = std::max(longest, duration);
+        shortest = std::min(shortest, duration);
+    }
+    INFO("raw cycles from " << shortest / switchingPeriod << " to " << longest / switchingPeriod << " periods");
+    REQUIRE(longest > 2.5 * switchingPeriod);
+    REQUIRE(shortest < 0.2 * switchingPeriod);
+
+    auto record = CoreLossesModel::split_into_switching_cycles(excitation);
+    REQUIRE(record);
+    double total = 0;
+    for (auto duration : record->durations) {
+        CHECK_THAT(duration, Catch::Matchers::WithinRel(switchingPeriod, 1e-9));
+        total += duration;
+    }
+    CHECK(record->durations.size() == static_cast<size_t>(std::lround(total / switchingPeriod)));
     settings.reset();
 }

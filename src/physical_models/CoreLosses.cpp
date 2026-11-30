@@ -2025,7 +2025,11 @@ std::optional<SwitchingCyclesRecord> split_into_switching_cycles_uncached(const 
     if (!switchingCycleValleys) {
         return std::nullopt;
     }
-    auto valleys = switchingCycleValleys.value();
+    // One switching period per cycle (ABT #2522, Alf 2026-11-27): near a line zero crossing a cycle without a flux
+    // reversal spans several periods and a reversal far smaller than the ripple closes a cycle of a few samples
+    // (Inputs::regularize_switching_cycle_valleys). The drives AFE record (2048 samples, 8 kHz on 50 Hz) had one cycle
+    // of 37 samples (3 periods) and one of 2 among cycles of 12-13.
+    auto valleys = Inputs::regularize_switching_cycle_valleys(fluxDensityTime, fluxDensityData, switchingCycleValleys.value());
     double recordDuration = fluxDensityTime.back() - fluxDensityTime.front();
 
     // The magnetizing current is split with the flux (the loss-factor model prices the magnetizing
@@ -2325,11 +2329,15 @@ double CoreLossesSteinmetzModel::compute_core_volumetric_losses(const CoreMateri
     else {
         steinmetzDatum = get_steinmetz_coefficients(coreMaterial, frequency);
     }
+    return get_volumetric_losses(steinmetzDatum, frequency, mainHarmonicMagneticFluxDensityAcPeak, magneticFluxDensityAcPeak, temperature);
+};
+
+double CoreLossesSteinmetzModel::get_volumetric_losses(const SteinmetzCoreLossesMethodRangeDatum& steinmetzDatum, double frequency,
+                                                       double mainHarmonicMagneticFluxDensityAcPeak, double magneticFluxDensityAcPeak, double temperature) {
     double k = steinmetzDatum.get_k();
     double alpha = steinmetzDatum.get_alpha();
     double beta = steinmetzDatum.get_beta();
     double volumetricLosses;
-
 
     if (beta > 2) {
         volumetricLosses = k * pow(frequency, alpha) * pow(mainHarmonicMagneticFluxDensityAcPeak, beta - 2) * pow(magneticFluxDensityAcPeak, 2);
@@ -2339,7 +2347,7 @@ double CoreLossesSteinmetzModel::compute_core_volumetric_losses(const CoreMateri
     }
 
     return CoreLossesModel::apply_temperature_coefficients(volumetricLosses, steinmetzDatum, temperature);
-};
+}
 
 double CoreLossesModel::get_core_losses_series_resistance(Core core,
                                                           double frequency,
@@ -4455,10 +4463,19 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
     // yield a negative number. pow(neg, 2.3) returns NaN. Use magnitude.
     magneticFluxDensityAcPeak = std::fabs(magneticFluxDensityAcPeak);
 
-    CoreLossesOutput result;
-    double volumetricLosses = -1;
+    return get_volumetric_losses_parts(coreMaterial, frequency, mainHarmonicMagneticFluxDensityPeak, magneticFluxDensityAcPeak).total;
+}
 
+ProprietaryVolumetricLossesParts CoreLossesProprietaryModel::get_volumetric_losses_parts(const CoreMaterial& coreMaterial, double frequency,
+                                                                                        double mainHarmonicMagneticFluxDensityPeak, double magneticFluxDensityAcPeak) {
     auto volumetricMethod = get_proprietary_volumetric_method(coreMaterial);
+    if (!volumetricMethod) {
+        // -1 was an in-band sentinel that passed the isfinite guard downstream
+        // and propagated as negative losses
+        throw MaterialException(ErrorCode::MATERIAL_DATA_MISSING, "No proprietary volumetric losses method for material: " + coreMaterial.get_name());
+    }
+    ProprietaryVolumetricLossesParts parts;
+    parts.method = volumetricMethod.value();
 
     if (volumetricMethod == VolumetricCoreLossesMethodType::MICROMETALS) {
         auto micrometalsData = method_data_of(coreMaterial, "micrometals");
@@ -4466,7 +4483,11 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
         double b = micrometalsData.get_b().value();
         double c = micrometalsData.get_c().value();
         double d = micrometalsData.get_d().value();
-        volumetricLosses = frequency / (a / pow(magneticFluxDensityAcPeak, 3) + b / pow(magneticFluxDensityAcPeak, 2.3) + c / pow(magneticFluxDensityAcPeak, 1.65)) + d * pow(magneticFluxDensityAcPeak, 2) * pow(frequency, 2);
+        double hysteresis = frequency / (a / pow(magneticFluxDensityAcPeak, 3) + b / pow(magneticFluxDensityAcPeak, 2.3) + c / pow(magneticFluxDensityAcPeak, 1.65));
+        double eddy = d * pow(magneticFluxDensityAcPeak, 2) * pow(frequency, 2);
+        parts.hysteresis = hysteresis;
+        parts.eddy = eddy;
+        parts.total = hysteresis + eddy;
     }
 
     else if (volumetricMethod == VolumetricCoreLossesMethodType::MAGNETICS) {
@@ -4475,10 +4496,10 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
         double b = magneticsData.get_b().value();
         double c = magneticsData.get_c().value();
         if (b > 2) {
-            volumetricLosses = a * pow(mainHarmonicMagneticFluxDensityPeak, b - 2) * pow(frequency, c) * pow(magneticFluxDensityAcPeak, 2);
+            parts.total = a * pow(mainHarmonicMagneticFluxDensityPeak, b - 2) * pow(frequency, c) * pow(magneticFluxDensityAcPeak, 2);
         }
         else {
-            volumetricLosses = a * pow(magneticFluxDensityAcPeak, b) * pow(frequency, c);
+            parts.total = a * pow(magneticFluxDensityAcPeak, b) * pow(frequency, c);
         }
     }
     else if (volumetricMethod == VolumetricCoreLossesMethodType::POCO) {
@@ -4486,7 +4507,11 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
         double a = magneticsData.get_a().value();
         double b = magneticsData.get_b().value();
         double c = magneticsData.get_c().value();
-        volumetricLosses = 1000 * (a * pow(magneticFluxDensityAcPeak * 10, b) * frequency / 1000 + c * pow(magneticFluxDensityAcPeak * 10 * frequency / 1000, 2));
+        double hysteresis = 1000 * (a * pow(magneticFluxDensityAcPeak * 10, b) * frequency / 1000);
+        double eddy = 1000 * (c * pow(magneticFluxDensityAcPeak * 10 * frequency / 1000, 2));
+        parts.hysteresis = hysteresis;
+        parts.eddy = eddy;
+        parts.total = hysteresis + eddy;
     }
 
     else if (volumetricMethod == VolumetricCoreLossesMethodType::TDG) {
@@ -4495,15 +4520,13 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
         double b = magneticsData.get_b().value();
         double c = magneticsData.get_c().value();
         double d = magneticsData.get_d().value();
-        volumetricLosses = 1000 * pow(magneticFluxDensityAcPeak * 10, a) * (b * frequency / 1000 + c * pow(frequency / 1000, d));
+        parts.total = 1000 * pow(magneticFluxDensityAcPeak * 10, a) * (b * frequency / 1000 + c * pow(frequency / 1000, d));
     }
     else {
-        // -1 was an in-band sentinel that passed the isfinite guard downstream
-        // and propagated as negative losses
         throw MaterialException(ErrorCode::MATERIAL_DATA_MISSING, "No proprietary volumetric losses method for material: " + coreMaterial.get_name());
     }
 
-    return volumetricLosses;
+    return parts;
 }
 
 std::map<std::string, std::string> CoreLossesProprietaryModel::get_core_volumetric_losses_equations(CoreMaterial coreMaterial) {

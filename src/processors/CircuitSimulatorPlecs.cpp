@@ -633,7 +633,8 @@ std::string CircuitSimulatorExporterPlecsModel::assemble_plecs_file(
 std::string CircuitSimulatorExporterPlecsModel::export_magnetic_as_subcircuit(
     Magnetic magnetic, double frequency, double temperature,
     [[maybe_unused]] std::optional<std::string> filePathOrFile,
-    [[maybe_unused]] CircuitSimulatorExporterCurveFittingModes mode) {
+    [[maybe_unused]] CircuitSimulatorExporterCurveFittingModes mode,
+    [[maybe_unused]] std::optional<CoreLossReferenceFlux> coreLossReference) {
 
     auto core = magnetic.get_core();
     auto coil = magnetic.get_coil();

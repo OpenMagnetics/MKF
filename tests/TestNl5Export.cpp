@@ -60,22 +60,6 @@ TEST_CASE("Simba and NgSpice symbol export throw instead of returning a placehol
     }
 }
 
-// ABT #1456 (Alf's decision): the NL5 exporter built the core fractional-pole network inside
-// try{}catch(...){}, so a network that could not be built was silently left out. N22 carries only a loss
-// factor, no Steinmetz, and the core fracpole network is anchored on Steinmetz: the FRACPOLE export must
-// now throw, while the ladder export (loss-factor core resistance) still works.
-TEST_CASE("nl5: fracpole export throws when the core network cannot be built", "[circuit][export][nl5][abt-1456]") {
-    auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 39", OpenMagneticsTesting::get_residual_gap(),
-                                                             std::vector<int64_t>{10}, 1, "N22");
-    auto coil = magnetic.get_coil();
-    coil.wind();
-    magnetic.set_coil(coil);
-    CircuitSimulatorExporter exporter(CircuitSimulatorExporterModels::NL5);
-    CHECK_NOTHROW(exporter.export_magnetic_as_subcircuit(magnetic, 100000.0, 25.0));
-    CHECK_THROWS(exporter.export_magnetic_as_subcircuit(magnetic, 100000.0, 25.0, std::nullopt, std::nullopt,
-                                                        CircuitSimulatorExporterCurveFittingModes::FRACPOLE));
-}
-
 // ABT #1623: the part reference is free text written into every export. In NL5 XML it must be
 // escaped; in SPICE and PLECS a line break would end the comment and run the rest as netlist or
 // script on open (PLECS init commands are executed), and a quote would end PLECS's quoted name.
@@ -102,4 +86,50 @@ TEST_CASE("exporters: a hostile reference is escaped or refused, never written r
     for (auto model : {CircuitSimulatorExporterModels::NGSPICE, CircuitSimulatorExporterModels::LTSPICE, CircuitSimulatorExporterModels::PLECS}) {
         CHECK_NOTHROW(CircuitSimulatorExporter(model).export_magnetic_as_subcircuit(magnetic, 100000.0, 25.0));
     }
+}
+
+// ABT #2522 (Alf, 2026-11-27): FRACPOLE (2) was removed without renumbering the other modes. A stored 2, a stored AUTO and an
+// int that is no mode throw UNSUPPORTED_CURVE_FITTING_MODE; the remaining values still resolve to their own mode.
+TEST_CASE("Circuit export: a removed or unknown curve-fitting mode throws a typed error, the others keep their numbers", "[circuit][export][abt-2522]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    CHECK(static_cast<int>(CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) == 0);
+    CHECK(static_cast<int>(CircuitSimulatorExporterCurveFittingModes::LADDER) == 1);
+    CHECK(static_cast<int>(CircuitSimulatorExporterCurveFittingModes::ROSANO) == 3);
+    CHECK(static_cast<int>(CircuitSimulatorExporterCurveFittingModes::ROSANO_RLC) == 4);
+    CHECK(static_cast<int>(CircuitSimulatorExporterCurveFittingModes::AUTO) == 5);
+    for (int value : {0, 1, 3, 4}) {
+        settings.set_circuit_simulator_curve_fitting_mode(value);
+        CHECK(static_cast<int>(CircuitSimulatorExporter::resolve_curve_fitting_mode(CircuitSimulatorExporterCurveFittingModes::AUTO)) == value);
+        CHECK(static_cast<int>(CircuitSimulatorExporter::resolve_curve_fitting_mode(static_cast<CircuitSimulatorExporterCurveFittingModes>(value))) == value);
+    }
+    for (int value : {2, 5, -1, 6, 42}) {
+        INFO("mode " << value);
+        settings.set_circuit_simulator_curve_fitting_mode(value);
+        try {
+            CircuitSimulatorExporter::resolve_curve_fitting_mode(CircuitSimulatorExporterCurveFittingModes::AUTO);
+            FAIL("a stored mode that does not exist resolved");
+        }
+        catch (const OpenMagnetics::InvalidInputException& error) {
+            CHECK(error.code() == OpenMagnetics::ErrorCode::UNSUPPORTED_CURVE_FITTING_MODE);
+        }
+        if (value != 5) {
+            CHECK_THROWS_AS(CircuitSimulatorExporter::resolve_curve_fitting_mode(static_cast<CircuitSimulatorExporterCurveFittingModes>(value)), OpenMagnetics::InvalidInputException);
+        }
+    }
+    // An export asked for the removed mode through the setting throws, whichever simulator.
+    settings.set_circuit_simulator_curve_fitting_mode(2);
+    auto magnetic = wound_magnetic({10});
+    for (auto model : {CircuitSimulatorExporterModels::NGSPICE, CircuitSimulatorExporterModels::NL5, CircuitSimulatorExporterModels::SIMBA}) {
+        INFO(static_cast<int>(model));
+        try {
+            CircuitSimulatorExporter(model).export_magnetic_as_subcircuit(magnetic, 100000.0, 25.0, std::nullopt, std::nullopt,
+                                                                          CircuitSimulatorExporterCurveFittingModes::AUTO);
+            FAIL("an export through the removed mode did not throw");
+        }
+        catch (const OpenMagnetics::OpenMagneticsException& error) {
+            CHECK(error.code() == OpenMagnetics::ErrorCode::UNSUPPORTED_CURVE_FITTING_MODE);
+        }
+    }
+    settings.reset();
 }

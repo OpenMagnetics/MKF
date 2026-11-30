@@ -313,6 +313,11 @@ class CoreLossesSteinmetzModel : public CoreLossesModel {
                                           double coreLosses);
 
     static std::pair<std::vector<SteinmetzCoreLossesMethodRangeDatum>, std::vector<double>> calculate_steinmetz_coefficients(std::vector<VolumetricLossesPoint> volumetricLosses, std::vector<std::pair<double, double>> ranges);
+    // The Steinmetz volumetric loss of one range datum, W/m^3: k f^alpha B^beta (beta > 2: k f^alpha B_main^(beta-2) B_ac^2),
+    // with the datum's temperature coefficients. compute_core_volumetric_losses evaluates it; the circuit exporters
+    // (ABT #2522) call it with B_main = B_ac for a sinusoidal flux.
+    static double get_volumetric_losses(const SteinmetzCoreLossesMethodRangeDatum& steinmetzDatum, double frequency,
+                                        double mainHarmonicMagneticFluxDensityAcPeak, double magneticFluxDensityAcPeak, double temperature);
 
     SignalDescriptor get_magnetic_flux_density_from_core_losses(Core core,
                                                                         double frequency,
@@ -658,10 +663,25 @@ class CoreLossesMSEModel : public CoreLossesSteinmetzModel {
 // was never defined anywhere, and no factory created it) was removed in the July 2026
 // health pass; recover from git history if a GSE model is ever implemented.
 
+// A vendor loss formula evaluated at one frequency and flux (ABT #2522), W/m^3. `total` is what
+// CoreLossesProprietaryModel returns. Where the formula separates a term that scales exactly with f^2 B^2 (the eddy
+// current loss: Micrometals d f^2 B^2, POCO 1000 c (10 B f / 1000)^2), `eddy` is that term and `hysteresis` the rest;
+// a formula with one flux exponent (Magnetics a B^b f^c, TDG) separates nothing and leaves both empty.
+struct ProprietaryVolumetricLossesParts {
+    VolumetricCoreLossesMethodType method;
+    double total = 0;
+    std::optional<double> hysteresis;
+    std::optional<double> eddy;
+};
+
 // Based on the formula provided by the manufacturer
 class CoreLossesProprietaryModel : public CoreLossesSteinmetzModel {
   public:
     CoreLossesProprietaryModel() { _modelName = "Proprietary"; }
+    // The material's vendor formula (get_proprietary_volumetric_method) at `frequency`, its parts where it separates
+    // them. B_main is the main harmonic's AC peak, B_ac the waveform's (equal for a sinusoid); both in T.
+    static ProprietaryVolumetricLossesParts get_volumetric_losses_parts(const CoreMaterial& coreMaterial, double frequency,
+                                                                       double mainHarmonicMagneticFluxDensityAcPeak, double magneticFluxDensityAcPeak);
     double compute_core_volumetric_losses(const CoreMaterial& coreMaterial,
                                      const OperatingPointExcitation& excitation,
                                      double temperature);

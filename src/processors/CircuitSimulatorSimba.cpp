@@ -81,23 +81,23 @@ ordered_json CircuitSimulatorExporterSimbaModel::create_air_gap(std::vector<int>
     ordered_json deviceJson = create_device("Air Gap", coordinates, angle, name);
 
     deviceJson["Parameters"]["RelativePermeability"] = "1";
-    deviceJson["Parameters"]["Area"] = to_string(area, _precision);
-    deviceJson["Parameters"]["Length"] = to_string(length, _precision);
+    deviceJson["Parameters"]["Area"] = to_string_significant_positional(area, static_cast<int>(_precision));
+    deviceJson["Parameters"]["Length"] = to_string_significant_positional(length, static_cast<int>(_precision));
     return deviceJson;
 }
 ordered_json CircuitSimulatorExporterSimbaModel::create_core(double initialPermeability, std::vector<int> coordinates, double area, double length, int angle, std::string name) {
     ordered_json deviceJson = create_device("Linear Core", coordinates, angle, name);
 
-    deviceJson["Parameters"]["RelativePermeability"] = to_string(initialPermeability, _precision);
-    deviceJson["Parameters"]["Area"] = to_string(area, _precision);
-    deviceJson["Parameters"]["Length"] = to_string(length, _precision);
+    deviceJson["Parameters"]["RelativePermeability"] = to_string_significant_positional(initialPermeability, static_cast<int>(_precision));
+    deviceJson["Parameters"]["Area"] = to_string_significant_positional(area, static_cast<int>(_precision));
+    deviceJson["Parameters"]["Length"] = to_string_significant_positional(length, static_cast<int>(_precision));
     return deviceJson;
 }
 
 ordered_json CircuitSimulatorExporterSimbaModel::create_winding(size_t numberTurns, std::vector<int> coordinates, int angle, std::string name) {
     ordered_json deviceJson = create_device("Winding", coordinates, angle, name);
 
-    deviceJson["Parameters"]["NumberOfTurns"] = to_string(numberTurns, _precision);
+    deviceJson["Parameters"]["NumberOfTurns"] = to_string_significant_positional(numberTurns, static_cast<int>(_precision));
     return deviceJson;
 }
 
@@ -105,7 +105,7 @@ ordered_json CircuitSimulatorExporterSimbaModel::create_resistor(double resistan
 
     ordered_json deviceJson = create_device("Resistor", coordinates, angle, name);
 
-    deviceJson["Parameters"]["Value"] = to_string(resistance, _precision);
+    deviceJson["Parameters"]["Value"] = to_string_significant_positional(resistance, static_cast<int>(_precision));
     return deviceJson;
 }
 
@@ -113,14 +113,14 @@ ordered_json CircuitSimulatorExporterSimbaModel::create_inductor(double inductan
 
     ordered_json deviceJson = create_device("Inductor", coordinates, angle, name);
 
-    deviceJson["Parameters"]["Value"] = to_string(inductance, _precision);
+    deviceJson["Parameters"]["Value"] = to_string_significant_positional(inductance, static_cast<int>(_precision));
     deviceJson["Parameters"]["Iinit"] = "0";
     return deviceJson;
 }
 
 ordered_json CircuitSimulatorExporterSimbaModel::create_capacitor(double capacitance, std::vector<int> coordinates, int angle, std::string name) {
     ordered_json deviceJson = create_device("Capacitor", coordinates, angle, name);
-    deviceJson["Parameters"]["Value"] = to_string(capacitance, _precision);
+    deviceJson["Parameters"]["Value"] = to_string_significant_positional(capacitance, static_cast<int>(_precision));
     deviceJson["Parameters"]["Vinit"] = "0";
     return deviceJson;
 }
@@ -233,44 +233,6 @@ std::pair<std::vector<ordered_json>, std::vector<ordered_json>> CircuitSimulator
     return {deviceJsons, connectorJsons};
 }
 
-std::pair<std::vector<ordered_json>, std::vector<ordered_json>> CircuitSimulatorExporterSimbaModel::create_fracpole_ladder(
-    const FractionalPoleNetwork& net, std::vector<int> coordinates, const std::string& name) {
-    std::vector<ordered_json> ladderJsons;
-    std::vector<ordered_json> ladderConnectorsJsons;
-    coordinates[0] -= 6;
-
-    for (size_t k = 0; k < net.stages.size(); ++k) {
-        std::string ks = std::to_string(k);
-        // Resistor (series, horizontal)
-        auto resistorJson = create_resistor(net.stages[k].R * net.opts.coef, coordinates, 180,
-                                            name + " Fracpole R" + ks);
-        ladderJsons.push_back(resistorJson);
-        coordinates[1] -= 3;
-        coordinates[0] += 3;
-        // Capacitor (shunt, vertical) - replaces the inductor in ladder mode
-        auto capacitorJson = create_capacitor(net.stages[k].C / net.opts.coef, coordinates, 90,
-                                              name + " Fracpole C" + ks);
-        ladderJsons.push_back(capacitorJson);
-        coordinates[1] -= 3;
-        coordinates[0] -= 3;
-        // Connector between stages
-        {
-            std::vector<int> top = {coordinates[0], coordinates[1] + 1};
-            std::vector<int> bot = {coordinates[0], coordinates[1] + 7};
-            auto connJson = create_connector(top, bot,
-                "Fracpole connector " + name + " stage " + ks);
-            ladderConnectorsJsons.push_back(connJson);
-        }
-        if (k == net.stages.size() - 1) {
-            std::vector<int> top = {coordinates[0], coordinates[1] + 1};
-            std::vector<int> bot = {coordinates[0] + 6, coordinates[1] + 1};
-            auto connJson = create_connector(top, bot, "Fracpole final connector " + name);
-            ladderConnectorsJsons.push_back(connJson);
-        }
-    }
-    return {ladderJsons, ladderConnectorsJsons};
-}
-
 ordered_json CircuitSimulatorExporterSimbaModel::create_pin(std::vector<int> coordinates, int angle, std::string name) {
     return create_device("Electrical Pin", coordinates, angle, name);
 }
@@ -367,7 +329,8 @@ ordered_json CircuitSimulatorExporterSimbaModel::merge_connectors(ordered_json c
 
 
 
-std::string CircuitSimulatorExporterSimbaModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode) {
+std::string CircuitSimulatorExporterSimbaModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode,
+                                                                              std::optional<CoreLossReferenceFlux> coreLossReference) {
     ordered_json simulation;
     auto core = magnetic.get_core();
     auto coil = magnetic.get_coil();
@@ -434,12 +397,8 @@ std::string CircuitSimulatorExporterSimbaModel::export_magnetic_as_subcircuit(Ma
     std::vector<std::vector<int>> columnTopCoordinates;
     
     auto acResistanceCoefficientsPerWinding = CircuitSimulatorExporter::calculate_ac_resistance_coefficients_per_winding(magnetic, temperature);
-    // Resolve AUTO mode from settings (fracpole support)
-    auto resolvedMode_sb = CircuitSimulatorExporter::resolve_curve_fitting_mode(mode);
-    std::vector<FractionalPoleNetwork> fracpoleNets_sb;
-    if (resolvedMode_sb == CircuitSimulatorExporterCurveFittingModes::FRACPOLE) {
-        fracpoleNets_sb = CircuitSimulatorExporter::calculate_fracpole_networks_per_winding(magnetic, temperature);
-    }
+    // The mode is checked (a removed or unknown one throws); SIMBA's winding network is the ladder in every mode.
+    CircuitSimulatorExporter::resolve_curve_fitting_mode(mode);
     // Core losses (calculate coefficients for positioning)
     auto coreLossTopology_sb_pos = static_cast<CoreLossTopology>(Settings::GetInstance().get_circuit_simulator_core_loss_topology());
     auto coreResistanceCoefficients_sb = CircuitSimulatorExporter::calculate_core_resistance_coefficients(magnetic, temperature, coreLossTopology_sb_pos);
@@ -530,12 +489,7 @@ std::string CircuitSimulatorExporterSimbaModel::export_magnetic_as_subcircuit(Ma
             acResistorJson = create_resistor(dcResistanceThisWinding, coordinates, 180, winding.get_name() + " AC resistance");
 
             std::pair<std::vector<ordered_json>, std::vector<ordered_json>> aux;
-            if (resolvedMode_sb == CircuitSimulatorExporterCurveFittingModes::FRACPOLE &&
-                windingIndex < fracpoleNets_sb.size()) {
-                aux = create_fracpole_ladder(fracpoleNets_sb[windingIndex], coordinates, winding.get_name());
-            } else {
-                aux = create_ladder(acResistanceCoefficientsPerWinding[windingIndex], coordinates, winding.get_name());
-            }
+            aux = create_ladder(acResistanceCoefficientsPerWinding[windingIndex], coordinates, winding.get_name());
             if (acResistanceCoefficientsPerWinding[windingIndex].size() > 0) {
                 coordinates[0] -= 6;
             }
@@ -556,12 +510,7 @@ std::string CircuitSimulatorExporterSimbaModel::export_magnetic_as_subcircuit(Ma
             acResistorJson = create_resistor(dcResistanceThisWinding, coordinates, 180, winding.get_name() + " AC resistance");
 
             std::pair<std::vector<ordered_json>, std::vector<ordered_json>> aux;
-            if (resolvedMode_sb == CircuitSimulatorExporterCurveFittingModes::FRACPOLE &&
-                windingIndex < fracpoleNets_sb.size()) {
-                aux = create_fracpole_ladder(fracpoleNets_sb[windingIndex], {coordinates[0] + 12, coordinates[1]}, winding.get_name());
-            } else {
-                aux = create_ladder(acResistanceCoefficientsPerWinding[windingIndex], {coordinates[0] + 12, coordinates[1]}, winding.get_name());
-            }
+            aux = create_ladder(acResistanceCoefficientsPerWinding[windingIndex], {coordinates[0] + 12, coordinates[1]}, winding.get_name());
             ladderJsons = aux.first;
             ladderConnectorsJsons = aux.second;
             if (acResistanceCoefficientsPerWinding[windingIndex].size() > 0) {

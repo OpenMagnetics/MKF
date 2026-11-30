@@ -418,6 +418,15 @@ class Inputs : public MAS::Inputs {
     // The valleys that bound a record's switching cycles, or nothing when the record is not a record
     // of repeated switching cycles by the definition above.
     static std::optional<std::vector<size_t>> find_switching_cycle_valleys(const std::vector<double>& time, const std::vector<double>& data);
+    // The valleys of a line-cycle record made to bound one switching period each (ABT #2522, Alf 2026-11-27), from
+    // find_switching_cycle_valleys: near a line zero crossing the record shows (a) cycles in which the line outran the
+    // ripple, so the flux did not reverse and one "cycle" spans k periods, and (b) a reversal far smaller than the
+    // ripple (the modulation changing polarity), which closes a "cycle" of a few samples. Each cycle's yardstick is the
+    // median duration of the found cycles around it (4 on each side, itself excluded), taken once. A cycle shorter than
+    // half its yardstick loses the less prominent of its two valleys (prominence: the smaller of the fall into the valley
+    // and the rise out of it); a cycle k = round(duration / yardstick) >= 2 times as long is cut into k cycles at the
+    // samples nearest to equal times. A variable-frequency record (CRM) whose cycles change smoothly is left as it is.
+    static std::vector<size_t> regularize_switching_cycle_valleys(const std::vector<double>& time, const std::vector<double>& data, std::vector<size_t> valleys);
     // The envelope a record of switching cycles rides on, one value per cycle (valleys from
     // find_switching_cycle_valleys): the record's time average over the cycles centred on each one. The core
     // losses price it as the line-frequency loop (ABT #1636) and the magnetizing inductance reads its peak as

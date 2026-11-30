@@ -107,8 +107,9 @@ std::string emit_saturating_inductor_spice(
 // Behavioural large-signal core loss (Generalized Steinmetz Equation) is emitted by the shared
 // emit_gse_core_loss_spice (CircuitSimulatorInterface.cpp); ngspice quotes the B-source expression.
 
-std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode) {
-    return export_spice_subcircuit(magnetic, frequency, temperature, mode, SpiceDialect::NGSPICE);
+std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(Magnetic magnetic, double frequency, double temperature, std::optional<std::string> filePathOrFile, CircuitSimulatorExporterCurveFittingModes mode,
+                                                                                std::optional<CoreLossReferenceFlux> coreLossReference) {
+    return export_spice_subcircuit(magnetic, frequency, temperature, mode, SpiceDialect::NGSPICE, coreLossReference);
 }
 
 // The SPICE-family subcircuit (ABT #2522): ONE model -- MKF's DC-bias flux-linkage curve, the winding AC-resistance
@@ -116,7 +117,8 @@ std::string CircuitSimulatorExporterNgspiceModel::export_magnetic_as_subcircuit(
 // computed once here and written in the ngspice or the LTspice dialect. Only the emission of the elements the two
 // simulators spell differently depends on the dialect (the saturating inductor's table function, the B-source
 // quoting, the K statement, the LTspice-only Laplace element of ANALYTICAL mode).
-std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double temperature, CircuitSimulatorExporterCurveFittingModes mode, SpiceDialect dialect) {
+std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double temperature, CircuitSimulatorExporterCurveFittingModes mode, SpiceDialect dialect,
+                                    std::optional<CoreLossReferenceFlux> coreLossReference) {
     const std::string dialectName = dialect == SpiceDialect::LTSPICE ? "LTspice" : "ngspice";
     std::string headerString = "* Magnetic model made with OpenMagnetics\n";
     headerString += "* " + require_single_line_text(magnetic.get_reference(), "magnetic reference") + "\n\n";
@@ -143,15 +145,7 @@ std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double 
     auto acResistanceCoefficientsPerWinding = CircuitSimulatorExporter::calculate_ac_resistance_coefficients_per_winding(magnetic, temperature, resolvedMode);
     auto leakageInductances = LeakageInductance().calculate_leakage_inductance_all_windings(magnetic, Defaults().measurementFrequency).get_leakage_inductance_per_winding();
 
-    std::vector<FractionalPoleNetwork> fracpoleNets;
-    if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::FRACPOLE) {
-        fracpoleNets = CircuitSimulatorExporter::calculate_fracpole_networks_per_winding(magnetic, temperature);
-        // NOTE: the core fracpole network used to be computed here too, swallowed
-        // failures with catch(...){}, and was never emitted by anyone (the emitter is
-        // #if 0). Removed: an expensive sweep whose result was always discarded.
-    }
-
-    parametersString += ".param MagnetizingInductance_Value=" + to_string(magnetizingInductance, 15) + "\n";
+    parametersString += ".param MagnetizingInductance_Value=" + to_string_significant(magnetizingInductance) + "\n";
     parametersString += ".param Permeance=MagnetizingInductance_Value/NumberTurns_1**2\n";
 
     // Check if saturation modeling is enabled
@@ -189,7 +183,7 @@ std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double 
     }
     auto magnetizingInductorValue = [&](size_t windingIdx, const std::string& is) -> std::string {
         if (numWindings >= 2) {
-            return to_string(inductanceMatrix[windingIdx][windingIdx], 12);  // full self-inductance L_ii
+            return to_string_significant(inductanceMatrix[windingIdx][windingIdx]);  // full self-inductance L_ii
         }
         return "NumberTurns_" + is + "**2*Permeance";
     };
@@ -246,27 +240,13 @@ std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double 
             // value is printed round-trip exact so it cannot round up to a singular 1.
             double couplingCoefficient = matrixCoupling;
             couplingCoeffs.push_back(couplingCoefficient);
-            parametersString += ".param Llk_" + is + "_Value=" + to_string(leakageInductance, 15) + "\n";
+            parametersString += ".param Llk_" + is + "_Value=" + to_string_significant(leakageInductance) + "\n";
             parametersString += ".param CouplingCoefficient_1" + is + "_Value=" + to_string_round_trip(couplingCoefficient) + "\n";
         }
 
         std::vector<std::string> c = to_string(acResistanceCoefficientsPerWinding[index], 12);
 
-        // FRACPOLE mode: emit fracpole-based winding subcircuit
-        if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::FRACPOLE) {
-            if (index < fracpoleNets.size()) {
-                circuitString += emit_fracpole_winding_spice(fracpoleNets[index], index, is, effectiveResistanceThisWinding);
-            } else {
-                circuitString += "Rdc" + is + " P" + is + "+ Node_R_Lmag_" + is + " {Rdc_" + is + "_Value}\n";
-            }
-            // Emit magnetizing inductance (saturating or linear)
-            if (includeSaturation) {
-                circuitString += emit_saturating_inductor_spice(fluxLinkageCurve, is, "Node_R_Lmag_" + is, "P" + is + "-", dialect);
-            } else {
-                circuitString += "Lmag_" + is + " Node_R_Lmag_" + is + " P" + is + "- {" + magnetizingInductorValue(index, is) + "}\n";
-            }
-        }
-        else if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) {
+        if (resolvedMode == CircuitSimulatorExporterCurveFittingModes::ANALYTICAL) {
             if (dialect == SpiceDialect::NGSPICE) {
                 throw std::invalid_argument("Analytical mode not supported in NgSpice");
             }
@@ -376,43 +356,41 @@ std::string export_spice_subcircuit(Magnetic magnetic, double frequency, double 
         }
     }
 
-    // Core losses. Two mutually-exclusive models in parallel with Lmag:
-    //  * LARGE-SIGNAL behavioural GSE (opt-in): tracks instantaneous dB/dt + flux, so the loss
-    //    follows Steinmetz f^alpha*B^beta under any waveform/amplitude. ngspice/LTspice/NL5 only
-    //    (needs a behavioural source); injected on the MAIN winding's magnetizing branch.
-    //  * SMALL-SIGNAL mu(f) resistance network (default): a frequency-dependent R-L(-C) ladder.
-    GseCoreLossParams gseParams;
-    if (settings.get_circuit_simulator_include_steinmetz_core_loss()) {
-        gseParams = CircuitSimulatorExporter::calculate_gse_core_loss_params(magnetic, frequency, temperature);
-    }
-    if (gseParams.valid) {
-        circuitString += emit_gse_core_loss_spice(gseParams, "1", "Node_R_Lmag_1", "P1-", /*quote=*/dialect == SpiceDialect::NGSPICE);
-    }
-
-    // Core losses: frequency-dependent network in parallel with Lmag (ABT #2522). The network is fitted so that
-    // Lmag in parallel with it reproduces MKF's magnetizing branch, R_s(f) + j w L_t(f) (core series resistance and
-    // causal magnetizing inductance), with as many stages as the window needs; the emitted network is checked
-    // against that branch across the fit window. A network that fails is an export error naming the check; the old
-    // "network impedance > 10x w*Lmag" test, applied to a SERIES resistance fit, failed for every real core and
-    // dropped the losses without a word.
+    // Core losses (ABT #2522, Alf's design of 2026-11-25), in parallel with Lmag, one model for all five exporters
+    // (CircuitSimulatorExporter::calculate_core_loss_model):
+    //  * a LINEAR frequency-dependent network fitted so that Lmag in parallel with it reproduces MKF's magnetizing
+    //    branch for the material's loss data form (CoreLossNetworkSource; no operating point), checked across its
+    //    window; a network that fails is an export error naming the check;
+    //  * a BEHAVIOURAL GSE element (instantaneous dB/dt and flux) carrying the hysteresis part where the network
+    //    carries the eddy part, or the whole loss where there is no network (BehaviouralCoreLossStatus);
+    //    injected on the MAIN winding's magnetizing branch.
+    // The netlist states both, naming their enums.
     auto coreLossTopology = static_cast<CoreLossTopology>(settings.get_circuit_simulator_core_loss_topology());
-    if (!gseParams.valid) {
-        auto coreNetwork = CircuitSimulatorExporter::calculate_core_shunt_network(magnetic, temperature, coreLossTopology);
+    auto coreLossModel = CircuitSimulatorExporter::calculate_core_loss_model(magnetic, frequency, temperature, coreLossTopology, coreLossReference);
+    auto coreLossLines = core_loss_model_comment_lines(coreLossModel, magnetic);
+    for (const auto& line : coreLossLines) {
+        circuitString += "* " + line + "\n";
+    }
+    if (coreLossModel.emitBehavioural()) {
+        circuitString += emit_gse_core_loss_spice(coreLossModel.behavioural, "1", "Node_R_Lmag_1", "P1-", /*quote=*/dialect == SpiceDialect::NGSPICE);
+    }
+    if (coreLossModel.emitNetwork && coreLossModel.network.plan.status == CoreLossNetworkStatus::FITTED_ONE_FREQUENCY) {
+        // One resistor in parallel with Lmag (a loss factor at one frequency; the comment above states it).
+        circuitString += "Rcore_p Node_R_Lmag_1 P1- " + to_string_significant(coreLossModel.network.coefficients.front()) + "\n";
+    }
+    else if (coreLossModel.emitNetwork) {
+        const auto& coreNetwork = coreLossModel.network;
         if (coreNetwork.coefficients.empty()) {
             throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
                 "Core-loss network: the " + std::string(coreLossTopology == CoreLossTopology::ROSANO ? "Rosano" : "Ridley") +
                 " fit of the core's magnetizing branch returned no network; the core losses cannot be exported");
         }
-        auto [fitStart, fitStop] = CircuitSimulatorExporter::core_resistance_fit_window(magnetic);
-        CircuitSimulatorExporter::check_core_shunt_network(magnetic, temperature, coreNetwork);
         // Rosano: 4 + 2n coefficients (n RL cells and the RLC stage), or 1 + 2n (n RL cells: the RLC stage's capacitor
         // at its bound, emitted as an RL cell).
         size_t numberStages = coreLossTopology == CoreLossTopology::ROSANO
             ? (coreNetwork.coefficients.size() % 2 == 0 ? (coreNetwork.coefficients.size() - 4) / 2 + 1 : (coreNetwork.coefficients.size() - 1) / 2)
             : coreNetwork.coefficients.size() / 2;
-        circuitString += "* Core-loss network fitted over " + std::to_string(fitStart) + " Hz to " +
-                         std::to_string(fitStop) + " Hz (the material's fitted Steinmetz span; 1 kHz to 300 kHz for a material without one), " +
-                         std::to_string(numberStages) + " frequency-dependent stages\n";
+        circuitString += "* Core-loss network: " + std::to_string(numberStages) + " frequency-dependent stages\n";
         if (coreLossTopology == CoreLossTopology::ROSANO) {
             circuitString += emit_core_rosano_spice(coreNetwork.coefficients, numWindings);
         } else {

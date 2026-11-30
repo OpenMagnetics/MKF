@@ -4333,6 +4333,106 @@ std::optional<std::vector<size_t>> Inputs::find_switching_cycle_valleys(const st
     return valleys;
 }
 
+std::vector<size_t> Inputs::regularize_switching_cycle_valleys(const std::vector<double>& time, const std::vector<double>& data, std::vector<size_t> valleys) {
+    if (data.size() != time.size() || valleys.size() < 3 || valleys.back() >= data.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT,
+            "Switching cycles: the record has " + std::to_string(data.size()) + " samples, " + std::to_string(time.size()) +
+            " time points and " + std::to_string(valleys.size()) + " valleys; at least 3 valleys inside the record are needed");
+    }
+    const size_t numberCycles = valleys.size() - 1;
+    std::vector<double> durations(numberCycles);
+    for (size_t cycleIndex = 0; cycleIndex < numberCycles; ++cycleIndex) {
+        durations[cycleIndex] = time[valleys[cycleIndex + 1]] - time[valleys[cycleIndex]];
+    }
+    // Each cycle's yardstick is the median duration of the found cycles around it (up to switchingCycleYardstickHalfWidth on
+    // each side, itself excluded), taken once from the cycles as found. A yardstick of the cycles as they are being merged
+    // grows with every merge and merges the record away: on the drives AFE record (2048 samples, 12-13 per cycle) the
+    // 12-sample neighbour of the 37-sample cycle read 24.5 samples as its neighbours' mean, merged, and the merging went on
+    // through 51 cycles (157 -> 108). The median of the neighbourhood ignores the record's few broken cycles and follows a
+    // variable-frequency record (CRM), whose cycles change smoothly.
+    constexpr size_t switchingCycleYardstickHalfWidth = 4;
+    std::vector<double> yardsticks(numberCycles);
+    for (size_t cycleIndex = 0; cycleIndex < numberCycles; ++cycleIndex) {
+        std::vector<double> around;
+        size_t first = cycleIndex > switchingCycleYardstickHalfWidth ? cycleIndex - switchingCycleYardstickHalfWidth : 0;
+        size_t last = std::min(numberCycles - 1, cycleIndex + switchingCycleYardstickHalfWidth);
+        for (size_t other = first; other <= last; ++other) {
+            if (other != cycleIndex) {
+                around.push_back(durations[other]);
+            }
+        }
+        std::sort(around.begin(), around.end());
+        size_t middle = around.size() / 2;
+        yardsticks[cycleIndex] = around.size() % 2 == 1 ? around[middle] : (around[middle - 1] + around[middle]) / 2;
+    }
+    // The smaller of the fall into valley `valleyIndex` (from the highest sample since the previous valley, or the
+    // record's start) and the rise out of it (to the highest sample before the next valley, or the record's end).
+    auto prominence = [&](size_t valleyIndex) {
+        size_t before = valleyIndex > 0 ? valleys[valleyIndex - 1] : 0;
+        size_t after = valleyIndex + 1 < valleys.size() ? valleys[valleyIndex + 1] : data.size() - 1;
+        double peakBefore = *std::max_element(data.begin() + static_cast<std::ptrdiff_t>(before), data.begin() + static_cast<std::ptrdiff_t>(valleys[valleyIndex]) + 1);
+        double peakAfter = *std::max_element(data.begin() + static_cast<std::ptrdiff_t>(valleys[valleyIndex]), data.begin() + static_cast<std::ptrdiff_t>(after) + 1);
+        return std::min(peakBefore, peakAfter) - data[valleys[valleyIndex]];
+    };
+
+    // (b) A cycle shorter than half its yardstick loses the less prominent of its two valleys (one pass over the cycles as
+    // found; the merged cycle keeps the yardstick of the cycle it starts with).
+    std::vector<bool> dropped(valleys.size(), false);
+    for (size_t cycleIndex = 0; cycleIndex < numberCycles; ++cycleIndex) {
+        if (durations[cycleIndex] < 0.5 * yardsticks[cycleIndex] && !dropped[cycleIndex] && !dropped[cycleIndex + 1]) {
+            dropped[prominence(cycleIndex) < prominence(cycleIndex + 1) ? cycleIndex : cycleIndex + 1] = true;
+        }
+    }
+    std::vector<size_t> kept;
+    std::vector<double> keptYardsticks;
+    for (size_t valleyIndex = 0; valleyIndex < valleys.size(); ++valleyIndex) {
+        if (!dropped[valleyIndex]) {
+            kept.push_back(valleys[valleyIndex]);
+            if (valleyIndex < numberCycles) {
+                keptYardsticks.push_back(yardsticks[valleyIndex]);
+            }
+        }
+    }
+    if (kept.size() < 3) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Switching cycles: merging the cycles far shorter than their neighbours left " + std::to_string(kept.size()) + " valleys");
+    }
+    // A dropped first valley leaves the record's first kept cycle with no yardstick of its own: it takes the next one's.
+    while (keptYardsticks.size() < kept.size() - 1) {
+        keptYardsticks.insert(keptYardsticks.begin(), keptYardsticks.front());
+    }
+    while (keptYardsticks.size() > kept.size() - 1) {
+        keptYardsticks.pop_back();
+    }
+
+    // (a) A cycle k = round(duration / yardstick) >= 2 times as long: cut at the samples nearest to equal times.
+    std::vector<size_t> regularized{kept.front()};
+    for (size_t cycleIndex = 0; cycleIndex + 1 < kept.size(); ++cycleIndex) {
+        double startTime = time[kept[cycleIndex]];
+        double cycleDuration = time[kept[cycleIndex + 1]] - startTime;
+        double periods = std::round(cycleDuration / keptYardsticks[cycleIndex]);
+        if (periods >= 2) {
+            for (double part = 1; part < periods; part += 1) {
+                double target = startTime + cycleDuration * part / periods;
+                auto upper = std::lower_bound(time.begin() + static_cast<std::ptrdiff_t>(kept[cycleIndex]),
+                                              time.begin() + static_cast<std::ptrdiff_t>(kept[cycleIndex + 1]), target);
+                size_t nearest = static_cast<size_t>(upper - time.begin());
+                if (nearest > 0 && target - time[nearest - 1] < time[nearest] - target) {
+                    nearest -= 1;
+                }
+                if (!(nearest > regularized.back()) || !(nearest < kept[cycleIndex + 1])) {
+                    throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                        "Switching cycles: cycle " + std::to_string(cycleIndex) + " spans " + std::to_string(periods) +
+                        " of its neighbours' periods but has too few samples (" + std::to_string(kept[cycleIndex + 1] - kept[cycleIndex]) + ") to be cut into them");
+                }
+                regularized.push_back(nearest);
+            }
+        }
+        regularized.push_back(kept[cycleIndex + 1]);
+    }
+    return regularized;
+}
+
 // The envelope at each switching cycle: the record's time average over the cycles centred on it,
 // 2h + 1 of them with h = (number of cycles) / 128 (fewer at the record's edges, keeping the window
 // centred). The record's valleys are samples, not the flux's true valleys, so one cycle's span differs
@@ -4403,6 +4503,10 @@ double Inputs::get_switching_frequency(const OperatingPointExcitation& excitatio
     if (!valleys) {
         return frequency;
     }
+    // One switching period per cycle, as the core-loss split reads them (regularize_switching_cycle_valleys, ABT #2522,
+    // Alf 2026-11-27). Each regularized cycle then rounds to one median period below; the rounding stays for a cycle
+    // whose neighbours' mean (the regularization's yardstick) differs from the record's median.
+    valleys = regularize_switching_cycle_valleys(time, waveform.get_data(), valleys.value());
     // The record's switching rate is its number of cycles over their span. A cycle in which the line
     // outran the ripple, so that it shows no valley, appears as one cycle twice the usual length: each
     // cycle counts as its length in typical cycles (the median one), rounded. A periodic record switches
