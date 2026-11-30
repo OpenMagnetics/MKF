@@ -25,7 +25,7 @@ using namespace OpenMagnetics;
 using json = nlohmann::json;
 
 namespace {
-    TEST_CASE("Test_Magnetic_Saturation_Current", "[constructive-model][magnetic][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Saturation_Current", "[constructive-model][magnetic]") {
 
         std::vector<int64_t> numberTurns = {18};
         std::vector<int64_t> numberParallels = {1};
@@ -50,7 +50,7 @@ namespace {
         REQUIRE(saturationCurrentAt100 < saturationCurrentAt20);
     }
 
-    TEST_CASE("Test_Magnetic_Rated_Current", "[constructive-model][magnetic][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Rated_Current", "[constructive-model][magnetic]") {
 
         std::vector<int64_t> numberTurns = {18};
         std::vector<int64_t> numberParallels = {1};
@@ -272,7 +272,7 @@ namespace {
 
     // ABT #1616: calculate_virtual_magnetics names each virtual magnetic after the source part's
     // manufacturerInfo.reference, which it read with -> and .value() unchecked. Without one it throws.
-    TEST_CASE("Test_Virtual_Magnetics_Need_The_Source_Reference", "[constructive-model][magnetic][abt-1616][abt-1622]") {
+    TEST_CASE("Test_Virtual_Magnetics_Need_The_Source_Reference", "[constructive-model][magnetic][abt-1616][abt-1622]" "[smoke-test]") {
         auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 39", OpenMagneticsTesting::get_residual_gap(), {10}, 1, "3C97");
         OpenMagnetics::Inputs inputs;
         DesignRequirements designRequirements;
@@ -298,7 +298,7 @@ namespace {
         REQUIRE(virtualMagnetics[0].get_manufacturer_info()->get_name() == "Some Manufacturer");
     }
 
-    TEST_CASE("An outline built from parts is judged against the maximum dimensions as a magnetic's own is", "[magnetic][maximum-dimensions]") {
+    TEST_CASE("An outline built from parts is judged against the maximum dimensions as a magnetic's own is", "[magnetic][maximum-dimensions]" "[smoke-test]") {
         // About an ETD 34 wound: 34 x 35 x 26 mm (width, height, depth).
         const std::vector<double> outline{0.034, 0.035, 0.026};
         MaximumDimensions height27;

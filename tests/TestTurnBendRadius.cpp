@@ -187,7 +187,7 @@ TEST_CASE("Ideal winding charges no corner radius, so none is retained",
 // from the turn's own position, refused the STEP. Every turn's retained corner must be the one its
 // final position yields in its section's frame, to the bit MVB++ checks it to.
 TEST_CASE("A turn moved after it was charged retains the corner of where it ends up",
-          "[constructive-model][coil][real-geometry][turn-bend-radius][abt-2091]") {
+          "[constructive-model][coil][real-geometry][turn-bend-radius][abt-2091]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);

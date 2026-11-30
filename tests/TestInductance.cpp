@@ -78,7 +78,7 @@ OpenMagnetics::Magnetic create_single_winding_magnetic(
 // Basic Inductance Matrix Tests
 // ============================================================================
 
-TEST_CASE("Test inductance matrix dimensions for single winding", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test inductance matrix dimensions for single winding", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -103,7 +103,7 @@ TEST_CASE("Test inductance matrix dimensions for single winding", "[physical-mod
     settings.reset();
 }
 
-TEST_CASE("Test inductance matrix dimensions for two windings", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test inductance matrix dimensions for two windings", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -133,7 +133,7 @@ TEST_CASE("Test inductance matrix dimensions for two windings", "[physical-model
     settings.reset();
 }
 
-TEST_CASE("Test self inductance equals magnetizing plus leakage", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test self inductance equals magnetizing plus leakage", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -163,7 +163,7 @@ TEST_CASE("Test self inductance equals magnetizing plus leakage", "[physical-mod
     settings.reset();
 }
 
-TEST_CASE("Test mutual inductance symmetry", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test mutual inductance symmetry", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -188,7 +188,7 @@ TEST_CASE("Test mutual inductance symmetry", "[physical-model][inductance][smoke
     settings.reset();
 }
 
-TEST_CASE("Test mutual inductance from turns ratio", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test mutual inductance from turns ratio", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -214,7 +214,7 @@ TEST_CASE("Test mutual inductance from turns ratio", "[physical-model][inductanc
     settings.reset();
 }
 
-TEST_CASE("Test coupling coefficient less than or equal to 1", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test coupling coefficient less than or equal to 1", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -236,7 +236,7 @@ TEST_CASE("Test coupling coefficient less than or equal to 1", "[physical-model]
     settings.reset();
 }
 
-TEST_CASE("Test magnetizing inductance referred to winding scales with turns squared", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test magnetizing inductance referred to winding scales with turns squared", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -298,7 +298,7 @@ TEST_CASE("Test inductance matrix for E core", "[physical-model][inductance]") {
     settings.reset();
 }
 
-TEST_CASE("Test inductance matrix for PQ core", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test inductance matrix for PQ core", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -348,7 +348,7 @@ TEST_CASE("Test inductance matrix for PQ core", "[physical-model][inductance][sm
 // Multi-frequency Tests
 // ============================================================================
 
-TEST_CASE("Test inductance matrix at multiple frequencies", "[physical-model][inductance]") {
+TEST_CASE("Test inductance matrix at multiple frequencies", "[physical-model][inductance]" "[smoke-test]") {
     settings.reset();
     clear_databases();
 
@@ -386,7 +386,7 @@ TEST_CASE("Test inductance matrix at multiple frequencies", "[physical-model][in
 // Consistency Tests
 // ============================================================================
 
-TEST_CASE("Test leakage inductance consistency with standalone calculation", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test leakage inductance consistency with standalone calculation", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -409,7 +409,7 @@ TEST_CASE("Test leakage inductance consistency with standalone calculation", "[p
     settings.reset();
 }
 
-TEST_CASE("Test leakage inductance matrix for two windings", "[physical-model][inductance][leakage-inductance-matrix][smoke-test]") {
+TEST_CASE("Test leakage inductance matrix for two windings", "[physical-model][inductance][leakage-inductance-matrix]") {
     settings.reset();
     clear_databases();
 
@@ -509,7 +509,7 @@ TEST_CASE("Test leakage inductance matrix for three windings", "[physical-model]
     settings.reset();
 }
 
-TEST_CASE("Test magnetizing inductance consistency with standalone calculation", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test magnetizing inductance consistency with standalone calculation", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -552,7 +552,7 @@ TEST_CASE("Test inductance with same winding for leakage returns zero", "[physic
     settings.reset();
 }
 
-TEST_CASE("Test coupling coefficient with self returns 1", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test coupling coefficient with self returns 1", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -569,7 +569,7 @@ TEST_CASE("Test coupling coefficient with self returns 1", "[physical-model][ind
     settings.reset();
 }
 
-TEST_CASE("Test mutual inductance throws for self-reference", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test mutual inductance throws for self-reference", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
 
@@ -781,7 +781,7 @@ TEST_CASE("Test coupling coefficient for three windings", "[physical-model][indu
     settings.reset();
 }
 
-TEST_CASE("Test mutual inductance relationships for three windings", "[physical-model][inductance][multi-winding][smoke-test]") {
+TEST_CASE("Test mutual inductance relationships for three windings", "[physical-model][inductance][multi-winding]") {
     settings.reset();
     clear_databases();
 
@@ -1006,7 +1006,7 @@ TEST_CASE("Benchmark coupling coefficient calculation", "[!benchmark]") {
 // the primary on the centre leg and the secondary on an outer leg. The matrix was right — the
 // secondary only links the share of primary flux that returns through ITS leg — so the two paths
 // now share one source of truth. This pins that they agree.
-TEST_CASE("Test_Coupling_Coefficient_Agrees_With_Inductance_Matrix", "[physical-model][inductance][multi-column]") {
+TEST_CASE("Test_Coupling_Coefficient_Agrees_With_Inductance_Matrix", "[physical-model][inductance][multi-column]" "[smoke-test]") {
     settings.reset();
     auto path = std::filesystem::path{std::source_location::current().file_name()}
                     .parent_path().append("testData").append("multicolumn_e42_transformer.json");
@@ -1046,7 +1046,7 @@ TEST_CASE("Test_Coupling_Coefficient_Agrees_With_Inductance_Matrix", "[physical-
 // The same coupling on a single-window magnetic, where every winding shares the main column: there
 // the network reproduces the rank-1 closed form exactly, so routing through it must not move the
 // answer, and a well-coupled transformer must still report a coupling near 1.
-TEST_CASE("Test_Coupling_Coefficient_Unchanged_For_Main_Column_Windings", "[physical-model][inductance][smoke-test]") {
+TEST_CASE("Test_Coupling_Coefficient_Unchanged_For_Main_Column_Windings", "[physical-model][inductance]") {
     settings.reset();
     clear_databases();
     std::vector<int64_t> numberTurns({40, 20});

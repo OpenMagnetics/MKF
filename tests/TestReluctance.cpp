@@ -280,21 +280,21 @@ namespace {
     }
 
     TEST_CASE("Test_Reluctance_E42_21_20_Spacer",
-              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto modelName = generate_all_reluctance_models();
         INFO("Model: " << magic_enum::enum_name(modelName));
         test_reluctance_e42_21_20_spacer(modelName);
     }
 
     TEST_CASE("Test_Reluctance_ETD_59_Spacer",
-              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto modelName = generate_all_reluctance_models();
         INFO("Model: " << magic_enum::enum_name(modelName));
         test_reluctance_etd_59_spacer(modelName);
     }
 
     TEST_CASE("Test_Reluctance_E_55_28_21_Spacer",
-              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto modelName = generate_all_reluctance_models();
         INFO("Model: " << magic_enum::enum_name(modelName));
         test_reluctance_e_55_28_21_spacer(modelName);
@@ -305,7 +305,7 @@ namespace {
     // from the per-model TEST_CASEs they replace.
 
     TEST_CASE("Test_Reluctance_Energy_PQ_40_40_Grinded",
-              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto [modelName, expectedEnergy] = GENERATE(table<ReluctanceModels, double>({
             {ReluctanceModels::ZHANG, 0.015136975},
             {ReluctanceModels::MUEHLETHALER, 0.014135617},
@@ -321,7 +321,7 @@ namespace {
     }
 
     TEST_CASE("Test_Reluctance_Energy_E_80_38_20_Grinded",
-              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto [modelName, expectedEnergy] = GENERATE(table<ReluctanceModels, double>({
             {ReluctanceModels::ZHANG, 0.050776555},
             {ReluctanceModels::MUEHLETHALER, 0.04375471},
@@ -337,7 +337,7 @@ namespace {
     }
 
     TEST_CASE("Test_Reluctance_Energy_E_80_38_20_2_Stacks_Grinded",
-              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto [modelName, expectedEnergy] = GENERATE(table<ReluctanceModels, double>({
             {ReluctanceModels::ZHANG, 0.11118519},
             {ReluctanceModels::MUEHLETHALER, 0.10000631},
@@ -353,7 +353,7 @@ namespace {
     }
 
     TEST_CASE("Test_Reluctance_Energy_E_80_38_20_3_Stacks_Grinded",
-              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto [modelName, expectedEnergy] = GENERATE(table<ReluctanceModels, double>({
             {ReluctanceModels::ZHANG, 0.17222441},
             {ReluctanceModels::MUEHLETHALER, 0.157511},
@@ -369,7 +369,7 @@ namespace {
     }
 
     TEST_CASE("Test_Reluctance_Energy_PQ_40_40_Distributed",
-              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS "[smoke-test]") {
+              "[physical-model][reluctance][magnetic-energy]" ALL_RELUCTANCE_MODEL_TAGS) {
         auto [modelName, expectedEnergy] = GENERATE(table<ReluctanceModels, double>({
             {ReluctanceModels::ZHANG, 0.045285412},
             {ReluctanceModels::MUEHLETHALER, 0.04483808},
@@ -398,7 +398,7 @@ namespace {
     // the paper. Asserting round-trip identity outside the model's domain pins an artefact, so
     // the assertion states what the model can actually promise, and additionally keeps exact
     // recovery on the small-gap branch where the map IS injective.
-    TEST_CASE("Test_Gap_By_Fringing_Factor", "[physical-model][reluctance][gap][smoke-test]") {
+    TEST_CASE("Test_Gap_By_Fringing_Factor", "[physical-model][reluctance][gap]") {
         auto reluctanceModel = ReluctanceModel::factory(ReluctanceModels::ZHANG);
         for (size_t i = 0; i < 100; ++i)
         {
@@ -448,7 +448,7 @@ namespace {
         CHECK_THROWS_AS(reluctanceModel->get_gapping_by_fringing_factor(core, 1.2), InvalidInputException);
     }
 
-    TEST_CASE("Test_Reluctance_3C96", "[physical-model][reluctance][smoke-test]") {
+    TEST_CASE("Test_Reluctance_3C96", "[physical-model][reluctance]") {
         double dcCurrent = 10;
         double ambientTemperature = 50;
         double dutyCycle = 0.75;
@@ -496,7 +496,7 @@ namespace {
     // (ungapped runs, 1/L_m with only the residual gaps subtracted); the exact Schwarz-Christoffel bend brings them
     // within 0.3 %. C1 = R_core * mu0 * mu_r = le / Ae, so le itself must carry it. References (1/m, OMFEM 2D):
     // E 42/21/20 393.88, E 64/10/50 (planar E) 144.50, U 100/57/25 485.46.
-    TEST_CASE("Test_Reluctance_Ungapped_Rectangular_Limb_Cores_Match_OMFEM", "[physical-model][reluctance][smoke-test]") {
+    TEST_CASE("Test_Reluctance_Ungapped_Rectangular_Limb_Cores_Match_OMFEM", "[physical-model][reluctance]") {
         auto reluctanceModel = ReluctanceModel::factory(ReluctanceModels::ZHANG);
         double mu0 = Constants().vacuumPermeability;
         for (auto [shapeName, omfemC1] : std::vector<std::pair<std::string, double>>{
@@ -511,7 +511,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Web_0", "[physical-model][reluctance][gap][bug][smoke-test]") {
+    TEST_CASE("Test_Web_0", "[physical-model][reluctance][gap][bug]") {
         std::string coreGapData = R"({"area":0.000123,"coordinates":[0,0.0005,0],"distanceClosestNormalSurface":0.014098,"distanceClosestParallelSurface":0.0088,"length":0.000005,"sectionDimensions":[0.0125,0.0125],"shape":"round","type":"subtractive"})";
         std::string modelNameString = "Zhang";
         std::string modelNameStringUpper = modelNameString;

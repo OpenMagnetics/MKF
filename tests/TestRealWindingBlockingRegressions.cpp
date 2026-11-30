@@ -405,7 +405,7 @@ TEST_CASE("Real winding on axially stacked sections: local terminals, outside se
 // neighbouring sections; everything else stays as stored. Primary here is 0.5 mm round wire, so the
 // primary sections have height to give.
 TEST_CASE("magnetic_autocomplete keeps stored heights of axially stacked sections through the real-winding re-wind (ABT #1487)",
-          "[constructive-model][coil][real-winding][abt1487]") {
+          "[constructive-model][coil][real-winding][abt1487]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     auto heights = [](const OpenMagnetics::Coil& coil) {
         std::vector<std::pair<std::string, double>> result;
@@ -1198,7 +1198,7 @@ TEST_CASE("Real winding under squish: a stated layout whose layers cannot close 
 // i.e. turn 0 plus its closing station. Now it takes 2 turns too and pushes its closing station out past the
 // window, reported like the others'. 11 turns: layers 0-4 carry 2 each, the last layer the 1 left.
 TEST_CASE("Real winding under squish: an overflowing stated layout fills its first layer like the grown ones",
-          "[constructive-model][coil][real-winding][magnetic-autocomplete][abt-2096]") {
+          "[constructive-model][coil][real-winding][magnetic-autocomplete][abt-2096]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
@@ -1553,7 +1553,7 @@ std::vector<std::string> judge_foil_leads_with_a_wide_bend(OpenMagnetics::Coil& 
 }  // namespace
 
 TEST_CASE("Real winding: a foil end's stated lead conductor is judged for a tangential exit like any lead (ABT #1496)",
-          "[constructive-model][coil][real-winding][foil][abt1496]") {
+          "[constructive-model][coil][real-winding][foil][abt1496]" "[smoke-test]") {
     // A foil used to be exempt -- its sheet ends in a tab, not in a bent wire -- but a STATED lead
     // conductor is a bent wire like any other (Alf, 2026-10-11), so its bend is judged: with a bend
     // that cannot fit, it leaves tangentially or the wind is refused for the tangent reason. A
@@ -1966,7 +1966,7 @@ std::vector<LayerLink> primary_layer_links(OpenMagnetics::Magnetic& magnetic) {
 }  // namespace
 
 TEST_CASE("Real winding: a Z dragback returns across its layer, a U link does not (one parallel per section)",
-          "[constructive-model][coil][real-winding][winding-order]") {
+          "[constructive-model][coil][real-winding][winding-order]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
 

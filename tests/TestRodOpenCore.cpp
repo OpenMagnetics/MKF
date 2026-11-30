@@ -158,7 +158,7 @@ TEST_CASE("Test_Rod_Effective_Permeability_Is_Geometry_Limited", "[physical-mode
 // term goes as 1/l), while leaving the demagnetising factor — a property of the rod alone —
 // untouched. The bracket between the two physical bounds is what widens to carry the growing
 // uncertainty, and it must vanish on a fully wound rod.
-TEST_CASE("Test_Rod_Winding_Length_Enters_And_Brackets_Honestly", "[physical-model][rod][open-core]") {
+TEST_CASE("Test_Rod_Winding_Length_Enters_And_Brackets_Honestly", "[physical-model][rod][open-core]" "[smoke-test]") {
     settings.reset();
     clear_databases();
 

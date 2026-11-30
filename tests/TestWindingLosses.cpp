@@ -272,12 +272,12 @@ namespace TestWindingLossesRound {
     auto outputFilePath = std::filesystem::path{ std::source_location::current().file_name() }.parent_path().append("..").append("output");
     double maximumError = 0.25;
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal_Stacked", "[physical-model][winding-losses][round][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal_Stacked", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnRoundStackedConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config, std::nullopt, std::nullopt);
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Tendency", "[physical-model][winding-losses][round][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Tendency", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -488,12 +488,12 @@ namespace TestWindingLossesRound {
              {600000, 0.1233738382}, {700000, 0.1248007533}, {800000, 0.1264334757}, {900000, 0.1282616081}, {1000000, 0.1302673627}});
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal_With_DC", "[physical-model][winding-losses][round][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal_With_DC", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnRoundSinusoidalWithDCConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_Twelve_Turns_Round_Sinusoidal_Interleaving", "[physical-model][winding-losses][round][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Twelve_Turns_Round_Sinusoidal_Interleaving", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         // Test to evaluate proximity effect losses, as there is no fringing and the wire is small enough to avoid skin
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "Test_Winding_Losses_Twelve_Turns_Round_Sinusoidal_Interleaving.json");
         auto mas = OpenMagneticsTesting::mas_loader(path);
@@ -591,7 +591,7 @@ namespace TestWindingLossesRound {
              {3000000, 0.69729}});
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Triangular_50_Duty_With_DC", "[physical-model][winding-losses][round][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Triangular_50_Duty_With_DC", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnRoundTriangularWithDCConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
@@ -603,32 +603,32 @@ namespace TestWindingLossesLitz {
     double maximumError = 0.25;
     bool plot = false;
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnLitzSinusoidalConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnLitzManyStrandsConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Triangular_With_DC_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Triangular_With_DC_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnLitzTriangularWithDCConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Few_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Few_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnLitzFewStrandsConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Many_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Litz_Sinusoidal_Many_Many_Strands", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createOneTurnLitzManyManyStrandsConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
 
-    TEST_CASE("Test_Winding_Losses_Ten_Turns_Litz_Sinusoidal", "[physical-model][winding-losses][litz][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Ten_Turns_Litz_Sinusoidal", "[physical-model][winding-losses][litz][rectangular-winding-window]") {
         auto config = WindingLossesTestData::createTenTurnsLitzSinusoidalConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
     }
@@ -700,7 +700,7 @@ namespace TestWindingLossesFoil {
             WindingLossesTestHelpers::maximumError, true, std::nullopt, std::nullopt);
     }
 
-    TEST_CASE("Test_Winding_Losses_Ten_Turns_Foil_Sinusoidal", "[physical-model][winding-losses][foil][rectangular-winding-window][!mayfail]") {
+    TEST_CASE("Test_Winding_Losses_Ten_Turns_Foil_Sinusoidal", "[physical-model][winding-losses][foil][rectangular-winding-window][!mayfail]" "[smoke-test]") {
         // TEST-001: Was SKIP - now runs with [!mayfail] to track regression
         auto config = WindingLossesTestData::createTenTurnsFoilSinusoidalConfig();
         WindingLossesTestHelpers::runWindingLossesTest(config);
@@ -803,7 +803,7 @@ namespace TestWindingLossesFoil {
         settings.reset();
     }
 
-    TEST_CASE("Test_Winding_Losses_Foil_Slab_Prefactor_Unit_Pin", "[physical-model][winding-losses][foil]") {
+    TEST_CASE("Test_Winding_Losses_Foil_Slab_Prefactor_Unit_Pin", "[physical-model][winding-losses][foil]" "[smoke-test]") {
         // ABT #182 unit pin: a foil conductor in a uniform tangential field must
         // dissipate P/l = breadth * rho / delta * H^2 * G(t/delta) per unit
         // length (Dowell 1966 / Lammeraner & Stafl 1966) — no cross-section
@@ -861,7 +861,7 @@ namespace TestWindingLossesToroidalCores {
     double maximumError = 0.25;
     bool plot = false;
 
-    TEST_CASE("Test_Winding_Losses_Toroidal_Core_One_Turn_Round_Tendency", "[physical-model][winding-losses][round][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Toroidal_Core_One_Turn_Round_Tendency", "[physical-model][winding-losses][round][round-winding-window]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1075,7 +1075,7 @@ namespace TestWindingLossesToroidalCores {
             MagneticFieldStrengthModels::ALBACH, MagneticFieldStrengthFringingEffectModels::ALBACH);
     }
 
-    TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Toroid_Turns_In_Their_Own_Frame", "[physical-model][winding-losses][rectangular][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Toroid_Turns_In_Their_Own_Frame", "[physical-model][winding-losses][rectangular][round-winding-window]") {
         // A user's T 102/57/16.5 with 32 turns of 6 x 3 mm rectangular wire (2026-11-27) refused every loss with
         // "Martinez stack sharing: flat turns ... turn 24 and ... turn 23 overlap". The stack sharing read every flat
         // turn in the global x/y frame, but a toroid lays its turns radially (the CoilMesher reads each one in the frame
@@ -1437,7 +1437,7 @@ namespace TestWindingLossesPlanar {
 
 namespace TestWindingLossesResistanceMatrix {
     auto outputFilePath = std::filesystem::path{ std::source_location::current().file_name() }.parent_path().append("..").append("output");
-    TEST_CASE("Test_Resistance_Matrix", "[physical-model][winding-losses][smoke-test]") {
+    TEST_CASE("Test_Resistance_Matrix", "[physical-model][winding-losses]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1534,7 +1534,7 @@ namespace TestWindingLossesResistanceMatrix {
         settings.reset();
     }
 
-    TEST_CASE("Test_Resistance_Matrix_Symmetry", "[physical-model][winding-losses][smoke-test]") {
+    TEST_CASE("Test_Resistance_Matrix_Symmetry", "[physical-model][winding-losses]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1687,7 +1687,7 @@ namespace TestWindingLossesResistanceMatrix {
 namespace TestWindingLossesWeb {
     auto outputFilePath = std::filesystem::path{ std::source_location::current().file_name() }.parent_path().append("..").append("output");
     MagnetizingInductance magnetizingInductanceModel("ZHANG");
-    TEST_CASE("Test_Winding_Losses_Web_0", "[physical-model][winding-losses][bug][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Web_0", "[physical-model][winding-losses][bug]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1708,7 +1708,7 @@ namespace TestWindingLossesWeb {
         REQUIRE(losses.get_dc_resistance_per_winding().value()[0] > 0);
     }
 
-    TEST_CASE("Test_Winding_Losses_Web_1", "[physical-model][winding-losses][bug][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Web_1", "[physical-model][winding-losses][bug]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1729,7 +1729,7 @@ namespace TestWindingLossesWeb {
         REQUIRE(losses.get_dc_resistance_per_winding().value()[0] > 0);
     }
 
-    TEST_CASE("Test_Winding_Losses_Web_2", "[physical-model][winding-losses][bug][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Web_2", "[physical-model][winding-losses][bug]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -1756,7 +1756,7 @@ namespace TestWindingLossesWeb {
         settings.reset();
     }
 
-    TEST_CASE("Test_Winding_Losses_Web_3", "[physical-model][winding-losses][bug][smoke-test]") {
+    TEST_CASE("Test_Winding_Losses_Web_3", "[physical-model][winding-losses][bug]") {
         settings.reset();
         clear_databases();
         settings.set_magnetic_field_strength_model(MagneticFieldStrengthModels::ALBACH);
@@ -3044,7 +3044,7 @@ TEST_CASE("Ultimate_Model_Combination_Comparison_All_4_Types", "[physical-model]
 // must NOT segfault in the winding-loss / H-field path. Previously
 // calculate_magnetic_field_strength_field did core.get_columns()[0] on an empty
 // columns vector (only process_gap() was called, never process_data()).
-TEST_CASE("Test_Winding_Losses_Unprocessed_Core_Does_Not_Crash", "[physical-model][winding-losses][litz][smoke-test]") {
+TEST_CASE("Test_Winding_Losses_Unprocessed_Core_Does_Not_Crash", "[physical-model][winding-losses][litz]") {
     auto config = WindingLossesTestData::createTenTurnsLitzSinusoidalConfig();
     double frequency = config.expectedValues.back().first;
     auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(
@@ -3078,7 +3078,7 @@ TEST_CASE("Test_Winding_Losses_Unprocessed_Core_Does_Not_Crash", "[physical-mode
 
 // A truly unprocessed core accessed directly must fail loudly, not return an
 // empty vector that callers then index out of bounds.
-TEST_CASE("Test_Core_Get_Columns_Throws_When_Unprocessed", "[physical-model][core][smoke-test]") {
+TEST_CASE("Test_Core_Get_Columns_Throws_When_Unprocessed", "[physical-model][core]") {
     auto config = WindingLossesTestData::createTenTurnsLitzSinusoidalConfig();
     auto magnetic = config.createMagnetic();
     auto core = magnetic.get_core();
@@ -3297,7 +3297,7 @@ TEST_CASE("Test_Winding_Proximity_Factor_High_Frequency_Is_Physical", "[physical
 // core. Effective resistance is ohmic (flat) + skin (rises with sqrt(f)) + proximity (rises with
 // gamma), so it must increase monotonically over the whole band. Before the fix it peaked at
 // ~20 MHz and fell by an order of magnitude by ~32 MHz.
-TEST_CASE("Test_Sweeper_Resistance_Over_Frequency_Has_No_Notch", "[physical-model][winding-losses][abt1127]") {
+TEST_CASE("Test_Sweeper_Resistance_Over_Frequency_Has_No_Notch", "[physical-model][winding-losses][abt1127]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
 
@@ -3340,7 +3340,7 @@ TEST_CASE("Test_Sweeper_Resistance_Over_Frequency_Has_No_Notch", "[physical-mode
 // get_all_*_models go through these to_json / from_json, and MagneticAdviser sends the magic_enum UPPER name. MARTINEZ and
 // EWALD were added to the enum without them, so listing the proximity models threw on the first new value; this walks the
 // whole enum so the next one added cannot do the same.
-TEST_CASE("Test_Winding_Losses_Model_Enums_Round_Trip_Through_Json", "[physical-model][winding-losses][smoke-test]") {
+TEST_CASE("Test_Winding_Losses_Model_Enums_Round_Trip_Through_Json", "[physical-model][winding-losses]") {
     auto check = [](auto value) {
         using Enum = decltype(value);
         json serialised;
@@ -3614,7 +3614,7 @@ TEST_CASE("Test_Winding_Losses_Model_Set_Refuses_What_It_Does_Not_Model", "[phys
 }
 
 // Every set in the enum is registered and documented; CUSTOM is the only one that is not a registry row.
-TEST_CASE("Test_Winding_Losses_Model_Set_Registry_Is_Complete", "[physical-model][winding-losses][model-sets]") {
+TEST_CASE("Test_Winding_Losses_Model_Set_Registry_Is_Complete", "[physical-model][winding-losses][model-sets]" "[smoke-test]") {
     for (auto id : get_all_winding_losses_model_sets()) {
         if (id == WindingLossesModelSets::CUSTOM) {
             CHECK_THROWS(get_winding_losses_model_set(id));
@@ -3698,7 +3698,7 @@ TEST_CASE("Test_Winding_Losses_Peec2D_Rect_Stack_Beside_Gaps_Vs_OMFEM", "[physic
 // FEM-arbitrated fixtures it is worse than the default pair (single planar trace 2.1x FEM,
 // ungapped five-turn rectangular 0.46x). The turns at the gap plane are over-read 1.8-3x;
 // the width-sample loss kernel was derived for the bare fringing field it replaces.
-TEST_CASE("Test_Winding_Losses_Imaged_Mmf_Sheets_Rect_Stack_Beside_Spacer_Gaps_Vs_OMFEM", "[physical-model][winding-losses][rectangular][abt1409]") {
+TEST_CASE("Test_Winding_Losses_Imaged_Mmf_Sheets_Rect_Stack_Beside_Spacer_Gaps_Vs_OMFEM", "[physical-model][winding-losses][rectangular][abt1409]" "[smoke-test]") {
     for (auto [fileName, omfemRacOverRdc] : std::vector<std::pair<std::string, double>>{
              {"abt1409_rect_stack_spacer_gaps_3.9mm.json", 268.0},
              {"abt1409_rect_stack_spacer_gaps_2.0mm.json", 297.9},
@@ -3750,7 +3750,7 @@ TEST_CASE("Test_Winding_Losses_Imaged_Mmf_Sheets_Rect_Stack_Beside_Spacer_Gaps_V
 // 2008; with each trace carrying its share of the stack outline WANG_STACKED reads 103, hence
 // the band [0.8, 1.25] of OMFEM. On a single trace (nothing stacked) the two kernels are the
 // same number, which the second half checks.
-TEST_CASE("Test_Winding_Losses_Wang_Stacked_Planar_Parallel_Stack_Vs_OMFEM", "[physical-model][winding-losses][planar][abt1409]") {
+TEST_CASE("Test_Winding_Losses_Wang_Stacked_Planar_Parallel_Stack_Vs_OMFEM", "[physical-model][winding-losses][planar][abt1409]" "[smoke-test]") {
     auto racOverRdc = [](const std::string& fileName, WindingProximityEffectLossesModels proximityModel) {
         settings.reset();
         clear_databases();
@@ -4718,7 +4718,7 @@ TEST_CASE("Test_Winding_Losses_Martinez_E42_Rect_Gap_Adjacent_Turn_Vs_OMFEM", "[
     CHECK(factors[5] >= 0.8 * omfemGapAdjacentTurnFactor);
 }
 
-TEST_CASE("Test_Winding_Losses_Martinez_E42_Foil_Stack_Screens_The_Gap_Field", "[winding-losses][martinez-flat][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Martinez_E42_Foil_Stack_Screens_The_Gap_Field", "[winding-losses][martinez-flat][physical-model]" "[smoke-test]") {
     // ABT #1645: a foil turn is a thin strip that transmits the field normal to it by T = 1 / (1 + j W t / (pi delta^2))
     // (MagneticField.h, ScreeningStrip). Eight 0.2 x 20 mm foils beside a 1 mm centre gap at 200 kHz: the first foil
     // takes the gap's fringing field and screens the rest. OMFEM 2D (ref2/E42_FOIL_GAP1MM_200000.fem.json) gives the
@@ -4888,7 +4888,7 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_Frequency_Interpolation_Matches_Direct
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Martinez_Foil_Exclusion_Factor_Solved_Once_Per_Aspect", "[winding-losses][martinez-flat][abt-1914]") {
+TEST_CASE("Test_Winding_Losses_Martinez_Foil_Exclusion_Factor_Solved_Once_Per_Aspect", "[winding-losses][martinez-flat][abt-1914]" "[smoke-test]") {
     // ABT #1914: aspects above the 1..200 table (ordinary foil: 0.1 x 33 mm is 330) take a direct ~700-panel
     // collocation solve. The Martinez kernel asks for the same factor for every turn, harmonic, loss-temperature
     // iteration and ranked material, so uncached one foil design took > 9 min. The solve is memoised on the exact
@@ -4989,7 +4989,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_No_Fringing_Vs_OMFEM", "[winding-l
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Parallel_Split_Painter_Uses_The_Models_Own_Lattice", "[winding-losses][parallel-split][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Parallel_Split_Painter_Uses_The_Models_Own_Lattice", "[winding-losses][parallel-split][physical-model]" "[smoke-test]") {
     // ABT #1759 (Alf 2026-10-13): the field plot draws the winding-loss model's H, so the parallels carry the model's
     // currents: solved on the model's own image lattice (the magnetic-field mirroring), whatever the painter's DISPLAY
     // mirroring is. A display mirroring of 0 used to reach the split solver, which has no lattice to solve the strands on
@@ -5121,7 +5121,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_No_Eigen_Symbol_Is_Dynamically_Bou
 }
 #endif
 
-TEST_CASE("Test_Winding_Losses_Parallel_Split_Turns_Of_A_Winding_List_The_Same_Harmonics", "[winding-losses][parallel-split][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Parallel_Split_Turns_Of_A_Winding_List_The_Same_Harmonics", "[winding-losses][parallel-split][physical-model]" "[smoke-test]") {
     // ABT #1759: the redistribution between parallels is charged to the skin losses per solved harmonic, and a harmonic the
     // winding itself does not carry (driven by another winding, circulating between its parallels) is entered into the
     // strand's list. It was entered only where that strand's excess was non-zero, so the turns of one winding listed
@@ -5169,7 +5169,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Turns_Of_A_Winding_List_The_Same_H
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Parallel_Split_Searches_Each_Frequency_Once", "[winding-losses][parallel-split][physical-model][cost]") {
+TEST_CASE("Test_Winding_Losses_Parallel_Split_Searches_Each_Frequency_Once", "[winding-losses][parallel-split][physical-model][cost]" "[smoke-test]") {
     // ABT #2124: charging the split to the skin losses searched the split's frequencies for every (turn, solved
     // frequency, listed harmonic), so its cost grew as turns x harmonics^2 (10% of a catalogue search's final
     // simulations). Each distinct frequency is searched once per call now, whatever the number of turns.
@@ -5213,7 +5213,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Searches_Each_Frequency_Once", "[w
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Proximity_Factor_Once_Per_Winding_And_Frequency", "[winding-losses][physical-model][cost]") {
+TEST_CASE("Test_Winding_Losses_Proximity_Factor_Once_Per_Winding_And_Frequency", "[winding-losses][physical-model][cost]" "[smoke-test]") {
     // ABT #2124: the proximity loop asked get_model for every turn, which builds a fresh model, so the model's
     // proximity-factor memo (keyed by wire, frequency and temperature) started empty for every turn and the Kelvin
     // functions of Ferreira's factor were evaluated turns x harmonics times (a third of a catalogue search's final
@@ -5559,7 +5559,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Ohmic_Is_DC_Split_Redistribution_I
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Parallel_Split_Is_Resistive_Where_No_Frame_Exists", "[winding-losses][parallel-split][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Parallel_Split_Is_Resistive_Where_No_Frame_Exists", "[winding-losses][parallel-split][physical-model]" "[smoke-test]") {
     // ABT #1759 (Alf, 2026-10-11): the impedance split needs a frame for the core's reply: the neutral window frame
     // (single-window, non-toroidal cores whose turns cross the section once) or, since Alf 2026-11-09, a toroid's ring
     // frame (RING_IMPEDANCE), and since Alf 2026-11-13 a multi-window core's frame per window (ABT #2267). Turns with
@@ -5777,7 +5777,7 @@ TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Number_Closed_Form", "[win
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Number_Counts_Only_The_Own_Stack", "[winding-losses][parallel-split][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Number_Counts_Only_The_Own_Stack", "[winding-losses][parallel-split][physical-model]" "[smoke-test]") {
     // ABT #1784: n_k sums over k's own stack only (the stacks WANG_STACKED groups). On this interleaved planar design
     // (0.8 mm primary strips under the 0.2 mm slit between 3.2 mm secondary strips one layer away) the sum over every
     // flat turn of the window read n = -3.78 for PRIMARY parallel 0 turn 3 (worst -10.5, and +15.8 under a wide strip's
@@ -5807,7 +5807,7 @@ TEST_CASE("Test_Winding_Losses_Martinez_Stack_Sharing_Number_Counts_Only_The_Own
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Parallel_Stack_Excludes_Perpendicular_Field_Collectively_Vs_OMFEM", "[winding-losses][parallel-split][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Parallel_Stack_Excludes_Perpendicular_Field_Collectively_Vs_OMFEM", "[winding-losses][parallel-split][physical-model]" "[smoke-test]") {
     // ABT #1314 B: the 16 stacked parallel sheets exclude the field normal to their faces together (Martinez mutual
     // reaction, calculate_stack_sharing_numbers). Charged as isolated sheets, BINNS_LAWRENSON/ROSHEN/MARTINEZ read 399.5 W
     // at 100 kHz. ROSHEN models no residual gap, so the like-for-like reference is OMFEM 2D with one conductor per
@@ -6174,7 +6174,7 @@ TEST_CASE("Winding loss breakdown per winding sums to the total with connection 
 // quadrature instead, which puts 16 of its 256 point pairs at r = 0 (clamped to 1e-12 m). With no
 // image ring (mirroring dimension 0) and no functional gap, one turn's full solve IS its isolated
 // solve, so the two must agree.
-TEST_CASE("PEEC-2D self term of the imaged matrix is the self GMD", "[physical-model][winding-losses][peec][abt-1608]") {
+TEST_CASE("PEEC-2D self term of the imaged matrix is the self GMD", "[physical-model][winding-losses][peec][abt-1608]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     settings.set_magnetic_field_mirroring_dimension(0);
@@ -6465,7 +6465,7 @@ TEST_CASE("Test_Winding_Losses_Abt2384_Isolated_Strip_Keeps_Its_Edge_Loss", "[wi
     settings.reset();
 }
 
-TEST_CASE("Test_Winding_Losses_Abt2384_Interleaved_Litz_And_Strips_Vs_OMFEM", "[winding-losses][martinez-flat][parallel-split][abt-2384][physical-model]") {
+TEST_CASE("Test_Winding_Losses_Abt2384_Interleaved_Litz_And_Strips_Vs_OMFEM", "[winding-losses][martinez-flat][parallel-split][abt-2384][physical-model]" "[smoke-test]") {
     // ABT #2384 (user design 750372438, inputs and magnetic unchanged): PQ 35/40 DMR51W, 0.2 mm gap; primary 16 t x 4
     // parallels of litz 80 x 0.1 mm, secondary 1 t x 3 parallels of 5.5 x 0.4 mm rectangular strip, interleaved
     // P-S-P-S-P-S-P, 100 C. Reference: OMFEM 2D axisymmetric with homogenised litz (branch litz2d-2384, 960b022), 32

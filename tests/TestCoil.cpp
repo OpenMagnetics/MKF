@@ -83,7 +83,7 @@ namespace {
 auto outputFilePath = std::filesystem::path {std::source_location::current().file_name()}.parent_path().append("..").append("output");
 bool plot = true;
 
-TEST_CASE("Test_Coil_Json_0", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_0", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"bobbin":"Dummy","functionalDescription":[{"isolationSide":"primary","name":"Primary","numberParallels":1,"numberTurns":23,"wire":"Dummy"}]})";
 
     auto coilJson = json::parse(coilString);
@@ -96,7 +96,7 @@ TEST_CASE("Test_Coil_Json_0", "[constructive-model][coil][bug][smoke-test]") {
     CHECK(coil.get_functional_description()[0].get_number_parallels() == 1);
 }
 
-TEST_CASE("Test_Coil_Json_1", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_1", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"_interleavingLevel":3,"_windingOrientation":"contiguous","_layersOrientation":"overlapping","_turnsAlignment":"centered","_sectionAlignment":"centered","bobbin":{"processedDescription":{"columnDepth":0.005,"columnShape":"round","columnThickness":0.001,"wallThickness":0.001,"windingWindows":[{"coordinates":[0.01,0.0,0.0],"height":0.01,"width":0.01}]}},"functionalDescription":[{"isolationSide":"primary","name":"winding 0","numberParallels":1,"numberTurns":9,"wire":"Round 0.475 - Grade 1"}]})";
 
     auto coil = prepare_coil_from_json(coilString);
@@ -113,7 +113,7 @@ TEST_CASE("Test_Coil_Json_1", "[constructive-model][coil][bug][smoke-test]") {
     REQUIRE(!std::isnan(section.get_dimensions()[1]));
 }
 
-TEST_CASE("Test_Coil_Json_2", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_2", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"_interleavingLevel":7,"_windingOrientation":"overlapping","_layersOrientation":"overlapping","_turnsAlignment":"centered","_sectionAlignment":"centered","bobbin":{"processedDescription":{"columnDepth":0.005,"columnShape":"round","columnThickness":0.001,"wallThickness":0.001,"windingWindows":[{"coordinates":[0.01,0.0,0.0],"height":0.01,"width":0.01}]}},"functionalDescription":[{"isolationSide":"primary","name":"winding 0","numberParallels":27,"numberTurns":36,"wire":"Round 0.475 - Grade 1"}]})";
     settings.set_coil_wind_even_if_not_fit(false);
 
@@ -138,7 +138,7 @@ TEST_CASE("Test_Coil_Json_2", "[constructive-model][coil][bug][smoke-test]") {
     }
 }
 
-TEST_CASE("Test_Coil_Json_3", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_3", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"_interleavingLevel":7,"_windingOrientation":"contiguous","_layersOrientation":"overlapping","_turnsAlignment":"centered","_sectionAlignment":"centered","bobbin":{"processedDescription":{"columnDepth":0.005,"columnShape":"round","columnThickness":0.001,"wallThickness":0.001,"windingWindows":[{"coordinates":[0.01,0.0,0.0],"height":0.01,"width":0.01}]}},"functionalDescription":[{"isolationSide":"primary","name":"winding 0","numberParallels":88,"numberTurns":1,"wire":"Round 0.475 - Grade 1"}]})";
     settings.set_coil_delimit_and_compact(false);
 
@@ -167,7 +167,7 @@ TEST_CASE("Test_Coil_Json_3", "[constructive-model][coil][bug][smoke-test]") {
     }
 }
 
-TEST_CASE("Test_Coil_Json_4", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_4", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"bobbin":{"distributorsInfo":null,"functionalDescription":null,"manufacturerInfo":null,"name":null,"processedDescription":{"columnDepth":0.006,"columnShape":"rectangular","columnThickness":0,"columnWidth":0.0032500000000000003,"coordinates":[0,0,0],"pins":null,"wallThickness":0,"windingWindows":[{"angle":360,"area":0.0002835287369864788,"coordinates":[0.0095,0,0],"height":null,"radialHeight":0.0095,"sectionsAlignment":"outerOrBottom","sectionsOrientation":"contiguous","shape":"round","width":null}]}},"functionalDescription":[{"connections":null,"isolationSide":"primary","name":"Primary","numberParallels":1,"numberTurns":27,"wire":{"coating":{"breakdownVoltage":2700,"grade":1,"material":null,"numberLayers":null,"temperatureRating":null,"thickness":null,"thicknessLayers":null,"type":"enamelled"},"conductingArea":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":4.116868676970209e-7},"conductingDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.000724},"conductingHeight":null,"conductingWidth":null,"edgeRadius":null,"manufacturerInfo":{"cost":null,"datasheetUrl":null,"family":null,"name":"Nearson","orderCode":null,"reference":null,"status":null},"material":"copper","name":"Round 21.0 - Single Build","numberConductors":1,"outerDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.000757},"outerHeight":null,"outerWidth":null,"standard":"NEMA MW 1000 C","standardName":"21 AWG","strand":null,"type":"round"}},{"connections":null,"isolationSide":"secondary","name":"Secondary","numberParallels":1,"numberTurns":27,"wire":{"coating":{"breakdownVoltage":5000,"grade":2,"material":null,"numberLayers":null,"temperatureRating":null,"thickness":null,"thicknessLayers":null,"type":"enamelled"},"conductingArea":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":4.620411001469214e-7},"conductingDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.000767},"conductingHeight":null,"conductingWidth":null,"edgeRadius":null,"manufacturerInfo":{"cost":null,"datasheetUrl":null,"family":null,"name":"Nearson","orderCode":null,"reference":null,"status":null},"material":"copper","name":"Round 20.5 - Heavy Build","numberConductors":1,"outerDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.000831},"outerHeight":null,"outerWidth":null,"standard":"NEMA MW 1000 C","standardName":"20.5 AWG","strand":null,"type":"round"}}],"layersDescription":null,"sectionsDescription": null, "turnsDescription":null,"_turnsAlignment":{"Primary section 0":"spread","Secondary section 0":"spread"},"_layersOrientation":{"Primary section 0":"overlapping","Secondary section 0":"overlapping"}})";
 
     std::vector<size_t> pattern = {0, 1};
@@ -235,7 +235,7 @@ TEST_CASE("Test_Coil_Json_4", "[constructive-model][coil][bug][smoke-test]") {
     REQUIRE(bool(coil.get_turns_description()));
 }
 
-TEST_CASE("Test_Coil_Json_5", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_5", "[constructive-model][coil][bug]") {
     auto json_path_180 = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_coil_json_5_180.json");
     std::ifstream json_file_180(json_path_180);
     std::string coilString((std::istreambuf_iterator<char>(json_file_180)), std::istreambuf_iterator<char>());
@@ -306,7 +306,7 @@ TEST_CASE("Test_Coil_Json_5", "[constructive-model][coil][bug][smoke-test]") {
     REQUIRE(bool(coil.are_sections_and_layers_fitting()));
 }
 
-TEST_CASE("Test_Coil_Json_6", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_6", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"_sectionsAlignment":"spread","_turnsAlignment":"centered","bobbin":{"distributorsInfo":null,"functionalDescription":null,"manufacturerInfo":null,"name":null,"processedDescription":{"columnDepth":0.0075,"columnShape":"rectangular","columnThickness":0.0,"columnWidth":0.0026249999999999997,"coordinates":[0.0,0.0,0.0],"pins":null,"wallThickness":0.0,"windingWindows":[{"angle":360.0,"area":0.00017203361371057708,"coordinates":[0.0074,0.0,0.0],"height":null,"radialHeight":0.0074,"sectionsAlignment":"spread","sectionsOrientation":"contiguous","shape":"round","width":null}]}},"functionalDescription":[{"isolationSide":"primary","name":"primary","numberParallels":1,"numberTurns":15,"wire":{"coating":{"breakdownVoltage":2700.0,"grade":1,"material":null,"numberLayers":null,"temperatureRating":null,"thickness":null,"thicknessLayers":null,"type":"enamelled"},"conductingArea":null,"conductingDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.00125},"conductingHeight":null,"conductingWidth":null,"edgeRadius":null,"manufacturerInfo":null,"material":"copper","name":"Round 1.25 - Grade 1","numberConductors":1,"outerDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.001316},"outerHeight":null,"outerWidth":null,"standard":"IEC 60317","standardName":"1.25 mm","strand":null,"type":"round"}},{"isolationSide":"secondary","name":"secondary","numberParallels":1,"numberTurns":15,"wire":{"coating":{"breakdownVoltage":2700.0,"grade":1,"material":null,"numberLayers":null,"temperatureRating":null,"thickness":null,"thicknessLayers":null,"type":"enamelled"},"conductingArea":null,"conductingDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.00125},"conductingHeight":null,"conductingWidth":null,"edgeRadius":null,"manufacturerInfo":null,"material":"copper","name":"Round 1.25 - Grade 1","numberConductors":1,"outerDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.001316},"outerHeight":null,"outerWidth":null,"standard":"IEC 60317","standardName":"1.25 mm","strand":null,"type":"round"}}]})";
 
     CoilWindingConfig config;
@@ -322,7 +322,7 @@ TEST_CASE("Test_Coil_Json_6", "[constructive-model][coil][bug][smoke-test]") {
     to_json(result, coil);
 }
 
-TEST_CASE("Test_Coil_Json_7", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_7", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"bobbin":{"distributorsInfo":null,"functionalDescription":null,"manufacturerInfo":null,"name":null,"processedDescription":{"columnDepth":0.00356,"columnShape":"rectangular","columnThickness":0,"columnWidth":0.0022725,"coordinates":[0,0,0],"pins":null,"wallThickness":0,"windingWindows":[{"angle":360,"area":0.0000637587014444212,"coordinates":[0.004505,0,0],"height":null,"radialHeight":0.004505,"sectionsAlignment":"innerOrTop","sectionsOrientation":"overlapping","shape":"round","width":null}]}},"functionalDescription":[{"connections":null,"isolationSide":"primary","name":"Primary","numberParallels":3,"numberTurns":55,"wire":{"coating":{"breakdownVoltage":1220,"grade":1,"material":null,"numberLayers":null,"temperatureRating":null,"thickness":null,"thicknessLayers":null,"type":"enamelled"},"conductingArea":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":8.042477193189871e-8},"conductingDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.000323,"minimum":0.00031800000000000003,"nominal":0.00032},"conductingHeight":null,"conductingWidth":null,"edgeRadius":null,"manufacturerInfo":{"cost":null,"datasheetUrl":null,"family":null,"name":"Elektrisola","orderCode":null,"reference":null,"status":null},"material":"copper","name":"Round 28.0 - Single Build","numberConductors":1,"outerDiameter":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.000356,"minimum":0.00033800000000000003,"nominal":0.000347},"outerHeight":null,"outerWidth":null,"standard":"NEMA MW 1000 C","standardName":"28 AWG","strand":null,"type":"round"}}],"layersDescription":null,"sectionsDescription":null,"turnsDescription":null,"_turnsAlignment":["spread"],"_layersOrientation":["overlapping"]})";
 
     CoilWindingConfig config;
@@ -431,7 +431,7 @@ TEST_CASE("Test_Coil_Json_9", "[constructive-model][coil][bug][smoke-test]") {
     CHECK(!result.empty());
 }
 
-TEST_CASE("Test_Coil_Json_10", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_10", "[constructive-model][coil][bug]") {
     auto json_path_359 = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_coil_json_10_359.json");
     std::ifstream json_file_359(json_path_359);
     std::string coilString((std::istreambuf_iterator<char>(json_file_359)), std::istreambuf_iterator<char>());
@@ -480,7 +480,7 @@ TEST_CASE("Test_Coil_Json_10", "[constructive-model][coil][bug][smoke-test]") {
     CHECK(!result.empty());
 }
 
-TEST_CASE("Test_Coil_Json_11", "[constructive-model][coil][bug][smoke-test]") {
+TEST_CASE("Test_Coil_Json_11", "[constructive-model][coil][bug]") {
     std::string coilString = R"({"bobbin":{"distributorsInfo":null,"functionalDescription":null,"manufacturerInfo":null,"name":null,"processedDescription":{"columnDepth":0.006175,"columnShape":"round","columnThickness":0,"columnWidth":0.006175,"coordinates":[0,0,0],"pins":null,"wallThickness":0,"windingWindows":[{"angle":null,"area":0.000041283000000000004,"coordinates":[0.0098875,0,0],"height":0.00556,"radialHeight":null,"sectionsAlignment":"innerOrTop","sectionsOrientation":"contiguous","shape":"rectangular","width":0.007425000000000001}]}},"functionalDescription":[{"connections":null,"isolationSide":"primary","name":"primary","numberParallels":1,"numberTurns":5,"wire":{"coating":null,"conductingArea":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":1.2293100000000003e-7},"conductingDiameter":null,"conductingHeight":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0000522},"conductingWidth":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0023550000000000008},"edgeRadius":null,"manufacturerInfo":null,"material":"copper","name":"Planar 52.20 \u00b5m","numberConductors":1,"outerDiameter":null,"outerHeight":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0000522},"outerWidth":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0023550000000000008},"standard":"IPC-6012","standardName":"1.5 oz.","strand":null,"type":"planar"}},{"connections":null,"isolationSide":"secondary","name":"SECONDARY","numberParallels":1,"numberTurns":3,"wire":{"coating":null,"conductingArea":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":1.2449700000000003e-7},"conductingDiameter":null,"conductingHeight":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0000348},"conductingWidth":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.003577500000000001},"edgeRadius":null,"manufacturerInfo":null,"material":"copper","name":"Planar 34.80 \u00b5m","numberConductors":1,"outerDiameter":null,"outerHeight":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0000348},"outerWidth":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.003577500000000001},"standard":"IPC-6012","standardName":"1 oz.","strand":null,"type":"planar"}}],"layersDescription":null,"sectionsDescription":null,"turnsDescription":null,"_turnsAlignment":["spread","spread","spread","spread"],"_layersOrientation":["contiguous","contiguous","contiguous","contiguous"],"_interlayerInsulationThickness":0,"_intersectionInsulationThickness":0.0001})";
 
     std::vector<size_t> pattern = {0, 1, 0, 1};
@@ -550,7 +550,7 @@ TEST_CASE("Test_Coil_Json_11", "[constructive-model][coil][bug][smoke-test]") {
 
 // ABT #1614: delimit_and_compact read turnsInLayer[0] of a conduction layer without checking that the
 // layer had any turns (an out-of-bounds read of an empty vector). A layer with no turns now throws.
-TEST_CASE("Test_Delimit_And_Compact_Throws_On_A_Conduction_Layer_Without_Turns", "[constructive-model][coil][abt-1614]") {
+TEST_CASE("Test_Delimit_And_Compact_Throws_On_A_Conduction_Layer_Without_Turns", "[constructive-model][coil][abt-1614]" "[smoke-test]") {
     settings.reset();
     // Two windings, so that emptying the first conduction layer still leaves turns and the throw
     // comes from the emptied layer, not from a coil with no turns at all.
@@ -598,7 +598,7 @@ TEST_CASE("Test_Preload_Margins_Twice_The_Second_Preload_Wins", "[constructive-m
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin]") {
     settings.reset();
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
@@ -687,7 +687,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered"
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -815,7 +815,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Centered_
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -919,7 +919,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top", "[c
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -1051,7 +1051,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Top_Three
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -1155,7 +1155,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom", 
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -1287,7 +1287,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Bottom_Th
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -1405,7 +1405,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread", 
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -1551,7 +1551,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Horizontal_Spread_Th
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -1639,7 +1639,7 @@ TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered", "
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -1765,7 +1765,7 @@ TEST_CASE("Test_Add_Margin_Inner_No_Filling_Then_Filling_Horizontal_Centered_Thr
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -1853,7 +1853,7 @@ TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered", "
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -1979,7 +1979,7 @@ TEST_CASE("Test_Add_Margin_Outer_No_Filling_Then_Filling_Horizontal_Centered_Thr
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -2067,7 +2067,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered", 
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 25, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -2193,7 +2193,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Horizontal_Centered_Th
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -2277,7 +2277,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered", 
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -2405,7 +2405,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Centered_Th
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -2488,7 +2488,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -2614,7 +2614,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Top_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -2697,7 +2697,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom", "[
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -2823,7 +2823,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Bottom_Thre
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -2912,7 +2912,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread", "[
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -3048,7 +3048,7 @@ TEST_CASE("Test_Add_Margin_Centered_No_Filling_Then_Filling_Vertical_Spread_Thre
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -3132,7 +3132,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -3258,7 +3258,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Centered_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -3342,7 +3342,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner", "[constr
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -3468,7 +3468,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Inner_Three_Diff
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -3552,7 +3552,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer", "[constr
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -3678,7 +3678,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Outer_Three_Diff
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -3768,7 +3768,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread", "[const
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -3904,7 +3904,7 @@ TEST_CASE("Test_Add_Margin_Top_No_Filling_Then_Filling_Vertical_Spread_Three_Dif
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -3988,7 +3988,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered", "[
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -4111,7 +4111,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Centered_Thre
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -4195,7 +4195,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -4321,7 +4321,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Inner_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -4405,7 +4405,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -4531,7 +4531,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Outer_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -4621,7 +4621,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread", "[co
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -4757,7 +4757,7 @@ TEST_CASE("Test_Add_Margin_Bottom_No_Filling_Then_Filling_Vertical_Spread_Three_
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -4841,7 +4841,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered", "[
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -4967,7 +4967,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Centered_Thre
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -5051,7 +5051,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -5177,7 +5177,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Inner_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -5261,7 +5261,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer", "[con
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -5387,7 +5387,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Outer_Three_D
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {47};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -5477,7 +5477,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread", "[co
     settings.reset();
 }
 
-TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin][smoke-test]") {
+TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread_Three_Different_Margins", "[constructive-model][coil][margin]") {
     std::vector<int64_t> numberTurns = {34, 12, 10};
     std::vector<int64_t> numberParallels = {1, 1, 1};
     uint8_t interleavingLevel = 1;
@@ -5613,7 +5613,7 @@ TEST_CASE("Test_Add_Margin_Spread_No_Filling_Then_Filling_Vertical_Spread_Three_
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {42};
     std::vector<int64_t> numberParallels = {3};
     double bobbinHeight = 0.01;
@@ -5626,7 +5626,7 @@ TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels", "[constructive-m
     OpenMagneticsTesting::check_sections_description(coil, numberTurns, numberParallels, interleavingLevel);
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels_Not_Balanced", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels_Not_Balanced", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {41};
     std::vector<int64_t> numberParallels = {3};
     double bobbinHeight = 0.01;
@@ -5639,7 +5639,7 @@ TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels_Not_Balanced", "[c
     OpenMagneticsTesting::check_sections_description(coil, numberTurns, numberParallels, interleavingLevel);
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Turns", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Turns", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {2};
     std::vector<int64_t> numberParallels = {7};
     double bobbinHeight = 0.01;
@@ -5652,7 +5652,7 @@ TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Turns", "[constructive-model][coil]
     OpenMagneticsTesting::check_sections_description(coil, numberTurns, numberParallels, interleavingLevel);
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {2};
     std::vector<int64_t> numberParallels = {7};
     double bobbinHeight = 0.01;
@@ -5665,7 +5665,7 @@ TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels", "[constructive-model][c
     OpenMagneticsTesting::check_sections_description(coil, numberTurns, numberParallels, interleavingLevel);
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels_Multiwinding", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels_Multiwinding", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {2, 5};
     std::vector<int64_t> numberParallels = {7, 7};
     double bobbinHeight = 0.01;
@@ -5678,7 +5678,7 @@ TEST_CASE("Test_Wind_By_Section_Wind_By_Full_Parallels_Multiwinding", "[construc
     OpenMagneticsTesting::check_sections_description(coil, numberTurns, numberParallels, interleavingLevel);
 }
 
-TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels_Not_Balanced_Vertical", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Wind_By_Consecutive_Parallels_Not_Balanced_Vertical", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {41};
     std::vector<int64_t> numberParallels = {3};
     double bobbinHeight = 0.01;
@@ -5865,7 +5865,7 @@ TEST_CASE("Test_Wind_By_Section_With_Insulation_Sections", "[constructive-model]
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Section_Pattern", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Section_Pattern", "[constructive-model][coil][rectangular-winding-window]") {
     std::vector<int64_t> numberTurns = {21, 21};
     std::vector<int64_t> numberParallels = {2, 2};
     double bobbinHeight = 0.01;
@@ -5953,7 +5953,7 @@ TEST_CASE("Test_Wind_By_Layers_Exact_Fit_Section_Keeps_Its_Last_Layer_And_Turn",
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer","[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer","[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -5973,7 +5973,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer","[constructive-model]
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -5992,7 +5992,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers", "[constructive-mode
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer_Two_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer_Two_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6011,7 +6011,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_One_Layer_Two_Parallels", "[cons
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers_Two_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers_Two_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6030,7 +6030,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_One_Section_Two_Layers_Two_Parallels", "[con
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_Two_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_Two_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6049,7 +6049,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_Two_Parallels", "[co
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_One_Parallel", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_One_Parallel", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6068,7 +6068,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_One_Parallel", "[cons
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_Two_Parallels", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_Two_Parallels", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6087,7 +6087,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_One_Layer_Two_Parallels", "[con
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_One_Parallel", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_One_Parallel", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6106,7 +6106,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Two_Sections_Two_Layers_One_Parallel", "[con
     OpenMagneticsTesting::check_layers_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Horizontal_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Horizontal_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6126,7 +6126,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Horizontal_Layers", "[const
     OpenMagneticsTesting::check_layers_description(coil, layersOrientation);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Vertical_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Vertical_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6147,7 +6147,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Vertical_Winding_Vertical_Layers", "[constru
     OpenMagneticsTesting::check_layers_description(coil, layersOrientation);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Horizontal_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Horizontal_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6168,7 +6168,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Horizontal_Layers", "[con
     OpenMagneticsTesting::check_layers_description(coil, layersOrientation);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Vertical_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Vertical_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6189,7 +6189,7 @@ TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding_Vertical_Layers", "[const
     OpenMagneticsTesting::check_layers_description(coil, layersOrientation);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Wind_Horizontal_Winding", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6251,7 +6251,7 @@ TEST_CASE("Test_Wind_By_Layers_Random", "[constructive-model][coil][rectangular-
     }
 }
 
-TEST_CASE("Test_Wind_By_Layers_With_Insulation_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_With_Insulation_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -6317,7 +6317,7 @@ TEST_CASE("Test_External_Insulation_Layers", "[constructive-model][coil][rectang
     CHECK_NOTHROW(coil.set_insulation_layers(insulationLayers));
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     std::vector<int64_t> numberTurns = {7};
     std::vector<int64_t> numberParallels = {1};
@@ -6605,7 +6605,7 @@ TEST_CASE("Test_Wind_By_Turn_Random_Multiwinding_4", "[constructive-model][coil]
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Turn_Random_Multiwinding_5", "[constructive-model][coil][rectangular-winding-window]") {
+TEST_CASE("Test_Wind_By_Turn_Random_Multiwinding_5", "[constructive-model][coil][rectangular-winding-window]" "[smoke-test]") {
     settings.set_coil_wind_even_if_not_fit(false);
     std::vector<int64_t> numberTurns = {16};
     std::vector<int64_t> numberParallels = {3};
@@ -6722,7 +6722,7 @@ TEST_CASE("Test_Wind_By_Turn_Random_Multiwinding_7", "[constructive-model][coil]
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Rectangular_No_Bobbin", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Rectangular_No_Bobbin", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(false);
     std::vector<int64_t> numberTurns = {7};
     std::vector<int64_t> numberParallels = {1};
@@ -6758,7 +6758,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Rectangular_No_Bobbin", 
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     // settings.set_coil_delimit_and_compact(false);
     settings.set_coil_try_rewind(false);
     settings.set_coil_wind_even_if_not_fit(true);
@@ -6827,7 +6827,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers", "[constr
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Two_Times", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Two_Times", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -6933,7 +6933,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Two_Times"
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_Core", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_Core", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -6999,7 +6999,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_C
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_Core_Contiguous", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_Core_Contiguous", "[constructive-model][coil][rectangular-winding-window]") {
     // settings.set_coil_delimit_and_compact(false);
     // settings.set_coil_try_rewind(false);
     settings.set_coil_wind_even_if_not_fit(true);
@@ -7067,7 +7067,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Toroidal_C
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Primary", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Primary", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7133,7 +7133,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Primary", "[cons
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Secondary", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Secondary", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7199,7 +7199,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_Only_Secondary", "[co
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Contiguous_Layers", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Contiguous_Layers", "[constructive-model][coil][rectangular-winding-window]") {
     // settings.set_coil_delimit_and_compact(false);
     // settings.set_coil_try_rewind(false);
     settings.set_coil_wind_even_if_not_fit(true);
@@ -7268,7 +7268,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_All_Layers_Contiguous
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7334,7 +7334,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections", "[co
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Interleaved", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Interleaved", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7417,7 +7417,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Interl
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Contiguous", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Contiguous", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7482,7 +7482,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Sections_Contig
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Layers_Toroidal_Core", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Layers_Toroidal_Core", "[constructive-model][coil][round-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {20, 20};
     std::vector<int64_t> numberParallels = {3, 3};
@@ -7614,7 +7614,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterSections_All_Layers_Toroidal
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_And_InterSections_All_Sections", "[constructive-model][coil][rectangular-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_And_InterSections_All_Sections", "[constructive-model][coil][rectangular-winding-window]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {50, 50};
     std::vector<int64_t> numberParallels = {3, 2};
@@ -7681,7 +7681,7 @@ TEST_CASE("Test_Wind_By_Turn_Change_Insulation_InterLayers_And_InterSections_All
     }
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Large_Layer_Toroidal", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Large_Layer_Toroidal", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7717,7 +7717,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Large_Layer_Toroidal", "[const
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Full_Layer_Toroidal", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Full_Layer_Toroidal", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7752,7 +7752,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Full_Layer_Toroidal", "[constr
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_Two_Layers_Toroidal", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_Two_Layers_Toroidal", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7787,7 +7787,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_Two_Layers_Toroidal", "[constructi
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7827,7 +7827,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Cent
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7868,7 +7868,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Top"
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7909,7 +7909,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Bott
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7952,7 +7952,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_One_Section_One_Layer_Toroidal_Contiguous_Spre
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Contiguous_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Contiguous_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -7994,7 +7994,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Contiguous_Cen
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -8033,7 +8033,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_Two_Sections_One_Layer_Toroidal_Overlapping_Ce
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Turn_Wind_Four_Sections_One_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turn_Wind_Four_Sections_One_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     settings.set_coil_delimit_and_compact(false);
@@ -8074,7 +8074,7 @@ TEST_CASE("Test_Wind_By_Turn_Wind_Four_Sections_One_Layer_Toroidal_Overlapping_C
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8122,7 +8122,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top", "[const
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8169,7 +8169,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Bottom", "[co
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8214,7 +8214,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Centered", "[
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8257,7 +8257,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread", "[co
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8302,7 +8302,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top", "[co
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8347,7 +8347,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Bottom", "
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8389,7 +8389,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Centered",
     // Not clearly what this combination should do, so I check nothing
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8434,7 +8434,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Spread", "
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8479,7 +8479,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top", "
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8524,7 +8524,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Bottom"
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8565,7 +8565,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Centere
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8610,7 +8610,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Spread"
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8655,7 +8655,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top",
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8700,7 +8700,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Botto
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8745,7 +8745,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Cente
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8790,7 +8790,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Sprea
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8834,7 +8834,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top", "
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Bottom", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Bottom", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8879,7 +8879,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Bottom"
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Centered", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Centered", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8924,7 +8924,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Centere
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -8969,7 +8969,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread"
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Different_Wires", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Different_Wires", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 20, 20};
@@ -9017,7 +9017,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Different_Wir
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Different_Wires", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Different_Wires", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 20, 20};
@@ -9065,7 +9065,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Different_Wire
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Huge_Wire", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Huge_Wire", "[constructive-model][coil][round-winding-window]") {
     std::vector<int64_t> numberTurns = {3};
     std::vector<int64_t> numberParallels = {1};
     uint8_t interleavingLevel = 1;
@@ -9110,7 +9110,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Huge_Wire", "[constructiv
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Rectangular_Wire", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Rectangular_Wire", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {11, 90};
@@ -9153,7 +9153,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Rectangular_W
     // Check this one manually, checking collision between two rotated rectangles is not worth it
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Rectangular_Wire", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Rectangular_Wire", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {6, 90};
@@ -9184,7 +9184,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Rectangular_Wi
     CHECK(coil.get_last_fit_failure().find("need 2 rings") != std::string::npos);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9242,7 +9242,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Top_Margin", 
 // ordinal flat across groups; under the old flat interleaved keying (with preload_margins'
 // duplicated entries) the second group read the FIRST group's margin rows, so its sections
 // carried the wrong margins. One winding per group makes the expected mapping unambiguous.
-TEST_CASE("Test_Abt720_MultiGroup_Toroidal_Margins_Keyed_Per_Group", "[constructive-model][coil][round-winding-window][margin][abt720]") {
+TEST_CASE("Test_Abt720_MultiGroup_Toroidal_Margins_Keyed_Per_Group", "[constructive-model][coil][round-winding-window][margin][abt720]" "[smoke-test]") {
     settings.reset();
     settings.set_coil_equalize_margins(false);
     std::vector<int64_t> numberTurns = {20, 15};
@@ -9313,7 +9313,7 @@ TEST_CASE("Test_Abt720_MultiGroup_Toroidal_Margins_Keyed_Per_Group", "[construct
 // turns move by the narrower bars alone (turn 0: a 2.42 deg bar instead of 3.87 deg, four rings deep).
 // Every turn is checked to clear its bars (perpendicular distance >= m + r_w) and not to overlap
 // another turn.
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9364,7 +9364,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Top_Top_Margin
     OpenMagneticsTesting::check_turns_clear_toroidal_bars(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9415,7 +9415,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Bottom_Top_Mar
     OpenMagneticsTesting::check_turns_clear_toroidal_bars(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9466,7 +9466,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Centered_Top_M
     OpenMagneticsTesting::check_turns_clear_toroidal_bars(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9517,7 +9517,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top_Mar
     OpenMagneticsTesting::check_turns_clear_toroidal_bars(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread_Margin", "[constructive-model][coil][round-winding-window][margin][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread_Margin", "[constructive-model][coil][round-winding-window][margin]") {
     settings.set_coil_equalize_margins(false);
     clear_databases();
     settings.set_use_toroidal_cores(true);
@@ -9568,7 +9568,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Spread_
     OpenMagneticsTesting::check_turns_clear_toroidal_bars(coil);
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top_Additional_Coordinates", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Contiguous_Spread_Top_Additional_Coordinates", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -9816,7 +9816,7 @@ TEST_CASE("Test_Toroidal_Rewind_Keeps_Additional_Coordinates", "[constructive-mo
     settings.reset();
 }
 
-TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread_Top_Additional_Coordinates", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread_Top_Additional_Coordinates", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.set_use_toroidal_cores(true);
     std::vector<int64_t> numberTurns = {60, 42, 33};
@@ -9869,7 +9869,7 @@ TEST_CASE("Test_Wind_Three_Sections_Two_Layer_Toroidal_Overlapping_Spread_Top_Ad
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_Two_Sections_Toroidal_Default_Alignment_Spreads", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Two_Sections_Toroidal_Default_Alignment_Spreads", "[constructive-model][coil][round-winding-window]") {
     // Verify that a toroidal coil built without explicit sectionAlignment (e.g. CMC path)
     // defaults to SPREAD, placing 2 equal windings at ~90° and ~270°.
     clear_databases();
@@ -9920,7 +9920,7 @@ TEST_CASE("Test_Wind_Two_Sections_Toroidal_Default_Alignment_Spreads", "[constru
     OpenMagneticsTesting::check_turns_description(coil);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_One_Layer", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_One_Layer", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10080,7 +10080,7 @@ TEST_CASE("Test_Wind_Real_Winding_Planar_Dispatches_To_Wind_Planar", "[construct
 
 // A track wider than the window minus its clearances fits ZERO turns per layer -> one turn per layer, one layer per
 // turn (a size_t underflow made this 1 layer for the whole winding).
-TEST_CASE("Test_Plan_Planar_Stackup_One_Turn_Per_Layer_For_Wide_Tracks", "[constructive-model][coil][planar]") {
+TEST_CASE("Test_Plan_Planar_Stackup_One_Turn_Per_Layer_For_Wide_Tracks", "[constructive-model][coil][planar]" "[smoke-test]") {
     settings.reset();
     auto bobbin = OpenMagnetics::Bobbin::create_quick_bobbin(0.01, 0.014);   // 14 mm window
     OpenMagnetics::Wire wide; wide.set_nominal_value_conducting_width(0.012); wide.set_nominal_value_outer_width(0.012);
@@ -10122,7 +10122,7 @@ TEST_CASE("Test_Wind_Planar_Real_Winding_Requires_Pcb", "[constructive-model][co
     settings.set_coil_use_real_winding_geometry(false);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Layers", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Layers", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10160,7 +10160,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Layers", "[constructive-model][coil][p
     REQUIRE(layersDescription.size() == 3);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10206,7 +10206,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings", "[constructive-model][coil]
     REQUIRE(1 == layersDescription[2].get_partial_windings()[0].get_parallels_proportion()[0]);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10260,7 +10260,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved", "
     REQUIRE(0.5 == layersDescription[6].get_partial_windings()[0].get_parallels_proportion()[0]);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved_Odd_Turns", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved_Odd_Turns", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10314,7 +10314,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_No_Interleaved_Odd
     REQUIRE(1.0 / 3 == layersDescription[6].get_partial_windings()[0].get_parallels_proportion()[0]);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10368,7 +10368,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Tu
     REQUIRE(1.0 / 3 == layersDescription[6].get_partial_windings()[0].get_parallels_proportion()[0]);
 }
 
-TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns_With_Insulation", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns_With_Insulation", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10435,7 +10435,7 @@ TEST_CASE("Test_Wind_By_Layers_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Tu
     REQUIRE(1.0 / 3 == layersDescription[6].get_partial_windings()[0].get_parallels_proportion()[0]);
 }
 
-TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10489,7 +10489,7 @@ TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer", "[constructive-model][coil][pla
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns_With_Insulation", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Turns_With_Insulation", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10551,7 +10551,7 @@ TEST_CASE("Test_Wind_By_Turns_Planar_Two_Windings_Two_Layers_Interleaved_Odd_Tur
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Planar_Many_Layers", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Planar_Many_Layers", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10614,7 +10614,7 @@ TEST_CASE("Test_Wind_By_Turns_Planar_Many_Layers", "[constructive-model][coil][p
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer_Distance_To_Core", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer_Distance_To_Core", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10668,7 +10668,7 @@ TEST_CASE("Test_Wind_By_Turns_Planar_One_Layer_Distance_To_Core", "[constructive
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Planar_Many_Layers_Magnetic_Field", "[constructive-model][coil][planar][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Planar_Many_Layers_Magnetic_Field", "[constructive-model][coil][planar]") {
     settings.set_coil_wind_even_if_not_fit(false);
     settings.set_coil_try_rewind(false);
 
@@ -10761,7 +10761,7 @@ TEST_CASE("Test_Get_Round_Wire_From_Dc_Resistance", "[constructive-model][coil][
     REQUIRE(wires[1].get_name().value() == "Round 0.106 - Grade 1");
 }
 
-TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -10819,7 +10819,7 @@ TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together", "[constructive-model][c
     }
 }
 
-TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together_One_Not", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together_One_Not", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5, 12};
     std::vector<int64_t> numberParallels = {2, 2, 3};
@@ -10882,7 +10882,7 @@ TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together_One_Not", "[constructive-
     }
 }
 
-TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -10939,7 +10939,7 @@ TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together", "[constructive-model][coi
     }
 }
 
-TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together_One_Not", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together_One_Not", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5, 12};
     std::vector<int64_t> numberParallels = {2, 2, 3};
@@ -10998,7 +10998,7 @@ TEST_CASE("Test_Wind_By_Layers_Two_Windings_Together_One_Not", "[constructive-mo
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Two_Windings_Together", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Two_Windings_Together", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -11055,7 +11055,7 @@ TEST_CASE("Test_Wind_By_Turns_Two_Windings_Together", "[constructive-model][coil
     }
 }
 
-TEST_CASE("Test_Wind_By_Turns_Two_Windings_Together_One_Not", "[constructive-model][coil][groups][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Two_Windings_Together_One_Not", "[constructive-model][coil][groups]") {
     settings.set_coil_wind_even_if_not_fit(true);
     std::vector<int64_t> numberTurns = {5, 5, 12};
     std::vector<int64_t> numberParallels = {2, 2, 3};
@@ -11320,7 +11320,7 @@ TEST_CASE("Test_Toroidal_Compaction_Syncs_Turn_Rotation_To_Polar_Angle", "[toroi
     CHECK(shiftedTurns > 0);
 }
 
-TEST_CASE("Test_Coil_Compacting_Tertiary_Winding", "[constructive-model][coil][bug][visualization]") {
+TEST_CASE("Test_Coil_Compacting_Tertiary_Winding", "[constructive-model][coil][bug][visualization]" "[smoke-test]") {
     auto testDataPath = get_test_data_path(std::source_location::current(), "bug_coil_compacting.json");
     std::ifstream file(testDataPath);
     REQUIRE(file.good());
@@ -12449,7 +12449,7 @@ TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous", "[constructive-model][coi
     settings.reset();
 }
 
-TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous_Rectangular_Wire", "[constructive-model][coil][real-geometry]") {
+TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous_Rectangular_Wire", "[constructive-model][coil][real-geometry]" "[smoke-test]") {
     // ABT #427, the case round wire CANNOT test. Every axis decision in the connection model — the
     // turn axis in the blocking and in apply_connection_reserved_space, the layer axis for the lead
     // length in WindingOhmicLosses — reads index 0 or index 1 of a marker's dimensions depending on
@@ -13164,7 +13164,7 @@ TEST_CASE("Test_Real_Geometry_Connection_Resistance_Is_Centerline_Geometry", "[c
     }
 }
 
-TEST_CASE("Test_Real_Geometry_Connection_Skin_Losses", "[constructive-model][coil][real-geometry]") {
+TEST_CASE("Test_Real_Geometry_Connection_Skin_Losses", "[constructive-model][coil][real-geometry]" "[smoke-test]") {
     // Option A (ABT #492): connection copper (terminal leads, layer-to-layer links, YZ-face
     // dragbacks) gets the isolated-conductor skin correction per harmonic — the same per-meter
     // machinery, above-DC convention and routed lengths as the DC stage, at each parallel's DC
@@ -13587,7 +13587,7 @@ TEST_CASE("Test_Foil_Parallels_Are_N_Filar", "[constructive-model][coil][real-ge
     settings.reset();
 }
 
-TEST_CASE("Test_Foil_Layer_Pitch_Includes_The_Interleaved_Film", "[constructive-model][coil][foil][regression]") {
+TEST_CASE("Test_Foil_Layer_Pitch_Includes_The_Interleaved_Film", "[constructive-model][coil][foil][regression]" "[smoke-test]") {
     // A foil is wound together with an insulating film -- foil winding machines run two
     // synchronised de-reelers and lay one film per turn interval -- so the layer pitch is the
     // foil PLUS that film, and the published homogenisation convention says the same thing:
@@ -14259,7 +14259,7 @@ TEST_CASE("Test_Single_Layer_Winding_Emits_Terminal_Leads",
 }
 
 TEST_CASE("Test_Centered_Single_Turn_Toroidal_Emits_Outer_Crossing",
-          "[constructive-model][coil][toroid][single-turn]") {
+          "[constructive-model][coil][toroid][single-turn]" "[smoke-test]") {
     // Toroid whose single turn's wire OD exceeds the winding-window radial height ->
     // wind() takes the build_centered_single_turn_toroidal() special path (skips the
     // sections/layers fit pipeline). That path must still emit the outer XY-plane
@@ -14611,7 +14611,7 @@ TEST_CASE("Test_Core_Window_Winding_Order_Reaches_Autocompleted_Bobbin",
 // annulus, and the printed conductor is 0.36 mm wide, so MKF was correctly refusing an impossible
 // geometry — it just never said so, and wind()'s bool is discarded by magnetic_autocomplete. Pin
 // both halves: the refusal still happens, and it now names the conductor, the window and the gap.
-TEST_CASE("Test_Molded_Small_Body_Refusal_Names_The_Reason", "[constructive-model][coil][molded][abt930]") {
+TEST_CASE("Test_Molded_Small_Body_Refusal_Names_The_Reason", "[constructive-model][coil][molded][abt930]" "[smoke-test]") {
     settings.reset();
     auto build = [](double postF, double cavityE, int64_t turns, double wireWidth) {
         json shapeJson = {
@@ -15673,7 +15673,7 @@ TEST_CASE("Test_Spread_Is_Fence_Post_And_Keeps_Bundles_Together", "[constructive
 // alignment asked for, and the wind must succeed. Ideal winding keeps the alignment it was
 // given.
 TEST_CASE("Test_Real_Winding_Spreads_Every_Layer_Without_Blocked_Slots",
-          "[constructive-model][coil][real-winding][spread][abt2232]") {
+          "[constructive-model][coil][real-winding][spread][abt2232]" "[smoke-test]") {
     settings.reset();
     auto buildProbe = []() {
         OpenMagnetics::Winding winding;
@@ -15982,7 +15982,7 @@ TEST_CASE("Test_Abt726_Contiguous_Terminal_Leads_Stay_Out_Of_The_Margin", "[cons
 // so before any wind it read 1 no matter what was requested, and after set_interleaving_level
 // it kept returning the stale wound value — MagneticAdviser's level-1 retry and CoilAdviser's
 // WireAdviser call both consumed the wrong number. The wound value is now get_current_repetitions.
-TEST_CASE("Test_Get_Interleaving_Level_Reflects_Setter", "[constructive-model][coil]") {
+TEST_CASE("Test_Get_Interleaving_Level_Reflects_Setter", "[constructive-model][coil]" "[smoke-test]") {
     OpenMagnetics::Coil coil;
     coil.set_interleaving_level(3);
     CHECK(coil.get_interleaving_level() == 3);
@@ -16515,7 +16515,7 @@ TEST_CASE("Test_Abt721_Equalize_Margins_Rectangular_Proportional_Split", "[const
 // instead of one per parallel, so the lead cascade stops eating the shallow window). This pins
 // the ticket's own acceptance shape: every conduction section keeps a healthy share of the
 // window and no section sprawls into degenerate layers.
-TEST_CASE("Test_Abt613_U_LowProfile_Sections_Do_Not_Collapse", "[constructive-model][coil][real-geometry][abt613]") {
+TEST_CASE("Test_Abt613_U_LowProfile_Sections_Do_Not_Collapse", "[constructive-model][coil][real-geometry][abt613]" "[smoke-test]") {
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
     auto dataDir = std::filesystem::path{__FILE__}.parent_path().append("testData");
@@ -16613,7 +16613,7 @@ TEST_CASE("Test_Abt611_Base_Serialization_Sees_Resolved_Wire_And_Bobbin", "[cons
 // and re-winds with a DIFFERENT layout — here repetitions 1 -> 2 — must see every conduction
 // section carry ITS OWN winding's margin, not whatever sat at that ordinal in the old layout
 // (positionally, the new layout's second half got {0,0} and P1/S1 wound into the creepage band).
-TEST_CASE("Test_Abt724_Recovered_Margins_Follow_The_Winding", "[constructive-model][coil][margin][abt724]") {
+TEST_CASE("Test_Abt724_Recovered_Margins_Follow_The_Winding", "[constructive-model][coil][margin][abt724]" "[smoke-test]") {
     settings.reset();
     settings.set_coil_equalize_margins(false);
     settings.set_coil_allow_margin_tape(true);
@@ -17156,7 +17156,7 @@ TEST_CASE("Test_ABT623_FitVerdict_Agrees_With_FillingFactor", "[constructive-mod
     settings.reset();
 }
 
-TEST_CASE("Test_Failed_Wind_Does_Not_Poison_The_Coil", "[coil][wind][smoke-test]") {
+TEST_CASE("Test_Failed_Wind_Does_Not_Poison_The_Coil", "[coil][wind]") {
     // ABT #850: one FAILED sectioned wind used to poison the object permanently — the
     // ABT #676 margin recovery loaded the infeasible margins into _marginsPerSection,
     // which survived clearing the descriptions, so every later wind re-applied them and
@@ -17209,7 +17209,7 @@ TEST_CASE("Test_Failed_Wind_Does_Not_Poison_The_Coil", "[coil][wind][smoke-test]
 // bound was checked. {1, 1} on a two-winding toroid gave every section the full 360 deg, centred
 // the second at 540 deg on top of the first, and the fit check still said true. The honest answer
 // to an over-claimed window is a throw; a valid split of the same ring winds two real sectors.
-TEST_CASE("Test_Wind_Proportions_Over_One_Window_Throw_And_Valid_Split_Winds_Sectors", "[constructive-model][coil][round-winding-window][smoke-test]") {
+TEST_CASE("Test_Wind_Proportions_Over_One_Window_Throw_And_Valid_Split_Winds_Sectors", "[constructive-model][coil][round-winding-window]") {
     clear_databases();
     settings.reset();
     settings.set_use_toroidal_cores(true);
@@ -17305,7 +17305,7 @@ TEST_CASE("Test_Wind_Reproportioned_Interleaved_Sections_Do_Not_Overclaim_The_Wi
 // that holds exactly two, the primary's exit leads then took a slot, the station spilled into a
 // layer that needed its own station, and the raise ran the budget out at 12 layers -- 23 mm of
 // litz in a 4.25 mm window, copper outside the core, the thermal solver throwing on it.
-TEST_CASE("Test_One_Turn_Winding_Is_Omega_One_Crossing_Terminals_Same_Height", "[constructive-model][coil][real-geometry][omega]") {
+TEST_CASE("Test_One_Turn_Winding_Is_Omega_One_Crossing_Terminals_Same_Height", "[constructive-model][coil][real-geometry][omega]" "[smoke-test]") {
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
     settings.set_coil_wind_even_if_not_fit(false);
@@ -17809,7 +17809,7 @@ TEST_CASE("A section's windingOrder survives the re-wind",
 // to read turnsAlignment (an along-the-layer setting) as the section's radial position and centre
 // the section in the window, which floated every turn off the column and lengthened it. With
 // compaction off the same sections already start at the inner side; both paths must agree.
-TEST_CASE("Test_Coil_Contiguous_Sections_Start_At_Window_Inner_Side", "[constructive-model][coil][captot][smoke-test]") {
+TEST_CASE("Test_Coil_Contiguous_Sections_Start_At_Window_Inner_Side", "[constructive-model][coil][captot]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     for (bool compact : {true, false}) {
@@ -17885,7 +17885,7 @@ TEST_CASE("Test_Coil_Side_By_Side_Parallels_Take_The_Layer_Share_That_Fits", "[c
     settings.reset();
 }
 
-TEST_CASE("Test_Coil_Consecutive_Turns_Refuses_Zero_Slots", "[constructive-model][coil][smoke-test][abt-1613]") {
+TEST_CASE("Test_Coil_Consecutive_Turns_Refuses_Zero_Slots", "[constructive-model][coil][abt-1613]") {
     // ABT #1613: the single-layer overload divided by the slot count with no guard (SIGFPE); it
     // must refuse a zero-slot layer like the multi-winding overload does.
     OpenMagnetics::Coil coil;
@@ -17955,7 +17955,7 @@ TEST_CASE("Test_Coil_Real_Winding_Section_That_Cannot_Hold_Its_Turns_Is_Wound_Pa
     settings.reset();
 }
 
-TEST_CASE("Test_Coil_Rewind_With_A_Section_Left_Without_Layers", "[constructive-model][coil][rewind][bug]") {
+TEST_CASE("Test_Coil_Rewind_With_A_Section_Left_Without_Layers", "[constructive-model][coil][rewind][bug]" "[smoke-test]") {
     // Captured from the coil adviser on a 600 W LLC transformer (centre-tapped litz secondary next
     // to a thick round primary): the first layout leaves a conduction section without any layer,
     // so it does not fit, and try_rewind then wound turns for it as its fallback and
@@ -18231,7 +18231,7 @@ TEST_CASE("The insulation wrap after the last section stays inside the window (A
 // with five, and the winder laid four turns 143.8 deg apart: a 575 deg layer whose bore crossings overlapped by
 // up to 1.40 mm. Whatever the winder makes of this design, no ring spans more than a circle and no two turns
 // share copper.
-TEST_CASE("A toroid ring never holds more turns than go round it (ABT #2512)", "[constructive-model][coil][toroid][litz][abt2512]") {
+TEST_CASE("A toroid ring never holds more turns than go round it (ABT #2512)", "[constructive-model][coil][toroid][litz][abt2512]" "[smoke-test]") {
     auto [fits, coil] = wind_published_design("abt2512_t50_mix8_49t_litz270_magnetic.json", {0});
     INFO("wound: " << fits << ", " << coil.get_last_fit_failure());
     REQUIRE(coil.get_layers_description());

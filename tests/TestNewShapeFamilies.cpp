@@ -24,7 +24,7 @@ static std::pair<double, double> ae_le(CoreShape shape, CoreShapeFamily family) 
     return {ep.get_effective_area(), ep.get_effective_length()};
 }
 
-TEST_CASE("New shape families inherit parent geometry", "[corepiece][newfamilies]") {
+TEST_CASE("New shape families inherit parent geometry", "[corepiece][newfamilies]" "[smoke-test]") {
     // {parent shape name, parent family, child family}
     struct Case { std::string shapeName; CoreShapeFamily parent; CoreShapeFamily child; };
     std::vector<Case> cases = {

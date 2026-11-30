@@ -63,7 +63,7 @@ TEST_CASE("Test_Catalog_Every_Loaded_Shape_Is_Buildable", "[catalog][smoke-test]
     CHECK(unbuildable.empty());
 }
 
-TEST_CASE("Test_Catalog_Unsupported_Families_Are_Not_Loaded", "[catalog][smoke-test]") {
+TEST_CASE("Test_Catalog_Unsupported_Families_Are_Not_Loaded", "[catalog]") {
     settings.reset();
     clear_databases();
 
@@ -157,7 +157,7 @@ TEST_CASE("Test_Catalog_Unsupported_Families_Are_Not_Loaded", "[catalog][smoke-t
 // Magnetics 2022 Ferrite Catalog (p.32-35, planar E/I dimensions and magnetic data), which publishes
 // the E-piece-ALONE (mirrored-pair) le/Ae under the E-code row and the E+I ASSEMBLY's le/Ae under the
 // mated I-code row.
-TEST_CASE("Test_ABT625_Ei_Matches_Published_Data", "[constructive-model][core][bug]") {
+TEST_CASE("Test_ABT625_Ei_Matches_Published_Data", "[constructive-model][core][bug]" "[smoke-test]") {
     settings.reset();
     clear_databases();
 
@@ -218,7 +218,7 @@ TEST_CASE("Test_ABT625_PieceAndPlate_Core_Processes", "[constructive-model][core
     settings.reset();
 }
 
-TEST_CASE("Test_Catalog_Impossible_Toroid_Is_Rejected", "[catalog][smoke-test]") {
+TEST_CASE("Test_Catalog_Impossible_Toroid_Is_Rejected", "[catalog]") {
     settings.reset();
     clear_databases();
 
@@ -252,7 +252,7 @@ TEST_CASE("Test_Catalog_Impossible_Toroid_Is_Rejected", "[catalog][smoke-test]")
 // pairs are not part of. A catalogue adviser aimed at this family must opt out of the stock
 // filter; fabricating stock rows to paper over that would be a lie about purchasability. Both
 // paths are pinned below.
-TEST_CASE("Test_Catalog_Shielded_Drum_Cores_Are_Available", "[catalog][drum-ring][smoke-test]") {
+TEST_CASE("Test_Catalog_Shielded_Drum_Cores_Are_Available", "[catalog][drum-ring]") {
     settings.reset();
     clear_databases();
 
@@ -536,7 +536,7 @@ TEST_CASE("Test_Supported_Families_Are_The_Engine_Not_The_Database", "[catalog][
 // dimension — offered the family and then no fields at all, so a custom shape in it could not be
 // defined. Eleven of the engine's families were in that state: molded, drumSemishielded, rod, ei,
 // el, ef, epc, epq, ept, epw and lep.
-TEST_CASE("Test_Family_Dimensions_Are_Declared_For_Every_Supported_Family", "[catalog][smoke-test]") {
+TEST_CASE("Test_Family_Dimensions_Are_Declared_For_Every_Supported_Family", "[catalog]") {
     settings.reset();
     clear_databases();
 
@@ -586,7 +586,7 @@ TEST_CASE("Test_Family_Dimensions_Are_Declared_For_Every_Supported_Family", "[ca
 // union is still folded in, because some of those keys are optional geometry this engine reads
 // behind a guard (drum's A2, a toroid's R/r0) and some it never reads while another consumer
 // does — MVB++ renders EC's T and PM's alpha off the shape dimensions.
-TEST_CASE("Test_Family_Dimensions_Still_Cover_Every_Published_Shape", "[catalog][smoke-test]") {
+TEST_CASE("Test_Family_Dimensions_Still_Cover_Every_Published_Shape", "[catalog]") {
     settings.reset();
     clear_databases();
 
@@ -617,7 +617,7 @@ TEST_CASE("Test_Family_Dimensions_Still_Cover_Every_Published_Shape", "[catalog]
 // bore ('1.5/1.0'), and read as a single diameter the pole area is wrong — which makes the winding
 // window (E - F)/2 wrong with it, since the window is measured from the post. F is the smaller
 // axis and F2 the larger, matching the nomenclature the other oblong-column families already use.
-TEST_CASE("Test_Molded_Oval_Post_Uses_Both_Axes", "[catalog][constructive-model][smoke-test]") {
+TEST_CASE("Test_Molded_Oval_Post_Uses_Both_Axes", "[catalog][constructive-model]") {
     settings.reset();
     clear_databases();
 

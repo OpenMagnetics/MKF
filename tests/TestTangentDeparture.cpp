@@ -305,7 +305,7 @@ TEST_CASE("Real winding: a closely wound round-wire layer's tangent lead is not 
 // collides and the winder records no turn collision on a route. The adviser still refuses the design: the entrance's
 // level lead now runs under the U-wound second layer and meets the copper of its last turn (10 um on this design).
 TEST_CASE("An adviser accepts the U-wound two layers whose radial lead no longer collides (spec section 17, ABT #1336)",
-          "[constructive-model][coil][real-winding][tangent-departure][abt-1336][adviser]") {
+          "[constructive-model][coil][real-winding][tangent-departure][abt-1336][adviser]" "[smoke-test]") {
     // Spec section 17 (Alf, 2026-10-26): "the adviser never accepts designs that don't fit". The design is
     // the U-wound two layers of the test above, unchanged. It was the fixture of "an adviser refuses a design
     // whose terminal lead collides": its second layer lay across the tangent entrance lead. ABT #2274 draws that
@@ -456,7 +456,7 @@ void check_reported(const UnmodelledLeads& leads, const std::string& conditionTe
 }  // namespace
 
 TEST_CASE("Real winding draws a tangent lead on a route it does not model in full, and reports it",
-          "[constructive-model][coil][real-winding][tangent-departure][abt-2061]") {
+          "[constructive-model][coil][real-winding][tangent-departure][abt-2061]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
 
     SECTION("a dragback lane rides over the exit lead's connection face") {

@@ -32,7 +32,7 @@ using namespace MAS;
 using namespace OpenMagnetics;
 
 namespace {
-    TEST_CASE("CeilFloat", "[support][utils][smoke-test]") {
+    TEST_CASE("CeilFloat", "[support][utils]") {
         double value = 1.263;
         double calculatedValue = ceilFloat(value, 2);
         double expectedValue = 1.27;
@@ -46,7 +46,7 @@ namespace {
         REQUIRE(expectedValue == calculatedValue);
     }
 
-    TEST_CASE("Modified_Bessel", "[support][utils][smoke-test]") {
+    TEST_CASE("Modified_Bessel", "[support][utils]") {
         double calculatedValue = modified_bessel_first_kind(0.0, std::complex<double>{1.0, 0.0}).real();
         double expectedValue = 1.2660658777520084;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.001));
@@ -64,7 +64,7 @@ namespace {
     //
     // Reference values from mpmath at 25 dps. z = 30 and 50 are past the old break point,
     // z = 1 and 5 are controls that were always right.
-    TEST_CASE("Modified Bessel of a large argument", "[support][utils][smoke-test][abt1130]") {
+    TEST_CASE("Modified Bessel of a large argument", "[support][utils][abt1130]") {
         struct Reference { double z; double i0; double i1; };
         const std::vector<Reference> references = {
             {1.0,  1.2660658777520083,  0.56515910399248503},
@@ -93,7 +93,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Bessel", "[support][utils][smoke-test]") {
+    TEST_CASE("Bessel", "[support][utils]") {
         double calculatedValue = bessel_first_kind(0.0, std::complex<double>{1.0, 0.0}).real();
         double expectedValue = 0.7651976865579666;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.001));
@@ -132,7 +132,7 @@ namespace {
     // Reference values from mpmath at 30 dps via ber_n(x) + i*bei_n(x) = J_n(x*e^{i3pi/4}),
     // the identity checked against Abramowitz & Stegun's order-0 pair at x = 1
     // (0.98438178 / 0.24956604) before being trusted at order 2.
-    TEST_CASE("Kelvin functions of order 2", "[support][utils][smoke-test]") {
+    TEST_CASE("Kelvin functions of order 2", "[support][utils]") {
         struct Reference { double x; double ber2; double bei2; };
         const std::vector<Reference> references = {
             {1.0,  0.0104112417231, -0.124674535679},
@@ -151,13 +151,13 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Complete_Ellipitical_1_0", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Complete_Ellipitical_1_0", "[support][utils]") {
         double calculatedValue = comp_ellint_1(0);
         double expectedValue = M_PI / 2.0;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.001));
     }
 
-    TEST_CASE("Test_Complete_Ellipitical_1_1", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Complete_Ellipitical_1_1", "[support][utils]") {
         double calculatedValue = comp_ellint_1(1);
         double expectedValue = std::numeric_limits<double>::infinity();
         // Our implementation returns NaN, standard library may return NaN or infinity
@@ -166,7 +166,7 @@ namespace {
         REQUIRE((std::isnan(expectedValue) || std::isinf(expectedValue)));
     }
 
-    TEST_CASE("Test_Complete_Ellipitical_1_2", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Complete_Ellipitical_1_2", "[support][utils]") {
         double calculatedValue = comp_ellint_1(std::sin(M_PI / 18 / 2));
         double expectedValue = 1.573792;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.01));
@@ -178,13 +178,13 @@ namespace {
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.001));
     }
 
-    TEST_CASE("Test_Complete_Ellipitical_2_1", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Complete_Ellipitical_2_1", "[support][utils]") {
         double calculatedValue = comp_ellint_2(1);
         double expectedValue = 1.0;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.001));
     }
 
-    TEST_CASE("Test_Complete_Ellipitical_2_2", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Complete_Ellipitical_2_2", "[support][utils]") {
         double calculatedValue = comp_ellint_2(std::sin(M_PI / 18 / 2));
         double expectedValue = 1.567809;
         REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(calculatedValue, expectedValue * 0.01));
@@ -263,7 +263,7 @@ namespace {
         REQUIRE(candidatesChecked > 0);
     }
 
-    TEST_CASE("Test_Find_By_Perimeter", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Find_By_Perimeter", "[support][utils]") {
         clear_databases();
         settings.set_use_toroidal_cores(true);
         settings.set_use_concentric_cores(true);
@@ -283,7 +283,7 @@ namespace {
         require_closest_shape_by_perimeter(0.03487);
     }
 
-    TEST_CASE("Test_Get_Shapes", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Get_Shapes", "[support][utils]") {
         clear_databases();
         settings.reset();
         auto allShapeNames = get_core_shape_names();
@@ -306,7 +306,7 @@ namespace {
     // Listing the index's keys put every aliased shape in the UI dropdown twice — once as
     // "EFD 25", once as "EFD 25/13/9" — and picking the alias row re-labelled itself to the
     // canonical name, which reads as the tool silently choosing a different core size.
-    TEST_CASE("Test_Get_Shapes_Lists_Canonical_Names_Only", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Get_Shapes_Lists_Canonical_Names_Only", "[support][utils]") {
         clear_databases();
         settings.reset();
         auto allShapeNames = get_core_shape_names();
@@ -331,7 +331,7 @@ namespace {
     // ABT #1070: get_shapes() iterated the alias index too, so a shape with N aliases came
     // back N+1 times (the web shape table showed "E 22/6/16" five times) and bulk consumers
     // such as calculate_all_core_data_from_shapes processed every aliased shape repeatedly.
-    TEST_CASE("Test_Get_Shapes_Returns_Each_Shape_Once", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Get_Shapes_Returns_Each_Shape_Once", "[support][utils]") {
         clear_databases();
         settings.reset();
         auto shapes = get_shapes(true);
@@ -352,7 +352,7 @@ namespace {
     // ABT #924: "RM 6-S" is the real name of one shape AND an alias of "RM 6/I". The alias
     // used to overwrite the canonical entry, so asking for RM 6-S handed back RM 6/I —
     // a part without the centre hole.
-    TEST_CASE("Test_Core_Shape_Alias_Never_Shadows_A_Real_Shape", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shape_Alias_Never_Shadows_A_Real_Shape", "[support][utils]") {
         clear_databases();
         settings.reset();
 
@@ -381,7 +381,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Wires_With_Type_And_Standard", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Wires_With_Type_And_Standard", "[support][utils]") {
         clear_databases();
         settings.reset();
         auto allWires = get_wires();
@@ -389,7 +389,7 @@ namespace {
         REQUIRE(someWires.size() < allWires.size());
     }
 
-    TEST_CASE("Test_Load_Toroidal_Cores", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Load_Toroidal_Cores", "[support][utils]") {
         clear_databases();
         settings.reset();
         settings.set_use_toroidal_cores(true);
@@ -403,7 +403,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Load_Two_Piece_Set_Cores", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Load_Two_Piece_Set_Cores", "[support][utils]") {
         clear_databases();
         settings.reset();
         settings.set_use_toroidal_cores(false);
@@ -417,7 +417,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Load_Cores_In_Stock", "[support][utils][smoke-test][abt-1168]") {
+    TEST_CASE("Test_Load_Cores_In_Stock", "[support][utils][abt-1168]") {
         // ABT #1168: this test ends with the stock-only catalogue loaded. The settings listener
         // resets the setting before the next test but not the catalogue, so a next test that asks
         // for the full catalogue (Test_Mas_Autocomplete: PQ 32/30 - 3C90 - Gapped 0.492 mm) found
@@ -464,7 +464,7 @@ namespace {
         clear_databases();
     }
 
-    TEST_CASE("Test_Core_Materials_External", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Materials_External", "[support][utils]") {
         auto external_core_materials_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_core_materials.ndjson");
 
         std::ifstream file(external_core_materials_path, std::ios_base::binary | std::ios_base::in);
@@ -480,7 +480,7 @@ namespace {
         REQUIRE(allCoreMaterials.size() == 4);
     }
 
-    TEST_CASE("Test_Core_Materials_External_And_Internal", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Materials_External_And_Internal", "[support][utils]") {
         auto external_core_materials_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_core_materials.ndjson");
 
         std::ifstream file(external_core_materials_path, std::ios_base::binary | std::ios_base::in);
@@ -589,7 +589,7 @@ namespace {
         REQUIRE(dimensions[8] == "L");
     }
 
-    TEST_CASE("Test_Core_Shapes_Dimensions_UR", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_Dimensions_UR", "[support][utils]") {
         auto dimensions = get_shape_family_dimensions(CoreShapeFamily::UR, "2");
         REQUIRE(dimensions.size() == 7);
         REQUIRE(dimensions[0] == "A");
@@ -601,7 +601,7 @@ namespace {
         REQUIRE(dimensions[6] == "S");
     }
 
-    TEST_CASE("Test_Core_Shapes_Dimensions_PM", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_Dimensions_PM", "[support][utils]") {
         auto dimensions = get_shape_family_dimensions(CoreShapeFamily::PM, "1");
         REQUIRE(dimensions.size() == 12);
         REQUIRE(dimensions[0] == "A");
@@ -618,7 +618,7 @@ namespace {
         REQUIRE(dimensions[11] == "t");
     }
 
-    TEST_CASE("Test_Core_Shapes_Dimensions_UR_No_Subtype", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_Dimensions_UR_No_Subtype", "[support][utils]") {
         auto dimensions = get_shape_family_dimensions(CoreShapeFamily::UR);
         REQUIRE(dimensions.size() == 9);
         REQUIRE(dimensions[0] == "A");
@@ -641,12 +641,12 @@ namespace {
         REQUIRE(subtypes[3] == "4");
     }
 
-    TEST_CASE("Test_Core_Shapes_Family_Subtypes_E", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_Family_Subtypes_E", "[support][utils]") {
         auto subtypes = get_shape_family_subtypes(CoreShapeFamily::E);
         REQUIRE(subtypes.size() == 0);
     }
 
-    TEST_CASE("Test_Core_Shapes_External", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_External", "[support][utils]") {
         auto external_core_shapes_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_core_shapes.ndjson");
 
         std::ifstream file(external_core_shapes_path, std::ios_base::binary | std::ios_base::in);
@@ -665,7 +665,7 @@ namespace {
         REQUIRE(allCoreShapes.size() == 10);
     }
 
-    TEST_CASE("Test_Core_Shapes_External_And_Internal", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Core_Shapes_External_And_Internal", "[support][utils]") {
         auto external_core_shapes_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_core_shapes.ndjson");
 
         std::ifstream file(external_core_shapes_path, std::ios_base::binary | std::ios_base::in);
@@ -689,7 +689,7 @@ namespace {
         REQUIRE(allCoreShapesWithExternal.size() > allCoreShapes.size());
     }
 
-    TEST_CASE("Test_Wires_External", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Wires_External", "[support][utils]") {
         auto external_wires_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_wires.ndjson");
 
         std::ifstream file(external_wires_path, std::ios_base::binary | std::ios_base::in);
@@ -705,7 +705,7 @@ namespace {
         REQUIRE(allCoreWires.size() == 24);
     }
 
-    TEST_CASE("Test_Wires_External_And_Internal", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Wires_External_And_Internal", "[support][utils]") {
         auto external_wires_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "external_wires.ndjson");
 
         std::ifstream file(external_wires_path, std::ios_base::binary | std::ios_base::in);
@@ -726,14 +726,14 @@ namespace {
         REQUIRE(allCoreWiresWithExternal.size() > allCoreWires.size());
     }
 
-    TEST_CASE("Test_Low_And_High_Harmonics", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Low_And_High_Harmonics", "[support][utils]") {
         Harmonics harmonics = json::parse(R"({"amplitudes":[2.8679315866586563e-15,2.3315003998761155,1.1284261163900786],"frequencies":[0,50,400000000]})");
         auto mainHarmonicIndexes = get_main_harmonic_indexes(harmonics, 0.05, 1);
 
         REQUIRE(mainHarmonicIndexes.size() == 2);
     }
 
-    TEST_CASE("Test_Mas_Autocomplete", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete", "[support][utils]") {
         settings.set_use_only_cores_in_stock(false);
         auto core = find_core_by_name("PQ 32/30 - 3C90 - Gapped 0.492 mm");
         OpenMagnetics::Coil coil;
@@ -792,7 +792,7 @@ namespace {
     // the geometry can be drawn. mas_autocomplete used to simulate that stand-in as the design:
     // 12 Ohm, 48.3 W and 5880 C published for a PQ 32/30. It must refuse, naming the winding,
     // still complete the geometry when asked not to simulate, and still simulate a real winding.
-    TEST_CASE("ABT1849_Mas_Autocomplete_Refuses_To_Simulate_An_Invented_Winding", "[support][utils][abt-1849][smoke-test]") {
+    TEST_CASE("ABT1849_Mas_Autocomplete_Refuses_To_Simulate_An_Invented_Winding", "[support][utils][abt-1849]") {
         settings.reset();
         clear_databases();
         settings.set_use_only_cores_in_stock(false);
@@ -856,7 +856,7 @@ namespace {
     // contradicts the drum family. Autocomplete used to re-type it silently (the retired
     // Test_Magnetic_Autocomplete_Drum_Drops_Stale_Gap); by decision (Alf, 2026-11-13) it now throws
     // and names the family and the type, so the caller fixes the input.
-    TEST_CASE("Test_Magnetic_Autocomplete_Drum_Typed_Two_Piece_Set_Throws", "[support][utils][drum][open-core][abt-2372][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Autocomplete_Drum_Typed_Two_Piece_Set_Throws", "[support][utils][drum][open-core][abt-2372]") {
         settings.reset();
         clear_databases();
 
@@ -960,7 +960,7 @@ namespace {
         REQUIRE(autocompletedMas.get_outputs()[0].get_inductance());
     }
 
-    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic", "[support][utils]") {
         settings.set_use_only_cores_in_stock(false);
         auto core = find_core_by_name("PQ 32/30 - 3C90 - Gapped 0.492 mm");
         OpenMagnetics::Coil coil;
@@ -987,7 +987,7 @@ namespace {
         REQUIRE(autocompletedMagnetic.get_coil().get_turns_description());
     }
 
-    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic_Edge_Wound", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic_Edge_Wound", "[support][utils]") {
         settings.set_use_only_cores_in_stock(false);
         auto core = find_core_by_name("PQ 32/30 - 3C90 - Gapped 0.492 mm");
         OpenMagnetics::Coil coil;
@@ -1069,7 +1069,7 @@ namespace {
         painter.export_svg();
     }
 
-    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic_Edge_Wound_Configured", "[support][utils][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete_Only_Magnetic_Edge_Wound_Configured", "[support][utils]") {
         settings.set_use_only_cores_in_stock(false);
         auto core = find_core_by_name("PQ 32/30 - 3C90 - Gapped 0.492 mm");
         OpenMagnetics::Coil coil;
@@ -1221,7 +1221,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Mas_Autocomplete_Web_0", "[support][utils][bug][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete_Web_0", "[support][utils][bug]") {
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "geometricalDescriptionDebug.mas");
         auto mas = OpenMagneticsTesting::mas_loader(path.string());
         auto magnetic = mas.get_magnetic();
@@ -1233,7 +1233,7 @@ namespace {
         REQUIRE(!autocompletedMagnetic.get_core().get_geometrical_description().value()[1].get_machining());
     }
 
-    TEST_CASE("Test_Mas_Autocomplete_Inline_Wire_Without_Outer_Diameter", "[support][utils][bug][smoke-test]") {
+    TEST_CASE("Test_Mas_Autocomplete_Inline_Wire_Without_Outer_Diameter", "[support][utils][bug]") {
         // ABT #823: a wire given inline carries its conductor and coating but often no outer
         // size, and its name ("Round 1 - Grade 1") need not exist in the wire database. The
         // coil here is not pre-wound, so autocomplete winds it — and wind() used to read the
@@ -1452,7 +1452,7 @@ TEST_CASE("Resolving the layers' insulation materials is linear in the layer cou
     CHECK(coil.get_layers_description()->size() == 20000);
 }
 
-TEST_CASE("Autocomplete of a large wound coil keeps the per-name insulation materials", "[support][utils][magnetic-autocomplete][abt-1471]") {
+TEST_CASE("Autocomplete of a large wound coil keeps the per-name insulation materials", "[support][utils][magnetic-autocomplete][abt-1471]" "[smoke-test]") {
     settings.reset();
     // Two interleaved windings of fine wire on an E core: hundreds of conduction and insulation layers.
     auto core = OpenMagnetics::Core(json{{"name", "E 65/32/27"}, {"functionalDescription", {{"type", "two-piece set"}, {"shape", "E 65/32/27"},
@@ -1574,7 +1574,7 @@ TEST_CASE("Test_Autocomplete_Throws_On_An_Unknown_Litz_Outer_Coating_Material", 
 
 // ABT #1643: the first read_log() lowered the global logger level to WARNING for good, so every sink
 // (the console included) got WARNING entries from then on. The capture sink now has its own level.
-TEST_CASE("Test_Read_Log_Captures_Warnings_Without_Changing_The_Logger_Level", "[support][utils][abt-1643]") {
+TEST_CASE("Test_Read_Log_Captures_Warnings_Without_Changing_The_Logger_Level", "[support][utils][abt-1643]" "[smoke-test]") {
     auto& logger = Logger::getInstance();
     const LogLevel levelBefore = logger.getLevel();
     read_log();  // starts the capture on first use, and drains it

@@ -64,7 +64,7 @@ TEST_CASE("Test_All_Core_Materials_Same_Material", "[adviser][core-cross-referen
     REQUIRE(resultName.find("3C91") != std::string::npos);
 }
 
-TEST_CASE("Test_Core_Cross_Referencer_Second_Reference_Is_Not_Ranked_By_The_First", "[adviser][core-cross-referencer][abt-1620]") {
+TEST_CASE("Test_Core_Cross_Referencer_Second_Reference_Is_Not_Ranked_By_The_First", "[adviser][core-cross-referencer][abt-1620]" "[smoke-test]") {
     // ABT #1620: the score maps survived across calls and the filters reuse a candidate's stored
     // valid score, so a second reference core on the same instance was ranked by its distances
     // to the first reference core.
@@ -122,7 +122,7 @@ TEST_CASE("Test_Core_Cross_Referencer_Ranking_Does_Not_Depend_On_The_Number_Of_R
     settings.reset();
 }
 
-TEST_CASE("Test_All_Core_Materials_Same_Material_Maximum_Height", "[adviser][core-cross-referencer][smoke-test]") {
+TEST_CASE("Test_All_Core_Materials_Same_Material_Maximum_Height", "[adviser][core-cross-referencer]") {
     settings.reset();
     settings.set_use_only_cores_in_stock(false);
     clear_databases();
@@ -193,7 +193,7 @@ TEST_CASE("Test_All_Core_Materials_Powder", "[adviser][core-cross-referencer]") 
     REQUIRE(crossReferencedCores[0].first.get_name().value() == "E 25/9.5/6.3 - MS 60 - Ungapped");
 }
 
-TEST_CASE("Test_All_Core_Materials_Only_Micrometals", "[adviser][core-cross-referencer][smoke-test]") {
+TEST_CASE("Test_All_Core_Materials_Only_Micrometals", "[adviser][core-cross-referencer]") {
     settings.reset();
     settings.set_use_only_cores_in_stock(false);
     clear_databases();

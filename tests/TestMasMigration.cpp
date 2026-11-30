@@ -57,7 +57,7 @@
 using json = nlohmann::json;
 using namespace OpenMagneticsTesting;
 
-TEST_CASE("Test_MasMigration_Magnetic_From_Json_Accepts_Pre_1_0_Enum_Casing", "[constructive-model][magnetic][mas-migration][smoke-test]") {
+TEST_CASE("Test_MasMigration_Magnetic_From_Json_Accepts_Pre_1_0_Enum_Casing", "[constructive-model][magnetic][mas-migration]") {
     auto testDataPath = get_test_data_path(std::source_location::current(), "user_report_abt606_legacy_casing_magnetic.json");
     std::ifstream file(testDataPath);
     REQUIRE(file.good());
@@ -78,7 +78,7 @@ TEST_CASE("Test_MasMigration_Magnetic_From_Json_Accepts_Pre_1_0_Enum_Casing", "[
     REQUIRE(magnetic.get_coil().get_functional_description().size() > 0);
 }
 
-TEST_CASE("Test_MasMigration_Magnetic_From_Json_Rejects_Genuinely_Unknown_Enum_Value", "[constructive-model][magnetic][mas-migration][smoke-test]") {
+TEST_CASE("Test_MasMigration_Magnetic_From_Json_Rejects_Genuinely_Unknown_Enum_Value", "[constructive-model][magnetic][mas-migration]") {
     // The fix must not turn from_json into something that silently accepts
     // ANY string — migrate_pre_1_0 only rewrites the 110 known pre-1.0 forms;
     // a value that was never valid at any point must still throw, not be
@@ -95,7 +95,7 @@ TEST_CASE("Test_MasMigration_Magnetic_From_Json_Rejects_Genuinely_Unknown_Enum_V
     REQUIRE_THROWS(OpenMagnetics::from_json(magJson, rejected));
 }
 
-TEST_CASE("Test_MasMigration_Magnetic_Vector_From_Json_Accepts_Pre_1_0_Enum_Casing", "[constructive-model][magnetic][mas-migration][smoke-test]") {
+TEST_CASE("Test_MasMigration_Magnetic_Vector_From_Json_Accepts_Pre_1_0_Enum_Casing", "[constructive-model][magnetic][mas-migration]") {
     // from_json(const json&, std::vector<Magnetic>&) is the untouched twin of
     // the singular overload fixed for ABT #606 — it iterates elements without
     // migrating each one. Same fixture, wrapped in a list, exercised through
@@ -267,7 +267,7 @@ void abt1200_check_loads_and_computes(OpenMagnetics::Magnetic magnetic) {
 }  // namespace
 
 TEST_CASE("Test_MasMigration_Old_Plastic_Spacer_Designs_Load_And_Compute_On_Every_Entry_Point",
-          "[constructive-model][core][mas-migration][abt1200][stray-capacitance]") {
+          "[constructive-model][core][mas-migration][abt1200][stray-capacitance]" "[smoke-test]") {
     for (std::string fixture : {std::string("custom_magnetic_flyback.json"), std::string("huge_losses.json")}) {
         for (int form = 0; form < 3; ++form) {
             const bool era1170 = form > 0;

@@ -400,7 +400,7 @@ TEST_CASE("Test_Concurrency_CoreAdviser_With_WindingLosses_Mixed", "[concurrency
 // catalog for every subsequent caller (a latent single-threaded bug, and a
 // silent corruption of the frozen fan-out catalog). Single-threaded on purpose;
 // not [heavy].
-TEST_CASE("Test_Concurrency_CoreAdviser_Batching_Preserves_Shared_Database", "[concurrency][core-adviser]") {
+TEST_CASE("Test_Concurrency_CoreAdviser_Batching_Preserves_Shared_Database", "[concurrency][core-adviser]" "[smoke-test]") {
     settings.reset();
     clear_databases();
 

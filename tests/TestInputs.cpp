@@ -38,7 +38,7 @@ using namespace OpenMagnetics;
 namespace {
 auto outputFilePath = std::filesystem::path {std::source_location::current().file_name()}.parent_path().append("..").append("output");
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Triangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Triangular", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -111,7 +111,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Sinusoidal", "[proce
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Rectangular", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -149,7 +149,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Rectangular", "[proc
     REQUIRE_THAT(excitation.get_voltage().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Triangular_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Triangular_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -188,7 +188,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Triangular_Processed", "[process
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Rectangular_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Rectangular_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -228,7 +228,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Rectangular_Processed", "[proces
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Sinusoidal_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Sinusoidal_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -266,7 +266,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Sinusoidal_Processed", "[process
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Rectangular_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Rectangular_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -306,7 +306,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Rectangular_Processed", 
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Triangular_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Triangular_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -345,7 +345,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Bipolar_Triangular_Processed", "
     REQUIRE_THAT(excitation.get_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_Two_Generated_Windings_Turns_Ratios", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_Two_Generated_Windings_Turns_Ratios", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -453,7 +453,7 @@ TEST_CASE("Test_One_Operating_Point_Two_Generated_Windings_Turns_Ratios", "[proc
     }
 }
 
-TEST_CASE("Test_One_Operating_Point_Three_Generated_Windings_Turns_Ratios_Must_Throw_Exception", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_Three_Generated_Windings_Turns_Ratios_Must_Throw_Exception", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -490,7 +490,7 @@ TEST_CASE("Test_One_Operating_Point_Three_Generated_Windings_Turns_Ratios_Must_T
     }
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Sinusoidal_Magnetizing_Current", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Sinusoidal_Magnetizing_Current", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -1037,7 +1037,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Sinusoidal_Magnetizi
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Triangular_Magnetizing_Current", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Triangular_Magnetizing_Current", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -1074,7 +1074,7 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Triangular_Magnetizi
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_Quick_Operating_Point_No_Dc", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Quick_Operating_Point_No_Dc", "[processor][inputs]") {
     double dcCurrent = 0;
     double ambientTemperature = 42;
     double dutyCycle = 0.75;
@@ -1103,7 +1103,7 @@ TEST_CASE("Test_Quick_Operating_Point_No_Dc", "[processor][inputs][smoke-test]")
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_Quick_Operating_Point", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Quick_Operating_Point", "[processor][inputs]") {
     double dcCurrent = 10;
     double ambientTemperature = 42;
     double dutyCycle = 0.75;
@@ -1132,7 +1132,7 @@ TEST_CASE("Test_Quick_Operating_Point", "[processor][inputs][smoke-test]") {
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_harmonics().value().get_frequencies()[1], Catch::Matchers::WithinAbs(100000, max_error * 100000));
 }
 
-TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -1163,7 +1163,7 @@ TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Processed", "[processor][inputs][
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_peak().value(), Catch::Matchers::WithinAbs(expectedValue, max_error * expectedValue));
 }
 
-TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Dc_Bias_Processed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Dc_Bias_Processed", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -1207,7 +1207,7 @@ TEST_CASE("Test_Magnetizing_Current_Sinusoidal_Dc_Bias_Processed", "[processor][
 // producing a unipolar [0, +Imax] magnetizing current and an asymmetric flux
 // density whose `processed.peak` was equal to its peak-to-peak (Bpeak =
 // 2 × BACpeak in the UI). See WebFrontend OP3 "HARMONICS" reproducer.
-TEST_CASE("Test_Magnetizing_Current_Pure_Inductor_With_Measured_Current_Is_Bipolar", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Magnetizing_Current_Pure_Inductor_With_Measured_Current_Is_Bipolar", "[processor][inputs]") {
     json inputsJson;
     inputsJson["operatingPoints"] = json::array();
     json operatingPoint = json();
@@ -1293,7 +1293,7 @@ TEST_CASE("Test_Waveform_Coefficient_Sinusoidal", "[processor][inputs][smoke-tes
     REQUIRE_THAT(waveformCoefficient, Catch::Matchers::WithinAbs(expectedValue, max_error * expectedValue));
 }
 
-TEST_CASE("Test_Waveform_Coefficient_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Waveform_Coefficient_Rectangular", "[processor][inputs]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -1330,7 +1330,7 @@ TEST_CASE("Test_Waveform_Coefficient_Rectangular", "[processor][inputs][smoke-te
     REQUIRE_THAT(waveformCoefficient, Catch::Matchers::WithinAbs(expectedValue, max_error * expectedValue));
 }
 
-TEST_CASE("Test_Json_Web", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Json_Web", "[processor][inputs]") {
 
     std::string inputString = "{ \"conditions\": { \"ambientTemperature\": 42 }, \"excitationsPerWinding\": [ { \"current\": { \"harmonics\": { \"amplitudes\": [ 6.418476861114186e-16, 3.821828474081155, 1.3520347077861374, 0.4253304394765637, 1.2514181893254043e-16, 0.1536120213245558, 0.15119524913566254, 0.07875264997067084, 9.73697492775005e-17, 0.047948399955734355, 0.05513623287662622, 0.03235759328251954, 7.904827728007503e-17, 0.02339296726133173, 0.028681570420820122, 0.017771008577658842, 3.194569483808837e-16, 0.014016396066471112, 0.017807158306087294, 0.011386475028370976, 8.378597701877029e-17, 0.00947434816380318, 0.012316262725233323, 0.00804192634176095, 4.868610532679568e-17, 0.006942375707716158, 0.009173279000770505, 0.0060811614849947205, 3.6791434579594185e-17, 0.005395200034141103, 0.007217893995286599, 0.00484110135817904, 1.4304896245381993e-16, 0.00438823908696007, 0.005929248667932992, 0.004014508967799422, 8.972876846340085e-17, 0.003703646967008143, 0.005045721135369743, 0.0034434847131712696, 1.0448309804400936e-16, 0.0032247860657257607, 0.004424650744238073, 0.0030404540187283892, 8.246036444662823e-17, 0.0028849794948142492, 0.003983384372506258, 0.0027540516952759215, 1.115517517791386e-16, 0.002644278582152278, 0.0036719561660332294, 0.0025529838873121808, 7.522801894152278e-17, 0.0024780582850309095, 0.0034594522045113436, 0.002417849611852556, 1.9664496566864762e-16, 0.0023710817878943445, 0.0033268345221321993, 0.0023367953000162814, 3.474313572280248e-17, 0.002314304311502052, 0.003263064607318511, 0.002303167019445883 ], \"frequencies\": [ 0, 100000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1100000, 1200000, 1300000, 1400000, 1500000, 1600000, 1700000, 1800000, 1900000, 2000000, 2100000, 2200000, 2300000, 2400000, 2500000, 2600000, 2700000, 2800000, 2900000, 3000000, 3100000, 3200000, 3300000, 3400000, 3500000, 3600000, 3700000, 3800000, 3900000, 4000000, 4100000, 4200000, 4300000, 4400000, 4500000, 4600000, 4700000, 4800000, 4900000, 5000000, 5100000, 5200000, 5300000, 5400000, 5500000, 5600000, 5700000, 5800000, 5900000, 6000000, 6100000, 6200000, 6300000 ] }, \"processed\": { \"dutyCycle\": 0.25, \"label\": \"Triangular\", \"offset\": 0, \"peakToPeak\": 10 }, \"waveform\": { \"data\": [ -5, 5, -5 ], \"time\": [ 0, 0.0000025, 0.00001 ] } }, \"frequency\": 100000, \"name\": \"My Winding Excitation\", \"voltage\": { \"harmonics\": { \"amplitudes\": [ 0, 4.502033565974343, 3.184377538608768, 1.5018839119559129, 0, 0.9025800599546525, 1.0648776307714747, 0.6462576856255092, 0, 0.5042665869042725, 0.6430565656104412, 0.4142487806223381, 0, 0.35222144081418294, 0.463801442598177, 0.30699349350336713, 0, 0.2726410924603742, 0.3654499791977766, 0.2457354325240724, 0, 0.22415467595971805, 0.3039275743318627, 0.20651574970317488, 0, 0.1918788864193534, 0.26229676419235215, 0.17958348734356613, 0, 0.16915191094100157, 0.23266758468821835, 0.16023051204701513, 0, 0.15255212918517444, 0.21087760670468925, 0.14591144183027166, 0, 0.14014832907028602, 0.19453253844864532, 0.13513635867880724, 0, 0.13077465623021037, 0.1821671775644168, 0.12698205546046792, 0, 0.12369282207450177, 0.17284496751076392, 0.12085348452158427, 0, 0.11842045801252564, 0.1659508097155576, 0.11635824698893438, 0, 0.11463807670842124, 0.1610772843508201, 0.11323684878707313, 0, 0.1121363459466216, 0.15795967496798238, 0.11132263256699867, 0, 0.11078561297814014, 0.15643843694849885, 0.1105187207328025 ], \"frequencies\": [ 0, 100000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1100000, 1200000, 1300000, 1400000, 1500000, 1600000, 1700000, 1800000, 1900000, 2000000, 2100000, 2200000, 2300000, 2400000, 2500000, 2600000, 2700000, 2800000, 2900000, 3000000, 3100000, 3200000, 3300000, 3400000, 3500000, 3600000, 3700000, 3800000, 3900000, 4000000, 4100000, 4200000, 4300000, 4400000, 4500000, 4600000, 4700000, 4800000, 4900000, 5000000, 5100000, 5200000, 5300000, 5400000, 5500000, 5600000, 5700000, 5800000, 5900000, 6000000, 6100000, 6200000, 6300000 ] }, \"processed\": { \"dutyCycle\": 0.25, \"label\": \"Rectangular\", \"offset\": 0, \"peakToPeak\": 10 }, \"waveform\": { \"data\": [ 7.5, 7.5, -2.5, -2.5, 7.5 ], \"time\": [ 0, 0.0000025, 0.0000025, 0.00001, 0.00001 ] } } } ] }";
     json inputsJson = json::parse(inputString);
@@ -1342,7 +1342,7 @@ TEST_CASE("Test_Json_Web", "[processor][inputs][smoke-test]") {
     REQUIRE(operatingPoint.get_excitations_per_winding()[0].get_current());
 }
 
-TEST_CASE("Test_Induced_Voltage", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Induced_Voltage", "[processor][inputs]") {
     double max_error = 0.1;
     double peakToPeak = 10;
     double dutyCycle = 0.25;
@@ -1365,7 +1365,7 @@ TEST_CASE("Test_Induced_Voltage", "[processor][inputs][smoke-test]") {
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(voltage.get_processed().value().get_peak().value(), max_error * expectedValue));
 }
 
-TEST_CASE("Test_Induced_Voltage_Unipolar_Triangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Induced_Voltage_Unipolar_Triangular", "[processor][inputs]") {
     double max_error = 0.1;
     double peakToPeak = 10;
     double dutyCycle = 0.25;
@@ -1411,7 +1411,7 @@ TEST_CASE("Test_Induced_Current", "[processor][inputs][smoke-test]") {
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(current.get_processed().value().get_peak().value(), max_error * expectedValue));
 }
 
-TEST_CASE("Test_Induced_Voltage_And_Magnetizing_Current_Sinusoidal", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Induced_Voltage_And_Magnetizing_Current_Sinusoidal", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1446,7 +1446,7 @@ TEST_CASE("Test_Induced_Voltage_And_Magnetizing_Current_Sinusoidal", "[processor
     REQUIRE_THAT(peakToPeak, Catch::Matchers::WithinAbs(calculatedProcessed.get_peak_to_peak().value(), max_error * peakToPeak));
 }
 
-TEST_CASE("Test_Induced_Voltage_And_Magnetizing_Current_Bipolar_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Induced_Voltage_And_Magnetizing_Current_Bipolar_Rectangular", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1515,7 +1515,7 @@ TEST_CASE("Test_Derivative_And_Integral_Triangular", "[processor][inputs]") {
     REQUIRE_THAT(offset, Catch::Matchers::WithinAbs(calculatedProcessed.get_offset(), max_error));
 }
 
-TEST_CASE("Test_Derivative_And_Integral_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Derivative_And_Integral_Rectangular", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1533,7 +1533,7 @@ TEST_CASE("Test_Derivative_And_Integral_Rectangular", "[processor][inputs][smoke
     REQUIRE_THAT(offset, Catch::Matchers::WithinAbs(calculatedProcessed.get_offset(), max_error));
 }
 
-TEST_CASE("Test_Derivative_And_Integral_Bipolar_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Derivative_And_Integral_Bipolar_Rectangular", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1552,7 +1552,7 @@ TEST_CASE("Test_Derivative_And_Integral_Bipolar_Rectangular", "[processor][input
     REQUIRE_THAT(offset, Catch::Matchers::WithinAbs(calculatedProcessed.get_offset(), max_error));
 }
 
-TEST_CASE("Test_Reflect_Rectangular", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Rectangular", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1570,7 +1570,7 @@ TEST_CASE("Test_Reflect_Rectangular", "[processor][inputs][smoke-test]") {
     REQUIRE_THAT(10 * ratio, Catch::Matchers::WithinAbs(reflectedProcessed.get_peak_to_peak().value(), max_error * 10 * ratio));
 }
 
-TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_1", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_1", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1595,7 +1595,7 @@ TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_1", "[processor][inputs][smok
     }
 }
 
-TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_2", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_2", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1620,7 +1620,7 @@ TEST_CASE("Test_Reflect_Unipolar_Rectangular_Ratio_2", "[processor][inputs][smok
     }
 }
 
-TEST_CASE("Test_Reflect_Unipolar_Triangular_Ratio_2", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Unipolar_Triangular_Ratio_2", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1639,7 +1639,7 @@ TEST_CASE("Test_Reflect_Unipolar_Triangular_Ratio_2", "[processor][inputs][smoke
     REQUIRE_THAT(processed.get_average().value() * ratio, Catch::Matchers::WithinAbs(reflectedProcessed.get_average().value(), max_error * processed.get_average().value() * ratio));
 }
 
-TEST_CASE("Test_Reflect_Flyback_Primary_Ratio_2", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Flyback_Primary_Ratio_2", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1659,7 +1659,7 @@ TEST_CASE("Test_Reflect_Flyback_Primary_Ratio_2", "[processor][inputs][smoke-tes
     REQUIRE_THAT(processed.get_peak_to_peak().value() * ratio, Catch::Matchers::WithinAbs(reflectedProcessed.get_peak_to_peak().value(), max_error * processed.get_peak_to_peak().value() * ratio));
 }
 
-TEST_CASE("Test_Reflect_Flyback_Secondary_Ratio_2", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Flyback_Secondary_Ratio_2", "[processor][inputs]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -1679,7 +1679,7 @@ TEST_CASE("Test_Reflect_Flyback_Secondary_Ratio_2", "[processor][inputs][smoke-t
     REQUIRE_THAT(processed.get_peak_to_peak().value() * ratio, Catch::Matchers::WithinAbs(reflectedProcessed.get_peak_to_peak().value(), max_error * processed.get_peak_to_peak().value() * ratio));
 }
 
-TEST_CASE("Test_Reflect_Flyback_Primary_Web", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Reflect_Flyback_Primary_Web", "[processor][inputs]") {
     double turnRatio = 1;
 
     OperatingPointExcitation primaryExcitation = json::parse(R"({"current":{"harmonics":{"amplitudes":[4.558291965060757,6.529972148854835,1.789145464052662,1.942710261723393,1.1154397290543905,1.0065940903149284,0.8988582408501911,0.5788895059301848,0.7630891566656498,0.35353473619244935,0.6456068660055856,0.2676407747861538,0.5321600974207273,0.27460271311591355,0.4212435511767113,0.3071864237685926,0.31636527222157335,0.33025480179543903,0.22484933866699708,0.3342584403228846,0.1602304192861384,0.31871495949628625,0.1407347185986853,0.2864343451372125,0.16092094387433578,0.24187051785845007,0.19181915742756442,0.19085711275346715,0.21571905868290692,0.141477779475246,0.2263289212948745,0.10671871649160397,0.22229630688335306,0.10207527130577318,0.20470089894984397,0.12300075015911581,0.17626009130576112,0.14989831972782144,0.1412892563096207,0.17104729068836264,0.10662686582719509,0.1817193278103439,0.084043934810831,0.1804622345981364,0.08623921969773558,0.16772355314774284,0.10740317057400037,0.14545650387081813,0.13211333071996756,0.11727666410506915,0.15153636839094595,0.0895735293816873,0.16177942374108412,0.07382571026303117,0.16140346655602664,0.08062965411618814,0.1505782829167501,0.10267745807614781,0.1309155701859174,0.12680055354222536,0.1058030340183861,0.14569473884415238,0.08179428173758013,0.15587714970397382],"frequencies":[0,100000,200000,300000,400000,500000,600000,700000,800000,900000,1000000,1100000,1200000,1300000,1400000,1500000,1600000,1700000,1800000,1900000,2000000,2100000,2200000,2300000,2400000,2500000,2600000,2700000,2800000,2900000,3000000,3100000,3200000,3300000,3400000,3500000,3600000,3700000,3800000,3900000,4000000,4100000,4200000,4300000,4400000,4500000,4600000,4700000,4800000,4900000,5000000,5100000,5200000,5300000,5400000,5500000,5600000,5700000,5800000,5900000,6000000,6100000,6200000,6300000]},"processed":{"acEffectiveFrequency":621718.3722552633,"average":5.42279561360676,"dutyCycle":0.4609374999999997,"effectiveFrequency":531425.8014807898,"label":"flybackPrimary","offset":5.448133680555522,"peak":14.514900394303213,"peakToPeak":9.223090277777805,"rms":6.997011716385439,"thd":0.5671816768565314},"waveform":{"ancillaryLabel":null,"data":[0,5.448133680555522,14.671223958333327,0,0],"numberPeriods":null,"time":[0,0,0.000004609374999999998,0.000004609374999999998,0.00001]}},"frequency":100000,"magneticFieldStrength":null,"magneticFluxDensity":null,"magnetizingCurrent":null,"name":"Primary winding excitation","voltage":{"harmonics":{"amplitudes":[9.22309027777781,12.643860752984521,1.5482098237509736,3.96519064048262,1.5036230954105976,2.088180163711471,1.4309295961552153,1.194492029523459,1.332493501826718,0.6415741456288709,1.2115023045865507,0.2568357589566538,1.0718500529421924,0.024460284513222373,0.9179949822505038,0.23169804853214843,0.7547969368000894,0.3802751568040793,0.5873407469878427,0.47948718542917224,0.4207522514685872,0.5358937098386783,0.2600139243728212,0.5548945409090823,0.10978707149082016,0.5414997594159607,0.025752703324263687,0.5006963718234527,0.1430605791849741,0.4375948229458343,0.2393427194140055,0.35744706876955396,0.312647128060265,0.2655866960528321,0.3619218291128731,0.16732178127549502,0.38703829474775314,0.06780108548165185,0.3887793859782987,0.028131331656939335,0.36879243284993984,0.11608129419643629,0.3295094194096947,0.19223993817404458,0.27403749968881713,0.2535015787050763,0.2060242064300918,0.2975577510911559,0.12950268067955925,0.3229626417701206,0.048723010567191104,0.32916660187526037,0.03202370751910006,0.3165159206843967,0.10858170269138588,0.2862185126841811,0.17710037177346274,0.24027660937080772,0.23419100538841045,0.18138890635478225,0.2770642907631915,0.11282585612072807,0.3036432370169665,0.03828287613148918],"frequencies":[0,100000,200000,300000,400000,500000,600000,700000,800000,900000,1000000,1100000,1200000,1300000,1400000,1500000,1600000,1700000,1800000,1900000,2000000,2100000,2200000,2300000,2400000,2500000,2600000,2700000,2800000,2900000,3000000,3100000,3200000,3300000,3400000,3500000,3600000,3700000,3800000,3900000,4000000,4100000,4200000,4300000,4400000,4500000,4600000,4700000,4800000,4900000,5000000,5100000,5200000,5300000,5400000,5500000,5600000,5700000,5800000,5900000,6000000,6100000,6200000,6300000]},"processed":{"acEffectiveFrequency":593227.8773244782,"average":9.223090277777818,"dutyCycle":0.46,"effectiveFrequency":496491.712181633,"label":"custom","offset":10.004708097928473,"peak":20.009416195856947,"peakToPeak":20.009416195856947,"rms":13.584868493291284,"thd":0.49423464655132765},"waveform":{"ancillaryLabel":null,"data":[20.009416195856947,20.009416195856947,0,0],"numberPeriods":null,"time":[0,0.000004609374999999997,0.000004609374999999997,0.000009999999999999999]}}})");
@@ -1784,7 +1784,7 @@ TEST_CASE("Test_Reflect_Secondary_Current_Transformer_Unipolar_Pulse", "[process
     }
 }
 
-TEST_CASE("Test_Reflected_Primary_Mirrors_Reflected_Secondary", "[processor][inputs][bug]") {
+TEST_CASE("Test_Reflected_Primary_Mirrors_Reflected_Secondary", "[processor][inputs][bug]" "[smoke-test]") {
     // ABT #1698: the web reflected the primary in its own binding, a copy of the old logic
     // (plain current scaling, aliased harmonics). MKF owns it now: the primary from the
     // secondary is the exact inverse of calculate_reflected_secondary.
@@ -1882,7 +1882,7 @@ TEST_CASE("Test_Imported_Rectangle_Is_Custom_Not_Sinusoidal_Via_Inputs", "[proce
     REQUIRE_THAT(processed.get_duty_cycle().value(), Catch::Matchers::WithinAbs(dutyCycle, 0.01));
 }
 
-TEST_CASE("Test_Flyback_Json", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Flyback_Json", "[processor][inputs]") {
     json masJson = OpenMagneticsTesting::fixtures::get_json("mas-flyback-3-winding-lv");
 
     if (masJson["inputs"]["designRequirements"]["insulation"]["cti"] == "GROUP_IIIa") {
@@ -1899,7 +1899,7 @@ TEST_CASE("Test_Flyback_Json", "[processor][inputs][smoke-test]") {
     REQUIRE_THAT(inputs.get_operating_points()[0].get_excitations_per_winding()[0].get_current()->get_processed()->get_peak().value(), Catch::Matchers::WithinAbs(inputs.get_operating_points()[0].get_excitations_per_winding()[0].get_magnetizing_current()->get_processed()->get_peak().value(), inputs.get_operating_points()[0].get_excitations_per_winding()[0].get_magnetizing_current()->get_processed()->get_peak().value() * max_error));
 }
 
-TEST_CASE("Test_PFC_Json", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_PFC_Json", "[processor][inputs]") {
     auto inventory_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "pfc_current_waveform.ndjson");
     std::ifstream ndjsonFile(inventory_path);
     std::string jsonLine;
@@ -2055,7 +2055,7 @@ TEST_CASE("Test_Standardize_Waveform", "[processor][inputs][smoke-test]") {
 
 }
 
-TEST_CASE("Test_Standardize_Signal_Descriptor_Non_Multiple_Harmonics", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Standardize_Signal_Descriptor_Non_Multiple_Harmonics", "[processor][inputs]") {
     // Simulates what happens in the frontend when the user sets harmonics
     // at non-standard frequencies (e.g., 60 Hz fundamental with a 60 kHz component)
     SignalDescriptor signalDescriptor = json::parse(R"({"harmonics":{"amplitudes":[0,30.4,18.5],"frequencies":[0,60,60000]},"processed":null,"waveform":null})");
@@ -2087,7 +2087,7 @@ TEST_CASE("Test_Standardize_Signal_Descriptor_Non_Multiple_Harmonics", "[process
 // (the induced voltage of a current-driven excitation, and the magnetizing current of a
 // voltage-driven one, are both proportional to L), and a missing value must still be refused there
 // rather than defaulted. So this is not a relaxation — it moves the requirement to where it is real.
-TEST_CASE("Test_Inputs_Magnetizing_Inductance_Resolved_Only_Where_Needed", "[processor][inputs][smoke-test]") {
+TEST_CASE("Test_Inputs_Magnetizing_Inductance_Resolved_Only_Where_Needed", "[processor][inputs]") {
     json inputsJson;
     inputsJson["operatingPoints"] = json::array();
     inputsJson["designRequirements"] = json();
@@ -2206,7 +2206,7 @@ TEST_CASE("Test_Missing_Required_Field_Names_The_Object", "[processor][inputs]")
 // ABT #1330: a signal given only by processed parameters is rebuilt with create_waveform, which
 // needs the duty cycle for every non-sinusoidal label and the dead time for the *_WITH_DEADTIME
 // ones. When they are absent the reconstruction must refuse by name, never assume a value.
-TEST_CASE("Test_Processed_Only_Signal_Defines_A_Waveform_Or_Says_What_Is_Missing", "[processor][inputs][abt-1330]") {
+TEST_CASE("Test_Processed_Only_Signal_Defines_A_Waveform_Or_Says_What_Is_Missing", "[processor][inputs][abt-1330]" "[smoke-test]") {
     ProcessedWaveform triangular;
     triangular.set_label(WaveformLabel::TRIANGULAR);
     triangular.set_peak_to_peak(1.5);
@@ -2391,7 +2391,7 @@ TEST_CASE("Test_Single_Winding_Inductor_With_Current_Uses_It_As_Magnetizing_Curr
     REQUIRE_THAT(magnetizingPeak, Catch::Matchers::WithinRel(currentPeak, 1e-9));
 }
 
-TEST_CASE("Test_Mas_Autocomplete_Single_Winding_Inductor_Unbalanced_Voltage_Uses_Its_Current", "[processor][inputs][abt-1585][smoke-test]") {
+TEST_CASE("Test_Mas_Autocomplete_Single_Winding_Inductor_Unbalanced_Voltage_Uses_Its_Current", "[processor][inputs][abt-1585]") {
     // Saved web design (WebFrontend fixture etd49_wound_10uH_5T): one winding carrying a symmetric
     // +-5 A triangular current and a voltage whose volt-seconds do not balance (-20.5 / +70.5 V,
     // mean ~25 V). Since ABT #1585 the winding current of a single-winding inductor IS its
@@ -2418,7 +2418,7 @@ TEST_CASE("Test_Mas_Autocomplete_Single_Winding_Inductor_Unbalanced_Voltage_Uses
     CHECK_THAT(inputsExcitation.get_magnetizing_current()->get_processed()->get_peak().value(), Catch::Matchers::WithinRel(5.0, 1e-6));
 }
 
-TEST_CASE("Test_Magnetizing_Current_Removes_A_Small_Volt_Second_Imbalance", "[processor][inputs][abt-1585][smoke-test]") {
+TEST_CASE("Test_Magnetizing_Current_Removes_A_Small_Volt_Second_Imbalance", "[processor][inputs][abt-1585]") {
     // A measured winding voltage (oscilloscope upload) carries a probe offset, a resistive drop or a
     // capture that is not a whole number of periods. Within the tolerance the mean used to stay in
     // the integral and tilt the magnetizing current by the imbalance; a winding in periodic steady
@@ -2666,7 +2666,7 @@ TEST_CASE("Test_Magnetizing_Current_Forward_Reset_Is_Faraday_From_Zero", "[proce
     CHECK(std::fabs(data.back()) < 0.01 * 2.5);
 }
 
-TEST_CASE("Test_Sampled_Waveform_Rejects_A_Time_Axis_That_Does_Not_Span_The_Period", "[processor][inputs][abt-1467]") {
+TEST_CASE("Test_Sampled_Waveform_Rejects_A_Time_Axis_That_Does_Not_Span_The_Period", "[processor][inputs][abt-1467]" "[smoke-test]") {
     // A flyback primary given over its 5 us on-time only, at 100 kHz (10 us period). The sampler
     // used to take the axis length as the period and stretch the ramp over all 10 us: a 100 %
     // duty cycle and twice the RMS. It must refuse such an axis, and an axis of two periods too.
@@ -3098,7 +3098,7 @@ namespace {
     }
 }
 
-TEST_CASE("Test_Magnetic_Role_Declared_Tiers", "[processor][inputs][abt-1469]") {
+TEST_CASE("Test_Magnetic_Role_Declared_Tiers", "[processor][inputs][abt-1469]" "[smoke-test]") {
     SECTION("One winding stores energy, whatever the topology") {
         auto inputs = abt1469_inputs(abt1469Flyback);
         inputs.get_mutable_design_requirements().set_turns_ratios({});
@@ -3230,7 +3230,7 @@ TEST_CASE("Test_Magnetic_Role_From_The_Waveforms", "[processor][inputs][abt-1469
     }
 }
 
-TEST_CASE("Test_Max_Volt_Seconds_Is_The_Peak_Flux_Linkage", "[processor][inputs][abt-2070]") {
+TEST_CASE("Test_Max_Volt_Seconds_Is_The_Peak_Flux_Linkage", "[processor][inputs][abt-2070]" "[smoke-test]") {
     // ABT #2070: calculate_max_volt_seconds feeds B_peak = lambda / (N * A_e) and the transformer
     // turn seed N = lambda / (B_max * A_e), so it must be the PEAK flux linkage. It used to return
     // max|int_0^t V dt|, which for a sine starting at 0 V is the whole excursion 2 Vpk / w: twice
@@ -3404,7 +3404,7 @@ TEST_CASE("Test_Volt_Second_Balance_Mean_Equal_To_The_Resistive_Drop_Is_Not_Flag
     CHECK(dcFindings.empty());
 }
 
-TEST_CASE("Test_Volt_Second_Balance_Genuine_Imbalance_Is_Still_Flagged_Without_A_Ratio_Against_No_Swing", "[processor][inputs][abt-2112]") {
+TEST_CASE("Test_Volt_Second_Balance_Genuine_Imbalance_Is_Still_Flagged_Without_A_Ratio_Against_No_Swing", "[processor][inputs][abt-2112]" "[smoke-test]") {
     const double resistance = 0.027;
     const double current = 900;
     auto dc_point = [&](double voltage) {

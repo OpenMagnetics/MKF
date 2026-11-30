@@ -18,7 +18,7 @@ using namespace OpenMagnetics;
 namespace {
     double maximumError = 0.01;
 
-    TEST_CASE("Test_Skin_Depth_Wire_Material_Data_20C", "[physical-model][skin-losses][smoke-test]") {
+    TEST_CASE("Test_Skin_Depth_Wire_Material_Data_20C", "[physical-model][skin-losses]") {
         auto materialData = find_wire_material_by_name("copper");
         double frequency = 123000;
         double temperature = 20;
@@ -29,7 +29,7 @@ namespace {
         REQUIRE_THAT(skinDepth, Catch::Matchers::WithinAbs(expectedSkinDepth, expectedSkinDepth * maximumError));
     }
 
-    TEST_CASE("Test_Skin_Depth_Wire_Name_20C", "[physical-model][skin-losses][smoke-test]") {
+    TEST_CASE("Test_Skin_Depth_Wire_Name_20C", "[physical-model][skin-losses]") {
         double frequency = 123000;
         double temperature = 20;
 
@@ -39,7 +39,7 @@ namespace {
         REQUIRE_THAT(skinDepth, Catch::Matchers::WithinAbs(expectedSkinDepth, expectedSkinDepth * maximumError));
     }
 
-    TEST_CASE("Test_Skin_Depth_Wire_Material_Data_200C", "[physical-model][skin-losses][smoke-test]") {
+    TEST_CASE("Test_Skin_Depth_Wire_Material_Data_200C", "[physical-model][skin-losses]") {
         auto materialData = find_wire_material_by_name("copper");
         double frequency = 123000;
         double temperature = 120;
@@ -121,7 +121,7 @@ namespace {
     // ABT #956: the derived models REDECLARED methodName instead of setting the inherited one, and
     // the losses read model->methodName through the base pointer, so every result said "Default".
     // Albach, Payne, Kutkut, Ferreira and Lotfi had no name at all.
-    TEST_CASE("Test_Skin_Effect_Models_Report_Their_Own_Name", "[physical-model][skin-effect-losses][abt-956]") {
+    TEST_CASE("Test_Skin_Effect_Models_Report_Their_Own_Name", "[physical-model][skin-effect-losses][abt-956]" "[smoke-test]") {
         std::map<WindingSkinEffectLossesModels, std::string> expectedNames = {
             {WindingSkinEffectLossesModels::DOWELL, "Dowell"},
             {WindingSkinEffectLossesModels::WOJDA, "Wojda"},

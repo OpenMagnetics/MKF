@@ -270,7 +270,7 @@ TEST_CASE("assign_pins works on a quick bobbin with synthesised pins: flyback si
 }
 
 TEST_CASE("magnetic_autocomplete gives a Basic quick bobbin pins only when the setting asks (ABT #1220)",
-          "[constructive-model][bobbin][pins][abt1220][masautocomplete]") {
+          "[constructive-model][bobbin][pins][abt1220][masautocomplete]" "[smoke-test]") {
     settings.reset();
     auto build = []() {
         json coilJson;

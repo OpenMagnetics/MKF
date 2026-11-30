@@ -29,7 +29,7 @@ static double maximumError = 0.4;
 static auto outputFilePath = std::filesystem::path{ std::source_location::current().file_name() }.parent_path().append("..").append("output");
 static bool plot = true;
 
-TEST_CASE("Calculate capacitance among two windings each with 1 turn and 1 parallel", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance among two windings each with 1 turn and 1 parallel", "[physical-model][stray-capacitance]") {
     settings.reset();
     auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 1, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 1.00 - Grade 1" }, {"name": "Secondary", "numberTurns": 1, "numberParallels": 1, "isolationSide": "secondary", "wire": "Round 1.00 - Grade 1" } ] })";
     auto coreJsonStr = R"({"name": "core_E_19_8_5_N87_substractive", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "PQ 32/20", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
@@ -95,7 +95,7 @@ TEST_CASE("Tripole is the positive 3-cap pi-model; 6C is the canonical Biela/Kol
     CHECK(sixCap.get_c6() == Catch::Approx(sixCap.get_c5()));
 }
 
-TEST_CASE("Calculate capacitance of a winding with 8 turns and 1 parallel", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance of a winding with 8 turns and 1 parallel", "[physical-model][stray-capacitance]") {
     settings.reset();
     auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 1.00 - Grade 1" } ] })";
     auto coreJsonStr = R"({"name": "core_E_19_8_5_N87_substractive", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "RM 10/I", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
@@ -140,7 +140,7 @@ TEST_CASE("Calculate capacitance of a winding with 8 turns and 1 parallel", "[ph
     }
 }
 
-TEST_CASE("Calculate capacitance among two windings each with 8 turns and 1 parallel", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance among two windings each with 8 turns and 1 parallel", "[physical-model][stray-capacitance]") {
     settings.reset();
     auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 1.00 - Grade 1" }, {"name": "Secondary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "secondary", "wire": "Round 1.00 - Grade 1" } ] })";
     auto coreJsonStr = R"({"name": "core_E_19_8_5_N87_substractive", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "RM 10/I", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
@@ -186,7 +186,7 @@ TEST_CASE("Calculate capacitance among two windings each with 8 turns and 1 para
     painter.export_svg();
 
 }
-TEST_CASE("Calculate capacitance among two windings one with 16 and another with 8 turns and both 1 parallel", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance among two windings one with 16 and another with 8 turns and both 1 parallel", "[physical-model][stray-capacitance]") {
     settings.reset();
     auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 16, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 1.00 - Grade 1" }, {"name": "Secondary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "secondary", "wire": "Round 1.00 - Grade 1" } ] })";
     auto coreJsonStr = R"({"name": "core_E_19_8_5_N87_substractive", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "RM 10/I", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
@@ -225,7 +225,7 @@ TEST_CASE("Calculate capacitance among two windings one with 16 and another with
 
 }
 
-TEST_CASE("Calculate capacitance among three windings each with 8 turns and 1 parallel", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance among three windings each with 8 turns and 1 parallel", "[physical-model][stray-capacitance]") {
     settings.reset();
     auto coilJsonStr = R"({"bobbin": "Dummy", "functionalDescription":[{"name": "Primary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "primary", "wire": "Round 1.00 - Grade 1" }, {"name": "Secondary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "secondary", "wire": "Round 1.00 - Grade 1" }, {"name": "Tertiary", "numberTurns": 8, "numberParallels": 1, "isolationSide": "tertiary", "wire": "Round 1.00 - Grade 1" } ] })";
     auto coreJsonStr = R"({"name": "core_E_19_8_5_N87_substractive", "functionalDescription": {"type": "twoPieceSet", "material": "N87", "shape": "RM 10/I", "gapping": [{"type": "residual", "length": 0.000005 }], "numberStacks": 1 } })";
@@ -384,7 +384,7 @@ TEST_CASE("Benchmakrs stray capacitance calculation", "[!benchmark]") {
     };
 }
 
-TEST_CASE("Calculate capacitance of an automatic buck produced in OM with three layers", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance of an automatic buck produced in OM with three layers", "[physical-model][stray-capacitance]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "buck_inductor three layers.json");
@@ -430,7 +430,7 @@ TEST_CASE("Calculate capacitance of an automatic buck produced in OM with three 
     }
 }
 
-TEST_CASE("Calculate capacitance of an automatic buck produced in OM with two layers", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance of an automatic buck produced in OM with two layers", "[physical-model][stray-capacitance]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "buck_inductor two layers.json");
@@ -472,7 +472,7 @@ TEST_CASE("Calculate capacitance of an automatic buck produced in OM with two la
     }
 }
 
-TEST_CASE("Calculate area between two round turns", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate area between two round turns", "[physical-model][stray-capacitance]") {
     {
         QuickMagneticConfig config;
         config.numberTurns = {1, 1};
@@ -489,7 +489,7 @@ TEST_CASE("Calculate area between two round turns", "[physical-model][stray-capa
     }
 }
 
-TEST_CASE("Calculate area between two rectangular turns", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate area between two rectangular turns", "[physical-model][stray-capacitance]") {
     {
         QuickMagneticConfig config;
         config.numberTurns = {1, 1};
@@ -508,7 +508,7 @@ TEST_CASE("Calculate area between two rectangular turns", "[physical-model][stra
     }
 }
 
-TEST_CASE("Calculate area between round and rectangular turns", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate area between round and rectangular turns", "[physical-model][stray-capacitance]") {
     {
         QuickMagneticConfig config;
         config.numberTurns = {1, 1};
@@ -535,7 +535,7 @@ TEST_CASE("Calculate area between round and rectangular turns", "[physical-model
     }
 }
 
-TEST_CASE("Calculate area between round and rectangular turns diagonally", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate area between round and rectangular turns diagonally", "[physical-model][stray-capacitance]") {
     {
         QuickMagneticConfig config;
         config.numberTurns = {2, 1};
@@ -590,7 +590,7 @@ TEST_CASE("Calculate energy density between two turns", "[physical-model][stray-
     }
 }
 
-TEST_CASE("Calculate capacitance of a tranformers with low filling factor", "[physical-model][stray-capacitance][smoke-test]") {
+TEST_CASE("Calculate capacitance of a tranformers with low filling factor", "[physical-model][stray-capacitance]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "low_filling_transformer.json");
@@ -687,7 +687,7 @@ TEST_CASE("Calculate capacitance of a one layer inductor", "[physical-model][str
     }
 }
 
-TEST_CASE("Calculate capacitance of a simple planar tranformer", "[physical-model][stray-capacitance][planar][smoke-test]") {
+TEST_CASE("Calculate capacitance of a simple planar tranformer", "[physical-model][stray-capacitance][planar]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simple_planar.json");
@@ -726,7 +726,7 @@ TEST_CASE("Calculate capacitance of a simple planar tranformer", "[physical-mode
     }
 }
 
-TEST_CASE("Calculate capacitance of a simple planar tranformer with a turns ratio of 5", "[physical-model][stray-capacitance][planar][smoke-test]") {
+TEST_CASE("Calculate capacitance of a simple planar tranformer with a turns ratio of 5", "[physical-model][stray-capacitance][planar]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simple_planar_5_to_1.json");
@@ -765,7 +765,7 @@ TEST_CASE("Calculate capacitance of a simple planar tranformer with a turns rati
     }
 }
 
-TEST_CASE("Calculate capacitance of a simple planar tranformer with imperfect overlapping", "[physical-model][stray-capacitance][planar][smoke-test]") {
+TEST_CASE("Calculate capacitance of a simple planar tranformer with imperfect overlapping", "[physical-model][stray-capacitance][planar]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simple_planar_imperfect_overlapping.json");
@@ -809,7 +809,7 @@ TEST_CASE("Calculate capacitance of a simple planar tranformer with imperfect ov
 // LITZ WIRE STRAY CAPACITANCE TESTS
 // ============================================================================
 
-TEST_CASE("Calculate capacitance of litz winding with 8 turns", "[physical-model][stray-capacitance][litz][smoke-test]") {
+TEST_CASE("Calculate capacitance of litz winding with 8 turns", "[physical-model][stray-capacitance][litz]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8, 8};
@@ -844,7 +844,7 @@ TEST_CASE("Calculate capacitance of litz winding with 8 turns", "[physical-model
     }
 }
 
-TEST_CASE("Calculate capacitance of single litz winding with 8 turns", "[physical-model][stray-capacitance][litz][smoke-test]") {
+TEST_CASE("Calculate capacitance of single litz winding with 8 turns", "[physical-model][stray-capacitance][litz]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8};
@@ -873,7 +873,7 @@ TEST_CASE("Calculate capacitance of single litz winding with 8 turns", "[physica
     }
 }
 
-TEST_CASE("Litz capacitance with Koch model", "[physical-model][stray-capacitance][litz][smoke-test]") {
+TEST_CASE("Litz capacitance with Koch model", "[physical-model][stray-capacitance][litz]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8};
@@ -901,7 +901,7 @@ TEST_CASE("Litz capacitance with Koch model", "[physical-model][stray-capacitanc
     }
 }
 
-TEST_CASE("Litz capacitance with Massarini model", "[physical-model][stray-capacitance][litz][smoke-test]") {
+TEST_CASE("Litz capacitance with Massarini model", "[physical-model][stray-capacitance][litz]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8};
@@ -928,7 +928,7 @@ TEST_CASE("Litz capacitance with Massarini model", "[physical-model][stray-capac
     }
 }
 
-TEST_CASE("Litz capacitance with Duerdoth model", "[physical-model][stray-capacitance][litz][smoke-test]") {
+TEST_CASE("Litz capacitance with Duerdoth model", "[physical-model][stray-capacitance][litz]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8};
@@ -959,7 +959,7 @@ TEST_CASE("Litz capacitance with Duerdoth model", "[physical-model][stray-capaci
 // FOIL WIRE STRAY CAPACITANCE TESTS
 // ============================================================================
 
-TEST_CASE("Calculate capacitance of foil windings with 4 turns", "[physical-model][stray-capacitance][foil][smoke-test]") {
+TEST_CASE("Calculate capacitance of foil windings with 4 turns", "[physical-model][stray-capacitance][foil]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {4, 4};
@@ -993,7 +993,7 @@ TEST_CASE("Calculate capacitance of foil windings with 4 turns", "[physical-mode
     }
 }
 
-TEST_CASE("Calculate capacitance of single foil winding with 4 turns", "[physical-model][stray-capacitance][foil][smoke-test]") {
+TEST_CASE("Calculate capacitance of single foil winding with 4 turns", "[physical-model][stray-capacitance][foil]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {4};
@@ -1022,7 +1022,7 @@ TEST_CASE("Calculate capacitance of single foil winding with 4 turns", "[physica
     }
 }
 
-TEST_CASE("Calculate capacitance of rectangular windings with 4 turns", "[physical-model][stray-capacitance][rectangular][smoke-test]") {
+TEST_CASE("Calculate capacitance of rectangular windings with 4 turns", "[physical-model][stray-capacitance][rectangular]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {4, 4};
@@ -1058,7 +1058,7 @@ TEST_CASE("Calculate capacitance of rectangular windings with 4 turns", "[physic
 // MIXED WIRE TYPE TESTS (ROUND + LITZ)
 // ============================================================================
 
-TEST_CASE("Calculate capacitance between round and litz windings", "[physical-model][stray-capacitance][mixed][smoke-test]") {
+TEST_CASE("Calculate capacitance between round and litz windings", "[physical-model][stray-capacitance][mixed]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {8, 8};
@@ -1142,7 +1142,7 @@ TEST_CASE("Litz stray capacitance is finite under every model", "[stray-capacita
     }
 }
 
-TEST_CASE("Foil winding stray capacitance smoke test", "[stray-capacitance][foil]") {
+TEST_CASE("Foil winding stray capacitance smoke test", "[stray-capacitance][foil]" "[smoke-test]") {
     settings.reset();
 
     auto foilWire = OpenMagnetics::Wire::create_quick_rectangular_wire(0.008, 0.0003);
@@ -1156,7 +1156,7 @@ TEST_CASE("Foil winding stray capacitance smoke test", "[stray-capacitance][foil
     REQUIRE(out.get_maxwell_capacitance_matrix());
 }
 
-TEST_CASE("Mixed round + litz capacitance smoke test", "[stray-capacitance][mixed]") {
+TEST_CASE("Mixed round + litz capacitance smoke test", "[stray-capacitance][mixed]" "[smoke-test]") {
     settings.reset();
 
     auto roundWire = OpenMagnetics::find_wire_by_name("Round 1.00 - Grade 1");
@@ -1299,7 +1299,7 @@ TEST_CASE("Investigate negative C3 in bug_capacitance_error_3", "[physical-model
     
     REQUIRE(true);
 }
-TEST_CASE("Calculate capacitance for toroidal core", "[physical-model][stray-capacitance][toroidal][smoke-test]") {
+TEST_CASE("Calculate capacitance for toroidal core", "[physical-model][stray-capacitance][toroidal]") {
     settings.reset();
 
     std::vector<int64_t> numberTurns = {10};
@@ -1651,7 +1651,7 @@ TEST_CASE("Turn_To_Core_Capacitance_Bounded_And_Monotone", "[physical-model][str
 // ABT #31 repro: sweep_impedance_over_frequency -> "capacitance cannot be NaN".
 // Reproduced with the planar flyback MAS the user reported (the same failure also
 // hits the WE CMC catalogue via the El Choker tool).
-TEST_CASE("ABT31 sweep_impedance_over_frequency capacitance NaN repro", "[physical-model][stray-capacitance][abt31]") {
+TEST_CASE("ABT31 sweep_impedance_over_frequency capacitance NaN repro", "[physical-model][stray-capacitance][abt31]" "[smoke-test]") {
     settings.reset();
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "custom_magnetic_flyback.json");
     OpenMagnetics::Mas mas;
@@ -1681,7 +1681,7 @@ TEST_CASE("ABT31 sweep_impedance_over_frequency capacitance NaN repro", "[physic
 // flyback (custom_magnetic_flyback.json). The coil-only and operating-point
 // paths must return finite, real capacitances for planar wires (parallel-plate
 // model). See the companion "(through-core)" case for the with-core path.
-TEST_CASE("Calculate stray capacitance of custom planar flyback", "[physical-model][stray-capacitance]") {
+TEST_CASE("Calculate stray capacitance of custom planar flyback", "[physical-model][stray-capacitance]" "[smoke-test]") {
     settings.reset();
 
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "custom_magnetic_flyback.json");
@@ -2114,7 +2114,7 @@ TEST_CASE("Corresponding turns of two parallels are one node, not a turn pair", 
 // as an anonymous non-finite capacitance instead of the short-circuit verdict with its fix-it
 // message. Contact is judged with a physical tolerance now, and the typed error is what the user
 // gets for a bare foil wound on itself.
-TEST_CASE("Bare foil turns exactly one width apart are a short circuit, not a non-finite capacitance", "[physical-model][stray-capacitance][short-circuit]") {
+TEST_CASE("Bare foil turns exactly one width apart are a short circuit, not a non-finite capacitance", "[physical-model][stray-capacitance][short-circuit]" "[smoke-test]") {
     settings.reset();
     auto wire = OpenMagnetics::Wire(nlohmann::json::parse(R"({"type": "foil", "material": "copper", "numberConductors": 1,
         "conductingWidth": {"nominal": 0.0002}, "conductingHeight": {"nominal": 0.0162},
@@ -2312,7 +2312,7 @@ TEST_CASE("Calculate capacitance of a winding with 4 turns and several parallels
 // had no dielectric to work with. The seed is the boost converter from Heaviside's
 // test_kirchhoff_fill.py, saved as the designer emitted it, so this is the reported failure
 // and not a reconstruction of it.
-TEST_CASE("Test_Fast_Advised_Magnetic_Exports_As_Subcircuit", "[physical-model][stray-capacitance][abt898]") {
+TEST_CASE("Test_Fast_Advised_Magnetic_Exports_As_Subcircuit", "[physical-model][stray-capacitance][abt898]" "[smoke-test]") {
     settings.reset();
     auto seedPath = std::filesystem::path{__FILE__}.parent_path().append("testData").append("abt898_boost_magnetic_seed.json");
     std::ifstream seedFile(seedPath);
@@ -3289,7 +3289,7 @@ TEST_CASE("The through-core path is counted for adjacent windings, and a bonded 
 // through-core ENERGY into the same sum as the turn-to-turn pairs and reduces once, where it
 // used to reduce the through-core capacitance on its own; with no turn-to-turn pairs to add,
 // the two must agree to the last bit — which is what keeps the measured CMC corpus still.
-TEST_CASE("On a real CMC the bonded core diverts exactly what the through-core path adds", "[physical-model][stray-capacitance][abt1165][abt1167]") {
+TEST_CASE("On a real CMC the bonded core diverts exactly what the through-core path adds", "[physical-model][stray-capacitance][abt1165][abt1167]" "[smoke-test]") {
     settings.reset();
     auto testDataPath = get_test_data_path(std::source_location::current(), "cmc_redexpert_744834622.json");
     std::ifstream file(testDataPath);
@@ -3827,7 +3827,7 @@ TEST_CASE("ABT #1200: spacer or air is decided by the gap type, not by the geome
 // (its charge with every neighbour at its potential), solved as one conductor of a periodic row
 // over the core plane. Its two closed-form limits are checked here; the row solver is numerical
 // (charge simulation), so these are the analytical anchors.
-TEST_CASE("Conductor row over a plane reproduces its closed-form limits", "[physical-model][stray-capacitance][turn-to-core][smoke-test]") {
+TEST_CASE("Conductor row over a plane reproduces its closed-form limits", "[physical-model][stray-capacitance][turn-to-core]") {
     const double eps0 = Constants().vacuumPermittivity;
     const double r = 0.25e-3;
     auto smythe = [&](double H) { return 2 * std::numbers::pi * eps0 / std::acosh(H / r); };
@@ -3945,7 +3945,7 @@ TEST_CASE("Rectangular conductor row over a plane reproduces its limits", "[phys
 // A close-wound flat-wire toroid (the web's T 48/28/16 boost inductor of 47 turns of 4 x 1.06 mm wire, and a customer's
 // T 120/70/40 of 7.10 x 4.50 mm): the turns lie at a pitch below the diameter of their area-equivalent circle, which the
 // round row model refused as overlapping conductors although the rectangles do not touch. The rectangle row takes them.
-TEST_CASE("Turn-to-core element of a close-wound flat-wire toroid", "[physical-model][stray-capacitance][turn-to-core][smoke-test]") {
+TEST_CASE("Turn-to-core element of a close-wound flat-wire toroid", "[physical-model][stray-capacitance][turn-to-core]") {
     struct Design { std::string shape; int64_t turns; std::string wire; };
     for (const auto& design : {Design{"T 48/28/16", 47, "Rectangular 4x1.06 - Grade 1"}, Design{"T 120/70/40", 38, "Rectangular 7.10x4.50 - Grade 1"}}) {
         INFO(design.shape + ", " + design.wire);
@@ -3977,7 +3977,7 @@ TEST_CASE("Turn-to-core element of a close-wound flat-wire toroid", "[physical-m
     }
 }
 
-TEST_CASE("Turn-to-core element: each side's neighbour screens half the turn", "[physical-model][stray-capacitance][turn-to-core][smoke-test]") {
+TEST_CASE("Turn-to-core element: each side's neighbour screens half the turn", "[physical-model][stray-capacitance][turn-to-core]") {
     const double eps0 = Constants().vacuumPermittivity;
     const double r = 0.25e-3, L = 30e-3, tEnamel = 17e-6, epsEnamel = 3.5, tCase = 0.6e-3, epsCase = 3.6;
     const double gap = tEnamel / epsEnamel + tCase / epsCase;
@@ -4120,7 +4120,7 @@ TEST_CASE("Toroid turn-pair capacitance is split between the bore and the outer 
     CHECK(computed < wholeLengthAtBore);
 }
 
-TEST_CASE("Toroid turn pair refuses a turn with no outer crossing that is not its conductor's last station", "[physical-model][stray-capacitance][toroid][toroid-pair-split]") {
+TEST_CASE("Toroid turn pair refuses a turn with no outer crossing that is not its conductor's last station", "[physical-model][stray-capacitance][toroid][toroid-pair-split]" "[smoke-test]") {
     settings.reset();
     std::vector<OpenMagnetics::Wire> wires = {OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1")};
     auto coil = OpenMagneticsTesting::get_quick_coil({40}, {1}, "T 17/10.7/6.8", 1,
@@ -4257,7 +4257,7 @@ TEST_CASE("Albach and Koch use their exact formula below beta = 1.001 and refuse
 // now, naming the turn and the overlap. WE-CMB 744821110 (T 12.7/7.92/4.9, A07, 0.6 mm epoxy,
 // 56 + 56 turns) is wound against its coated bore, so it is the clean reference; each case below breaks
 // one surface on purpose.
-TEST_CASE("Toroid turn-to-core gap refuses a turn that lies inside the coated core", "[physical-model][stray-capacitance][toroid][turn-inside-core]") {
+TEST_CASE("Toroid turn-to-core gap refuses a turn that lies inside the coated core", "[physical-model][stray-capacitance][toroid][turn-inside-core]" "[smoke-test]") {
     settings.reset();
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "cmc_we_coated_anchor/744821110.json");
     std::ifstream file(path);
@@ -4313,7 +4313,7 @@ TEST_CASE("Toroid turn-to-core gap refuses a turn that lies inside the coated co
 // pitch, as in the toroid branch. The expectation is built from calculate_turn_to_core_capacitance
 // with the geometry read off the wound turns, so it is the model's own element evaluated on the
 // faces the physics says are there.
-TEST_CASE("Test_StrayCapacitance_Rectangular_Window_Turn_To_Core_Yoke_Share_And_Row_Screening", "[physical-model][stray-capacitance][captot][smoke-test]") {
+TEST_CASE("Test_StrayCapacitance_Rectangular_Window_Turn_To_Core_Yoke_Share_And_Row_Screening", "[physical-model][stray-capacitance][captot]") {
     settings.reset();
     settings.set_coil_use_real_winding_geometry(false);
     const std::string shapeName = "E 42/21/15";

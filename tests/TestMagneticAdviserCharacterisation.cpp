@@ -710,7 +710,7 @@ TEST_CASE("MagneticAdviser web DMC suppression flow returns wound chokes",
 // filter caught only ModelNotAvailableException, so one saturating candidate threw out of the whole
 // adviser. It is rejected instead and the adviser goes on with the others (Alf, 2026-10-12).
 TEST_CASE("CoreMinimumImpedance filter rejects a candidate whose core saturates at its bias",
-          "[adviser][magnetic-filter][dmc][suppression][abt-1794]") {
+          "[adviser][magnetic-filter][dmc][suppression][abt-1794]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "web_adviser_flows/dmc_calculate_advised_magnetics_switching_ripple.json");

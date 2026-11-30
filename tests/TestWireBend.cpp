@@ -193,7 +193,7 @@ TEST_CASE("Test_WireBend_Sharp_Former_Lifts_The_Winding_Off", "[wire][wire-bend]
     REQUIRE(solution.verdict == BendVerdict::BELOW_HEAT_SHOCK);
 }
 
-TEST_CASE("Test_WireBend_No_Corner_Means_No_Lift_Off", "[wire][wire-bend]") {
+TEST_CASE("Test_WireBend_No_Corner_Means_No_Lift_Off", "[wire][wire-bend]" "[smoke-test]") {
     // As the corner opens out to a straight junction the lift-off term must vanish, whatever
     // the wire: (1 - sin(pi/2)) = 0.
     auto wire = round_wire(0.400e-3);
@@ -240,7 +240,7 @@ TEST_CASE("Test_WireBend_Catalogue_Wire_Matches_The_Hand_Numbers", "[wire][wire-
 // corpus and reports, per design, whether each winding's wire can actually follow the corner of
 // the column it is wound on -- and, where it cannot, how far the winding really stands off.
 // Run it with:  ./MKF_tests "[wire-bend-census]" -s
-TEST_CASE("Test_WireBend_Corpus_Census", "[wire][wire-bend][wire-bend-census]") {
+TEST_CASE("Test_WireBend_Corpus_Census", "[wire][wire-bend][wire-bend-census]" "[smoke-test]") {
     // ABT #1596: the MAS submodule of this checkout, not a developer's absolute path.
     const std::filesystem::path examples =
         std::filesystem::path{std::source_location::current().file_name()}.parent_path() / ".." / "MAS" / "examples";

@@ -155,7 +155,7 @@ TEST_CASE("Test_Get_One_Period_Returns_Exactly_One_Period", "[processor][circuit
     REQUIRE_NOTHROW(OpenMagnetics::Inputs::calculate_sampled_waveform(coarsePeriod, frequency));
 }
 
-TEST_CASE("Test_Import_Csv_Rosano_Forward", "[processor][circuit-simulation-reader]") {
+TEST_CASE("Test_Import_Csv_Rosano_Forward", "[processor][circuit-simulation-reader]" "[smoke-test]") {
     auto simulation_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "forward_case.csv");
 
     double frequency = 200000;
@@ -895,7 +895,7 @@ TEST_CASE("Test_Plecs_Column_Names_Missing_Windings", "[processor][circuit-simul
     REQUIRE(mapColumnNames[1]["voltage"].empty());
 }
 
-TEST_CASE("Test_Psim_Column_Names", "[processor][circuit-simulation-reader][psim]") {
+TEST_CASE("Test_Psim_Column_Names", "[processor][circuit-simulation-reader][psim]" "[smoke-test]") {
     auto simulation_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "psim_simulation.csv");
 
     double frequency = 120000;
@@ -911,7 +911,7 @@ TEST_CASE("Test_Psim_Column_Names", "[processor][circuit-simulation-reader][psim
     REQUIRE(!mapColumnNames[1]["voltage"].compare("Vsec"));
 }
 
-TEST_CASE("Test_Import_Csv_Web_1", "[processor][circuit-simulation-reader]") {
+TEST_CASE("Test_Import_Csv_Web_1", "[processor][circuit-simulation-reader]" "[smoke-test]") {
     auto simulation_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_web_1.csv");
 
     double frequency = 919963.201472;
@@ -1093,7 +1093,7 @@ TEST_CASE("Test_CircuitSimulationReader_Refuses_A_Partially_Numeric_Cell", "[pro
     REQUIRE_NOTHROW(CircuitSimulationReader(clean, true));
 }
 
-TEST_CASE("Test_CircuitSimulationReader_A_One_Row_File_Is_Refused_For_Its_Row_Count", "[processor][circuit-simulation-reader][smoke-test][abt-2374]") {
+TEST_CASE("Test_CircuitSimulationReader_A_One_Row_File_Is_Refused_For_Its_Row_Count", "[processor][circuit-simulation-reader][abt-2374]") {
     // ABT #2374: one data row cannot hold a time axis. The refusal says so and does not blame a cell,
     // whether the row is clean or holds a cell that is not a number.
     for (const std::string csv : {"time,I(L1)\n0,1.5\n", "time,I(L1)\n0,1.5A\n"}) {
@@ -1104,7 +1104,7 @@ TEST_CASE("Test_CircuitSimulationReader_A_One_Row_File_Is_Refused_For_Its_Row_Co
     }
 }
 
-TEST_CASE("Test_CircuitSimulationReader_Reads_Numbers_In_The_C_Locale_Whatever_The_Global_One", "[processor][circuit-simulation-reader][smoke-test][abt-1624]") {
+TEST_CASE("Test_CircuitSimulationReader_Reads_Numbers_In_The_C_Locale_Whatever_The_Global_One", "[processor][circuit-simulation-reader][abt-1624]") {
     // ABT #1624: a cell is read in the classic "C" locale. Under a global locale whose decimal
     // separator is a comma, "0.001" is still 0.001, not 0 or a refusal.
     struct DecimalComma : std::numpunct<char> {

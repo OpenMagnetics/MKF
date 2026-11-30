@@ -207,7 +207,7 @@ TEST_CASE("Test_Toroid_Flat_Bar_7448229004_Uncoated_Winds_In_One_Ring", "[constr
 // bars they wind (two rings in the coated bore), and so does 1.23 mm. What does not fit still says
 // why, ring by ring: with 1.25 mm bars 10 turns need a third ring, whose centres at 1.045 mm are
 // closer to the axis than the bar face plus the wire radius (1.781 mm), so there is no room.
-TEST_CASE("Test_Toroid_Section_Margins_That_Do_Not_Fit_Are_Named", "[constructive-model][coil][toroidal][cmc-catalogue][flat-bar-margin]") {
+TEST_CASE("Test_Toroid_Section_Margins_That_Do_Not_Fit_Are_Named", "[constructive-model][coil][toroidal][cmc-catalogue][flat-bar-margin]" "[smoke-test]") {
     for (double margin : {1.23e-3, 1.24e-3, 1.25e-3}) {
         DYNAMIC_SECTION("flat bars of " << margin * 1e3 << " mm per side wind every turn") {
             settings.reset();

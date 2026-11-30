@@ -238,7 +238,7 @@ std::vector<size_t> tapes_across_window(const BuiltNetwork& network) {
 
 } // namespace
 
-TEST_CASE("ThermalNetwork ABT 1540: a zero-thickness tape across the window is not a node", "[temperature][abt-1540][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1540: a zero-thickness tape across the window is not a node", "[temperature][abt-1540]") {
     // D2. Both fixtures draw every insulation layer with zero thickness: the wraps between the
     // layers of a section as [0, span] and the tapes between the stacked sections as [span, 0].
     // Zero thickness is the winder's boundary marker, not material, so none of them is a node.
@@ -263,7 +263,7 @@ TEST_CASE("ThermalNetwork ABT 1540: a zero-thickness tape across the window is n
     CHECK(network.error == "");
 }
 
-TEST_CASE("ThermalNetwork ABT 1540: turns resting on a tape across the window keep their edge to each other", "[temperature][abt-1540][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1540: turns resting on a tape across the window keep their edge to each other", "[temperature][abt-1540]") {
     // D1. The same two layouts with 50 um tapes between the sections. The tape under a row of
     // turns runs along the whole row; it is not between two neighbours of that row, and they
     // conduct to each other like any two touching turns of adjacent layers. The old test took the
@@ -307,7 +307,7 @@ TEST_CASE("ThermalNetwork ABT 1540: turns resting on a tape across the window ke
     CHECK(network.error == "");
 }
 
-TEST_CASE("ThermalNetwork ABT 1540: a tape across the window conducts to the turns on both of its faces", "[temperature][abt-1540][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1540: a tape across the window conducts to the turns on both of its faces", "[temperature][abt-1540]") {
     // D3. With a real thickness the tape is a node, and the heat between two stacked sections has
     // to cross it: every turn resting on the tape gets an edge from its bottom face to the tape's
     // top face, every turn under it from its top face to the tape's bottom face, and the two
@@ -372,7 +372,7 @@ TEST_CASE("ThermalNetwork ABT 1540: a tape across the window conducts to the tur
     CHECK(network.error == "");
 }
 
-TEST_CASE("ThermalNetwork ABT 1540: a strip conducts to every turn lying on it", "[temperature][abt-1540][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1540: a strip conducts to every turn lying on it", "[temperature][abt-1540]") {
     // D4. ER 35/20/11: each secondary section is one 3.645 x 0.709 mm strip, with four 0.746 mm
     // litz bundles of the primary lying on it and four under it (zero-thickness tapes: they
     // touch). Each bundle bears on the strip with its bottom (top) face. The network measured
@@ -409,7 +409,7 @@ TEST_CASE("ThermalNetwork ABT 1540: a strip conducts to every turn lying on it",
     CHECK(network.error == "");
 }
 
-TEST_CASE("ThermalNetwork ABT 1540: stacked sections reach temperatures that follow the losses", "[temperature][abt-1540][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1540: stacked sections reach temperatures that follow the losses", "[temperature][abt-1540]") {
     // The two valid layouts, as stored (zero-thickness tapes: the sections touch) and with 50 um
     // tapes, at 40 C ambient with stated losses instead of the loss models' (the stored operating
     // points give kilowatts of copper loss; that is not this network's business).
@@ -654,7 +654,7 @@ TEST_CASE("ThermalNetwork ABT 1540: layouts drawn with copper inside copper stil
     CHECK(secondaryOnly.mean_turn_temperature(1) > secondaryOnly.mean_turn_temperature(0));
 }
 
-TEST_CASE("ThermalNetwork ABT 1856: planar turns stacked in one layer conduct through the board between them", "[temperature][abt-1856][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1856: planar turns stacked in one layer conduct through the board between them", "[temperature][abt-1856]") {
     // E 38/8/25, 4 primary turns of 5.665 x 0.313 mm copper and 5 secondary turns of
     // 3.747 x 0.035 mm, each winding drawn as ONE overlapping layer: the turns of a winding are
     // stacked 1.11 mm (primary) and 0.89 mm (secondary) apart with nothing described between
@@ -734,7 +734,7 @@ TEST_CASE("ThermalNetwork ABT 1856: planar turns stacked in one layer conduct th
     CHECK(secondaryOnly.mean_turn_temperature(1) > secondaryOnly.mean_turn_temperature(0));
 }
 
-TEST_CASE("ThermalNetwork ABT 1462: an insulation layer whose material has no thermal conductivity throws", "[temperature][abt-1462][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1462: an insulation layer whose material has no thermal conductivity throws", "[temperature][abt-1462]") {
     // The layer node's conductivity is its material's MAS value. A material without one used to
     // conduct at a polyimide-class 0.2 W/(m K) that was nobody's datasheet; it now stops the
     // network with MATERIAL_DATA_MISSING. The design is the 50 um tape stack of the ABT #1540
@@ -854,7 +854,7 @@ TEST_CASE("ThermalNetwork ABT 1462: a planar turn reaches its bobbin across the 
     CHECK(topFlangeEdges == 1);
 }
 
-TEST_CASE("ThermalNetwork ABT 1462: a turn-to-turn edge whose turn index names no turn throws", "[temperature][abt-1462][smoke-test]") {
+TEST_CASE("ThermalNetwork ABT 1462: a turn-to-turn edge whose turn index names no turn throws", "[temperature][abt-1462]") {
     // The turn-to-turn builders read "no insulation between" for a turn node that indexed no turn
     // and connected the two turns metal to metal; the check now throws.
     std::optional<std::vector<Turn>> turns = std::vector<Turn>(3);

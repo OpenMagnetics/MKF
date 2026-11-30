@@ -59,7 +59,7 @@ double total_losses_with_proximity_model(OpenMagnetics::Magnetic& magnetic, Oper
 
 }  // namespace
 
-TEST_CASE("Test_Proximity_Loss_Models_Disagree_By_Orders_Of_Magnitude_ABT_605", "[physical-model][winding-losses][proximity][model-comparison][bug]") {
+TEST_CASE("Test_Proximity_Loss_Models_Disagree_By_Orders_Of_Magnitude_ABT_605", "[physical-model][winding-losses][proximity][model-comparison][bug]" "[smoke-test]") {
     double temperature = 40;
     double frequency = 100000;
     // A multi-layer round-wire winding: the regime where proximity loss is
@@ -117,7 +117,7 @@ TEST_CASE("Test_Proximity_Loss_Models_Disagree_By_Orders_Of_Magnitude_ABT_605", 
 
 // ABT #956: the derived models REDECLARED methodName instead of setting the inherited one, and
 // the losses read model->methodName through the base pointer, so every result said "Default".
-TEST_CASE("Test_Proximity_Effect_Models_Report_Their_Own_Name", "[physical-model][proximity-effect-losses][abt-956]") {
+TEST_CASE("Test_Proximity_Effect_Models_Report_Their_Own_Name", "[physical-model][proximity-effect-losses][abt-956]" "[smoke-test]") {
     std::map<WindingProximityEffectLossesModels, std::string> expectedNames = {
         {WindingProximityEffectLossesModels::ROSSMANITH, "Rossmanith"},
         {WindingProximityEffectLossesModels::WANG, "Wang"},

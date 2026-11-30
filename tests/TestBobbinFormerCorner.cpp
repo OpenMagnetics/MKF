@@ -254,7 +254,7 @@ OpenMagnetics::Bobbin coreless_former(const std::string& shapeName) {
 
 TEST_CASE("The corner interpolator's samples are the catalogue formers' corners derived from the core "
           "shapes they name",
-          "[constructive-model][bobbin][former-corner][corner-interpolator]") {
+          "[constructive-model][bobbin][former-corner][corner-interpolator]" "[smoke-test]") {
     const auto& samples = OpenMagnetics::Bobbin::get_column_corner_samples();
     REQUIRE(samples.count(ColumnShape::RECTANGULAR) == 1);
     REQUIRE(samples.count(ColumnShape::IRREGULAR) == 1);

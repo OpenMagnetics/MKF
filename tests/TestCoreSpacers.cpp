@@ -270,7 +270,7 @@ TEST_CASE("Core_Additive_Gap_Fixture_Is_The_Autocompleted_Design_And_Schema_Vali
 // core against core.json, across shape families and every gap kind, through each json <- Core
 // entry point: `json j = core`, a Magnetic's "core", std::vector<Core>, and the per-element helper.
 TEST_CASE("Core_Serialisation_Is_Variant_Aware_And_Schema_Valid_Without_Caller_Cleanup",
-          "[constructive-model][core][geometrical-description][spacer][abt-1218]") {
+          "[constructive-model][core][geometrical-description][spacer][abt-1218]" "[smoke-test]") {
     struct Case { std::string shape; json gapping; int stacks; };
     std::vector<Case> cases = {
         {"E 42/21/15", OpenMagneticsTesting::get_spacer_gap(0.5e-3), 1},

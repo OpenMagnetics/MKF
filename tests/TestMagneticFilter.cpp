@@ -379,7 +379,7 @@ TEST_CASE("MagneticFilter AREA_PRODUCT snapshot",
 }
 
 TEST_CASE("MagneticFilter ENERGY_STORED snapshot",
-          "[magnetic-filter][characterisation][heavy][energy-stored]") {
+          "[magnetic-filter][characterisation][heavy][energy-stored]" "[smoke-test]") {
     evaluate_and_check("ENERGY_STORED", MagneticFilters::ENERGY_STORED);
 }
 
@@ -394,7 +394,7 @@ TEST_CASE("MagneticFilter COST snapshot",
 }
 
 TEST_CASE("MagneticFilter CORE_AND_DC_LOSSES snapshot",
-          "[magnetic-filter][characterisation][heavy][core-and-dc-losses]") {
+          "[magnetic-filter][characterisation][heavy][core-and-dc-losses]" "[smoke-test]") {
     evaluate_and_check("CORE_AND_DC_LOSSES", MagneticFilters::CORE_AND_DC_LOSSES);
 }
 
@@ -517,12 +517,12 @@ TEST_CASE("MagneticFilter CORE_MINIMUM_IMPEDANCE snapshot",
 }
 
 TEST_CASE("MagneticFilter AREA_NO_PARALLELS snapshot",
-          "[magnetic-filter][characterisation][heavy][area-no-parallels][abt-787]") {
+          "[magnetic-filter][characterisation][heavy][area-no-parallels][abt-787]" "[smoke-test]") {
     evaluate_and_check("AREA_NO_PARALLELS", MagneticFilters::AREA_NO_PARALLELS);
 }
 
 TEST_CASE("MagneticFilter AREA_WITH_PARALLELS snapshot",
-          "[magnetic-filter][characterisation][heavy][area-with-parallels]") {
+          "[magnetic-filter][characterisation][heavy][area-with-parallels]" "[smoke-test]") {
     // CONTRACT: AREA_WITH_PARALLELS needs the coil's conducting area, which
     // requires a fully delimited+compacted winding. Our reference magnetic
     // is only wound (not delimit_and_compact'd) so the filter throws
@@ -541,7 +541,7 @@ TEST_CASE("MagneticFilter EFFECTIVE_RESISTANCE snapshot",
 }
 
 TEST_CASE("MagneticFilter PROXIMITY_FACTOR snapshot",
-          "[magnetic-filter][characterisation][heavy][proximity-factor]") {
+          "[magnetic-filter][characterisation][heavy][proximity-factor]" "[smoke-test]") {
     evaluate_and_check("PROXIMITY_FACTOR", MagneticFilters::PROXIMITY_FACTOR);
 }
 
@@ -581,12 +581,12 @@ TEST_CASE("MagneticFilter MAGNETIZING_INDUCTANCE snapshot",
 }
 
 TEST_CASE("MagneticFilter SKIN_LOSSES_DENSITY snapshot",
-          "[magnetic-filter][characterisation][heavy][skin-losses-density]") {
+          "[magnetic-filter][characterisation][heavy][skin-losses-density]" "[smoke-test]") {
     evaluate_and_check("SKIN_LOSSES_DENSITY", MagneticFilters::SKIN_LOSSES_DENSITY);
 }
 
 TEST_CASE("MagneticFilter FRINGING_FACTOR snapshot",
-          "[magnetic-filter][characterisation][heavy][fringing-factor]") {
+          "[magnetic-filter][characterisation][heavy][fringing-factor]" "[smoke-test]") {
     // Phase 1 fix applied: MagneticFilter::factory(FRINGING_FACTOR) now
     // routes through the Inputs-aware ctor at MagneticFilter.cpp:128 so
     // _reluctanceModel is initialised. Previously the factory used the
@@ -612,7 +612,7 @@ TEST_CASE("MagneticFilter VOLUME snapshot",
 }
 
 TEST_CASE("MagneticFilter AREA snapshot",
-          "[magnetic-filter][characterisation][heavy][area]") {
+          "[magnetic-filter][characterisation][heavy][area]" "[smoke-test]") {
     settings.reset();
     auto magnetic = make_unwound_reference_magnetic();
     auto inputs = make_reference_inputs();
@@ -622,7 +622,7 @@ TEST_CASE("MagneticFilter AREA snapshot",
 }
 
 TEST_CASE("MagneticFilter HEIGHT snapshot",
-          "[magnetic-filter][characterisation][heavy][height]") {
+          "[magnetic-filter][characterisation][heavy][height]" "[smoke-test]") {
     settings.reset();
     auto magnetic = make_unwound_reference_magnetic();
     auto inputs = make_reference_inputs();
@@ -665,7 +665,7 @@ TEST_CASE("MagneticFilter TEMPERATURE_RISE uses the core temperature model of th
 }
 
 TEST_CASE("MagneticFilter LOSSES_TIMES_VOLUME snapshot",
-          "[magnetic-filter][characterisation][heavy][losses-times-volume]") {
+          "[magnetic-filter][characterisation][heavy][losses-times-volume]" "[smoke-test]") {
     // Same precondition as VOLUME — wound + delimited coil required.
     settings.reset();
     auto magnetic = make_unwound_reference_magnetic();
@@ -676,7 +676,7 @@ TEST_CASE("MagneticFilter LOSSES_TIMES_VOLUME snapshot",
 }
 
 TEST_CASE("MagneticFilter VOLUME_TIMES_TEMPERATURE_RISE snapshot",
-          "[magnetic-filter][characterisation][heavy][volume-times-temperature-rise]") {
+          "[magnetic-filter][characterisation][heavy][volume-times-temperature-rise]" "[smoke-test]") {
     settings.reset();
     auto magnetic = make_unwound_reference_magnetic();
     auto inputs = make_reference_inputs();
@@ -686,7 +686,7 @@ TEST_CASE("MagneticFilter VOLUME_TIMES_TEMPERATURE_RISE snapshot",
 }
 
 TEST_CASE("MagneticFilter LOSSES_TIMES_VOLUME_TIMES_TEMPERATURE_RISE snapshot",
-          "[magnetic-filter][characterisation][heavy][losses-times-volume-times-temperature-rise]") {
+          "[magnetic-filter][characterisation][heavy][losses-times-volume-times-temperature-rise]" "[smoke-test]") {
     settings.reset();
     auto magnetic = make_unwound_reference_magnetic();
     auto inputs = make_reference_inputs();
@@ -706,7 +706,7 @@ TEST_CASE("MagneticFilter MAGNETOMOTIVE_FORCE snapshot",
 }
 
 TEST_CASE("MagneticFilter LEAKAGE_INDUCTANCE throws on missing turns description",
-          "[magnetic-filter][characterisation][heavy][leakage-inductance]") {
+          "[magnetic-filter][characterisation][heavy][leakage-inductance]" "[smoke-test]") {
     // Phase 1: removed the catch-all that returned (false, DBL_MAX) sentinel
     // in MagneticFilterLeakageInductance::evaluate_magnetic. The reference
     // 2-winding fixture has no fully processed turns/sections so the leakage
@@ -721,7 +721,7 @@ TEST_CASE("MagneticFilter LEAKAGE_INDUCTANCE throws on missing turns description
 }
 
 TEST_CASE("MagneticFilter TEMPERATURE snapshot",
-          "[magnetic-filter][characterisation][heavy][temperature][smoke-test]") {
+          "[magnetic-filter][characterisation][heavy][temperature]") {
     // LOCKS BUG: MagneticFilter::factory(TEMPERATURE) goes through the
     // default ctor (MagneticFilter.cpp:158) leaving _coreLossesModel null,
     // which dereferences at cpp:2420. The default ctor path is therefore a
@@ -895,7 +895,7 @@ OpenMagnetics::Magnetic make_datasheet_magnetic(const MagneticDatasheetElectrica
 }  // namespace
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS rejects over-rated current (the bug)",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #1: ratedCurrents=[1.0], operating RMS 1.5 A ⇒ reject.
     settings.reset();
     MagneticDatasheetElectrical electrical;
@@ -909,7 +909,7 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS rejects over-rated current (the bug)"
 }
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS passes comfortable current and scores utilisation",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #2: ratedCurrents=[2.0], operating RMS 1.0 A ⇒ valid, utilisation 0.5.
     settings.reset();
     MagneticDatasheetElectrical electrical;
@@ -923,7 +923,7 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS passes comfortable current and scores
 }
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS is a no-op for custom magnetics",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #3: no manufacturerInfo/datasheetInfo ⇒ the filter does not apply, so the
     // adviser records no score for it: zero effect on designed parts even when
     // the operating current is enormous. Evaluating it anyway is a caller error.
@@ -936,7 +936,7 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS is a no-op for custom magnetics",
 }
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS skips limits the datasheet omits",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #4: datasheet present but only publishes inductance (no current/voltage
     // limit) ⇒ nothing to gate on ⇒ the filter does not apply.
     settings.reset();
@@ -950,7 +950,7 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS skips limits the datasheet omits",
 }
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS enforces rated AC voltage",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #5: ratedVoltageAc=250, operating 400 V RMS ⇒ reject.
     settings.reset();
     MagneticDatasheetElectrical electrical;
@@ -964,7 +964,7 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS enforces rated AC voltage",
 }
 
 TEST_CASE("MagneticFilter DATASHEET_LIMITS enforces saturation current peak",
-          "[magnetic-filter][datasheet-limits][smoke-test]") {
+          "[magnetic-filter][datasheet-limits]") {
     // #6: saturationCurrentPeak=1.5, operating peak 2.0 A ⇒ reject.
     settings.reset();
     MagneticDatasheetElectrical electrical;
@@ -1057,31 +1057,31 @@ TEST_CASE("MagneticFilter DATASHEET_LIMITS gates the WE-MAPI corpus (ABT #357 ph
 }
 
 TEST_CASE("MagneticFilter factory requires Inputs for AREA_PRODUCT",
-          "[magnetic-filter][characterisation][factory-contract][smoke-test]") {
+          "[magnetic-filter][characterisation][factory-contract]") {
     REQUIRE_THROWS_AS(MagneticFilter::factory(MagneticFilters::AREA_PRODUCT, std::nullopt),
                       InvalidInputException);
 }
 
 TEST_CASE("MagneticFilter factory requires Inputs for ENERGY_STORED",
-          "[magnetic-filter][characterisation][factory-contract][smoke-test]") {
+          "[magnetic-filter][characterisation][factory-contract]") {
     REQUIRE_THROWS_AS(MagneticFilter::factory(MagneticFilters::ENERGY_STORED, std::nullopt),
                       InvalidInputException);
 }
 
 TEST_CASE("MagneticFilter factory requires Inputs for ESTIMATED_COST",
-          "[magnetic-filter][characterisation][factory-contract][smoke-test]") {
+          "[magnetic-filter][characterisation][factory-contract]") {
     REQUIRE_THROWS_AS(MagneticFilter::factory(MagneticFilters::ESTIMATED_COST, std::nullopt),
                       InvalidInputException);
 }
 
 TEST_CASE("MagneticFilter factory requires Inputs for CORE_AND_DC_LOSSES",
-          "[magnetic-filter][characterisation][factory-contract][smoke-test]") {
+          "[magnetic-filter][characterisation][factory-contract]") {
     REQUIRE_THROWS_AS(MagneticFilter::factory(MagneticFilters::CORE_AND_DC_LOSSES, std::nullopt),
                       InvalidInputException);
 }
 
 TEST_CASE("MagneticFilter factory requires Inputs for CORE_DC_AND_SKIN_LOSSES",
-          "[magnetic-filter][characterisation][factory-contract][smoke-test]") {
+          "[magnetic-filter][characterisation][factory-contract]") {
     REQUIRE_THROWS_AS(MagneticFilter::factory(MagneticFilters::CORE_DC_AND_SKIN_LOSSES, std::nullopt),
                       InvalidInputException);
 }
@@ -1309,7 +1309,7 @@ TEST_CASE("EnergyStored passes a voltage-driven design only when told to, never 
 // may be turned on the board (width and depth swap). A toroid mounts flat or on edge on a
 // vertical header, so it fits if either orientation does.
 TEST_CASE("Design-mode envelope fit: height strict, in-plane rotation, toroid flat or on edge",
-          "[adviser][magnetic-filter][abt-1410]") {
+          "[adviser][magnetic-filter][abt-1410]" "[smoke-test]") {
     auto inputs_with = [](std::optional<double> width, std::optional<double> height, std::optional<double> depth) {
         MaximumDimensions maximumDimensions;
         if (width) maximumDimensions.set_width(width.value());
@@ -1614,7 +1614,7 @@ TEST_CASE("MagneticFilter ESTIMATED_COST sizes a 50 Hz wire by current density, 
 }
 
 TEST_CASE("MagneticAdviser keeps a core COST cannot price and ranks it last for cost",
-          "[magnetic-filter][cost][magnetic-adviser]") {
+          "[magnetic-filter][cost][magnetic-adviser]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     // Two ~100 uH parts on an E 42/21/15 (the same inputs as the ABT #1456 catalogue test), both gapped
@@ -1766,7 +1766,7 @@ TEST_CASE("MagneticFilter_Impedance_Display_Output_Only_Inside_Material_Mu_Span"
 // with its error instead of returning fewer parts with no word why. 7448229004's A07 is tabulated
 // from 9.9 kHz, so a 1 kHz impedance requirement cannot be evaluated on it; 7448052502's SC-1K107
 // starts at 418 Hz and can.
-TEST_CASE("MagneticAdviser_Reports_Candidates_Whose_Evaluation_Throws", "[magnetic-adviser][failed-candidates][mu-span]") {
+TEST_CASE("MagneticAdviser_Reports_Candidates_Whose_Evaluation_Throws", "[magnetic-adviser][failed-candidates][mu-span]" "[smoke-test]") {
     settings.reset();
     auto evaluable = load_wound_cmc_catalogue_part("7448052502");
     // Without its measured curve (which starts at 1 kHz and would judge the point: measured-band).
@@ -1801,7 +1801,7 @@ TEST_CASE("MagneticAdviser_Reports_Candidates_Whose_Evaluation_Throws", "[magnet
 // (its mu'' is tabulated from 9.9 kHz), but the CORE_MINIMUM_IMPEDANCE filter keeps the tabulated
 // span: a 1 kHz minimum-impedance requirement on 7448229004 still throws the span exception, not
 // the "cannot be estimated" one.
-TEST_CASE("MagneticFilter_Core_Minimum_Impedance_Stays_On_Tabulated_Complex_Permeability", "[magnetic-filter][impedance][mu-span][abt-1861]") {
+TEST_CASE("MagneticFilter_Core_Minimum_Impedance_Stays_On_Tabulated_Complex_Permeability", "[magnetic-filter][impedance][mu-span][abt-1861]" "[smoke-test]") {
     settings.reset();
     auto part = without_measured_impedance(load_wound_cmc_catalogue_part("7448229004"));
     auto material = part.get_core().resolve_material();
@@ -1830,7 +1830,7 @@ TEST_CASE("MagneticFilter_Core_Minimum_Impedance_Stays_On_Tabulated_Complex_Perm
 // ABT #1861 guard: Impedance::calculate_minimum_number_turns is a design decision and stays on the
 // tabulated complex permeability (Alf, 2026-10-14), whatever the instance's flag says, and gives the
 // flag back as it found it, also when it throws.
-TEST_CASE("Impedance_Minimum_Number_Turns_Stays_On_Tabulated_Complex_Permeability", "[physical-model][impedance][mu-span][abt-1861]") {
+TEST_CASE("Impedance_Minimum_Number_Turns_Stays_On_Tabulated_Complex_Permeability", "[physical-model][impedance][mu-span][abt-1861]" "[smoke-test]") {
     settings.reset();
     auto part = without_measured_impedance(load_wound_cmc_catalogue_part("7448229004"));
     REQUIRE(part.get_core().resolve_material().get_name() == "A07");
@@ -1928,7 +1928,7 @@ TEST_CASE("MagneticAdviser_Impedance_Ranks_On_The_Covered_Requirement_Points", "
 
 // A part whose material has no data at any requirement frequency cannot be judged on it: it is not
 // ranked, and the adviser reports it, naming its range and the requirement's.
-TEST_CASE("MagneticAdviser_Impedance_Reports_A_Part_With_No_Covered_Requirement_Point", "[magnetic-adviser][impedance][covered-band]") {
+TEST_CASE("MagneticAdviser_Impedance_Reports_A_Part_With_No_Covered_Requirement_Point", "[magnetic-adviser][impedance][covered-band]" "[smoke-test]") {
     settings.reset();
     // Without its measured curve (measured-band covers 20 and 30 MHz on a part that has one).
     auto part = without_measured_impedance(load_wound_cmc_catalogue_part("7448229004"));
@@ -1996,7 +1996,7 @@ TEST_CASE("MagneticAdviser_Loss_Span_Gate_Keeps_A_Part_When_No_Losses_Are_Comput
     CHECK(adviser.get_failed_candidates().empty());
 }
 
-TEST_CASE("MagneticAdviser_Loss_Span_Gate_Reports_A_Part_When_Losses_Are_Computed", "[magnetic-adviser][loss-span-gate][covered-band]") {
+TEST_CASE("MagneticAdviser_Loss_Span_Gate_Reports_A_Part_When_Losses_Are_Computed", "[magnetic-adviser][loss-span-gate][covered-band]" "[smoke-test]") {
     settings.reset();
     auto part = make_p47_cmc();
     auto inputs = make_cmc_inputs_with_mains();
@@ -2108,7 +2108,7 @@ DatasheetImpedancePoint make_impedance_point(double frequency, double magnitude)
 }
 }
 
-TEST_CASE("MagneticFilter_Impedance_Judges_Above_The_Mu_Span_On_The_Measured_Curve", "[magnetic-filter][impedance][measured-band]") {
+TEST_CASE("MagneticFilter_Impedance_Judges_Above_The_Mu_Span_On_The_Measured_Curve", "[magnetic-filter][impedance][measured-band]" "[smoke-test]") {
     settings.reset();
     auto part = load_wound_cmc_catalogue_part("7448229004");
     auto [minimumMaterialFrequency, maximumMaterialFrequency] = ComplexPermeability().get_frequency_range(part.get_core().resolve_material());
@@ -2223,7 +2223,7 @@ TEST_CASE("MagneticFilter_Impedance_Without_Measured_Curve_Keeps_The_Covered_Ban
 }
 
 // Malformed measured data throws a specific error; nothing is skipped or guessed.
-TEST_CASE("MagneticFilter_Impedance_Malformed_Measured_Curve_Throws", "[magnetic-filter][impedance][measured-band]") {
+TEST_CASE("MagneticFilter_Impedance_Malformed_Measured_Curve_Throws", "[magnetic-filter][impedance][measured-band]" "[smoke-test]") {
     settings.reset();
     auto part = load_wound_cmc_catalogue_part("7448229004");
     auto inputs = make_cmc_inputs(150000);
@@ -2411,7 +2411,7 @@ TEST_CASE("MagneticFilter CORE_AND_DC_LOSSES turn sweep stops at the last count 
 }
 
 TEST_CASE("MagneticFilter SATURATION keeps a powder DMC choke driven past 100 Oe but short of its saturation field",
-          "[magnetic-filter][saturation][dmc][abt-1786]") {
+          "[magnetic-filter][saturation][dmc][abt-1786]" "[smoke-test]") {
     // The default DMC wizard inputs (two windings, 50 Hz line current with its switching ripple). With the line swing
     // read on the magnetisation curve (ABT #1786), the line peak of these powder chokes lies above 7957 A/m (100 Oe),
     // the placeholder saturation field every powder material in MAS used to carry: the filter's field criterion

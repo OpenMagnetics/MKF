@@ -21,7 +21,7 @@ using json = nlohmann::json;
 // each carrying the explicit window->column edge; with it off (default) the processed
 // description is identical to the historical single-window output.
 
-TEST_CASE("MultiColumnWindows_DefaultOff_HistoricalSingleWindow", "[constructive-model][core][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWindows_DefaultOff_HistoricalSingleWindow", "[constructive-model][core][multi-column]") {
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
     auto windingWindows = core.get_processed_description()->get_winding_windows();
     REQUIRE(windingWindows.size() == 1);
@@ -32,7 +32,7 @@ TEST_CASE("MultiColumnWindows_DefaultOff_HistoricalSingleWindow", "[constructive
     REQUIRE_THROWS(core.get_winding_window_column_index(1));
 }
 
-TEST_CASE("MultiColumnWindows_ECore_OneWindowPerColumn", "[constructive-model][core][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWindows_ECore_OneWindowPerColumn", "[constructive-model][core][multi-column]") {
     auto baselineCore = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
     auto baselineWindow = baselineCore.get_processed_description()->get_winding_windows()[0];
 
@@ -74,7 +74,7 @@ TEST_CASE("MultiColumnWindows_ECore_OneWindowPerColumn", "[constructive-model][c
     CHECK(windingWindows[1].get_coordinates().value()[0] == -windingWindows[2].get_coordinates().value()[0]);
 }
 
-TEST_CASE("MultiColumnWindows_UCore_SharedRegionTwoColumns", "[constructive-model][core][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWindows_UCore_SharedRegionTwoColumns", "[constructive-model][core][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(true);
     auto core = OpenMagneticsTesting::get_quick_core("U 15/11/6", json::parse("[]"), 1, "Dummy");
@@ -93,7 +93,7 @@ TEST_CASE("MultiColumnWindows_UCore_SharedRegionTwoColumns", "[constructive-mode
     CHECK(windingWindows[1].get_height().value() == windingWindows[0].get_height().value());
 }
 
-TEST_CASE("MultiColumnWindows_Toroid_SingleColumnStamped", "[constructive-model][core][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWindows_Toroid_SingleColumnStamped", "[constructive-model][core][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(true);
     auto core = OpenMagneticsTesting::get_quick_core("T 17.3/9.7/12.7", json::parse("[]"), 1, "Dummy");
@@ -104,7 +104,7 @@ TEST_CASE("MultiColumnWindows_Toroid_SingleColumnStamped", "[constructive-model]
     CHECK(core.get_winding_window_column_index(0) == 0);
 }
 
-TEST_CASE("MultiColumnWindows_QuickBobbin_PropagatesColumnEdge", "[constructive-model][core][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWindows_QuickBobbin_PropagatesColumnEdge", "[constructive-model][core][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(true);
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
@@ -122,7 +122,7 @@ TEST_CASE("MultiColumnWindows_QuickBobbin_PropagatesColumnEdge", "[constructive-
     }
 }
 
-TEST_CASE("MultiColumnWinding_ECore_PrimaryCentral_SecondaryLateral", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_ECore_PrimaryCentral_SecondaryLateral", "[constructive-model][coil][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(true);
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
@@ -218,7 +218,7 @@ TEST_CASE("MultiColumnWinding_ECore_PrimaryCentral_SecondaryLateral", "[construc
     CHECK(secondaryTurns == 10);
 }
 
-TEST_CASE("MultiColumnWinding_DefaultPlacement_MatchesSingleWindow", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_DefaultPlacement_MatchesSingleWindow", "[constructive-model][coil][multi-column]") {
     // With the flag on but every winding left at the default placement (window 0),
     // the wound geometry must match the historical single-window result.
     auto buildAndWind = [](bool perColumnWindows) {
@@ -305,7 +305,7 @@ double section_x(const OpenMagnetics::Coil& coil, const std::string& windingName
 // f8ff5789: OpenMagnetics::Winding's hand-rolled from_json/to_json dropped the
 // winding-level windingWindow, so any placement set through a JSON boundary
 // (WASM bindings, file loads) was silently wound into window 0.
-TEST_CASE("MultiColumnWinding_JsonBoundary_WindingWindowSurvives", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_JsonBoundary_WindingWindowSurvives", "[constructive-model][coil][multi-column]") {
     auto wound = build_wound_e42_lateral_secondary();
 
     json serialized;
@@ -327,7 +327,7 @@ TEST_CASE("MultiColumnWinding_JsonBoundary_WindingWindowSurvives", "[constructiv
 // 5eb32261: a coil reconstructed from JSON starts with the placement-transform
 // flag unset while its serialized sections are at their FINAL mirrored
 // positions; re-compacting moved the lateral section back to the main window.
-TEST_CASE("MultiColumnWinding_JsonReload_DelimitKeepsMirroredSections", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_JsonReload_DelimitKeepsMirroredSections", "[constructive-model][coil][multi-column]") {
     auto wound = build_wound_e42_lateral_secondary();
 
     json serialized;
@@ -350,7 +350,7 @@ TEST_CASE("MultiColumnWinding_JsonReload_DelimitKeepsMirroredSections", "[constr
 // section re-flows layers+turns INSIDE the rectangle (through the frame
 // round-trip), re-packing them (the stale numberLayers is cleared) and
 // surviving subsequent full winds.
-TEST_CASE("MultiColumnWinding_CustomSectionRect_RepacksAndSurvivesRewind", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_CustomSectionRect_RepacksAndSurvivesRewind", "[constructive-model][coil][multi-column]") {
     auto wound = build_wound_e42_lateral_secondary();
     auto& coil = wound.coil;
 
@@ -557,7 +557,7 @@ TEST_CASE("MultiColumnWinding_PerColumnBobbinArray_MergesWindsAndRoundTrips", "[
 // Winding-style override (winding studio): the user can force multifilar
 // (consecutive parallels) or turn-by-turn (consecutive turns) per winding;
 // the heuristic keeps deciding for windings without an override.
-TEST_CASE("WindingStyleOverride_ForcesConsecutiveTurns", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("WindingStyleOverride_ForcesConsecutiveTurns", "[constructive-model][coil][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(false);
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
@@ -595,7 +595,7 @@ TEST_CASE("WindingStyleOverride_ForcesConsecutiveTurns", "[constructive-model][c
 // woundWith through the JSON boundary: same silent-drop bug class as the
 // winding-level windingWindow — the custom Winding serializer must carry it,
 // or WASM/file loads never group the windings into shared sections.
-TEST_CASE("WoundWith_SurvivesJsonBoundary_AndGroupsSections", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("WoundWith_SurvivesJsonBoundary_AndGroupsSections", "[constructive-model][coil][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(false);
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
@@ -672,7 +672,7 @@ TEST_CASE("WoundWith_SurvivesJsonBoundary_AndGroupsSections", "[constructive-mod
 // change their results for every classic design. The winding studio draws
 // that mirror as pure display geometry instead (a regression here would be a
 // physics change, not a display fix).
-TEST_CASE("SingleWindow_CenterLegTurns_NoAdditionalCoordinates", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("SingleWindow_CenterLegTurns_NoAdditionalCoordinates", "[constructive-model][coil][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(false);
     settings.set_coil_include_additional_coordinates(true);
@@ -740,7 +740,7 @@ TEST_CASE("WoundWith_WebFixtureMultiWindowBobbin", "[constructive-model][coil][m
 
 // Three windings, two sharing the main window plus one lateral: the shared
 // window splits between the main-window windings and every turn lands.
-TEST_CASE("MultiColumnWinding_ThreeWindings_SharedMainPlusLateral", "[constructive-model][coil][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_ThreeWindings_SharedMainPlusLateral", "[constructive-model][coil][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.set_core_per_column_winding_windows(true);
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");

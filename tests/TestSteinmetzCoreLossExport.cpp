@@ -40,7 +40,7 @@ std::string export_core_loss(OpenMagnetics::Magnetic magnetic, bool steinmetz, d
 
 }  // namespace
 
-TEST_CASE("steinmetz core loss: OFF by default (no behavioural element)", "[circuit][core-losses][export][smoke-test]") {
+TEST_CASE("steinmetz core loss: OFF by default (no behavioural element)", "[circuit][core-losses][export]") {
     auto s = export_core_loss(make_inductor(30), false, 100000.0);
     CHECK(s.find("Bcloss_") == std::string::npos);
     CHECK(s.find("Behavioural GSE core loss") == std::string::npos);

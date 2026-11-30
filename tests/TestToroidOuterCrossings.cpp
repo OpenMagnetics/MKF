@@ -70,7 +70,7 @@ TEST_CASE("Test_Toroid_Flattened_Litz_That_Only_Fits_By_Overlapping_Is_Refused",
     settings.reset();
 }
 
-TEST_CASE("Test_Toroid_Outer_Crossings_Of_Flattened_Litz_Do_Not_Overlap", "[constructive-model][coil][toroid][bug]") {
+TEST_CASE("Test_Toroid_Outer_Crossings_Of_Flattened_Litz_Do_Not_Overlap", "[constructive-model][coil][toroid][bug]" "[smoke-test]") {
     settings.reset();
     settings.set_coil_litz_deformation(true);
     OpenMagnetics::Magnetic magnetic = t34_litz15x05(55);

@@ -55,7 +55,7 @@ namespace {
         return winding;
     }
 
-    TEST_CASE("Test_Round_Wire_20C", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Round_Wire_20C", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         Turn turn;
         turn.set_length(1);
@@ -71,7 +71,7 @@ namespace {
         REQUIRE_THAT(expectedDcResistance, Catch::Matchers::WithinAbs(dcResistance, expectedDcResistance * maximumError));
     }
 
-    TEST_CASE("Test_Round_Wire_200C", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Round_Wire_200C", "[physical-model][ohmic-losses]") {
         double temperature = 200;
         Turn turn;
         turn.set_length(1);
@@ -87,7 +87,7 @@ namespace {
         REQUIRE_THAT(expectedDcResistance, Catch::Matchers::WithinAbs(dcResistance, expectedDcResistance * maximumError));
     }
 
-    TEST_CASE("Test_Litz_Wire_Small", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Litz_Wire_Small", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         Turn turn;
         turn.set_length(1);
@@ -109,7 +109,7 @@ namespace {
         REQUIRE_THAT(expectedDcResistance, Catch::Matchers::WithinAbs(dcResistance, expectedDcResistance * maximumError));
     }
 
-    TEST_CASE("Test_Litz_Wire_Large", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Litz_Wire_Large", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         Turn turn;
         turn.set_length(1);
@@ -131,7 +131,7 @@ namespace {
         REQUIRE_THAT(expectedDcResistance, Catch::Matchers::WithinAbs(dcResistance, expectedDcResistance * maximumError));
     }
 
-    TEST_CASE("Test_Foil_Wire_20C", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Foil_Wire_20C", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         Turn turn;
         turn.set_length(1);
@@ -148,7 +148,7 @@ namespace {
         REQUIRE_THAT(expectedDcResistance, Catch::Matchers::WithinAbs(dcResistance, expectedDcResistance * maximumError));
     }
 
-    TEST_CASE("Test_Rectangular_Wire_20C", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Rectangular_Wire_20C", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         Turn turn;
         turn.set_length(1);
@@ -266,7 +266,7 @@ namespace {
                           InvalidInputException);
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_One_Turn", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_One_Turn", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {1};
         std::vector<int64_t> numberParallels = {1};
@@ -280,7 +280,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Turns", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Turns", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {2};
         std::vector<int64_t> numberParallels = {1};
@@ -294,7 +294,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Turns_Two_Parallels", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Turns_Two_Parallels", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {2};
         std::vector<int64_t> numberParallels = {2};
@@ -308,7 +308,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_One_Turn_Double_Current", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_One_Turn_Double_Current", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {1};
         std::vector<int64_t> numberParallels = {1};
@@ -322,7 +322,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {1, 2};
         std::vector<int64_t> numberParallels = {1, 2};
@@ -336,7 +336,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings_Double_Turns", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings_Double_Turns", "[physical-model][ohmic-losses]") {
         double temperature = 20;
         std::vector<int64_t> numberTurns = {2, 4};
         std::vector<int64_t> numberParallels = {1, 2};
@@ -350,7 +350,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings_High_Temp", "[physical-model][ohmic-losses][smoke-test]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Two_Windings_High_Temp", "[physical-model][ohmic-losses]") {
         double temperature = 120;
         std::vector<int64_t> numberTurns = {1, 2};
         std::vector<int64_t> numberParallels = {1, 2};
@@ -364,7 +364,7 @@ namespace {
         REQUIRE_THAT(expectedOhmicLosses, Catch::Matchers::WithinAbs(ohmicLosses, expectedOhmicLosses * maximumError));
     }
 
-    TEST_CASE("Test_Winding_Ohmic_Losses_Refuse_A_Turn_Of_An_Undeclared_Parallel", "[physical-model][ohmic-losses][smoke-test][abt-1615]") {
+    TEST_CASE("Test_Winding_Ohmic_Losses_Refuse_A_Turn_Of_An_Undeclared_Parallel", "[physical-model][ohmic-losses][abt-1615]") {
         // ABT #1615: a turn naming parallel 2 of a 2-parallel winding wrote past the per-parallel
         // resistance array. Both the DC-resistance and the losses paths must refuse it.
         double temperature = 20;

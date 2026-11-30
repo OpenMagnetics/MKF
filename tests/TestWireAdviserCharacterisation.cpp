@@ -233,7 +233,7 @@ TEST_CASE("WireAdviser LITZ_ONLY high-frequency top-5 snapshot",
 }
 
 TEST_CASE("WireAdviser PLANAR top-5 snapshot",
-          "[adviser][wire-adviser][characterisation][heavy][planar]") {
+          "[adviser][wire-adviser][characterisation][heavy][planar]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     settings.set_wire_adviser_include_planar(true);

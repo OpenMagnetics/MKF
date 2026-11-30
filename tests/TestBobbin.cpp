@@ -106,7 +106,7 @@ TEST_CASE("Core winding window coordinate is the window centre (ABT #107)",
     REQUIRE(centre > columnHalfWidth);   // strictly outside the column surface (was AT it before the fix)
 }
 
-TEST_CASE("Sample_Bobbin", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Sample_Bobbin", "[constructive-model][bobbin]") {
     auto wireFilePath = masPath + "samples/magnetic/bobbin/bobbin_E19_5.json";
     std::ifstream json_file(wireFilePath);
     auto bobbinJson = json::parse(json_file);
@@ -120,7 +120,7 @@ TEST_CASE("Sample_Bobbin", "[constructive-model][bobbin][smoke-test]") {
     REQUIRE_THAT(expectedWallThickness, Catch::Matchers::WithinAbs(bobbin.get_processed_description().value().get_wall_thickness(), max_error * expectedWallThickness));
 }
 
-TEST_CASE("Get_Filling_Factors_Bobbin_Medium", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Filling_Factors_Bobbin_Medium", "[constructive-model][bobbin]") {
     auto fillingFactor = OpenMagnetics::Bobbin::get_filling_factor(0.009, 0.0275);
 
     // ABT #1582, re-pinned with Alf's approval (2026-11-01): 0.715 dated from the 2023-24 bobbin catalogue. Since
@@ -136,7 +136,7 @@ TEST_CASE("Get_Filling_Factors_Bobbin_Medium", "[constructive-model][bobbin][smo
 // catalogue name (then the smallest y), never an average, and the knots do not depend on the order the catalogue
 // lists the formers in. The fits used to keep the FIRST former of each tie after an unstable sort, so adding
 // unrelated rows to the catalogue changed which tied former a knot took.
-TEST_CASE("Bobbin interpolator knots take the tied former with the smallest name, whatever their order", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Bobbin interpolator knots take the tied former with the smallest name, whatever their order", "[constructive-model][bobbin]") {
     std::vector<OpenMagnetics::Bobbin::FitSample> samples = {
         {0.003, "C", 0.70}, {0.0275, "EER 42L vertical", 0.489}, {0.009, "M", 0.1}, {0.0275, "EER 42L horizontal", 0.734},
         {0.009, "Z", 0.2}, {0.009 + 5e-10, "B", 0.7}, {0.001, "A", 0.5}};
@@ -163,7 +163,7 @@ TEST_CASE("Bobbin interpolator knots take the tied former with the smallest name
     } while (std::next_permutation(samples.begin(), samples.end(), byAll));
 }
 
-TEST_CASE("Get_Filling_Factors_Bobbin_Small", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Filling_Factors_Bobbin_Small", "[constructive-model][bobbin]") {
     auto fillingFactor = OpenMagnetics::Bobbin::get_filling_factor(0.002, 0.005);
 
     double expectedValue = 0.53;
@@ -171,7 +171,7 @@ TEST_CASE("Get_Filling_Factors_Bobbin_Small", "[constructive-model][bobbin][smok
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(fillingFactor, max_error * expectedValue));
 }
 
-TEST_CASE("Get_Filling_Factors_Bobbin_Large", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Filling_Factors_Bobbin_Large", "[constructive-model][bobbin]") {
     auto fillingFactor = OpenMagnetics::Bobbin::get_filling_factor(0.019, 0.057);
 
     double expectedValue = 0.725;
@@ -179,7 +179,7 @@ TEST_CASE("Get_Filling_Factors_Bobbin_Large", "[constructive-model][bobbin][smok
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(fillingFactor, max_error * expectedValue));
 }
 
-TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Above", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Above", "[constructive-model][bobbin]") {
     auto fillingFactor = OpenMagnetics::Bobbin::get_filling_factor(1, 1);
 
     double expectedValue = 0.79;
@@ -187,7 +187,7 @@ TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Above", "[constructive-model][bobb
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(fillingFactor, max_error * expectedValue));
 }
 
-TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Below", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Below", "[constructive-model][bobbin]") {
     auto fillingFactor = OpenMagnetics::Bobbin::get_filling_factor(0, 0);
 
     double expectedValue = 0.377;
@@ -195,7 +195,7 @@ TEST_CASE("Get_Filling_Factors_Bobbin_Outside_Below", "[constructive-model][bobb
     REQUIRE_THAT(expectedValue, Catch::Matchers::WithinAbs(fillingFactor, max_error * expectedValue));
 }
 
-TEST_CASE("Get_Winding_Window_Dimensions_Medium", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Winding_Window_Dimensions_Medium", "[constructive-model][bobbin]") {
     auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(0.012, 0.027);
 
     double expectedWidthValue = 0.00985;
@@ -207,7 +207,7 @@ TEST_CASE("Get_Winding_Window_Dimensions_Medium", "[constructive-model][bobbin][
     REQUIRE_THAT(expectedHeightValue, Catch::Matchers::WithinAbs(height, max_error * expectedHeightValue));
 }
 
-TEST_CASE("Get_Winding_Window_Dimensions_Too_Small", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Winding_Window_Dimensions_Too_Small", "[constructive-model][bobbin]") {
     auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(0.001, 0.002);
 
     // ABT #1582, re-pinned with Alf's approval (2026-10-31) to what the fits give since MAS c201a3b's 18 bobbins:
@@ -234,7 +234,7 @@ TEST_CASE("Get_Winding_Window_Dimensions_Too_Large", "[constructive-model][bobbi
     REQUIRE_THAT(expectedHeightValue, Catch::Matchers::WithinAbs(height, max_error * expectedHeightValue));
 }
 
-TEST_CASE("Get_Winding_Window_Dimensions_Error", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Winding_Window_Dimensions_Error", "[constructive-model][bobbin]") {
     auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(0.003325, 0.0108);
 
     double expectedWidthValue =  0.00245;
@@ -246,7 +246,7 @@ TEST_CASE("Get_Winding_Window_Dimensions_Error", "[constructive-model][bobbin][s
     REQUIRE_THAT(expectedHeightValue, Catch::Matchers::WithinAbs(height, max_error * expectedHeightValue));
 }
 
-TEST_CASE("Get_Winding_Window_Dimensions_E_51", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Winding_Window_Dimensions_E_51", "[constructive-model][bobbin]") {
     auto core = OpenMagneticsTesting::get_quick_core("ER 51/10/38", json::parse("[]"), 1, "Dummy");
     auto coreWindingWindow = core.get_processed_description()->get_winding_windows()[0];
     auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(coreWindingWindow.get_width().value(), coreWindingWindow.get_height().value());
@@ -257,7 +257,7 @@ TEST_CASE("Get_Winding_Window_Dimensions_E_51", "[constructive-model][bobbin][sm
     REQUIRE(heightThickness <= widthThickness * 1.2);
 }
 
-TEST_CASE("Get_Winding_Window_Dimensions_All_Shapes_With_Bobbin", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Get_Winding_Window_Dimensions_All_Shapes_With_Bobbin", "[constructive-model][bobbin]") {
     settings.set_use_toroidal_cores(true);
     auto shapeNames = get_core_shape_names();
     for (auto shapeName : shapeNames) {
@@ -278,7 +278,7 @@ TEST_CASE("Get_Winding_Window_Dimensions_All_Shapes_With_Bobbin", "[constructive
     }
 }
 
-TEST_CASE("Create_Bobbin_With_Thickness", "[constructive-model][bobbin][smoke-test]") {
+TEST_CASE("Create_Bobbin_With_Thickness", "[constructive-model][bobbin]") {
     settings.set_use_toroidal_cores(true);
     auto shapeNames = get_core_shape_names();
     for (auto shapeName : shapeNames) {
@@ -304,7 +304,7 @@ TEST_CASE("Create_Bobbin_With_Thickness", "[constructive-model][bobbin][smoke-te
 // down every design whose bobbin or core shape was given by NAME. The load must also SAY
 // what it dropped; a bare `continue` is how 34 dangling references went unnoticed.
 TEST_CASE("Unresolvable bobbin catalogue rows are skipped without throwing (ABT #631)",
-          "[constructive-model][bobbin][abt631]") {
+          "[constructive-model][bobbin][abt631]" "[smoke-test]") {
     SECTION("core shape lookup can be asked instead of thrown at") {
         CHECK(OpenMagnetics::core_shape_exists("ETD 49/25/16"));
         CHECK(OpenMagnetics::try_find_core_shape_by_name("ETD 49/25/16").has_value());
@@ -786,7 +786,7 @@ TEST_CASE("expand_pinout matches the hand computation for a scraped ETD 29 pinou
 }
 
 TEST_CASE("A processed bobbin carries its pins and can be asked for one by name (ABT #1171)",
-          "[constructive-model][bobbin][pins][abt1171]") {
+          "[constructive-model][bobbin][pins][abt1171]" "[smoke-test]") {
     // A record with the full footprint, the mounting orientation AND the dimensions that
     // locate its pin rail (ABT #1207): everything process_data needs before it places a pin.
     // The Miles-Platts PQ 26/25 former's own numbers.
@@ -1199,7 +1199,7 @@ TEST_CASE("Catalogue PQ 26/25 pin rails hang from the bottom flange to the pin s
 }
 
 TEST_CASE("Every Miles-Platts PQ former builds rails that hold its pins and clear its core (ABT #1249)",
-          "[constructive-model][bobbin][pins][pinrail][abt1249]") {
+          "[constructive-model][bobbin][pins][pinrail][abt1249]" "[smoke-test]") {
     for (const std::string shape : {"PQ 20/16", "PQ 20/20", "PQ 26/20", "PQ 26/25", "PQ 32/20", "PQ 32/30", "PQ 35/35", "PQ 40/40"}) {
         INFO(shape);
         auto bobbin = OpenMagnetics::find_bobbin_by_name("Bobbin " + shape);
@@ -1250,7 +1250,7 @@ TEST_CASE("A quick E 42/21/15 bobbin's rails come from the table and hold its sy
 }
 
 TEST_CASE("Pin rails: no pins -> none; pins but a missing or contradicting rail label -> throws (ABT #1249)",
-          "[constructive-model][bobbin][pins][pinrail][abt1249]") {
+          "[constructive-model][bobbin][pins][pinrail][abt1249]" "[smoke-test]") {
     SECTION("a bobbin without pins has no rails") {
         auto core = OpenMagneticsTesting::get_quick_core("E 42/21/15", json::parse("[]"), 1, "N87");
         CHECK(OpenMagnetics::Bobbin::create_quick_bobbin(core).get_pin_rails().empty());

@@ -162,7 +162,7 @@ TEST_CASE("The ideal layout is not judged against the wire's bend limit",
 // read by users who cannot look those numbers up. Each case below triggers one such refusal and
 // checks its what() carries no "ABT" while still saying what went wrong.
 TEST_CASE("User-facing refusals state the fact and cite no tracker numbers",
-          "[constructive-model][coil][wire-bend][no-abt-in-messages]") {
+          "[constructive-model][coil][wire-bend][no-abt-in-messages]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     auto messageOf = [](auto&& call) {
@@ -278,7 +278,7 @@ OpenMagnetics::Magnetic edgewise_magnetic(const OpenMagnetics::Coil& coil) {
 
 TEST_CASE("Real winding draws an edgewise bend of rectangular wire below the IEC 60317-0-2 mandrel, "
           "and analyze_results warns once for its winding",
-          "[constructive-model][coil][real-geometry][wire-bend][abt-2004]") {
+          "[constructive-model][coil][real-geometry][wire-bend][abt-2004]" "[smoke-test]") {
     auto& bendSettings = Settings::GetInstance();
     bendSettings.reset();
     auto wires = std::vector<OpenMagnetics::Wire>({edgewise_strip()});
@@ -511,7 +511,7 @@ TEST_CASE("Real winding draws the edgewise terminal leads of the reported strip 
 // each is reported (LEAD_ROUTE_NOT_MODELLED). The design is the reported strip with a single turn,
 // wound OVERLAPPING, whose 6.84 mm lead bend does not fit on the 6.67 mm connection-face half straight.
 TEST_CASE("Real winding draws the tangent leads of a one-turn edgewise strip level and reports them",
-          "[constructive-model][coil][real-geometry][wire-bend][tangent-departure][abt-2061]") {
+          "[constructive-model][coil][real-geometry][wire-bend][tangent-departure][abt-2061]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     auto coil = OpenMagneticsTesting::get_quick_coil({1}, {1}, reportedCoreShape, 1, WindingOrientation::OVERLAPPING,
@@ -568,7 +568,7 @@ TEST_CASE("Real winding draws the tangent leads of a one-turn edgewise strip lev
 // run radially past the window, and its radial exit lead is drawn across the turns of the layers it
 // leaves through.
 TEST_CASE("Real winding lays out a design whose ideal wind does not fit, and reports and paints its copper overlaps",
-          "[constructive-model][coil][real-geometry][painter][abt-2071]") {
+          "[constructive-model][coil][real-geometry][painter][abt-2071]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     auto coil = OpenMagneticsTesting::get_quick_coil({18}, {1}, reportedCoreShape, 1, WindingOrientation::OVERLAPPING,
@@ -697,7 +697,7 @@ TEST_CASE("Real winding lays out a design whose ideal wind does not fit, and rep
 // U 46/40/28 former, its one section CONTIGUOUS) came back OVERLAPPING, 20 stations. It must be wound
 // CONTIGUOUS as given, blocked under real winding, and report the turns it lays outside the window.
 TEST_CASE("Autocomplete winds a stored CONTIGUOUS section as given, and reports the turns it lays outside the window",
-          "[constructive-model][coil][real-geometry][autocomplete][abt-2071]") {
+          "[constructive-model][coil][real-geometry][autocomplete][abt-2071]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     std::ifstream file(std::filesystem::path{std::source_location::current().file_name()}
@@ -822,7 +822,7 @@ TEST_CASE("Under squish, a CONTIGUOUS strip whose layers hold only their closing
 // two turns of Round 0.4 on an E 25/13/7, ideal winding, the second station moved down onto the first
 // by half its coated diameter -- a stated layout drawn as given.
 TEST_CASE("Turn stations laid over each other are reported as overlapping",
-          "[constructive-model][coil][abt-2071]") {
+          "[constructive-model][coil][abt-2071]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     auto coil = OpenMagneticsTesting::get_quick_coil({2}, {1}, "E 25/13/7", 1, WindingOrientation::OVERLAPPING,

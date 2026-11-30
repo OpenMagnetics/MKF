@@ -206,28 +206,28 @@ TEST_CASE("Test_Coupling_Coefficient_Of_1to1_Choke_Follows_From_Self_And_DM_Indu
     couplingSettings.reset();
 }
 
-TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Choke", "[physical-model][inductance][coupling][cmc][toroidal][smoke-test]") {
+TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Choke", "[physical-model][inductance][coupling][cmc][toroidal]") {
     couplingSettings.reset();
     clear_databases();
     check_consistency(sector_wound_choke(), 100000);
     couplingSettings.reset();
 }
 
-TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Transformer", "[physical-model][inductance][coupling][smoke-test]") {
+TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Transformer", "[physical-model][inductance][coupling]") {
     couplingSettings.reset();
     clear_databases();
     check_consistency(gapped_transformer("ETD 39", {40, 20}), 100000);
     couplingSettings.reset();
 }
 
-TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Three_Windings", "[physical-model][inductance][coupling][multi-winding][smoke-test]") {
+TEST_CASE("Test_Coupling_Mutual_And_Self_Inductance_Agree_With_Inductance_Matrix_Three_Windings", "[physical-model][inductance][coupling][multi-winding]") {
     couplingSettings.reset();
     clear_databases();
     check_consistency(gapped_transformer("PQ 35/35", {30, 15, 10}), 100000);
     couplingSettings.reset();
 }
 
-TEST_CASE("Test_Coupling_Winding_Index_Out_Of_Range_Throws", "[physical-model][inductance][coupling][smoke-test]") {
+TEST_CASE("Test_Coupling_Winding_Index_Out_Of_Range_Throws", "[physical-model][inductance][coupling]") {
     couplingSettings.reset();
     clear_databases();
     auto magnetic = gapped_transformer("ETD 39", {40, 20});
@@ -242,7 +242,7 @@ TEST_CASE("Test_Coupling_Winding_Index_Out_Of_Range_Throws", "[physical-model][i
 // own copy of the assembly. It used to add the window leakage between windings on different
 // columns, which Inductance::calculate_inductance_matrix leaves out (the window field solvers
 // are not window-aware), so the exported coupling differed from calculate_coupling_coefficient.
-TEST_CASE("Test_Coupling_Extended_Cantilever_Matrix_Is_Inductance_Matrix_Multi_Column", "[physical-model][inductance][coupling][extended-cantilever][multi-column]") {
+TEST_CASE("Test_Coupling_Extended_Cantilever_Matrix_Is_Inductance_Matrix_Multi_Column", "[physical-model][inductance][coupling][extended-cantilever][multi-column]" "[smoke-test]") {
     couplingSettings.reset();
     auto path = std::filesystem::path{std::source_location::current().file_name()}
                     .parent_path().append("testData").append("multicolumn_e42_transformer.json");

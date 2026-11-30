@@ -241,35 +241,35 @@ TEST_CASE("Test_Sotiris_47",
 }
 
 TEST_CASE("Test_Sotiris_46",
-          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS "[smoke-test]") {
+          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS) {
     auto modelName = generate_all_core_temperature_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_temperature_sotiris_46(modelName);
 }
 
 TEST_CASE("Test_Sotiris_40",
-          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS "[smoke-test]") {
+          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS) {
     auto modelName = generate_all_core_temperature_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_temperature_sotiris_40(modelName);
 }
 
 TEST_CASE("Test_Sotiris_37",
-          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS "[smoke-test]") {
+          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS) {
     auto modelName = generate_all_core_temperature_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_temperature_sotiris_37(modelName);
 }
 
 TEST_CASE("Test_Miserable_40",
-          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS "[smoke-test]") {
+          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS) {
     auto modelName = generate_all_core_temperature_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_temperature_miserable_40(modelName);
 }
 
 TEST_CASE("Test_Miserable_43",
-          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS "[smoke-test]") {
+          "[physical-model][core-temperature]" ALL_CORE_TEMPERATURE_MODEL_TAGS) {
     auto modelName = generate_all_core_temperature_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_temperature_miserable_43(modelName);

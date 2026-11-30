@@ -343,7 +343,7 @@ TEST_CASE("Test_Lead_Sleeve_R11_Passes_When_Sleeves_Follow_The_Requirement", "[a
     settings.reset();
 }
 
-TEST_CASE("Test_Lead_Sleeve_R11_Fails_On_A_Missing_Or_Unneeded_Sleeve", "[adviser][manufacturability][lead-sleeve]") {
+TEST_CASE("Test_Lead_Sleeve_R11_Fails_On_A_Missing_Or_Unneeded_Sleeve", "[adviser][manufacturability][lead-sleeve]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto mas = autocomplete_flyback();

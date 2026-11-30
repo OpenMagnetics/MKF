@@ -81,7 +81,7 @@ ConnectionRoute terminal_of(OpenMagnetics::Coil& coil, const std::string& windin
 }   // namespace
 
 TEST_CASE("A stored layout whose sections cannot hold the round litz bundle compresses it, with no switch",
-          "[constructive-model][coil][real-winding][litz][omega]") {
+          "[constructive-model][coil][real-winding][litz][omega]" "[smoke-test]") {
     const auto magneticJson = fixture()["magnetic"];
     double storedPrimaryHeight = 0;
     for (const auto& section : magneticJson["coil"]["sectionsDescription"]) {

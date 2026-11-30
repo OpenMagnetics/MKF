@@ -270,7 +270,7 @@ TEST_CASE("A bobbin without pins is skipped and the connections stay untouched (
 }
 
 TEST_CASE("Creepage shortfall throws with the pin pair and the shortfall in mm (ABT #1172)",
-          "[constructive-model][coil][pins][abt1172]") {
+          "[constructive-model][coil][pins][abt1172]" "[smoke-test]") {
     // Three sides on two rows: the third shares a row with the second, and a 1000 V rms reinforced
     // 62368-1 requirement (10 mm) cannot be met by adjacent pins 5.08 mm apart on one rail: the
     // secondary takes pins 7 and 8, the auxiliary 9 and 10, so 8 and 9 are neighbours.
@@ -334,7 +334,7 @@ TEST_CASE("Three isolation sides on a two-row former split one row into blocks, 
 }
 
 TEST_CASE("User pin names are honoured, and refused when they break the row plan or do not exist (ABT #1172)",
-          "[constructive-model][coil][pins][abt1172]") {
+          "[constructive-model][coil][pins][abt1172]" "[smoke-test]") {
     auto core = former_core();
     SECTION("a valid user pin is kept, the rest is filled around it") {
         auto coil = make_coil({{"Primary", 20, 1, "primary", "Round 0.5 - Grade 1",
@@ -456,7 +456,7 @@ OpenMagnetics::Magnetic former_magnetic(OpenMagnetics::Coil coil) {
 }  // namespace
 
 TEST_CASE("R2: the default assignment passes, a finish at the start end and interleaved pins warn (ABT #1172)",
-          "[adviser][manufacturability][pins][abt1172]") {
+          "[adviser][manufacturability][pins][abt1172]" "[smoke-test]") {
     Manufacturability manufacturability;
     SECTION("green: assign_pins' own plan") {
         auto coil = make_coil({{"Primary", 20, 1, "primary", "Round 0.5 - Grade 1"},
@@ -500,7 +500,7 @@ TEST_CASE("R2: the default assignment passes, a finish at the start end and inte
     }
 }
 
-TEST_CASE("R3: 28 and 34 AWG on one rail warn, 28 and 30 pass (ABT #1172)", "[adviser][manufacturability][pins][abt1172]") {
+TEST_CASE("R3: 28 and 34 AWG on one rail warn, 28 and 30 pass (ABT #1172)", "[adviser][manufacturability][pins][abt1172]" "[smoke-test]") {
     Manufacturability manufacturability;
     auto rail = [&](const std::string& fineWire) {
         auto coil = make_coil({{"Primary", 20, 1, "primary", "Round 0.315 - Grade 1"},   // ~28 AWG
@@ -799,7 +799,7 @@ TEST_CASE("terminal_exit_slots: bundles on consecutive lanes, anchored clear of 
 // real-winding lead is planned on its swept radius whatever the IEC minimum, the drawer or the sleeve rating says.
 // The ideal-winding sections keep the pre-#1296 radius.
 TEST_CASE("A lead is planned for the largest of its wire's, its sleeve's and the drawer's bend radius (ABT #1296)",
-          "[constructive-model][coil][pins][abt1296]") {
+          "[constructive-model][coil][pins][abt1296]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
     auto round = find_wire_by_name("Round 0.2 - Grade 1");
@@ -864,7 +864,7 @@ TEST_CASE("A lead is planned for the largest of its wire's, its sleeve's and the
 }
 
 TEST_CASE("Every terminal route publishes the bend it was planned for, pin or not (ABT #1296)",
-          "[constructive-model][coil][pins][abt1296]") {
+          "[constructive-model][coil][pins][abt1296]" "[smoke-test]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
@@ -1273,7 +1273,7 @@ TEST_CASE("A stub too short for its two bends is published as a ramp, only under
 }
 
 TEST_CASE("An edge-wound rectangular secondary held whole by its section leaves by local radial leads at its own turns' height, with no ramp (ABT #1481, #1487)",
-          "[constructive-model][coil][pins][abt1336][abt1481]") {
+          "[constructive-model][coil][pins][abt1336][abt1481]" "[smoke-test]") {
     // The web's PQ 65/60 with a 10 x 0.8 mm rectangular secondary lying with its width radial, so
     // wound EDGEWISE round the column: its edgewise minimum (about 25 mm) exceeds the turn's own
     // radius. This layout once blanked the web's real-winding views (ABT #1481: the leads' ramps

@@ -26,7 +26,7 @@ using namespace OpenMagnetics;
 namespace {
 
 double maximumError = 0.25;
-TEST_CASE("Test_Impedance_0", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Impedance_0", "[physical-model][impedance]") {
 
     std::vector<int64_t> numberTurns = {54, 54};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -121,7 +121,7 @@ TEST_CASE("Test_Impedance_0", "[physical-model][impedance][smoke-test]") {
     }
 }
 
-TEST_CASE("Test_Impedance_Many_Turns", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Impedance_Many_Turns", "[physical-model][impedance]") {
 
     std::vector<int64_t> numberTurns = {110, 110};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -289,7 +289,7 @@ TEST_CASE("Test_Self_Resonant_Frequency_Uses_Settings_Stray_Capacitance_Model", 
     REQUIRE(std::abs(albachCapacitance / massariniCapacitance - 1) > 0.01);
     CHECK(std::abs(albachFrequency / massariniFrequency - 1) > 0.001);
 }
-TEST_CASE("Test_Impedance_Few_Turns", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Impedance_Few_Turns", "[physical-model][impedance]") {
 
     std::vector<int64_t> numberTurns = {18, 18};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -345,7 +345,7 @@ TEST_CASE("Test_Impedance_Few_Turns", "[physical-model][impedance][smoke-test]")
 
 }
 
-TEST_CASE("Test_Impedance_Many_Turns_Larger_Core", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Impedance_Many_Turns_Larger_Core", "[physical-model][impedance]") {
 
     std::vector<int64_t> numberTurns = {9, 9};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -401,7 +401,7 @@ TEST_CASE("Test_Impedance_Many_Turns_Larger_Core", "[physical-model][impedance][
     }
 }
 
-TEST_CASE("Test_Impedance_Few_Turns_Larger_Core", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Impedance_Few_Turns_Larger_Core", "[physical-model][impedance]") {
 
     std::vector<int64_t> numberTurns = {17, 17};
     std::vector<int64_t> numberParallels = {1, 1};
@@ -463,7 +463,7 @@ TEST_CASE("Test_Impedance_Few_Turns_Larger_Core", "[physical-model][impedance][s
 
 }
 
-TEST_CASE("Test_Differential_Mode_Impedance", "[physical-model][impedance][cmc]") {
+TEST_CASE("Test_Differential_Mode_Impedance", "[physical-model][impedance][cmc]" "[smoke-test]") {
     // Two-winding toroid = a common-mode choke. In differential mode the core
     // flux cancels, so the impedance is set by the (much smaller) leakage
     // inductance resonating with the inter-winding capacitance. We assert the
@@ -721,7 +721,7 @@ TEST_CASE("Test_Impedance_DMR51W_Answers_At_1kHz_With_Estimated_Ranges_Marked", 
 // only mu' is estimated, by Kramers-Kronig from K10's own mu'', moving into the neighbours over the
 // last 0.25 decade of that table; above it both parts come from the neighbours, with no Kramers-Kronig
 // in their text.
-TEST_CASE("Test_Impedance_Sweep_Marks_Kramers_Kronig_Ranges", "[physical-model][impedance][abt-1870]") {
+TEST_CASE("Test_Impedance_Sweep_Marks_Kramers_Kronig_Ranges", "[physical-model][impedance][abt-1870]" "[smoke-test]") {
     settings.reset();
     std::vector<int64_t> numberTurns = {10};
     std::vector<int64_t> numberParallels = {1};
@@ -910,7 +910,7 @@ TEST_CASE("Test_Complex_Permeability_Keeps_Falling_Above_The_Anchor", "[physical
 }
 
 
-TEST_CASE("PROBE_CMC622_CM_Curve_Dump", "[probe622]") {
+TEST_CASE("PROBE_CMC622_CM_Curve_Dump", "[probe622]" "[smoke-test]") {
     settings.reset();
     auto testDataPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "cmc_redexpert_744834622.json");
     std::ifstream file(testDataPath);
@@ -1033,7 +1033,7 @@ TEST_CASE("Competitor_Cable_Core_Impedance_Export", "[cable-core-export]") {
 
 }  // namespace
 
-TEST_CASE("Test_Core_Dimensional_Attenuation_From_Real_Permittivity", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Core_Dimensional_Attenuation_From_Real_Permittivity", "[physical-model][impedance]") {
     // ABT #848: a MnZn ferrite core is a lossy dielectric with eps' ~ 1e5 (Ferroxcube handbook
     // Table 5) and a conductor (resistivity), so across a 15 mm cross-section the wave is
     // attenuated by 2-4x in the 0.3-1 MHz band. The factor must be ~1 at audio/low-RF, fall to
@@ -1224,7 +1224,7 @@ TEST_CASE("Toroidal CMC common-mode resonance against its s4p measurement (WE-CM
 //   grounded core: W = sum_pairs 1/2 C_ij dV^2 + 1/2 sum_i C_i V_i^2 (each winding's self energy
 //   against a core held at 0, the sign of -v_j squaring away).
 // And the DM impedance must resonate the leakage against C_DM, not against C_iw.
-TEST_CASE("Test_Impedance_Differential_Mode_Capacitance_Is_The_DM_Port_Energy", "[physical-model][impedance][cmc][stray-capacitance][captot]") {
+TEST_CASE("Test_Impedance_Differential_Mode_Capacitance_Is_The_DM_Port_Energy", "[physical-model][impedance][cmc][stray-capacitance][captot]" "[smoke-test]") {
     auto testDataPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "cmc_we_744822222_enriched.json");
     std::ifstream file(testDataPath);
     OpenMagnetics::Magnetic magnetic(nlohmann::json::parse(file));
@@ -1348,7 +1348,7 @@ TEST_CASE("Test_Impedance_Common_Mode_Includes_The_Gap_Reluctance", "[physical-m
 // has complex permeability data only from 10 kHz". GPC 26 has no measured mu(f): its permeability is
 // Poco's frequency-factor formula, defined down to DC. The 10 kHz limit was the synthesized table's
 // own grid (0.01x its roll-off anchor), not the material's. Down there mu' is the DC permeability.
-TEST_CASE("Test_Complex_Permeability_Formula_Material_Reaches_Low_Frequency", "[physical-model][impedance][smoke-test]") {
+TEST_CASE("Test_Complex_Permeability_Formula_Material_Reaches_Low_Frequency", "[physical-model][impedance]") {
     settings.reset();
     ComplexPermeability complexPermeabilityModel;
     auto material = Core::resolve_material(std::string("GPC 26"));

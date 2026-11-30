@@ -163,7 +163,7 @@ TEST_CASE("The catalogue adviser ranks a part whose core losses are not evaluabl
 }
 
 TEST_CASE("The catalogue adviser evaluates losses in one pass, its loss filter without a thermal network",
-          "[adviser][catalogue][loss-temperature-loop][cost]") {
+          "[adviser][catalogue][loss-temperature-loop][cost]" "[smoke-test]") {
     // ABT #2124 (Alf, 2026-10-28): screening a catalogue ran the loss <-> temperature loop (ABT #838, with its
     // lowest-stable-point search, ABT #1840) for every part, 20x slower than before it. The catalogue search runs one
     // pass now, its filters and the final simulation of the hits alike (this test first asserted that the hits kept

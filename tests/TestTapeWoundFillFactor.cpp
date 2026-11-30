@@ -162,7 +162,7 @@ TEST_CASE("Test_Tape_Wound_Fill_Factor_No_Flat_Default", "[constructive-model][c
     CHECK_FALSE(Core::get_tape_wound_fill_factor(Core::resolve_material(std::string("N87")), CoreShapeFamily::T).has_value());
 }
 
-TEST_CASE("Test_Tape_Wound_Fill_Factor_Source", "[constructive-model][core][tape-wound-fill-factor][abt-2234]") {
+TEST_CASE("Test_Tape_Wound_Fill_Factor_Source", "[constructive-model][core][tape-wound-fill-factor][abt-2234]" "[smoke-test]") {
     // get_tape_wound_fill_factor_with_source gives the same value as get_tape_wound_fill_factor and names where it comes
     // from, one source per priority path, so a UI can show the k_f behind the Ae.
     SECTION("Maker's published value") {

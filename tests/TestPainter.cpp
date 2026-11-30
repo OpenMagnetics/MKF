@@ -124,7 +124,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Contour_One_Turn", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Contour_One_Turn", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         OpenMagneticsTesting::PainterTestConfig config;
         config.numberTurns = {1};
         config.numberParallels = {1};
@@ -143,7 +143,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Contour_One_Turn_Rectangular", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Contour_One_Turn_Rectangular", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         OpenMagneticsTesting::PainterTestConfig config;
         config.numberTurns = {1};
         config.numberParallels = {1};
@@ -170,7 +170,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Contour_Many_Turns_Rectangular", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Contour_Many_Turns_Rectangular", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         OpenMagneticsTesting::PainterTestConfig config;
         config.numberTurns = {10};
         config.numberParallels = {1};
@@ -198,7 +198,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Contour_One_Turn_Foil", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Contour_One_Turn_Foil", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {1};
         std::vector<int64_t> numberParallels = {1};
         // std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -251,7 +251,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Contour_Many_Turns_Foil", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Contour_Many_Turns_Foil", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {10};
         std::vector<int64_t> numberParallels = {1};
         // std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -360,7 +360,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Magnetic_Field_Painter_Web_0", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Magnetic_Field_Painter_Web_0", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         clear_databases();
 
         auto json_path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_coil_magnetic_field_painter_web_0.json");
@@ -390,7 +390,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Magnetic_Field_Basic_Painter", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Magnetic_Field_Basic_Painter", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {14, 16};
         std::vector<int64_t> numberParallels = {1, 1};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -439,7 +439,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Magnetic_Field_Basic_Painter_Planar", "[support][painter][magnetic-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Magnetic_Field_Basic_Painter_Planar", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
 
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "leakage_inductance_planar.json");
         OpenMagnetics::Mas mas;
@@ -518,7 +518,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Electric_Field_Basic_Painter_Planar", "[support][painter][electric-field-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Electric_Field_Basic_Painter_Planar", "[support][painter][electric-field-painter][rectangular-winding-window]") {
 
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "leakage_inductance_planar.json");
         OpenMagnetics::Mas mas;
@@ -548,7 +548,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Wire_Losses_Basic_Painter", "[support][painter][wire-losses-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Wire_Losses_Basic_Painter", "[support][painter][wire-losses-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {14, 16};
         std::vector<int64_t> numberParallels = {1, 1};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -595,7 +595,7 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Coil_Wire_Losses_Basic_Painter_Planar", "[support][painter][wire-losses-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Wire_Losses_Basic_Painter_Planar", "[support][painter][wire-losses-painter][rectangular-winding-window]") {
 
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "leakage_inductance_planar.json");
         OpenMagnetics::Mas mas;
@@ -621,7 +621,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Wire_Losses_NaN_MAS", "[support][painter][wire-losses-painter][nan-detection][diagnostic]") {
+    TEST_CASE("Test_Coil_Wire_Losses_NaN_MAS", "[support][painter][wire-losses-painter][nan-detection][diagnostic]" "[smoke-test]") {
         // Load the problematic MAS file that has NaN values in winding losses
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "bug_nan_losses_per_turn.json");
         
@@ -905,7 +905,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_T_Core", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") { 
+    TEST_CASE("Test_Painter_T_Core", "[support][painter][magnetic-painter][round-winding-window]") { 
         clear_databases();
         settings.set_coil_try_rewind(false);
         std::vector<int64_t> numberTurns = {12, 12};
@@ -944,7 +944,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_T_Core_Overlapping", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_T_Core_Overlapping", "[support][painter][magnetic-painter][round-winding-window]") {
         clear_databases();
         std::vector<int64_t> numberTurns = {2, 2};
         std::vector<int64_t> numberParallels = {1, 1};
@@ -975,7 +975,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_T_Core_Contiguous", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_T_Core_Contiguous", "[support][painter][magnetic-painter][round-winding-window]") {
         clear_databases();
         std::vector<int64_t> numberTurns = {72, 72};
         std::vector<int64_t> numberParallels = {1, 1};
@@ -1043,7 +1043,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Painter_T_Core_Contiguous_Sections_With_Margin", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_T_Core_Contiguous_Sections_With_Margin", "[support][painter][magnetic-painter][round-winding-window]") {
         clear_databases();
         std::vector<int64_t> numberTurns = {2, 2};
         std::vector<int64_t> numberParallels = {1, 1};
@@ -1119,7 +1119,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Painter_Web_0", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Painter_Web_0", "[support][painter][magnetic-painter][round-winding-window]") {
         clear_databases();
 
         OpenMagnetics::Magnetic magnetic(OpenMagneticsTesting::fixtures::get_json("test-coil-painter-web-0-magnetic"));
@@ -1194,7 +1194,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Coil_Painter_Web_3", "[support][painter][magnetic-painter][round-winding-window][smoke-test]") {
+    TEST_CASE("Test_Coil_Painter_Web_3", "[support][painter][magnetic-painter][round-winding-window]") {
         clear_databases();
         // settings.set_coil_delimit_and_compact(false);
 
@@ -1512,7 +1512,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Distributed_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Distributed_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1540,7 +1540,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Distributed_Gap_Many", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Distributed_Gap_Many", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1569,7 +1569,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1598,7 +1598,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_U_Core_Distributed_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_U_Core_Distributed_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1627,7 +1627,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_U_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_U_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1656,7 +1656,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1686,7 +1686,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Section", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Section", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42};
         std::vector<int64_t> numberParallels = {3};
         uint8_t interleavingLevel = 2;
@@ -1715,7 +1715,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_And_Section", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_And_Section", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {54};
         std::vector<int64_t> numberParallels = {2};
         uint8_t interleavingLevel = 1;
@@ -1746,7 +1746,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_And_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_And_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -1777,7 +1777,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Epx_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Epx_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -1808,7 +1808,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Epx_Core_Spacer_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Epx_Core_Spacer_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -1844,7 +1844,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_P_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_P_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -1875,7 +1875,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_U80_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_U80_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -1906,7 +1906,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Ep_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Ep_Core_Grinded_Gap", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 2;
@@ -2068,7 +2068,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Layers_No_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Layers_No_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {1, 1};
         uint8_t interleavingLevel = 1;
@@ -2099,7 +2099,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_No_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_No_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 1;
@@ -2130,7 +2130,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2161,7 +2161,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Top_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Top_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2195,7 +2195,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Bottom_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Bottom_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2229,7 +2229,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Spread_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Grinded_Gap_Turns_Interleaving_Spread_Alignment", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2263,7 +2263,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {1, 1};
         uint8_t interleavingLevel = 3;
@@ -2297,7 +2297,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Vectical_Layers", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Vectical_Layers", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {3, 3};
         uint8_t interleavingLevel = 3;
@@ -2331,7 +2331,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {1, 1};
         uint8_t interleavingLevel = 3;
@@ -2365,7 +2365,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Spread_Turns", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Spread_Turns", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2399,7 +2399,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Inner_Turns", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Inner_Turns", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2433,7 +2433,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Outer_Turns", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Outer_Turns", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2467,7 +2467,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Centered_Turns", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Vertical_Sections_Horizontal_Layers_Centered_Turns", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {35, 35};
         std::vector<int64_t> numberParallels = {4, 4};
         uint8_t interleavingLevel = 3;
@@ -2501,7 +2501,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Foil_Centered", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Foil_Centered", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {4};
         std::vector<int64_t> numberParallels = {1};
         uint8_t interleavingLevel = 1;
@@ -2544,7 +2544,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Foil_Top", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Foil_Top", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {4};
         std::vector<int64_t> numberParallels = {1};
         uint8_t interleavingLevel = 1;
@@ -2588,7 +2588,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Litz", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Litz", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {4};
         std::vector<int64_t> numberParallels = {1};
         uint8_t interleavingLevel = 1;
@@ -2626,7 +2626,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Foil_With_Insulation_Centered", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Foil_With_Insulation_Centered", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {4};
         std::vector<int64_t> numberParallels = {1};
         uint8_t interleavingLevel = 1;
@@ -2669,7 +2669,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Centered", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Centered", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2708,7 +2708,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Centered", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Centered", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2747,7 +2747,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Horizontal_Centered", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Horizontal_Centered", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2786,7 +2786,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Top", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Top", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2825,7 +2825,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Inner", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Inner", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2864,7 +2864,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Outer", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Outer", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2903,7 +2903,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Bottom", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Bottom", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2942,7 +2942,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -2981,7 +2981,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 1;
@@ -3020,7 +3020,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread_One_Section", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Vertical_Spread_One_Section", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23};
         std::vector<int64_t> numberParallels = {2};
         uint8_t interleavingLevel = 1;
@@ -3059,7 +3059,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 2;
@@ -3098,7 +3098,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread_Two_Sections", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23, 23};
         std::vector<int64_t> numberParallels = {2, 2};
         uint8_t interleavingLevel = 1;
@@ -3137,7 +3137,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread_One_Section", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Delimit_Coil_Sections_Horizontal_Spread_One_Section", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {23};
         std::vector<int64_t> numberParallels = {2};
         uint8_t interleavingLevel = 1;
@@ -3176,7 +3176,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Vertical_Sections_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Vertical_Sections_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -3218,7 +3218,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Horizontal_Sections_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Horizontal_Sections_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -3260,7 +3260,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Layers_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Layers_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -3298,7 +3298,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Turns_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Painter_Pq_Core_Bobbin_Turns_And_Insulation", "[support][painter][magnetic-painter][rectangular-winding-window]") {
         std::vector<int64_t> numberTurns = {42, 42};
         std::vector<int64_t> numberParallels = {3, 3};
         std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
@@ -3336,7 +3336,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Turns_Not_Fitting", "[support][painter][magnetic-painter][rectangular-winding-window][smoke-test]") {
+    TEST_CASE("Test_Turns_Not_Fitting", "[support][painter][magnetic-painter][rectangular-winding-window]") {
 
         settings.set_coil_try_rewind(false);
 
@@ -3376,7 +3376,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Field_Painter_Web_0", "[support][painter][magnetic-field-painter][rectangular-winding-window]") {
+    TEST_CASE("Test_Field_Painter_Web_0", "[support][painter][magnetic-field-painter][rectangular-winding-window]" "[smoke-test]") {
         clear_databases();
         settings.set_painter_color_bobbin("0x7F539796");
 
@@ -3441,7 +3441,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_1", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_1", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round 0.335 - Grade 1");
@@ -3459,7 +3459,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_2", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_2", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round 0.335 - Grade 2");
@@ -3477,7 +3477,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_9", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_Enamelled_Grade_9", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round 0.071 - FIW 9");
@@ -3495,7 +3495,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_TIW_PFA", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_TIW_PFA", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round T17A01PXXX-1.5");
@@ -3531,7 +3531,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_SIW_PEF", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_SIW_PEF", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round S24A01FX-2");
@@ -3549,7 +3549,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Round_SIW_TCA", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Round_SIW_TCA", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Round TCA1 31 AWG");
@@ -3567,7 +3567,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Rectangular_Enamelled_Grade_1", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Rectangular_Enamelled_Grade_1", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Rectangular 2x0.80 - Grade 1");
@@ -3585,7 +3585,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Rectangular_Enamelled_Grade_2", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Rectangular_Enamelled_Grade_2", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Rectangular 2x0.80 - Grade 2");
@@ -3603,7 +3603,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Foil_Bare", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Foil_Bare", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Foil 0.7");
@@ -3626,7 +3626,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Litz_Simple_TIW", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Litz_Simple_TIW", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Litz TXXL07/28FXXX-2(MWXX)");
@@ -3749,7 +3749,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Litz_Simple_Bare", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Litz_Simple_Bare", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Litz 75x0.3 - Grade 1 - Unserved");
@@ -3767,7 +3767,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Litz_Simple_Single_Served", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Litz_Simple_Single_Served", "[support][painter][wire-painter]") {
         clear_databases();
 
         auto wire = find_wire_by_name("Litz 75x0.3 - Grade 1 - Single Served");
@@ -3785,7 +3785,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Litz_Simple_Double_Served", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Litz_Simple_Double_Served", "[support][painter][wire-painter]") {
         clear_databases(); 
         settings.set_painter_simple_litz(false);
         settings.set_painter_advanced_litz(true);
@@ -3805,7 +3805,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Litz_Simple_Insulated", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Litz_Simple_Insulated", "[support][painter][wire-painter]") {
         clear_databases(); 
         settings.set_painter_simple_litz(false);
         settings.set_painter_advanced_litz(true);
@@ -3845,7 +3845,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Web_0", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Web_0", "[support][painter][wire-painter]") {
         clear_databases(); 
         settings.set_painter_simple_litz(false);
         settings.set_painter_advanced_litz(true);
@@ -3865,7 +3865,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Wire_Painter_Rectangular_Wire_Tiny", "[support][painter][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Wire_Painter_Rectangular_Wire_Tiny", "[support][painter][wire-painter]") {
         clear_databases();
 
 
@@ -4083,7 +4083,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Albach_2D_RM_Core_Inductor", "[support][painter][magnetic-field-painter][albach-2d]") {
+    TEST_CASE("Test_Painter_Albach_2D_RM_Core_Inductor", "[support][painter][magnetic-field-painter][albach-2d]" "[smoke-test]") {
         // Test case with RM core (pot-like shape) and larger gap
         clear_databases();
         
@@ -4466,7 +4466,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Toroid_Magnetic_Field_Painter", "[support][painter][magnetic-field-painter][round-winding-window][toroidal][basicpainter]") {
+    TEST_CASE("Test_Painter_Toroid_Magnetic_Field_Painter", "[support][painter][magnetic-field-painter][round-winding-window][toroidal][basicpainter]" "[smoke-test]") {
         clear_databases();
         
         double temperature = 20;
@@ -4622,7 +4622,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Painter_Bug_Rectangular_Toroidal_Core", "[support][painter][toroidal][rectangular-wire][bug]") {
+    TEST_CASE("Test_Painter_Bug_Rectangular_Toroidal_Core", "[support][painter][toroidal][rectangular-wire][bug]" "[smoke-test]") {
         // Test case for investigating rectangular wire orientation in toroidal cores
         // The shorter side of rectangular wire should point toward the center of the toroid
         auto jsonPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "bug_rectangular_toroidal_core.json");
@@ -4841,7 +4841,7 @@ namespace {
     // CCI embedded coordinates tests
     // -------------------------------------------------------------------------
 
-    TEST_CASE("Test_CCI_Embedded_Data_Small_N_Returns_Data", "[support][painter][cci][smoke-test]") {
+    TEST_CASE("Test_CCI_Embedded_Data_Small_N_Returns_Data", "[support][painter][cci]") {
         // Verify that a well-known small N returns the correct number of coordinate pairs.
         for (size_t n : {1u, 7u, 17u, 100u, 1000u}) {
             auto* coords = OpenMagnetics::get_cci_coordinates(n);
@@ -4850,7 +4850,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_CCI_Embedded_Data_Large_N_Returns_Nullptr", "[support][painter][cci][smoke-test]") {
+    TEST_CASE("Test_CCI_Embedded_Data_Large_N_Returns_Nullptr", "[support][painter][cci]") {
         // N > 1000 is not embedded; the painter falls back to the spiral algorithm.
         auto* coords = OpenMagnetics::get_cci_coordinates(1001);
         REQUIRE(coords == nullptr);
@@ -4859,7 +4859,7 @@ namespace {
         REQUIRE(coords2 == nullptr);
     }
 
-    TEST_CASE("Test_CCI_Embedded_Data_Coordinates_Normalized", "[support][painter][cci][smoke-test]") {
+    TEST_CASE("Test_CCI_Embedded_Data_Coordinates_Normalized", "[support][painter][cci]") {
         // Coordinates are normalized to [-1, 1]; the centroid should be near 0.
         auto* coords = OpenMagnetics::get_cci_coordinates(7);
         REQUIRE(coords != nullptr);
@@ -4876,7 +4876,7 @@ namespace {
         REQUIRE(std::abs(sumY / coords->size()) < 0.05);
     }
 
-    TEST_CASE("Test_Litz_Wire_Painter_Uses_Embedded_CCI_No_Path_Needed", "[support][painter][cci][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Litz_Wire_Painter_Uses_Embedded_CCI_No_Path_Needed", "[support][painter][cci][wire-painter]") {
         // Painting a litz wire must succeed without setting a CCI coordinates path,
         // proving the embedded data is used instead of file I/O.
         clear_databases();
@@ -4908,7 +4908,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Litz_Wire_Painter_Large_N_Fallback_Spiral", "[support][painter][cci][wire-painter][smoke-test]") {
+    TEST_CASE("Test_Litz_Wire_Painter_Large_N_Fallback_Spiral", "[support][painter][cci][wire-painter]") {
         // N=1500 has no embedded data; painter must fall back to the spiral algorithm
         // and still produce a valid SVG without throwing.
         clear_databases();
@@ -4980,7 +4980,7 @@ namespace {
     // projection Alf asked for to debug the 3D — rings around the column, the lanes through them,
     // and the ring displacement each lane causes — and it is drawn entirely from
     // Coil::get_connection_layout(), so it also pins that the layout classifies and rides.
-    TEST_CASE("Test_Painter_XZ_Top_View_Dragbacks_And_Bumps", "[support][painter][abt685]") {
+    TEST_CASE("Test_Painter_XZ_Top_View_Dragbacks_And_Bumps", "[support][painter][abt685]" "[smoke-test]") {
         // XZ_MAS=<path> points the view at any MAS file, so a design being debugged in 3D can be
         // looked at from above without a fixture round-trip (same affordance as ABT646_UNWOUND
         // below). Unset, it draws the pinned two-layer design that has a return and a bump.
@@ -5419,7 +5419,7 @@ namespace {
         return colour.size() == 7 && colour[0] == '#' && colour.find_first_not_of("0123456789abcdef", 1) == std::string::npos;
     }
 
-    TEST_CASE("Painter colour scale returns #rrggbb and rejects NaN and invalid limits", "[support][painter][painter-colour]") {
+    TEST_CASE("Painter colour scale returns #rrggbb and rejects NaN and invalid limits", "[support][painter][painter-colour]" "[smoke-test]") {
         Painter painter;
         // End colours come out exactly, in "#rrggbb", from either input form.
         CHECK(painter.get_color(0, 1, "0x2b35f5", "#ff0000", 0) == "#2b35f5");
@@ -5786,7 +5786,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Electric energy painting of WE 744822222 in differential mode is the energy of its DM capacitance", "[support][painter][painter-electric-energy][toroidal]") {
+    TEST_CASE("Electric energy painting of WE 744822222 in differential mode is the energy of its DM capacitance", "[support][painter][painter-electric-energy][toroidal]" "[smoke-test]") {
         settings.reset();
         clear_databases();
         auto testDataPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "cmc_we_744822222_functional.json");
@@ -6483,7 +6483,7 @@ namespace {
     }
 
     // An unbiased ferrite transformer (no DC point drawn) and a toroid, which has no corner: the core's loop only.
-    TEST_CASE("Test_Painter_BH_Loop_Unbiased_Transformer_And_Toroid", "[support][painter][bh-loop-painter][smoke-test]") {
+    TEST_CASE("Test_Painter_BH_Loop_Unbiased_Transformer_And_Toroid", "[support][painter][bh-loop-painter]") {
         settings.reset();
         {
             auto inputs = OpenMagnetics::Inputs::create_quick_operating_point(100000, 1e-3, 25, WaveformLabel::RECTANGULAR, 200, 0.5, 0, {2});

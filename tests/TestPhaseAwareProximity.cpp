@@ -262,7 +262,7 @@ TEST_CASE("Test_Phase_Aware_Antiphase_Transformer_Unchanged", "[physical-model][
     settings.reset();
 }
 
-TEST_CASE("Test_Phase_Aware_Shifted_Secondary_Superposition", "[physical-model][winding-losses][phase-aware]") {
+TEST_CASE("Test_Phase_Aware_Shifted_Secondary_Superposition", "[physical-model][winding-losses][phase-aware]" "[smoke-test]") {
     // The secondary current shifted by 45 and 90 degrees. The loss must change, and must equal
     // an independent evaluation: build H1 (primary alone) and H2 (secondary alone, unshifted,
     // source sign) from single-winding fields, form H = H1 + H2 exp(j phi) by hand, and take the

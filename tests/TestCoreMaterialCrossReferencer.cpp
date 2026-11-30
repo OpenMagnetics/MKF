@@ -68,7 +68,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -125,7 +125,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_TDK", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_TDK", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -155,7 +155,7 @@ namespace {
         REQUIRE(crossReferencedCoreMaterials[0].first.get_name() == "N95");
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Powder", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Powder", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -188,7 +188,7 @@ namespace {
         REQUIRE(sendustInTopTwo);
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Powder_Only_Micrometals", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Powder_Only_Micrometals", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -231,7 +231,7 @@ namespace {
         REQUIRE(crossReferencedCoreMaterials[0].first.get_name() == "MS 160");
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_Volumetric_Losses", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_Volumetric_Losses", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -266,7 +266,7 @@ namespace {
         require_shortlisted(crossReferencedCoreMaterials, {"CF296A", "3C95A", "MBT2"});
     }
 
-    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_Volumetric_Losses_Powder", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_All_Core_Materials_Only_Volumetric_Losses_Powder", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         OperatingPoint operatingPoint;
@@ -468,7 +468,7 @@ namespace {
     // Two records that differ only in name, seller and provenance are one material: the shortlist holds it once, so
     // a copy cannot push a different alternative out. Checked with proprietary materials enabled, the catalogue
     // where such copies exist.
-    TEST_CASE("Test_CoreMaterialCrossReferencer_Identical_Physics_Listed_Once", "[adviser][core-material-cross-referencer][smoke-test]") {
+    TEST_CASE("Test_CoreMaterialCrossReferencer_Identical_Physics_Listed_Once", "[adviser][core-material-cross-referencer]") {
         settings.reset();
         clear_databases();
         settings.set_use_proprietary_materials(true);

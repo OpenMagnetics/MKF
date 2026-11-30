@@ -18,7 +18,7 @@ namespace {
 // MAS::CoreMaterial must be set there: quicktype leaves an enum member uninitialised, and
 // serialising an indeterminate CoreMaterialType threw "Unexpected value in enumeration" for every
 // shape in calculate_all_core_data_from_shapes, which then returned no cores at all.
-TEST_CASE("Dummy core material states its material type", "[constructive-model][core][dummy-material][smoke-test]") {
+TEST_CASE("Dummy core material states its material type", "[constructive-model][core][dummy-material]") {
     auto material = Core::resolve_material(std::string("Dummy"));
     REQUIRE(material.get_name() == "Dummy");
     REQUIRE(material.get_material() == MaterialType::FERRITE);
@@ -31,7 +31,7 @@ TEST_CASE("Dummy core material states its material type", "[constructive-model][
 
 // Same construction as WebLibMKF's calculate_all_core_data_from_shapes: shape + "Dummy" material,
 // processed, then serialised with its written-back material.
-TEST_CASE("A core with the Dummy material processes and serialises for each core type", "[constructive-model][core][dummy-material][smoke-test]") {
+TEST_CASE("A core with the Dummy material processes and serialises for each core type", "[constructive-model][core][dummy-material]") {
     const std::vector<std::string> shapeNames = {"E 42/21/15", "PQ 32/30", "T 25/15/10"};
     for (const auto& shapeName : shapeNames) {
         INFO(shapeName);

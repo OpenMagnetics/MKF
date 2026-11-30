@@ -70,7 +70,7 @@ double integrate_field_energy(const std::vector<LeakageInductance::ToroidalLineC
 
 } // namespace
 
-TEST_CASE("Toroidal leakage: per-region images leave no tangential field on the core walls", "[physical-model][leakage-inductance][toroidal][toroidal-leakage]") {
+TEST_CASE("Toroidal leakage: per-region images leave no tangential field on the core walls", "[physical-model][leakage-inductance][toroidal][toroidal-leakage]" "[smoke-test]") {
     double innerWall = 4e-3;
     double outerWall = 7e-3;
     auto bore = sector_conductors(5, 3.4e-3, 0.25e-3, 0.3, 1.9, 1.0);

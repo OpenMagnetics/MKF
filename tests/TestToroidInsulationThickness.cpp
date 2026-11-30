@@ -23,7 +23,7 @@ using Catch::Matchers::ContainsSubstring;
 // 1.3685 mm. It then wound walls 55 times thicker than the advised ones, and the winder rightly
 // refused the coil: "6 turns of a 1.2695 mm wire need 3 rings, 3.8085 mm deep, in a window of
 // 2.75 mm radial height". The thickness comes from MKF, the inverse of the angle MKF made.
-TEST_CASE("Test_Toroid_Insulation_Wall_Thickness_Read_Back_From_A_Stored_Coil", "[constructive-model][coil][toroidal][insulation][bug]") {
+TEST_CASE("Test_Toroid_Insulation_Wall_Thickness_Read_Back_From_A_Stored_Coil", "[constructive-model][coil][toroidal][insulation][bug]" "[smoke-test]") {
     OpenMagnetics::settings.reset();
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "web_adviser_flows/cmc_path_a_r10kz_advised_coil.json");
     std::ifstream file(path);

@@ -433,7 +433,7 @@ TEST_CASE("CoreAdviser STANDARD_CORES x POWER top-5 snapshot",
 }
 
 TEST_CASE("CoreAdviser AVAILABLE_CORES x INTERFERENCE_SUPPRESSION top-3 snapshot",
-          "[adviser][core-adviser][characterisation][heavy][available-cores][interference-suppression]") {
+          "[adviser][core-adviser][characterisation][heavy][available-cores][interference-suppression]" "[smoke-test]") {
     clear_databases();
     settings.reset();
     settings.set_use_concentric_cores(false);

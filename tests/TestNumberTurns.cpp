@@ -10,7 +10,7 @@ using namespace MAS;
 using namespace OpenMagnetics;
 
 namespace { 
-    TEST_CASE("Number_Turns_Inductor", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Inductor", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         designRequirements.set_turns_ratios(std::vector<DimensionWithTolerance>{});
         uint64_t initialPrimaryNumberTurns = 42;
@@ -22,7 +22,7 @@ namespace {
         REQUIRE(numberTurnsCombination[0] == initialPrimaryNumberTurns + 1);
     }
 
-    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_1", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_1", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         DimensionWithTolerance turnsRatio;
         double turnsRatioValue = 1;
@@ -88,7 +88,7 @@ namespace {
         CHECK(check_requirement(secondaryCeiling, double(combination[0]) / combination[3]));
     }
 
-    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_8", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_8", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         DimensionWithTolerance turnsRatio;
         double turnsRatioValue = 8;
@@ -108,7 +108,7 @@ namespace {
         REQUIRE(check_requirement(turnsRatio, double(numberTurnsCombination[0]) / numberTurnsCombination[1]));
     }
 
-    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_0_001", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_0_001", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         DimensionWithTolerance turnsRatio;
         double turnsRatioValue = 0.001;
@@ -191,7 +191,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_Random_0", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_Random_0", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         DimensionWithTolerance turnsRatio;
         double turnsRatioValue = 78;
@@ -210,7 +210,7 @@ namespace {
         REQUIRE(check_requirement(turnsRatio, double(numberTurnsCombination[0]) / numberTurnsCombination[1]));
     }
 
-    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_Random_1", "[constructive-model][number-turns][smoke-test]") {
+    TEST_CASE("Number_Turns_Two_Windings_Turns_Ratio_Random_1", "[constructive-model][number-turns]") {
         DesignRequirements designRequirements;
         DimensionWithTolerance turnsRatio;
         double turnsRatioValue = 0.010101;

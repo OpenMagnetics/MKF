@@ -57,7 +57,7 @@ namespace {
         current.set_processed(processed);
     }
 
-    TEST_CASE("Test_Round", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_Round", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -77,7 +77,7 @@ namespace {
         REQUIRE(WireType::ROUND == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
-    TEST_CASE("Test_Round_IEC_60317", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_Round_IEC_60317", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -98,7 +98,7 @@ namespace {
         REQUIRE(WireType::ROUND == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
-    TEST_CASE("Test_Round_NEMA_MW_1000_C", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_Round_NEMA_MW_1000_C", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -121,7 +121,7 @@ namespace {
 
     // ABT #1110: the preferred wire standard comes from Settings (the web sets it from the
     // profile unit system), so an adviser built after the setting only offers that standard.
-    TEST_CASE("Test_Round_Preferred_Standard_From_Settings", "[constructive-model][wire-adviser][wire-standard][smoke-test]") {
+    TEST_CASE("Test_Round_Preferred_Standard_From_Settings", "[constructive-model][wire-adviser][wire-standard]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -160,7 +160,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Litz", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_Litz", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -179,7 +179,7 @@ namespace {
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
-    TEST_CASE("Test_Rectangular", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_Rectangular", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -341,7 +341,7 @@ namespace {
         REQUIRE(WireType::PLANAR == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
-    TEST_CASE("Test_WireAdviser_Low_Frequency_Few_Turns", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Low_Frequency_Few_Turns", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -358,7 +358,7 @@ namespace {
         REQUIRE((wireType == WireType::RECTANGULAR || wireType == WireType::FOIL || wireType == WireType::LITZ));
     }
 
-    TEST_CASE("Test_WireAdviser_Low_Frequency_Many_Turns", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Low_Frequency_Many_Turns", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 42;
@@ -380,7 +380,7 @@ namespace {
         REQUIRE((wireType == WireType::ROUND || wireType == WireType::LITZ));
     }
 
-    TEST_CASE("Test_WireAdviser_Low_Frequency_Gazillion_Turns", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Low_Frequency_Gazillion_Turns", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 666;
@@ -402,7 +402,7 @@ namespace {
         REQUIRE((wireType == WireType::ROUND || wireType == WireType::LITZ));
     }
 
-    TEST_CASE("Test_WireAdviser_Medium_Frequency_Few_Turns", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Medium_Frequency_Few_Turns", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 2;
@@ -423,7 +423,7 @@ namespace {
         REQUIRE(OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_number_conductors().value() < 500);
     }
 
-    TEST_CASE("Test_WireAdviser_Medium_High_Frequency_Many_Turns", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Medium_High_Frequency_Many_Turns", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 42;
@@ -468,7 +468,7 @@ namespace {
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
-    TEST_CASE("Test_WireAdviser_High_Frequency_High_Current", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_High_Frequency_High_Current", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         numberTurns = 10;
@@ -490,7 +490,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_WireAdviser_Web_0", "[constructive-model][wire-adviser][smoke-test]") {
+    TEST_CASE("Test_WireAdviser_Web_0", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
         settings.set_painter_simple_litz(false);

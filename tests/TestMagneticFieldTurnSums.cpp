@@ -88,7 +88,7 @@ TEST_CASE("Turn-field sums of a two-winding part are reused, each winding with i
     CHECK_THAT(second, Catch::Matchers::WithinRel(uncached_winding_losses(magnetic, heavy), 1e-12));
 }
 
-TEST_CASE("Another winding is another mesh: its turn-field sums are not reused", "[magnetic-field][turn-sums-cache]") {
+TEST_CASE("Another winding is another mesh: its turn-field sums are not reused", "[magnetic-field][turn-sums-cache]" "[smoke-test]") {
     CacheBudgetGuard guard;
     MagneticField::clear_turn_sums_cache();
     auto operatingPoint = triangular(100000, 2, 3);

@@ -133,7 +133,7 @@ TEST_CASE("mutual resistance: 2-winding uses the PD-safe behavioural realization
 }
 
 TEST_CASE("mutual resistance: 2-winding emitted Hmut reproduces the fitted model at DC and HF (abt #76)",
-          "[circuit][mutual][export][smoke-test]") {
+          "[circuit][mutual][export]") {
     // The behavioural realization emits, per winding pair, Hmut CCVS whose gain is the
     // fitted mutual resistance R_ij evaluated at the EXPORT frequency:
     //     R_ij(f) = R0 + parallel(L1, R1 + parallel(L2, R2 + parallel(L3, R3)))
@@ -211,7 +211,7 @@ TEST_CASE("mutual resistance: 2-winding emitted Hmut reproduces the fitted model
     CHECK(std::abs(simHigh - fittedAtHigh) <= 1e-2 * std::abs(fittedAtHigh) + 1e-9);
 }
 
-TEST_CASE("mutual resistance: 3-winding uses the PD-safe behavioural realization", "[circuit][mutual][export][smoke-test]") {
+TEST_CASE("mutual resistance: 3-winding uses the PD-safe behavioural realization", "[circuit][mutual][export]") {
     auto subckt = export_transformer_subckt({20, 20, 20});
 
     // The cross-coupling term is KEPT for n>=3, not skipped ...

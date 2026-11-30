@@ -25,7 +25,7 @@ using json = nlohmann::json;
 using namespace MAS;
 using namespace OpenMagnetics;
 
-TEST_CASE("Test_Get_Duty_Cycle_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Get_Duty_Cycle_Triangular", "[processor][waveform-processor]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -53,7 +53,7 @@ TEST_CASE("Test_Get_Duty_Cycle_Triangular", "[processor][waveform-processor][smo
     REQUIRE(dutyCycle == 0.25);
 }
 
-TEST_CASE("Test_Get_Duty_Cycle_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Get_Duty_Cycle_Rectangular", "[processor][waveform-processor]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -83,7 +83,7 @@ TEST_CASE("Test_Get_Duty_Cycle_Rectangular", "[processor][waveform-processor][sm
     REQUIRE_THAT(0.75, Catch::Matchers::WithinAbs(dutyCycle, max_error * 0.75));
 }
 
-TEST_CASE("Test_Get_Duty_Cycle_Custom", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Get_Duty_Cycle_Custom", "[processor][waveform-processor]") {
     json inputsJson;
 
     inputsJson["operatingPoints"] = json::array();
@@ -112,7 +112,7 @@ TEST_CASE("Test_Get_Duty_Cycle_Custom", "[processor][waveform-processor][smoke-t
     REQUIRE(dutyCycle == 0.42);
 }
 
-TEST_CASE("Test_Try_Guess_Duty_Cycle", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Duty_Cycle", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.25;
@@ -154,7 +154,7 @@ TEST_CASE("Test_Try_Guess_Sinusoidal", "[processor][waveform-processor][smoke-te
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Triangular", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.25;
@@ -180,7 +180,7 @@ TEST_CASE("Test_Try_Guess_Triangular", "[processor][waveform-processor][smoke-te
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Unipolar_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Unipolar_Triangular", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.25;
@@ -208,7 +208,7 @@ TEST_CASE("Test_Try_Guess_Unipolar_Triangular", "[processor][waveform-processor]
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Unipolar_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Unipolar_Rectangular", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.25;
@@ -236,7 +236,7 @@ TEST_CASE("Test_Try_Guess_Unipolar_Rectangular", "[processor][waveform-processor
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Rectangular", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.25;
@@ -263,7 +263,7 @@ TEST_CASE("Test_Try_Guess_Rectangular", "[processor][waveform-processor][smoke-t
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Bipolar_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Bipolar_Rectangular", "[processor][waveform-processor]") {
     double max_error = 0.2;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.5;
@@ -290,7 +290,7 @@ TEST_CASE("Test_Try_Guess_Bipolar_Rectangular", "[processor][waveform-processor]
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Bipolar_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Bipolar_Triangular", "[processor][waveform-processor]") {
     double max_error = 0.2;
     double peakToPeak = 53.3333;
     double dutyCycle = 0.5;
@@ -317,7 +317,7 @@ TEST_CASE("Test_Try_Guess_Bipolar_Triangular", "[processor][waveform-processor][
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Flyback_Primary", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Flyback_Primary", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 50;
     double dutyCycle = 0.25;
@@ -342,7 +342,7 @@ TEST_CASE("Test_Try_Guess_Flyback_Primary", "[processor][waveform-processor][smo
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Try_Guess_Flyback_Secondary", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Try_Guess_Flyback_Secondary", "[processor][waveform-processor]") {
     double max_error = 0.1;
     double peakToPeak = 50;
     double dutyCycle = 0.25;
@@ -367,7 +367,7 @@ TEST_CASE("Test_Try_Guess_Flyback_Secondary", "[processor][waveform-processor][s
     REQUIRE(magic_enum::enum_name(calculatedProcessed.get_label()) == magic_enum::enum_name(processed.get_label()));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Sinusoidal", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Sinusoidal", "[processor][waveform-processor]") {
     Waveform waveform;
     std::vector<double> data;
     std::vector<double> time;
@@ -520,7 +520,7 @@ TEST_CASE("Test_Harmonics_Of_A_128_Point_Uniform_Axis_Spanning_No_Period_Throw",
     CHECK_THROWS(WaveformProcessor::calculate_harmonics_data(waveform, frequency, false));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Rectangular", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({-2.5, 7.5, 7.5, -2.5, -2.5}));
     waveform.set_time(std::vector<double>({0, 0, 0.0000025, 0.0000025, 0.00001}));
@@ -537,7 +537,7 @@ TEST_CASE("Test_Sample_And_Compress_Rectangular", "[processor][waveform-processo
     REQUIRE(magic_enum::enum_name(WaveformLabel::RECTANGULAR) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Triangular", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({-5, 5, -5}));
     waveform.set_time(std::vector<double>({0, 0.0000025, 0.00001}));
@@ -554,7 +554,7 @@ TEST_CASE("Test_Sample_And_Compress_Triangular", "[processor][waveform-processor
     REQUIRE(magic_enum::enum_name(WaveformLabel::TRIANGULAR) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Unipolar_Triangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Unipolar_Triangular", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({10, 60, 10, 10}));
     waveform.set_time(std::vector<double>({0, 0.0000025, 0.0000025, 0.00001}));
@@ -571,7 +571,7 @@ TEST_CASE("Test_Sample_And_Compress_Unipolar_Triangular", "[processor][waveform-
     REQUIRE(magic_enum::enum_name(WaveformLabel::UNIPOLAR_TRIANGULAR) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Unipolar_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Unipolar_Rectangular", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({10, 60, 60, 10, 10}));
     waveform.set_time(std::vector<double>({0, 0, 0.0000025, 0.0000025, 0.00001}));
@@ -588,7 +588,7 @@ TEST_CASE("Test_Sample_And_Compress_Unipolar_Rectangular", "[processor][waveform
     REQUIRE(magic_enum::enum_name(WaveformLabel::UNIPOLAR_RECTANGULAR) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Bipolar_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Bipolar_Rectangular", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({0, 0, 25, 25, 0, 0, -25, -25, 0, 0}));
     waveform.set_time(std::vector<double>({0, 1.25e-6, 1.25e-6, 3.75e-6, 3.75e-6, 6.25e-6, 6.25e-6, 8.75e-6, 8.75e-6, 10e-6}));
@@ -605,7 +605,7 @@ TEST_CASE("Test_Sample_And_Compress_Bipolar_Rectangular", "[processor][waveform-
     REQUIRE(magic_enum::enum_name(WaveformLabel::BIPOLAR_RECTANGULAR) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Flyback_Primary", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Flyback_Primary", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({0, 30, 80, 0, 0}));
     waveform.set_time(std::vector<double>({0, 0, 1.4e-6, 1.4e-6, 0.00001}));
@@ -622,7 +622,7 @@ TEST_CASE("Test_Sample_And_Compress_Flyback_Primary", "[processor][waveform-proc
     REQUIRE(magic_enum::enum_name(WaveformLabel::FLYBACK_PRIMARY) == magic_enum::enum_name(guessedLabel));
 }
 
-TEST_CASE("Test_Sample_And_Compress_Flyback_Secondary", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sample_And_Compress_Flyback_Secondary", "[processor][waveform-processor]") {
     Waveform waveform;
     waveform.set_data(std::vector<double>({0, 0, 80, 30, 0}));
     waveform.set_time(std::vector<double>({0, 1.4e-6, 1.4e-6, 0.00001, 0.00001}));
@@ -708,7 +708,7 @@ Waveform build_imported_rectangle(size_t numberPoints, double dutyCycle, double 
 }
 }  // namespace
 
-TEST_CASE("Test_Ideal_Rectangle_Still_Recognised_As_Rectangular", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Ideal_Rectangle_Still_Recognised_As_Rectangular", "[processor][waveform-processor]") {
     // The clean case must keep using the analytical vertex path, duty and all.
     auto waveform = build_imported_rectangle(512, 0.207, 15.086, -3.92, 1.0 / 300000, 0.0);
 
@@ -717,7 +717,7 @@ TEST_CASE("Test_Ideal_Rectangle_Still_Recognised_As_Rectangular", "[processor][w
     REQUIRE_THAT(processed.get_duty_cycle().value(), Catch::Matchers::WithinAbs(0.207, 0.01));
 }
 
-TEST_CASE("Test_Imported_Rectangle_Is_Custom_Not_Sinusoidal", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Imported_Rectangle_Is_Custom_Not_Sinusoidal", "[processor][waveform-processor]") {
     // 0.25 V of plateau ripple on a 19 V swing (~1.3%), matching the reported file.
     auto waveform = build_imported_rectangle(512, 0.207, 15.086, -3.92, 1.0 / 300000, 0.25);
 
@@ -730,7 +730,7 @@ TEST_CASE("Test_Imported_Rectangle_Is_Custom_Not_Sinusoidal", "[processor][wavef
     REQUIRE_THAT(processed.get_duty_cycle().value(), Catch::Matchers::WithinAbs(0.207, 0.01));
 }
 
-TEST_CASE("Test_Imported_Sine_Still_Classifies_Sinusoidal", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Imported_Sine_Still_Classifies_Sinusoidal", "[processor][waveform-processor]") {
     // The other side of the fix: tightening the error metric must not cost us
     // the genuine sine, or every analytical path would start reporting CUSTOM.
     std::vector<double> data;
@@ -749,7 +749,7 @@ TEST_CASE("Test_Imported_Sine_Still_Classifies_Sinusoidal", "[processor][wavefor
     REQUIRE(magic_enum::enum_name(guessedLabel) == magic_enum::enum_name(WaveformLabel::SINUSOIDAL));
 }
 
-TEST_CASE("Test_Phase_Shifted_Non_Sine_Stays_Custom", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Phase_Shifted_Non_Sine_Stays_Custom", "[processor][waveform-processor]") {
     // Guarding the other direction: making the comparison phase-aware must not
     // let a triangle or a square through as a sine. Both sit around 0.27-0.36
     // mean relative error against their own best-phase sine, far above the 0.05
@@ -783,7 +783,7 @@ TEST_CASE("Test_Phase_Shifted_Non_Sine_Stays_Custom", "[processor][waveform-proc
     }
 }
 
-TEST_CASE("Test_Triangular_Recognised_At_Every_Duty", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Triangular_Recognised_At_Every_Duty", "[processor][waveform-processor]") {
     // A triangle's apex only lands ON a sample when the duty divides the sample
     // count. At any other duty compression cannot pick one vertex, emits both
     // neighbours, and the 3-point test missed a mathematically perfect triangle:
@@ -817,7 +817,7 @@ TEST_CASE("Test_Triangular_Recognised_At_Every_Duty", "[processor][waveform-proc
     }
 }
 
-TEST_CASE("Test_Rectangular_Duty_Unaffected_By_Triangle_Path", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Rectangular_Duty_Unaffected_By_Triangle_Path", "[processor][waveform-processor]") {
     // The control for the test above: rectangles already reported their duty
     // correctly, and the triangle work must not disturb either the label or the
     // measurement. A rectangle's duty IS its mid-level crossing.
@@ -844,7 +844,7 @@ TEST_CASE("Test_Rectangular_Duty_Unaffected_By_Triangle_Path", "[processor][wave
 }
 
 TEST_CASE("Test_Noisy_Triangle_Still_Triangular_And_Noisy_Sine_Still_Sinusoidal",
-          "[processor][waveform-processor][smoke-test]") {
+          "[processor][waveform-processor]") {
     // Measured data never survives the vertex tests: noise above about 1e-6
     // relative leaves a real triangle compressing to 27-32 points, never 3, so
     // TRIANGULAR was unreachable for anything measured. A quarter of the
@@ -886,7 +886,7 @@ TEST_CASE("Test_Noisy_Triangle_Still_Triangular_And_Noisy_Sine_Still_Sinusoidal"
     }
 }
 
-TEST_CASE("Test_Sampled_Sine_Classifies_Sinusoidal_At_Any_Phase", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sampled_Sine_Classifies_Sinusoidal_At_Any_Phase", "[processor][waveform-processor]") {
     // The reference sine was built at phase zero, so a perfect sine that did not
     // start at a rising zero crossing was compared against a rotated reference and
     // came back CUSTOM — a cosine was never recognised as a sine at all. Every
@@ -919,7 +919,7 @@ TEST_CASE("Test_Sampled_Sine_Classifies_Sinusoidal_At_Any_Phase", "[processor][w
     }
 }
 
-TEST_CASE("Test_Phase_Shifted_Non_Sine_Never_Sinusoidal", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Phase_Shifted_Non_Sine_Never_Sinusoidal", "[processor][waveform-processor]") {
     // Guarding the other direction: a phase-aware comparison must not start
     // admitting triangles and squares. Which named label they land on is the
     // vertex tests' business; the invariant here is that neither is ever called a
@@ -954,7 +954,7 @@ TEST_CASE("Test_Phase_Shifted_Non_Sine_Never_Sinusoidal", "[processor][waveform-
 // was O(N*M): 400k points spent over two minutes in the web engine, whose watchdog then killed the
 // import. With the search resuming where the previous sample stopped this is milliseconds; the bound
 // is generous so machine load cannot flake it, and still two orders of magnitude under the old cost.
-TEST_CASE("Test_Sampled_Waveform_Dense_Import_Is_Linear", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sampled_Waveform_Dense_Import_Is_Linear", "[processor][waveform-processor]") {
     const size_t numberPoints = 400000;
     const double period = 1.0 / 45000;
     std::vector<double> time(numberPoints);
@@ -985,7 +985,7 @@ TEST_CASE("Test_Sampled_Waveform_Dense_Import_Is_Linear", "[processor][waveform-
 // Resuming the search must not change which segment an instant lands in: still the FIRST one that
 // holds it, including on zero-length segments (repeated timestamps, as in FLYBACK_PRIMARY) where the
 // value on the left of the step is the one taken. Compared against the full search it replaced.
-TEST_CASE("Test_Sampled_Waveform_Matches_Full_Search", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sampled_Waveform_Matches_Full_Search", "[processor][waveform-processor]") {
     std::vector<double> time = {0, 0, 1e-6, 2.5e-6, 2.5e-6, 2.5e-6, 4e-6, 7e-6, 7e-6, 1e-5};
     std::vector<double> data = {-3, 5, 6, 7.5, -2.5, 1, 0.5, -1, 4, -3};
     Waveform waveform;
@@ -1017,7 +1017,7 @@ TEST_CASE("Test_Sampled_Waveform_Matches_Full_Search", "[processor][waveform-pro
 // ABT #1325: a caller can cap how many samples a dense waveform keeps. Capped, the samples are
 // still exact on a piecewise-linear waveform; the cap never goes below what was requested, and a
 // cap that the FFT could not take is refused.
-TEST_CASE("Test_Sampled_Waveform_Capped_At_Maximum_Number_Points", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Sampled_Waveform_Capped_At_Maximum_Number_Points", "[processor][waveform-processor]") {
     const size_t numberPoints = 400000;
     const double period = 1.0 / 45000;
     std::vector<double> time(numberPoints);
@@ -1095,7 +1095,7 @@ std::vector<double> exact_amplitudes(const std::vector<double>& time, const std:
 double sinc_pi(double x) { return x == 0 ? 1.0 : std::sin(std::numbers::pi * x) / (std::numbers::pi * x); }
 }  // namespace
 
-TEST_CASE("Test_Exact_Harmonics_Analytic_Series", "[processor][waveform-processor][harmonics][smoke-test]") {
+TEST_CASE("Test_Exact_Harmonics_Analytic_Series", "[processor][waveform-processor][harmonics]") {
     const double period = 1e-5;
     const double amplitude = 3.0;
     const size_t numberHarmonics = 64;
@@ -1132,7 +1132,7 @@ TEST_CASE("Test_Exact_Harmonics_Analytic_Series", "[processor][waveform-processo
     }
 }
 
-TEST_CASE("Test_Exact_Harmonics_Flyback_DCM_Against_Fine_DFT", "[processor][waveform-processor][harmonics][smoke-test]") {
+TEST_CASE("Test_Exact_Harmonics_Flyback_DCM_Against_Fine_DFT", "[processor][waveform-processor][harmonics]") {
     // A DCM flyback-like current: a ramp that steps down, a step up into a falling ramp, an
     // idle stretch, and a step back at the period boundary.
     const double period = 1e-5;
@@ -1182,7 +1182,7 @@ TEST_CASE("Test_Exact_Harmonics_Flyback_DCM_Against_Fine_DFT", "[processor][wave
     CHECK(aliased.get_amplitudes()[63] > 1.2 * reference.get_amplitudes()[63]);
 }
 
-TEST_CASE("Test_Exact_Harmonics_Knot_Invariance_And_Errors", "[processor][waveform-processor][harmonics][smoke-test]") {
+TEST_CASE("Test_Exact_Harmonics_Knot_Invariance_And_Errors", "[processor][waveform-processor][harmonics]") {
     const double period = 1e-5;
     const std::vector<double> time = {0, 0, 0.3 * period, 0.3 * period, period};
     const std::vector<double> data = {0, 1.5, 4.0, 0, 0};
@@ -1251,7 +1251,7 @@ TEST_CASE("Test_Exact_Harmonics_Knot_Invariance_And_Errors", "[processor][wavefo
     }
 }
 
-TEST_CASE("Test_Rectangle_Label_Volt_Second_Balance_Is_Relative_To_Amplitude", "[processor][waveform-processor][smoke-test]") {
+TEST_CASE("Test_Rectangle_Label_Volt_Second_Balance_Is_Relative_To_Amplitude", "[processor][waveform-processor]") {
     // ABT #1641: the RECTANGULAR vs UNIPOLAR_RECTANGULAR decision compared a volt-second sum
     // (V*s) against an absolute tolerance equal to the period (s). Sampled at 128 points, a
     // balanced rectangle loses one sample of its high plateau (the sampler takes the pre-edge

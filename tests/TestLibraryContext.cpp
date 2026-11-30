@@ -17,7 +17,7 @@ using namespace OpenMagnetics;
 
 namespace {
 
-TEST_CASE("LibraryContext: TypeFilterSet predicate", "[library-context][smoke-test]") {
+TEST_CASE("LibraryContext: TypeFilterSet predicate", "[library-context]") {
     TypeFilterSet f;
     REQUIRE(f.empty());
     REQUIRE(f.accepts("anything"));
@@ -55,7 +55,7 @@ TEST_CASE("LibraryContext: bad JSON throws", "[library-context][smoke-test]") {
     REQUIRE_THROWS(ctx.loadFromString(R"({"cores":[{"name":"x","bogus":1}]})", LibraryContext::LoadMode::Replace));
 }
 
-TEST_CASE("LibraryContext: empty context Scope is a no-op", "[library-context][smoke-test]") {
+TEST_CASE("LibraryContext: empty context Scope is a no-op", "[library-context]") {
     if (wireDatabase.empty()) load_wires();
     auto before = wireDatabase.size();
     {
@@ -126,7 +126,7 @@ TEST_CASE("LibraryContext: filterWiresByConstraints respects wire type", "[libra
     }
 }
 
-TEST_CASE("LibraryContext: the bobbin fits a Replace scope builds from its own shapes end with the scope", "[library-context][smoke-test]") {
+TEST_CASE("LibraryContext: the bobbin fits a Replace scope builds from its own shapes end with the scope", "[library-context]") {
     // A Replace scope empties the bobbin catalogue, so a bobbin query inside it re-fits the bobbin interpolators and
     // the own-former table over the formers of the scope's shapes only. Those fits must not outlive the scope: they
     // used to, and the next full-catalogue advise read an E 19/8/10 window's filling factor as -0.04 ("no usable
@@ -273,7 +273,7 @@ TEST_CASE("LibraryContext: Replace ctx adviser returns results from the context 
     REQUIRE(coreShapeDatabase.size() > 100);
 }
 
-TEST_CASE("LibraryContext: wire advising inside a scope never lazily reloads the public catalog", "[library-context][adviser]") {
+TEST_CASE("LibraryContext: wire advising inside a scope never lazily reloads the public catalog", "[library-context][adviser]" "[smoke-test]") {
     // A Replace context WITHOUT wires: inside its scope the wire pool is
     // empty and must STAY empty. The lazy load_wires() fallbacks in
     // WireAdviser/CoilAdviser would otherwise silently refill the shared

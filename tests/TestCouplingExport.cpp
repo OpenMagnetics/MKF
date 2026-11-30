@@ -69,7 +69,7 @@ double parse_winding_inductor(const std::string& subckt, const std::string& name
 }  // namespace
 
 TEST_CASE("2-winding coupling: emitted K reflects the computed coupling, not the old 0.98 cap (abt #61)",
-          "[circuit][export][smoke-test]") {
+          "[circuit][export]") {
     // A tightly-wound 2-winding transformer on an (essentially ungapped) ETD 39 — a
     // well-coupled part whose field-solver coupling is comfortably above the old 0.98 cap.
     auto gapping = OpenMagneticsTesting::get_residual_gap();
@@ -105,7 +105,7 @@ TEST_CASE("2-winding coupling: emitted K reflects the computed coupling, not the
 // inductance, but the open-circuit self inductances lacked the self-leakage Λ_ii and the
 // coupling lacked the mutual leakage. They now emit the inductance matrix every other consumer
 // reads: Lmag_i = L_ii and k = L_12/sqrt(L_11·L_22) = Inductance::calculate_coupling_coefficient.
-TEST_CASE("2-winding coupling: exported inductors and K are the inductance matrix", "[circuit][export][coupling][smoke-test]") {
+TEST_CASE("2-winding coupling: exported inductors and K are the inductance matrix", "[circuit][export][coupling]") {
     auto gapping = OpenMagneticsTesting::get_residual_gap();
     auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 39", gapping, {20, 10}, 1, "3C97");
     auto coil = magnetic.get_coil();

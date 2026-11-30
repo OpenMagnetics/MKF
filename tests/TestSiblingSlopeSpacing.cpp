@@ -523,7 +523,7 @@ TEST_CASE("Real winding: no Primary entrance of PSPS E16 is crossed by its sibli
 }
 
 TEST_CASE("Real winding: the overlap judge flags PSPS E16's Primary p1 entrance when p0's first turn crosses it (spec 21)",
-          "[constructive-model][coil][real-winding][abt1336]") {
+          "[constructive-model][coil][real-winding][abt1336]" "[smoke-test]") {
     // Spec section 21's judge on E16's own layout with the two Primary entrance lanes swapped (Alf,
     // 2026-10-28): p0 back at the crossing, p1 at p0's lane, on the side p0's first turn leaves towards.
     // That is the crossing the judge must see; the sections and stubs are the design's own.

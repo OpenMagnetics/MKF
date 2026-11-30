@@ -47,7 +47,7 @@ double initial_relative_permeability(const CoreMagneticFluxDensity& map) {
 
 }  // namespace
 
-TEST_CASE("Core flux density map of an E core tiles its ferrite and matches the exact core reluctance", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Core flux density map of an E core tiles its ferrite and matches the exact core reluctance", "[physical-model][core-flux-density]") {
     auto magnetic = magnetic_with_core("E 42/21/20", json::parse("[]"));
     auto core = magnetic.get_core();
     CoreMagneticFluxDensity map(magnetic, 25, 100000);
@@ -85,7 +85,7 @@ TEST_CASE("Core flux density map of an E core tiles its ferrite and matches the 
     }
 }
 
-TEST_CASE("Core flux density map crowds at the window corner and the flux leaves it as it saturates", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Core flux density map crowds at the window corner and the flux leaves it as it saturates", "[physical-model][core-flux-density]") {
     auto magnetic = magnetic_with_core("E 42/21/20", json::parse("[]"));
     auto core = magnetic.get_core();
     CoreMagneticFluxDensity map(magnetic, 25, 100000);
@@ -127,7 +127,7 @@ TEST_CASE("Core flux density map crowds at the window corner and the flux leaves
     }
 }
 
-TEST_CASE("Core flux density map of a gapped E core leaves the gap out", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Core flux density map of a gapped E core leaves the gap out", "[physical-model][core-flux-density]") {
     auto magnetic = magnetic_with_core("E 42/21/20", OpenMagneticsTesting::get_ground_gap(0.001));
     auto core = magnetic.get_core();
     CoreMagneticFluxDensity map(magnetic, 25, 100000);
@@ -173,7 +173,7 @@ TEST_CASE("Core flux density map of a toroid falls as 1/r", "[physical-model][co
     CHECK_THAT(inner / outer, Catch::Matchers::WithinRel(outerRadius / innerRadius, 0.1));
 }
 
-TEST_CASE("Core flux density map over an operating point peaks where MKF's flux peaks", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Core flux density map over an operating point peaks where MKF's flux peaks", "[physical-model][core-flux-density]") {
     auto magnetic = magnetic_with_core("E 42/21/20", OpenMagneticsTesting::get_ground_gap(0.001));
     auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 100e-6, 25, WaveformLabel::TRIANGULAR, 4, 0.5, 5);
     auto operatingPoint = inputs.get_operating_point(0);
@@ -195,7 +195,7 @@ TEST_CASE("Core flux density map over an operating point peaks where MKF's flux 
     }
 }
 
-TEST_CASE("Core loss map prices each cell's own flux density with MKF's core-loss model", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Core loss map prices each cell's own flux density with MKF's core-loss model", "[physical-model][core-flux-density]") {
     auto magnetic = magnetic_with_core("E 42/21/20", OpenMagneticsTesting::get_ground_gap(0.001));
     auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 100e-6, 25, WaveformLabel::TRIANGULAR, 4, 0.5, 5);
     auto waveform = CoreMagneticFluxDensity::calculate_waveform(magnetic, inputs.get_operating_point(0));
@@ -283,7 +283,7 @@ TEST_CASE("Core loss map of a toroid costs more than its mean flux density unifo
     }
 }
 
-TEST_CASE("Distributed core-loss setting prices the core losses from the flux density map", "[physical-model][core-flux-density][smoke-test]") {
+TEST_CASE("Distributed core-loss setting prices the core losses from the flux density map", "[physical-model][core-flux-density]") {
     // Settings are global: put them back however the test ends.
     struct ResetSettings {
         ~ResetSettings() { Settings::GetInstance().reset(); }

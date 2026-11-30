@@ -84,7 +84,7 @@ OperatingPointExcitation sinusoidal_flux_excitation(double frequency, double pea
 }  // namespace
 
 // Alf, 2026-10-25: user and MAS data extrapolate with a warning by default; advisers never (barrier).
-TEST_CASE("Material data extrapolation is on by default and reset() turns it back on", "[material-extrapolation][settings]") {
+TEST_CASE("Material data extrapolation is on by default and reset() turns it back on", "[material-extrapolation][settings]" "[smoke-test]") {
     settings.reset();
     CHECK(settings.get_allow_material_data_extrapolation());
     settings.set_allow_material_data_extrapolation(false);
@@ -209,7 +209,7 @@ TEST_CASE("Steinmetz in a gap between ranges: off throws, on uses the nearest ra
     settings.reset();
 }
 
-TEST_CASE("Core losses above the Curie temperature: off throws, on evaluates and warns", "[material-extrapolation][core-losses]") {
+TEST_CASE("Core losses above the Curie temperature: off throws, on evaluates and warns", "[material-extrapolation][core-losses]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     CollectorGuard collector;
@@ -240,7 +240,7 @@ TEST_CASE("Core losses above the Curie temperature: off throws, on evaluates and
     settings.reset();
 }
 
-TEST_CASE("Frequency from core losses sweeps outside the span only with the flag on", "[material-extrapolation][core-losses]") {
+TEST_CASE("Frequency from core losses sweeps outside the span only with the flag on", "[material-extrapolation][core-losses]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     CollectorGuard collector;
@@ -378,7 +378,7 @@ static void check_adviser_keeps_loss_temperature_loop(const std::string& adviser
     CHECK_FALSE(settings.get_simulator_loss_temperature_loop());
 }
 
-TEST_CASE("Advisers keep the loss-temperature loop, whatever simulatorLossTemperatureLoop says", "[adviser-barrier][abt-2003]") {
+TEST_CASE("Advisers keep the loss-temperature loop, whatever simulatorLossTemperatureLoop says", "[adviser-barrier][abt-2003]" "[smoke-test]") {
     settings.reset();
     REQUIRE(MaterialDataExtrapolationBarrier::active_count() == 0);
     struct Restore {
@@ -521,7 +521,7 @@ TEST_CASE("A MAS below its material's fitted span extrapolates by default with o
 // ABT #2235 (Alf, 2026-11-02: "make sure that all material admit extrapolation when the proper flag is set, not
 // just throw"). Complex permeability of a material the estimator refuses (here an iron powder): outside its table
 // there is no estimate, so off it throws; on, each part is held at its nearest tabulated value, with a WARNING.
-TEST_CASE("Complex permeability the estimator refuses: off throws, on holds the nearest tabulated value and warns", "[material-extrapolation][complex-permeability]") {
+TEST_CASE("Complex permeability the estimator refuses: off throws, on holds the nearest tabulated value and warns", "[material-extrapolation][complex-permeability]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     CollectorGuard collector;
@@ -969,7 +969,7 @@ TEST_CASE("One-point loss factor: used at every frequency, warns outside its poi
 // ABT #2410 (Alf, 2026-11-15): one calculation reports a material used outside its data ONCE per material and
 // quantity, with the extremes asked. The web's Engine log showed "Material A043: its loss factor is tabulated from
 // 1 kHz to 1.66 MHz ... (x4128)": one record per harmonic per thermal iteration of one simulation.
-TEST_CASE("Inside one calculation a material-data notice is logged once per material and quantity, with the extremes asked", "[material-extrapolation][loss-factor][logger][log-once]") {
+TEST_CASE("Inside one calculation a material-data notice is logged once per material and quantity, with the extremes asked", "[material-extrapolation][loss-factor][logger][log-once]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     settings.set_allow_material_data_extrapolation(true);

@@ -152,7 +152,7 @@ void set_bobbin_pin_pitch(OpenMagnetics::Magnetic& magnetic, double pitch) {
 // The report as a whole
 // -----------------------------------------------------------------------------------------
 
-TEST_CASE("Test_Manufacturability_Report_Covers_Every_Rule", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_Report_Covers_Every_Rule", "[adviser][manufacturability]" "[smoke-test]") {
     auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, enamelledWireName});
     auto inputs = make_inputs();
     Manufacturability manufacturability;
@@ -258,7 +258,7 @@ TEST_CASE("Test_Manufacturability_R1_Unwound_Coil_Is_Not_Evaluated", "[adviser][
     CHECK_THAT(finding.get_reason().value(), Catch::Matchers::ContainsSubstring("has not been wound"));
 }
 
-TEST_CASE("Test_Manufacturability_R1_Layer_Parity_Filter", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R1_Layer_Parity_Filter", "[adviser][manufacturability]" "[smoke-test]") {
     // The adviser-side half of R1: the filter scores the penalty, it never rejects.
     auto magneticOdd = make_magnetic_with_layer_count(27, 0.005, 0.01);
     auto sectionsOdd = magneticOdd.get_mutable_coil().get_sections_description().value();
@@ -327,7 +327,7 @@ TEST_CASE("Test_Manufacturability_R5_Missing_Terminal_Type_Is_Not_Evaluated", "[
 // R6 - thermoset bobbin
 // -----------------------------------------------------------------------------------------
 
-TEST_CASE("Test_Manufacturability_R6_Material_Classification", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R6_Material_Classification", "[adviser][manufacturability]" "[smoke-test]") {
     Manufacturability manufacturability;
     for (auto& name : std::vector<std::string>{"PA66", "PBT", "PET", "PPS", "LCP", "Nylon 6/6"}) {
         INFO(name);
@@ -374,7 +374,7 @@ TEST_CASE("Test_Manufacturability_R6_Missing_Material_Is_Unknown_Not_A_Default",
     CHECK_THAT(finding.get_reason().value(), Catch::Matchers::ContainsSubstring("unknown"));
 }
 
-TEST_CASE("Test_Manufacturability_R6_Unclassified_Material_Is_Unknown", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R6_Unclassified_Material_Is_Unknown", "[adviser][manufacturability]" "[smoke-test]") {
     auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, enamelledWireName});
     set_bobbin_material(magnetic, "SKYT.5220FR");
     auto inputs = make_inputs(std::vector<ConnectionType>{ConnectionType::SMT});
@@ -419,7 +419,7 @@ TEST_CASE("Test_Manufacturability_R7_Without_Insulation_Requirements_Is_Not_Appl
 // R8 - insulated wire growth, placement and contact
 // -----------------------------------------------------------------------------------------
 
-TEST_CASE("Test_Manufacturability_R8_Wire_Classification", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R8_Wire_Classification", "[adviser][manufacturability]" "[smoke-test]") {
     auto tripleInsulated = OpenMagnetics::find_wire_by_name(tripleInsulatedWireName);
     auto enamelled = OpenMagnetics::find_wire_by_name(enamelledWireName);
     CHECK(Manufacturability::is_insulated_wire(tripleInsulated));
@@ -460,7 +460,7 @@ TEST_CASE("Test_Manufacturability_R8_Tape_Between_Windings_Only_Warns_About_Plac
     CHECK_THAT(finding.get_message(), Catch::Matchers::ContainsSubstring("lowest-turn winding"));
 }
 
-TEST_CASE("Test_Manufacturability_R8_Insulated_Wire_On_The_Lowest_Turn_Winding_Passes", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R8_Insulated_Wire_On_The_Lowest_Turn_Winding_Passes", "[adviser][manufacturability]" "[smoke-test]") {
     auto magnetic = make_wound_magnetic("E 25/13/7", {40, 10}, {enamelledWireName, tripleInsulatedWireName});
     REQUIRE(!magnetic.get_mutable_coil().get_sections_description_insulation().empty());
     Manufacturability manufacturability;
@@ -664,7 +664,7 @@ double largest_section_fill(OpenMagnetics::Magnetic& magnetic) {
 
 } // namespace
 
-TEST_CASE("Test_Manufacturability_R18_Rectangular_Wire_In_Two_Layers_Fails", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R18_Rectangular_Wire_In_Two_Layers_Fails", "[adviser][manufacturability]" "[smoke-test]") {
     auto magnetic = make_wound_magnetic("E 25/13/7", {20}, {"Rectangular 2x0.80 - Grade 1"});
     REQUIRE(conduction_layers(magnetic) > 1);   // the premise: the winding needs more than one layer
     Manufacturability manufacturability;
@@ -804,7 +804,7 @@ TEST_CASE("Test_Manufacturability_R22_Thick_Solid_Wire_At_High_Ripple_Warns", "[
     CHECK(finding.get_measured_value().value() > 2);
 }
 
-TEST_CASE("Test_Manufacturability_R22_Thin_Solid_Wire_Passes", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R22_Thin_Solid_Wire_Passes", "[adviser][manufacturability]" "[smoke-test]") {
     auto mas = simulated_inductor(fineEnamelledWireName, 20, 20e3);
     Manufacturability manufacturability;
     auto finding = manufacturability.evaluate_r22_thick_solid_conductor(mas.get_mutable_magnetic(), mas.get_mutable_inputs(), mas.get_outputs());
@@ -819,7 +819,7 @@ TEST_CASE("Test_Manufacturability_R22_Litz_Is_Not_Applicable", "[adviser][manufa
           ManufacturabilityStatus::NOT_APPLICABLE);
 }
 
-TEST_CASE("Test_Manufacturability_R22_Without_Outputs_Is_Not_Evaluated", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_R22_Without_Outputs_Is_Not_Evaluated", "[adviser][manufacturability]" "[smoke-test]") {
     auto magnetic = make_wound_magnetic("E 25/13/7", {20}, {enamelledWireName});
     auto inputs = make_inputs();
     Manufacturability manufacturability;
@@ -857,7 +857,7 @@ TEST_CASE("Test_Manufacturability_R22_Judges_A_PFC_Choke_At_Its_Ripple_Not_Its_L
     CHECK(finding.get_measured_value().value() > 2);
 }
 
-TEST_CASE("Test_Manufacturability_Findings_Carry_Their_Rule_As_An_Enum", "[adviser][manufacturability]") {
+TEST_CASE("Test_Manufacturability_Findings_Carry_Their_Rule_As_An_Enum", "[adviser][manufacturability]" "[smoke-test]") {
     // Answers between components are enums, never strings (Alf, 2026-11-24): a consumer reads the rule and the status.
     auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, enamelledWireName});
     auto inputs = make_inputs();

@@ -88,7 +88,7 @@ TEST_CASE("Reader: NaN, infinity and text in columns nobody maps do not reject t
 }
 
 TEST_CASE("Reader: a NaN in a mapped column inside the extracted period throws with its line and column",
-          "[processor][circuit-simulation-reader][abt-2374][smoke-test]") {
+          "[processor][circuit-simulation-reader][abt-2374]") {
     // Row 450 lies in the last period (rows 300..499), which is the one extracted.
     auto csv = build_csv("time,I_L1,V_L1", ",", [](size_t row) {
         return row == 450 ? std::string("nan") : current_value(row);
@@ -108,7 +108,7 @@ TEST_CASE("Reader: a NaN in a mapped column inside the extracted period throws w
 }
 
 TEST_CASE("Reader: a NaN in a mapped column before the extracted period does not reject the file",
-          "[processor][circuit-simulation-reader][abt-2374][smoke-test]") {
+          "[processor][circuit-simulation-reader][abt-2374]") {
     // The X2_nan_first_row variant: a simulator writes NaN on its first sample. Only the last period is
     // read, and the NaN is not in it.
     auto csv = build_csv("time,I_L1,V_L1", ",", [](size_t row) {
@@ -119,7 +119,7 @@ TEST_CASE("Reader: a NaN in a mapped column before the extracted period does not
 }
 
 TEST_CASE("Reader: a time column with a cell that is not a number is refused, naming the cell",
-          "[processor][circuit-simulation-reader][abt-2374][smoke-test]") {
+          "[processor][circuit-simulation-reader][abt-2374]") {
     std::string csv = "time,I_L1\n0,1\nabc,3\n2e-6,2\n";
     try {
         CircuitSimulationReader reader(csv, true);
@@ -134,7 +134,7 @@ TEST_CASE("Reader: a time column with a cell that is not a number is refused, na
 }
 
 TEST_CASE("guess_separator: runs of whitespace separate columns only when no other separator is present",
-          "[processor][circuit-simulation-reader][abt-2374][smoke-test]") {
+          "[processor][circuit-simulation-reader][abt-2374]") {
     CHECK(' ' == CircuitSimulationReader::guess_separator("Time I_L1 V_L1"));
     CHECK(' ' == CircuitSimulationReader::guess_separator(" Time         I_L1         V_L1"));
     CHECK(' ' == CircuitSimulationReader::guess_separator("time I(L1) V(p1,p2)"));
@@ -146,7 +146,7 @@ TEST_CASE("guess_separator: runs of whitespace separate columns only when no oth
 }
 
 TEST_CASE("Reader: a space-separated PSIM export imports with the right values",
-          "[processor][circuit-simulation-reader][abt-2374][smoke-test]") {
+          "[processor][circuit-simulation-reader][abt-2374]") {
     // E2_psim_multispace: a leading space on every line and several spaces between columns.
     std::ostringstream csv;
     csv.precision(7);

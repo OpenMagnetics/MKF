@@ -62,7 +62,7 @@ ReluctanceNetwork buildCircuit(Core core) {
 
 }  // namespace
 
-TEST_CASE("ReluctanceNetwork_MainPlacement_ReproducesLumpedModel", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("ReluctanceNetwork_MainPlacement_ReproducesLumpedModel", "[physical-model][magnetic-circuit][multi-column]") {
     auto magnetic = buildTwoWindingMagnetic(std::nullopt);
     auto core = magnetic.get_core();
     CHECK(!ReluctanceNetwork::has_non_main_placement(magnetic));
@@ -153,7 +153,7 @@ TEST_CASE("ReluctanceNetwork_LateralPlacement_FluxDividerCoupling", "[physical-m
     CHECK(std::abs(columnFluxDensities[mainColumnIndex]) > 0);
 }
 
-TEST_CASE("ReluctanceNetwork_MagnetizingInductance_PlacementGate", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("ReluctanceNetwork_MagnetizingInductance_PlacementGate", "[physical-model][magnetic-circuit][multi-column]") {
     // Placing the SECONDARY on a lateral leg must not change the primary's
     // magnetizing inductance (its driving-point reluctance is unchanged), and the
     // full MagnetizingInductance pipeline must agree with the lumped value.
@@ -190,7 +190,7 @@ TEST_CASE("ReluctanceNetwork_MagnetizingInductance_PlacementGate", "[physical-mo
     CHECK(lateralPrimaryInductance < baselineInductance);
 }
 
-TEST_CASE("ReluctanceNetwork_InductanceMatrix_PlacementGate", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("ReluctanceNetwork_InductanceMatrix_PlacementGate", "[physical-model][magnetic-circuit][multi-column]") {
     auto magnetic = buildTwoWindingMagnetic(2);
     magnetic.get_mutable_coil().set_core_columns(magnetic.get_core().get_processed_description()->get_columns());
     REQUIRE(magnetic.get_mutable_coil().wind());
@@ -210,7 +210,7 @@ TEST_CASE("ReluctanceNetwork_InductanceMatrix_PlacementGate", "[physical-model][
     CHECK(magnitude["Primary"]["Secondary"].get_nominal().value() == magnitude["Secondary"]["Primary"].get_nominal().value());
 }
 
-TEST_CASE("MultiColumnWinding_CrossColumnLeakage_UsesNetworkShortCircuit", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_CrossColumnLeakage_UsesNetworkShortCircuit", "[physical-model][magnetic-circuit][multi-column]") {
     auto magnetic = buildTwoWindingMagnetic(2);
     magnetic.get_mutable_coil().set_core_columns(magnetic.get_core().get_processed_description()->get_columns());
     REQUIRE(magnetic.get_mutable_coil().wind());
@@ -231,7 +231,7 @@ TEST_CASE("MultiColumnWinding_CrossColumnLeakage_UsesNetworkShortCircuit", "[phy
     CHECK(leakageInductance / inductanceMatrix[0][0] > 0.05);
 }
 
-TEST_CASE("MultiColumnWinding_WindingLosses_CrossColumn", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_WindingLosses_CrossColumn", "[physical-model][magnetic-circuit][multi-column]") {
     auto magnetic = buildTwoWindingMagnetic(2);
     magnetic.get_mutable_coil().set_core_columns(magnetic.get_core().get_processed_description()->get_columns());
     REQUIRE(magnetic.get_mutable_coil().wind());
@@ -254,7 +254,7 @@ TEST_CASE("MultiColumnWinding_WindingLosses_CrossColumn", "[physical-model][magn
     }
 }
 
-TEST_CASE("MultiColumnWinding_Painter_FullSilhouette", "[support][painter][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_Painter_FullSilhouette", "[support][painter][multi-column]") {
     auto magnetic = buildTwoWindingMagnetic(2);
     magnetic.get_mutable_coil().set_core_columns(magnetic.get_core().get_processed_description()->get_columns());
     REQUIRE(magnetic.get_mutable_coil().wind());
@@ -290,7 +290,7 @@ TEST_CASE("MultiColumnWinding_Painter_FullSilhouette", "[support][painter][multi
     CHECK(copperCircleCount == 2 * totalTurns);
 }
 
-TEST_CASE("MultiColumnWinding_FluxDensity_DrivenColumn", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_FluxDensity_DrivenColumn", "[physical-model][magnetic-circuit][multi-column]") {
     // The reported flux density is the DRIVEN column's: full driving-point flux
     // through that column's area, not the lumped Φ/Ae average.
     auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(
@@ -341,7 +341,7 @@ TEST_CASE("MultiColumnWinding_FluxDensity_DrivenColumn", "[physical-model][magne
     CHECK(lateralPrimaryPeak > mainPrimaryPeak);
 }
 
-TEST_CASE("MultiColumnWinding_CoilAdviser_LateralPlacement", "[adviser][coil-adviser][multi-column][smoke-test]") {
+TEST_CASE("MultiColumnWinding_CoilAdviser_LateralPlacement", "[adviser][coil-adviser][multi-column]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     settings.set_coil_adviser_allow_lateral_placement(true);
@@ -396,7 +396,7 @@ TEST_CASE("MultiColumnWinding_CoilAdviser_LateralPlacement", "[adviser][coil-adv
 // lateral-placed coil whose placement lives on its wound SECTIONS (hand-
 // authored MAS files, intents carried by sections) got the ideal rank-1
 // coupling instead of the real flux divider — silently wrong matrix.
-TEST_CASE("ReluctanceNetwork_SectionLevelPlacement_MatchesWindingLevel", "[physical-model][magnetic-circuit][multi-column][smoke-test]") {
+TEST_CASE("ReluctanceNetwork_SectionLevelPlacement_MatchesWindingLevel", "[physical-model][magnetic-circuit][multi-column]") {
     auto reference = buildTwoWindingMagnetic(2);
     auto referenceCircuit = buildCircuit(reference.get_core());
     auto referenceMatrix = referenceCircuit.calculate_magnetizing_inductance_matrix(reference);
@@ -461,7 +461,7 @@ TEST_CASE("ReluctanceNetwork_MutualSign_Follows_Winding_Orientation_Lateral_Legs
     settings.reset();
 }
 
-TEST_CASE("ReluctanceNetwork_MutualSign_Reads_The_Turns_Orientation", "[physical-model][magnetic-circuit][multi-column][abt-1346]") {
+TEST_CASE("ReluctanceNetwork_MutualSign_Reads_The_Turns_Orientation", "[physical-model][magnetic-circuit][multi-column][abt-1346]" "[smoke-test]") {
     // ABT #1346, a wound coil (tests/testData/multicolumn_e42_transformer.json): primary on the centre
     // leg, turns clockwise; secondary on the -x lateral leg, turns counter-clockwise (mirrored by the
     // winder). The polarity is read from the turns, agrees with the winder's rule for the same windows

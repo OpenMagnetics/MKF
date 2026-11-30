@@ -521,7 +521,7 @@ TEST_CASE("Magnetic shunt: sheets with gaps to the columns add the gap reluctanc
     CHECK(result.leakageInductance < continuousResult.leakageInductance);
 }
 
-TEST_CASE("Magnetic shunt: shunts survive magnetic autocomplete and the JSON round trip", "[magnetic-shunt][masautocomplete][support]") {
+TEST_CASE("Magnetic shunt: shunts survive magnetic autocomplete and the JSON round trip", "[magnetic-shunt][masautocomplete][support]" "[smoke-test]") {
     settings.reset();
     auto spec = li_2018_case();
     spec.sheetMaterialName = "C350";
@@ -580,7 +580,7 @@ TEST_CASE("Magnetic shunt: LEAKAGE_INDUCTANCE filter keeps the CMC Lk/Lm score",
     CHECK_THAT(factoryScore, WithinRel(kCmcLeakageRatio, 1e-12));
 }
 
-TEST_CASE("Magnetic shunt: LEAKAGE_INDUCTANCE_TARGET scores the distance to the leakage band", "[magnetic-shunt][adviser][magnetic-filter]") {
+TEST_CASE("Magnetic shunt: LEAKAGE_INDUCTANCE_TARGET scores the distance to the leakage band", "[magnetic-shunt][adviser][magnetic-filter]" "[smoke-test]") {
     settings.reset();
     auto spec = li_2018_case();
     spec.sheetMaterialName = "C350";
@@ -620,7 +620,7 @@ TEST_CASE("Magnetic shunt: LEAKAGE_INDUCTANCE_TARGET scores the distance to the 
     }
 }
 
-TEST_CASE("Magnetic shunt: size_shunt_for_leakage reaches the target below 0.7 Bs", "[magnetic-shunt][leakage-inductance][adviser]") {
+TEST_CASE("Magnetic shunt: size_shunt_for_leakage reaches the target below 0.7 Bs", "[magnetic-shunt][leakage-inductance][adviser]" "[smoke-test]") {
     settings.reset();
     CHECK(!settings.get_coil_adviser_size_magnetic_shunts());
     auto spec = li_2018_case();

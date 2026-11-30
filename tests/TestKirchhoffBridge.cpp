@@ -109,7 +109,7 @@ void check_inputs(const OpenMagnetics::Inputs& inputs, const std::string& topolo
 
 }  // namespace
 
-TEST_CASE("Kirchhoff bridge designs every topology into an adviser-ready Inputs", "[kirchhoff][bridge][integration]") {
+TEST_CASE("Kirchhoff bridge designs every topology into an adviser-ready Inputs", "[kirchhoff][bridge][integration]" "[smoke-test]") {
     for (const auto& c : all_topologies()) {
         DYNAMIC_SECTION("topology = " << c.topology) {
             json tas = design_converter_tas(c.topology, c.spec);          // KH designs the converter

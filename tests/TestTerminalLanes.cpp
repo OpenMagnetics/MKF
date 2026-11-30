@@ -890,7 +890,7 @@ TEST_CASE("A molded body whose lead lane passes its side draws the lead and repo
 // The molded body above, wound as it is, then its turns' stored shapes and its wire's outer diameter
 // taken away, so that no turn has an outline.
 TEST_CASE("A molded body's lead-exit clashes are reported when the turns' outlines are unknown",
-          "[lead-exit][constructive-model][coil][abt1383][abt-1383]") {
+          "[lead-exit][constructive-model][coil][abt1383][abt-1383]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
@@ -933,7 +933,7 @@ TEST_CASE("A molded body's lead-exit clashes are reported when the turns' outlin
 }
 
 TEST_CASE("The fixtures' inferred windings reproduce their published DC resistance",
-          "[lead-exit][constructive-model][coil][abt1383][abt-1383]") {
+          "[lead-exit][constructive-model][coil][abt1383][abt-1383]" "[smoke-test]") {
     // The wire of each fixture is INFERRED from its published DC resistance (see its provenance);
     // this pins that inference: under real winding (turns as laid plus the routed terminal leads)
     // the MKF DC resistance at 25 C lies within the published typical-to-maximum spread of the
@@ -1278,7 +1278,7 @@ TEST_CASE("A molded body whose turns share one layer has no ride for its lead la
 //     the chains occupy, and a revolution has 2 pi;
 //   - MKF's ride model agrees they lie side by side: ONE ride level, one OD tall, at the lane.
 TEST_CASE("A bifilar drum-ring's Z dragbacks are laid side by side along their lane, not judged as plane links",
-          "[lead-exit][constructive-model][coil][abt1424-dragback][abt-1424]") {
+          "[lead-exit][constructive-model][coil][abt1424-dragback][abt-1424]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
@@ -1521,7 +1521,7 @@ TEST_CASE("13_current_sense: the primary group's leads are laid first, so a Seco
 // 46.6 um into the bobbin flange), 04_forward_xfmr_e3216_n87 (the 3.3V p0 entrance at +1.876 mm crossed
 // the 12V entrance's run 18.6 um into it).
 TEST_CASE("Real winding: a far-half terminal turn keeps its copper inside the window and off the leads it crosses, or its lead is reported (ABT #2274)",
-          "[constructive-model][coil][real-winding][abt2274-lane-height]") {
+          "[constructive-model][coil][real-winding][abt2274-lane-height]" "[smoke-test]") {
     const std::string design = GENERATE(std::string("02_flyback_efd25_3c95"), std::string("17_cllc_xfmr_e5528_3c92a"),
                                         std::string("04_forward_xfmr_e3216_n87"));
     INFO(design);
@@ -2144,7 +2144,7 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
 }
 
 TEST_CASE("a tie no order clears is drawn and reported and the plan returned (spec section 17, ABT #1336)",
-          "[constructive-model][coil][abt-1705]") {
+          "[constructive-model][coil][abt-1705]" "[smoke-test]") {
     // The "when no order clears" fixture above: 14_dab's Secondary exits, descending landings with a
     // level ring (advance 0) on parallel 1, which no order clears.
     const double od = 0.855e-3;
@@ -2256,7 +2256,7 @@ TEST_CASE("14_dab: the Secondary's finishes stand one OD apart past the Primary'
 // ABT #1705 (Alf, 2026-10-24, "lanes only where leads can meet"): Coil::terminal_leads_can_meet judges two
 // leads by the envelopes of their drawn paths -- polyline, in-section bend arcs, the attach turn's run.
 TEST_CASE("terminal_leads_can_meet: envelopes of the drawn paths, bends and turn runs included (ABT #1705)",
-          "[constructive-model][coil][abt-1705]") {
+          "[constructive-model][coil][abt-1705]" "[smoke-test]") {
     const double od = 1e-3;
     auto radial = [&](double row, int64_t parallel) {
         ConnectionRoute r;
@@ -2347,7 +2347,7 @@ TEST_CASE("terminal_exit_slots: siblings that cannot meet share the crossing, si
 }
 
 TEST_CASE("Real winding: every winding's starts stand on -x and its finishes on +x of one face; no lead overflows and no group changes face for fit (ABT #2274)",
-          "[constructive-model][coil][real-winding][abt2274-no-fit-half]") {
+          "[constructive-model][coil][real-winding][abt2274-no-fit-half]" "[smoke-test]") {
     // Alf, 2026-11-08 (ABT #2274), which replaced what this case checked before (the S0 half of each isolation group,
     // a lead overflowing onto the other group's half on 02 / 17 / 04, and two_switch's Secondary moving to the other
     // face): every winding's starts stand on the -x half and its finishes on the +x half, the windings outward from
@@ -2756,7 +2756,7 @@ TEST_CASE("Real winding: a terminal lead leaves level at its turn's height at it
 // check's distance, slot_ramp_closest_approach, against a dense brute force, and on a thin-wire pair whose
 // closest approach falls between the 65 stations the earlier check sampled (that sampling reported it clear).
 TEST_CASE("Real winding: a slot ramp's closest approach to another lead is bounded rigorously (ABT #2274)",
-          "[constructive-model][coil][real-winding][abt2274-slot-ramp]") {
+          "[constructive-model][coil][real-winding][abt2274-slot-ramp]" "[smoke-test]") {
     using OpenMagnetics::SlotRampCentreline;
     const SlotRampCentreline ramp{0.0, 1.0, 5e-3, 1e-3, 144.552e-6, 0.544e-3, 0.415e-3};
     auto point_on = [](const SlotRampCentreline& c, double s) { return OpenMagnetics::slot_ramp_point(c, s); };

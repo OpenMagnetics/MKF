@@ -79,7 +79,7 @@ TEST_CASE("Test_Filling_Factors_Area_Fraction_Is_Not_An_Overfill_Ratio", "[coil]
 // inductor whose catalogue MAS carries a processedDescription-only bobbin (no
 // functionalDescription, so process_bobbin cannot fill the area in either — that is a
 // legal bobbin, not a broken one). Its window is 0.3 mm x 2.08 mm with area and shape null.
-TEST_CASE("Test_Filling_Factors_Bobbin_Without_Winding_Window_Area", "[coil][filling-factor][smoke-test]") {
+TEST_CASE("Test_Filling_Factors_Bobbin_Without_Winding_Window_Area", "[coil][filling-factor]") {
     settings.reset();
     json coilJson = OpenMagneticsTesting::fixtures::get_json("coil-drumring-bobbin-without-winding-window-area");
 
@@ -127,7 +127,7 @@ TEST_CASE("Test_Filling_Factors_Bobbin_Without_Winding_Window_Area", "[coil][fil
 // and a test saying otherwise would pin a contract MKF does not have. Feeding a catalogue
 // magnetic that states NO orientation is the point — it exercises the choice the engine makes,
 // which is where the defect lived.
-TEST_CASE("Test_Drum_Winding_Sits_On_The_Former", "[coil][winding][smoke-test]") {
+TEST_CASE("Test_Drum_Winding_Sits_On_The_Former", "[coil][winding]") {
     settings.reset();
     json magneticJson = OpenMagneticsTesting::fixtures::get_json("magnetic-drumring-74402500030");
 
@@ -165,7 +165,7 @@ TEST_CASE("Test_Drum_Winding_Sits_On_The_Former", "[coil][winding][smoke-test]")
 // for a coil with 5.8 mm of copper in a 7.8 mm window (user report 2026-10-09, WE 7443634700:
 // PQ 20/13.7, 15 turns of 2.4 x 0.35 mm flat wire, no bobbin). The fixture is the coil the
 // builder computed, loaded as-is (no re-wind).
-TEST_CASE("Test_Filling_Factors_Full_Height_Spread_Section_Fits", "[coil][filling-factor][smoke-test]") {
+TEST_CASE("Test_Filling_Factors_Full_Height_Spread_Section_Fits", "[coil][filling-factor]") {
     settings.reset();
     std::ifstream file(OpenMagneticsTesting::get_test_data_path(
         std::source_location::current(), "pq2013_spread_flat_wire_full_window_height.json"));

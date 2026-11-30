@@ -77,7 +77,7 @@ TEST_CASE("Test_Core_Material_Check_DMR96_Old_Copy_Invalid_Loss_Data", "[materia
     CHECK(lowRangeRefusedEverywhere);
 }
 
-TEST_CASE("Test_Core_Material_Check_3C94_Old_Copy_Invalid_Loss_Data", "[material-check]") {
+TEST_CASE("Test_Core_Material_Check_3C94_Old_Copy_Invalid_Loss_Data", "[material-check]" "[smoke-test]") {
     // The 3C94 copy a stored design embeds: ct(T) = -0.0229 T^2 + 0.105 T + 0.0159 in its 1 Hz - 3 MHz
     // range, -218 at 100 C, positive only below 4.74 C.
     auto material = load_material_fixture("Core_Material_Check_3C94_Old_Copy.json");
@@ -157,7 +157,7 @@ TEST_CASE("Test_Core_Material_Compare_Library_Copy_With_Itself", "[material-chec
     }
 }
 
-TEST_CASE("Test_Core_Material_Compare_Library_With_Old_Copies", "[material-check]") {
+TEST_CASE("Test_Core_Material_Compare_Library_With_Old_Copies", "[material-check]" "[smoke-test]") {
     SECTION("DMR96: the old copy is refused where its ct is not positive") {
         auto comparison = compare_core_material_volumetric_losses(find_core_material_by_name("DMR96"),
                                                                   load_material_fixture("Core_Material_Check_DMR96_Old_Copy.json"));
@@ -202,7 +202,7 @@ CoreMaterialLossComparison compare_library_material_with_itself(const std::strin
 
 } // namespace
 
-TEST_CASE("Test_Core_Material_Compare_Loss_Factor_Material", "[material-check]") {
+TEST_CASE("Test_Core_Material_Compare_Loss_Factor_Material", "[material-check]" "[smoke-test]") {
     // TDK K10, Ferroxcube 3E6, Fair-Rite 96 and ACME A07 carry only a 'lossFactor' volumetricLosses method.
     // Stored web designs embedding them were refused with "carries neither volumetric-loss points nor
     // Steinmetz ranges".

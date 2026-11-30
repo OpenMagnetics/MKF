@@ -118,7 +118,7 @@ json flyback_coil_json(const json& bobbin, int64_t primaryTurns, const std::stri
 }  // namespace
 
 TEST_CASE("A two-chamber catalogue bobbin splits into two chambers sharing one column (ABT #1175)",
-          "[constructive-model][bobbin][chambers]") {
+          "[constructive-model][bobbin][chambers]" "[smoke-test]") {
     SECTION("E 20/10/6, Norwe 09991-106: 12.5 mm between flanges, one 0.6 mm wall") {
         auto bobbin = find_bobbin_by_name(twoChamberE20);
         REQUIRE(bobbin.get_processed_description());
@@ -300,7 +300,7 @@ TEST_CASE("Chambers on one column get no second crossings; lateral windows keep 
 }
 
 TEST_CASE("A divider thicker than the required DTI is the barrier between two chambers (ABT #1175)",
-          "[constructive-model][insulation][chambers]") {
+          "[constructive-model][insulation][chambers]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     // IEC 62368-1, reinforced insulation, 230 V mains: a real solid-insulation requirement.
@@ -384,7 +384,7 @@ TEST_CASE("A divider thicker than the required DTI is the barrier between two ch
     settings.reset();
 }
 
-TEST_CASE("A series junction across a wall reserves the divider's crossing slot (ABT #1175)", "[constructive-model][coil][chambers]") {
+TEST_CASE("A series junction across a wall reserves the divider's crossing slot (ABT #1175)", "[constructive-model][coil][chambers]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     auto bobbin = find_bobbin_by_name(twoChamberE20);

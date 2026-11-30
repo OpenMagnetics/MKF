@@ -176,7 +176,7 @@ TEST_CASE("Calculate leakage inductance for a E core with different number of tu
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a E core with different number of turns and larger Litz wire", "[physical-model][leakage-inductance][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a E core with different number of turns and larger Litz wire", "[physical-model][leakage-inductance]") {
 
     std::vector<int64_t> numberTurns({16, 6});
     std::vector<int64_t> numberParallels({1, 1});
@@ -214,7 +214,7 @@ TEST_CASE("Calculate leakage inductance for a E core with different number of tu
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a larger E core with different number of turns and larger Litz wire and interleaving", "[physical-model][leakage-inductance][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a larger E core with different number of turns and larger Litz wire and interleaving", "[physical-model][leakage-inductance]") {
 
     std::vector<int64_t> numberTurns({36, 26});
     std::vector<int64_t> numberParallels({1, 1});
@@ -248,7 +248,7 @@ TEST_CASE("Calculate leakage inductance for a larger E core with different numbe
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a PQ core with with several parallels", "[physical-model][leakage-inductance][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a PQ core with with several parallels", "[physical-model][leakage-inductance]") {
 
     std::vector<int64_t> numberTurns({24, 6});
     std::vector<int64_t> numberParallels({2, 4});
@@ -448,7 +448,7 @@ TEST_CASE("Calculate leakage inductance for a PQ core with overlapping winding o
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a PQ core with contiguous winding orientation and large Litz wires", "[physical-model][leakage-inductance][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a PQ core with contiguous winding orientation and large Litz wires", "[physical-model][leakage-inductance]") {
     double localMaximumError = 0.4;
     settings.set_coil_try_rewind(false);
     std::vector<int64_t> numberTurns({20, 2});
@@ -540,7 +540,7 @@ TEST_CASE("Calculate leakage inductance for an E core with three windings", "[ph
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous sections", "[physical-model][leakage-inductance][toroidal][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous sections", "[physical-model][leakage-inductance][toroidal]") {
     settings.reset();
     clear_databases();
     settings.set_coil_try_rewind(false);
@@ -619,7 +619,7 @@ TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous secti
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous sections with few turns", "[physical-model][leakage-inductance][toroidal][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous sections with few turns", "[physical-model][leakage-inductance][toroidal]") {
     settings.reset();
     settings.set_coil_try_rewind(false);
     clear_databases();
@@ -676,7 +676,7 @@ TEST_CASE("Calculate leakage inductance for toroidal cores with contiguous secti
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a complex planar magnetic", "[physical-model][leakage-inductance][planar][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a complex planar magnetic", "[physical-model][leakage-inductance][planar]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "leakage_inductance_planar.json");
     OpenMagnetics::Mas mas;
     OpenMagnetics::from_file(path.string(), mas);
@@ -773,7 +773,7 @@ TEST_CASE("Benchmarks leakage inductance calculation in planar", "[!benchmark]")
     };
 }
 
-TEST_CASE("Calculate leakage inductance for a planar magnetic from the web", "[physical-model][leakage-inductance][planar][bug][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a planar magnetic from the web", "[physical-model][leakage-inductance][planar][bug]") {
     auto json_path_631 = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "calculate_leakage_inductance_for_a_planar_magnetic_from_the_web_631.json");
     std::ifstream json_file_631(json_path_631);
     OpenMagnetics::Magnetic magnetic(json::parse(json_file_631));
@@ -789,7 +789,7 @@ TEST_CASE("Calculate leakage inductance for a planar magnetic from the web", "[p
     settings.reset();
 }
 
-TEST_CASE("Calculate leakage inductance for a planar magnetic from the web 2", "[physical-model][leakage-inductance][planar][bug][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a planar magnetic from the web 2", "[physical-model][leakage-inductance][planar][bug]") {
     auto json_path_643 = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "calculate_leakage_inductance_for_a_planar_magnetic_from_the_web_2_643.json");
     std::ifstream json_file_643(json_path_643);
     OpenMagnetics::Magnetic magnetic(json::parse(json_file_643));
@@ -818,7 +818,7 @@ TEST_CASE("Calculate leakage inductance for a planar magnetic from the web 2", "
 }
 
 
-TEST_CASE("Calculate leakage inductance for a simple planar magnetic", "[physical-model][leakage-inductance][planar][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a simple planar magnetic", "[physical-model][leakage-inductance][planar]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simplest_leakage_inductance_planar.json");
     OpenMagnetics::Mas mas;
     OpenMagnetics::from_file(path.string(), mas);
@@ -837,7 +837,7 @@ TEST_CASE("Calculate leakage inductance for a simple planar magnetic", "[physica
 }
 
 
-TEST_CASE("Calculate leakage inductance for a planar magnetic from the web 3", "[physical-model][leakage-inductance][planar][smoke-test]") {
+TEST_CASE("Calculate leakage inductance for a planar magnetic from the web 3", "[physical-model][leakage-inductance][planar]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "OM Oyang paper example.json");
     OpenMagnetics::Mas mas;
     OpenMagnetics::from_file(path.string(), mas);

@@ -326,7 +326,7 @@ std::pair<double, double> check_fringing_phase(OpenMagnetics::Magnetic& magnetic
 
 }  // namespace
 
-TEST_CASE("Test_Phase_Aware_Gap_Fringing_Carries_Magnetizing_Phase", "[physical-model][magnetic-field][phase-aware]") {
+TEST_CASE("Test_Phase_Aware_Gap_Fringing_Carries_Magnetizing_Phase", "[physical-model][magnetic-field][phase-aware]" "[smoke-test]") {
     // The gap fringing field is the field of the magnetizing flux, so it carries the magnetizing
     // current's phase, referred to the primary current (the gauge). With two windings MKF takes
     // that flux from the primary voltage (Faraday), which each case sets to the voltage carrying

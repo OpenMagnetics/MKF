@@ -126,7 +126,7 @@ OpenMagnetics::Inputs buck_inductor_inputs(double inductance, double dcCurrent, 
 }  // namespace
 
 TEST_CASE("A datasheet-only part reads its inductance from the measured L(I)",
-          "[datasheet-only][magnetic][smoke-test]") {
+          "[datasheet-only][magnetic]") {
     auto magnetic = datasheet_part(ten_microhenry("P1"));
 
     SECTION("linear in current along a measured temperature") {
@@ -146,7 +146,7 @@ TEST_CASE("A datasheet-only part reads its inductance from the measured L(I)",
 }
 
 TEST_CASE("A datasheet-only part without L(I) reads its stated inductance, and one with neither throws",
-          "[datasheet-only][magnetic][smoke-test]") {
+          "[datasheet-only][magnetic]") {
     DatasheetSpec spec;
     spec.reference = "P2";
     spec.inductance = 4.7e-6;
@@ -158,7 +158,7 @@ TEST_CASE("A datasheet-only part without L(I) reads its stated inductance, and o
 }
 
 TEST_CASE("L(I) points with and without a temperature are refused, not read one way or the other",
-          "[datasheet-only][magnetic][smoke-test]") {
+          "[datasheet-only][magnetic]") {
     DatasheetSpec spec;
     spec.reference = "P3";
     spec.curve = {{0, 10e-6, 20.0}, {2, 9e-6, std::nullopt}};
@@ -166,7 +166,7 @@ TEST_CASE("L(I) points with and without a temperature are refused, not read one 
 }
 
 TEST_CASE("A datasheet-only part's dimensions are its published body size",
-          "[datasheet-only][magnetic][smoke-test]") {
+          "[datasheet-only][magnetic]") {
     auto magnetic = datasheet_part(ten_microhenry("P4"));
     REQUIRE(magnetic.has_datasheet_dimensions());
     auto dimensions = magnetic.get_maximum_dimensions();
@@ -194,7 +194,7 @@ TEST_CASE("Filters that need a construction do not apply to a datasheet-only par
 }
 
 TEST_CASE("MAGNETIZING_INDUCTANCE judges a datasheet-only part at its operating bias",
-          "[datasheet-only][magnetic-filter][smoke-test]") {
+          "[datasheet-only][magnetic-filter]") {
     auto magnetic = datasheet_part(ten_microhenry("P7"));
     auto filter = MagneticFilter::factory(MagneticFilters::MAGNETIZING_INDUCTANCE);
 
@@ -217,7 +217,7 @@ TEST_CASE("MAGNETIZING_INDUCTANCE judges a datasheet-only part at its operating 
 }
 
 TEST_CASE("DATASHEET_LIMITS gates the peak against the tightest saturation criterion the datasheet states",
-          "[datasheet-only][datasheet-limits][smoke-test]") {
+          "[datasheet-only][datasheet-limits]") {
     // Isat is 2.5 A at 10 % and 4.0 A at 30 %: a 2.8 A peak passes the 30 % figure but not the 10 % one.
     auto magnetic = datasheet_part(ten_microhenry("P8"));
     auto filter = MagneticFilter::factory(MagneticFilters::DATASHEET_LIMITS);
@@ -228,7 +228,7 @@ TEST_CASE("DATASHEET_LIMITS gates the peak against the tightest saturation crite
 }
 
 TEST_CASE("DATASHEET_LIMITS uses the smallest ΔT-qualified rated current when no plain rating is given",
-          "[datasheet-only][datasheet-limits][smoke-test]") {
+          "[datasheet-only][datasheet-limits]") {
     MagneticDatasheetElectrical electrical;
     electrical.set_subtype(ElectricalSubtype::INDUCTOR);
     DatasheetRatedCurrent at20;
@@ -253,7 +253,7 @@ TEST_CASE("DATASHEET_LIMITS uses the smallest ΔT-qualified rated current when n
 }
 
 TEST_CASE("DATASHEET_LIMITS ranks the part with more margin first under the usual invert=true",
-          "[datasheet-only][datasheet-limits][smoke-test]") {
+          "[datasheet-only][datasheet-limits]") {
     // Utilisation is lower-is-better, like every other filter. Before 2026-09 the filter returned
     // headroom (higher-is-better) and invert=true ranked the part closest to its ratings first.
     auto tight = ten_microhenry("TIGHT");
@@ -319,7 +319,7 @@ TEST_CASE("The catalogue adviser ranks datasheet-only parts next to constructed 
 }
 
 TEST_CASE("A datasheet-only part whose winding count cannot be told is refused loudly",
-          "[datasheet-only][adviser][smoke-test]") {
+          "[datasheet-only][adviser]") {
     auto magnetic = datasheet_part(ten_microhenry("P10"));
     auto manufacturerInfo = magnetic.get_manufacturer_info().value();
     auto datasheetInfo = manufacturerInfo.get_datasheet_info().value();
@@ -335,7 +335,7 @@ TEST_CASE("A datasheet-only part whose winding count cannot be told is refused l
 }
 
 TEST_CASE("Autocompleting a datasheet-only part leaves it as it is",
-          "[datasheet-only][magnetic][smoke-test]") {
+          "[datasheet-only][magnetic]") {
     auto magnetic = datasheet_part(ten_microhenry("P11"));
     OpenMagnetics::Magnetic completed;
     REQUIRE_NOTHROW(completed = magnetic_autocomplete(magnetic));
@@ -344,7 +344,7 @@ TEST_CASE("Autocompleting a datasheet-only part leaves it as it is",
 }
 
 TEST_CASE("A cache subset holds exactly the requested references, and refuses unknown ones",
-          "[datasheet-only][cache][smoke-test]") {
+          "[datasheet-only][cache]") {
     Cache<OpenMagnetics::Magnetic> cache;
     for (auto reference : {"A", "B", "C"}) {
         cache.load(reference, datasheet_part(ten_microhenry(reference)));
@@ -469,7 +469,7 @@ double ampere_turn_peak(const OpenMagnetics::Inputs& inputs, std::vector<Isolati
 }  // namespace
 
 TEST_CASE("The ampere-turn current sums the windings in time, with phase, side and turns",
-          "[datasheet-only][coupled][smoke-test]") {
+          "[datasheet-only][coupled]") {
     const std::vector<IsolationSide> primaries{IsolationSide::PRIMARY, IsolationSide::PRIMARY};
     SECTION("in phase, two 1.5 A peaks make a 3 A peak") {
         REQUIRE_THAT(ampere_turn_peak(coupled_inputs(5e-6, {kRising, kRising}), primaries), WithinRel(3.0, 1e-3));
@@ -533,7 +533,7 @@ TEST_CASE("A datasheet coupled inductor is gated by the peak of its ampere-turn 
 }
 
 TEST_CASE("A datasheet coupled inductor's inductance is read at its ampere-turn DC",
-          "[datasheet-only][coupled][smoke-test]") {
+          "[datasheet-only][coupled]") {
     // L(I) at 20 C: 10 uH at 0 A, 9 uH at 2 A, 6 uH at 4 A. 1.5 A DC in each winding, in phase:
     // 3 A of ampere-turn DC, 7.5 uH -- below the 8 uH asked for (1.5 A alone would leave 9.25 uH).
     const std::vector<double> dc15 = {1.2, 1.5, 1.8, 1.5, 1.2};
@@ -546,7 +546,7 @@ TEST_CASE("A datasheet coupled inductor's inductance is read at its ampere-turn 
 }
 
 TEST_CASE("A two-winding operating point searches the coupled inductors of a catalogue",
-          "[datasheet-only][coupled][adviser][smoke-test]") {
+          "[datasheet-only][coupled][adviser]") {
     std::vector<OpenMagnetics::Magnetic> catalogue{coupled_part("COUPLED", true), datasheet_part(ten_microhenry("SINGLE"))};
     std::vector<MagneticFilterOperation> flow{MagneticFilterOperation(MagneticFilters::DATASHEET_LIMITS, true, false, false, 1.0)};
     MagneticAdviser adviser;
@@ -557,7 +557,7 @@ TEST_CASE("A two-winding operating point searches the coupled inductors of a cat
 }
 
 TEST_CASE("The catalogue adviser's default flow rejects a part beyond its own datasheet limits",
-          "[datasheet-only][datasheet-limits][adviser][abt-1231]") {
+          "[datasheet-only][datasheet-limits][adviser][abt-1231]" "[smoke-test]") {
     // ABT #1231: seven of the eight default catalogue filters were built with the constructor that
     // leaves strictlyRequired false, so a part failing DATASHEET_LIMITS was kept, scored 0 on it and
     // could be recommended. DATASHEET_LIMITS and SATURATION now reject. PAST has its 10 % saturation
@@ -585,7 +585,7 @@ TEST_CASE("The catalogue adviser's default flow rejects a part beyond its own da
 }
 
 TEST_CASE("The catalogue adviser's default flow rejects a part that saturates at the operating point",
-          "[adviser][saturation][abt-1231]") {
+          "[adviser][saturation][abt-1231]" "[smoke-test]") {
     // ABT #1231: a catalogue part whose core saturates at the design current was kept by the
     // default flow (SATURATION built non-strict), scored 0 on that filter and could rank into the
     // results. Two otherwise identical E 35 / 3C97 / 10-turn inductors at 8 A DC: UNGAPPED saturates,

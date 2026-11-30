@@ -31,7 +31,7 @@ using namespace OpenMagnetics;
 namespace { 
     auto outputFilePath = std::filesystem::path {std::source_location::current().file_name()}.parent_path().append("..").append("output");
 
-    TEST_CASE("Test_Initial_Permeability_3C97", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_3C97", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "3C97";
         auto materialData = materialName;
@@ -81,7 +81,7 @@ namespace {
         CHECK_THROWS_AS(initialPermeability.get_initial_permeability(material, 200.0, std::nullopt, std::nullopt), MaterialTemperatureOutOfRangeException);
     }
 
-    TEST_CASE("Test_Initial_Permeability_Table_Starting_Above_Ambient_Evaluates_Inside_It", "[physical-model][initial-permeability][initial-permeability-temperature-range]") {
+    TEST_CASE("Test_Initial_Permeability_Table_Starting_Above_Ambient_Evaluates_Inside_It", "[physical-model][initial-permeability][initial-permeability-temperature-range]" "[smoke-test]") {
         // ABT #1739: DN100H's mu_i(T) table runs 26.46..139.82 C (Curie 130 C). A request at a
         // temperature inside the table is the table's own value; the ambient (25 C) reference that
         // only normalises frequency / DC-bias factors must not be evaluated for it, or the material
@@ -166,7 +166,7 @@ namespace {
         CHECK_THROWS_AS(InitialPermeability::get_initial_permeability_temperature_dependent(material, 180), MaterialException);
     }
 
-    TEST_CASE("Test_Initial_Permeability_Single_Point_Curve", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_Single_Point_Curve", "[physical-model][initial-permeability]") {
         // ABT #339: a curve with no dependency axis (a single point, or points
         // all at one temperature with no frequency / DC-bias sweep) must read
         // back the measured value, not the in-band seed of 1.
@@ -206,7 +206,7 @@ namespace {
         REQUIRE(initialPermeability.get_initial_permeability(coreMaterial) == 1);
     }
 
-    TEST_CASE("Test_Initial_Permeability_51", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_51", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "51";
         auto materialData = materialName;
@@ -226,7 +226,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Initial_Permeability_Mix_3", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_Mix_3", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "Mix 3";
         auto materialData = materialName;
@@ -267,7 +267,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Initial_Permeability_XFlux_60", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_XFlux_60", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "XFlux 60";
         auto materialData = materialName;
@@ -313,7 +313,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Initial_Permeability_N88", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_N88", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "N88";
         auto materialData = find_core_material_by_name(materialName);
@@ -347,7 +347,7 @@ namespace {
         REQUIRE_THAT(initialPermeabilityValueWithTemperature, Catch::Matchers::WithinAbs(expected, manufacturerTolerance * expected));
     }
 
-    TEST_CASE("Test_Initial_Permeability_N30", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_N30", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "N30";
         auto materialData = find_core_material_by_name(materialName);
@@ -381,7 +381,7 @@ namespace {
         REQUIRE_THAT(initialPermeabilityValueWithTemperature, Catch::Matchers::WithinAbs(expected, manufacturerTolerance * expected));
     }
 
-    TEST_CASE("Test_Initial_Permeability_X_Indmix_A", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_X_Indmix_A", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "X-Indmix A";
         auto materialData = materialName;
@@ -390,7 +390,7 @@ namespace {
         REQUIRE_THAT(expected, Catch::Matchers::WithinAbs(initialPermeabilityValue, 0.01 * expected));
     }
 
-    TEST_CASE("Test_Initial_Permeability_Nanoperm_1000", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_Nanoperm_1000", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "Nanoperm 1000";
         auto materialData = find_core_material_by_name(materialName);
@@ -453,7 +453,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Initial_Permeability_Nanoperm_80000", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Initial_Permeability_Nanoperm_80000", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "Nanoperm 80000";
         auto materialData = find_core_material_by_name(materialName);
@@ -516,7 +516,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Frequency_For_Initial_Permeability_Drop_Nanoperm_80000", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Frequency_For_Initial_Permeability_Drop_Nanoperm_80000", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "Nanoperm 80000";
         auto materialData = find_core_material_by_name(materialName);
@@ -533,7 +533,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Frequency_For_Initial_Permeability_Drop_XFlux_60", "[physical-model][initial-permeability][smoke-test]") {
+    TEST_CASE("Test_Frequency_For_Initial_Permeability_Drop_XFlux_60", "[physical-model][initial-permeability]") {
         InitialPermeability initialPermeability;
         std::string materialName = "XFlux 60";
         auto materialData = find_core_material_by_name(materialName);
@@ -550,7 +550,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Test_Complex_Permeability_N22", "[physical-model][complex-permeability][smoke-test]") {
+    TEST_CASE("Test_Complex_Permeability_N22", "[physical-model][complex-permeability]") {
         ComplexPermeability complexPermeability;
         std::string materialName = "N22";
         auto materialData = materialName;
@@ -596,7 +596,7 @@ namespace {
         CHECK_THAT(complexPermeability.get_complex_permeability(derived, 100000).first, Catch::Matchers::WithinRel(derivedOriginal.first, 1e-12));
     }
 
-    TEST_CASE("Test_Complex_Permeability_3C97", "[physical-model][complex-permeability][smoke-test]") {
+    TEST_CASE("Test_Complex_Permeability_3C97", "[physical-model][complex-permeability]") {
         ComplexPermeability complexPermeability;
         std::string materialName = "3C97";
         auto materialData = materialName;
@@ -635,7 +635,7 @@ namespace {
         REQUIRE(complexPermeabilityValueAt100000.first >= complexPermeabilityValueAt10000000.first);
     }
 
-    TEST_CASE("Test_Complex_Permeability_N49", "[physical-model][complex-permeability][smoke-test]") {
+    TEST_CASE("Test_Complex_Permeability_N49", "[physical-model][complex-permeability]") {
         ComplexPermeability complexPermeability;
         std::string materialName = "N49";
         auto materialData = materialName;
@@ -653,7 +653,7 @@ namespace {
     // asserted that grade's rising mu''. MAS 85130cf9 holds Fair-Rite 67's own curve (1 MHz .. 823 MHz):
     // a low-loss NiZn with mu' ~ 38 (mu_i 40), mu'' far below mu' up to tens of MHz, then the resonance:
     // mu'' rises from 10 MHz to its peak near 122 MHz while mu' falls past it. Every point is tabulated.
-    TEST_CASE("Test_Complex_Permeability_67", "[physical-model][complex-permeability][smoke-test]") {
+    TEST_CASE("Test_Complex_Permeability_67", "[physical-model][complex-permeability]") {
         ComplexPermeability complexPermeability;
         std::string materialName = "67";
         auto at = [&](double frequency) { return complexPermeability.get_complex_permeability(materialName, frequency); };
@@ -688,7 +688,7 @@ namespace {
         CHECK(at800MHz.first < 0.1 * at10MHz.first);
     }
 
-    TEST_CASE("Test_Complex_Permeability_Nanoperm_8000", "[physical-model][complex-permeability][smoke-test]") {
+    TEST_CASE("Test_Complex_Permeability_Nanoperm_8000", "[physical-model][complex-permeability]") {
         ComplexPermeability complexPermeability;
         std::string materialName = "Nanoperm 8000";
         auto materialData = materialName;
@@ -1001,7 +1001,7 @@ namespace {
     // above 10 % of the gap maximum has the wrong sign. In production, K10 (mu' tabulated to 284 MHz, mu''
     // to 1 GHz) answers mu' at 400 MHz from KK, marks it, is continuous at its mu' edge, and its estimated
     // ranges name KK from its mu' edge to the end of its mu''.
-    TEST_CASE("Test_Complex_Permeability_Kramers_Kronig_Real_Part_NiZn_TDK_Pattern", "[physical-model][complex-permeability][abt-1870]") {
+    TEST_CASE("Test_Complex_Permeability_Kramers_Kronig_Real_Part_NiZn_TDK_Pattern", "[physical-model][complex-permeability][abt-1870]" "[smoke-test]") {
         auto view = mu_real_cut_at_loss_peak("K10");
         REQUIRE(view.full.get_material_composition() == MaterialComposition::NI_ZN);
         REQUIRE(view.hiddenFrequencies.size() >= 10);
@@ -1400,7 +1400,7 @@ namespace {
     // ABT #838: the loss-temperature loop asks for the magnetisation curve at a new temperature on every pass. The
     // cache was keyed on the exact temperature and never evicted, so it grew for the life of the process. It is
     // bounded now, and a curve rebuilt after its eviction is the same numbers, bit for bit.
-    TEST_CASE("Magnetisation curve cache stays bounded and an evicted curve rebuilds identically", "[physical-model][initial-permeability]") {
+    TEST_CASE("Magnetisation curve cache stays bounded and an evicted curve rebuilds identically", "[physical-model][initial-permeability]" "[smoke-test]") {
         auto coreMaterial = OpenMagnetics::find_core_material_by_name("3C97");
         double frequency = 100000;
         auto first = OpenMagnetics::InitialPermeability::get_magnetisation_curve(coreMaterial, 25.125, frequency);
@@ -1583,7 +1583,7 @@ namespace {
 
     // A saturation point with no field strength is the material's data missing, and a caller that passes over
     // materials it cannot use (Henry's ranking) can tell it from a bad request.
-    TEST_CASE("A material whose saturation data gives no field strength refuses its magnetisation curve as missing data", "[physical-model][permeability]") {
+    TEST_CASE("A material whose saturation data gives no field strength refuses its magnetisation curve as missing data", "[physical-model][permeability]" "[smoke-test]") {
         auto material = OpenMagnetics::Core::resolve_material("DMR71");
         auto saturation = material.get_saturation();
         saturation.resize(1);
@@ -1760,7 +1760,7 @@ namespace {
 
     // ABT #1951 census: for every MAS material, at a few H, an answer is finite or the call throws, and no
     // throw is about a missing Br or Hc that the class estimator covers.
-    TEST_CASE("Amplitude permeability census: no material returns NaN", "[physical-model][amplitude-permeability][abt-1951]") {
+    TEST_CASE("Amplitude permeability census: no material returns NaN", "[physical-model][amplitude-permeability][abt-1951]" "[smoke-test]") {
         size_t answered = 0;
         size_t nonFinite = 0;
         size_t estimatorGaps = 0;
@@ -1989,7 +1989,7 @@ TEST_CASE("Test_Magnetisation_Curve_Of_3C90_Follows_Its_Datasheet_Loop", "[physi
     settings.reset();
 }
 
-TEST_CASE("Test_Magnetisation_Curve_Refuses_A_Malformed_Loop", "[physical-model][permeability][magnetisation-curve][bh-cycle]") {
+TEST_CASE("Test_Magnetisation_Curve_Refuses_A_Malformed_Loop", "[physical-model][permeability][magnetisation-curve][bh-cycle]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto material = OpenMagnetics::Core::resolve_material("3C90");
@@ -2005,7 +2005,7 @@ TEST_CASE("Test_Magnetisation_Curve_Refuses_A_Malformed_Loop", "[physical-model]
     settings.reset();
 }
 
-TEST_CASE("Test_Magnetisation_Curve_Data_From_The_Advanced_File", "[physical-model][permeability][magnetisation-curve][bh-cycle]") {
+TEST_CASE("Test_Magnetisation_Curve_Data_From_The_Advanced_File", "[physical-model][permeability][magnetisation-curve][bh-cycle]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto loadAdvanced = [](const std::string& name, const std::vector<std::pair<double, double>>& samples) {

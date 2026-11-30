@@ -124,7 +124,7 @@ TEST_CASE("Extended cantilever short-circuit inductance matches leakage for two 
 // two-winding component with full geometry; loading it and running the whole geometry→Λ→
 // cantilever chain must reproduce the standalone leakage solver's primary short-circuit
 // inductance. This exercises the actual MAS pipeline, not a programmatic quick-coil.
-TEST_CASE("Extended cantilever from a real MAS file matches leakage solver", "[physical-model][extended-cantilever]") {
+TEST_CASE("Extended cantilever from a real MAS file matches leakage solver", "[physical-model][extended-cantilever]" "[smoke-test]") {
     settings.reset();
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "concentric_transformer.json");
     OpenMagnetics::Mas mas;

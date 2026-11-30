@@ -95,7 +95,7 @@ TEST_CASE("Test_Autocomplete_Keeps_Stated_Section_Rects", "[constructive-model][
     }
 }
 
-TEST_CASE("Test_Autocomplete_Keeps_Stated_Odd_Turn_Split", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Autocomplete_Keeps_Stated_Odd_Turn_Split", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections.json");
     // 29 turns per winding: the first section of each winding states 15, the second 14.
@@ -128,7 +128,7 @@ TEST_CASE("Test_Autocomplete_Keeps_Stated_Odd_Turn_Split", "[constructive-model]
 // A stated layout that does not fit is reported as every other unfit wind is (ABT #930: the coil comes
 // back, the reason in get_last_fit_failure), with its turns laid out in the stated sections, never
 // re-stacked over the window to make them fit.
-TEST_CASE("Test_Autocomplete_Reports_When_Stated_Sections_Overflow", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Autocomplete_Reports_When_Stated_Sections_Overflow", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections_overfull.json");
     auto stated = magneticJson["coil"]["sectionsDescription"].get<std::vector<Section>>();
@@ -149,7 +149,7 @@ TEST_CASE("Test_Autocomplete_Reports_When_Stated_Sections_Overflow", "[construct
     }
 }
 
-TEST_CASE("Test_Autocomplete_Reports_When_Margins_Do_Not_Fit", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Autocomplete_Reports_When_Margins_Do_Not_Fit", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections.json");
     // 0.4 + 1.5 mm of margin across a 1.85 mm wide contiguous section: no room for copper.
@@ -168,7 +168,7 @@ TEST_CASE("Test_Autocomplete_Reports_When_Margins_Do_Not_Fit", "[constructive-mo
                ContainsSubstring("leaves no room for one turn"));
 }
 
-TEST_CASE("Test_Wind_By_Layers_Throws_On_Overfull_Stated_Section", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Wind_By_Layers_Throws_On_Overfull_Stated_Section", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections_overfull.json");
     OpenMagnetics::Coil coil(magneticJson["coil"], false);
@@ -177,7 +177,7 @@ TEST_CASE("Test_Wind_By_Layers_Throws_On_Overfull_Stated_Section", "[constructiv
                         ContainsSubstring("needs 2.010 mm") && ContainsSubstring("has 1.800 mm"));
 }
 
-TEST_CASE("Test_Wind_By_Turns_Throws_On_Overfull_Stated_Layer", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Wind_By_Turns_Throws_On_Overfull_Stated_Layer", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections_overfull.json");
     OpenMagnetics::Coil coil(magneticJson["coil"], false);
@@ -189,7 +189,7 @@ TEST_CASE("Test_Wind_By_Turns_Throws_On_Overfull_Stated_Layer", "[constructive-m
                         ContainsSubstring("needs 2.010 mm") && ContainsSubstring("has 1.800 mm"));
 }
 
-TEST_CASE("Test_Fitting_Check_On_Stated_Sections_Without_Filling_Factor", "[constructive-model][coil][stated-sections][smoke-test]") {
+TEST_CASE("Test_Fitting_Check_On_Stated_Sections_Without_Filling_Factor", "[constructive-model][coil][stated-sections]") {
     SettingsReset reset;
     {
         auto magneticJson = load_stated_sections_fixture("we_fc_et20_four_spaced_sections.json");

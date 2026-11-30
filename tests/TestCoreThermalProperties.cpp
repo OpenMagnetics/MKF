@@ -83,7 +83,7 @@ TEST_CASE("Core thermal properties: a material's own MAS value wins", "[core-the
     CHECK_THAT(ThermalResistance::getCoreMaterialHeatCapacity(m), Catch::Matchers::WithinAbs(750.0, 1e-12));
 }
 
-TEST_CASE("Core thermal properties: a material without a value takes the same-composition MEDIAN", "[core-thermal-properties]") {
+TEST_CASE("Core thermal properties: a material without a value takes the same-composition MEDIAN", "[core-thermal-properties]" "[smoke-test]") {
     // Odd count: median 2 (the mean would be 4.33); the NiZn 100 must not leak into FeSi.
     const ScopedMaterialDatabase db({material("a", MaterialComposition::FE_SI, 1.0, 400.0),
                                      material("b", MaterialComposition::FE_SI, 2.0, 500.0),

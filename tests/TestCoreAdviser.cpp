@@ -126,7 +126,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores", "[adviser][core-adviser][a
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_With_Margin", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_With_Margin", "[adviser][core-adviser][available-cores]") {
     settings.reset();
     settings.set_core_adviser_include_margin(true);
     // Test asserts a specific gapped E-core survives the available-cores
@@ -418,7 +418,7 @@ TEST_CASE("Test_CoreAdviser_CMC_Default_Web_Design_Returns_Cores", "[adviser][co
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_Load_Internally_Only_Stock", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_Load_Internally_Only_Stock", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     // ABT #838: 200 Vpp (was 600). 600 Vpp at 100 kHz across the 100 uH specification is 4.8 A peak,
     // 720 VA reactive: every stock candidate near 100 uH (RM 10 N41 gapped 0.44 mm: Bpk 0.28 T, 4.3 W
@@ -788,7 +788,7 @@ TEST_CASE("Core adviser sizes its stand-in's parallels to the current unless the
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_High_Power", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_High_Power", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     double voltagePeakToPeak = 6000;
     double dcCurrent = 0;
@@ -825,7 +825,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_High_Power", "[adviser][cor
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_Only_Toroids_High_Power", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_Only_Toroids_High_Power", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     double voltagePeakToPeak = 600;
     double dcCurrent = 0;
@@ -1026,7 +1026,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Low_Power_Low_Losses_No_Car
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Redo_Culling", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Redo_Culling", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     double voltagePeakToPeak = 6000;
     double dcCurrent = 0;
@@ -1225,7 +1225,7 @@ TEST_CASE("Core adviser post-processing winds a toroid's stand-in coil with the 
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][core-adviser][available-cores]") {
     clear_databases();
     double voltagePeakToPeak = 600;
     double dcCurrent = 0;
@@ -1293,7 +1293,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][co
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Points_High_Power_Low_Power", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Points_High_Power_Low_Power", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     // Test asserts a specific U-core (Kool Mµ 60 ungapped) survives at
     // high power. With the production default saturation margin (1.2)
@@ -1347,7 +1347,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Points_High_Power_Low_P
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviserAvailableCores_Two_Points_Equal", "[adviser][core-adviser][available-cores][smoke-test]") {
+TEST_CASE("Test_CoreAdviserAvailableCores_Two_Points_Equal", "[adviser][core-adviser][available-cores]") {
     clear_databases();
     OpenMagnetics::Inputs inputs;
     std::vector<double> turnsRatios = {};
@@ -1390,7 +1390,7 @@ TEST_CASE("Test_CoreAdviserAvailableCores_Two_Points_Equal", "[adviser][core-adv
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviser_Web_0", "[adviser][core-adviser][available-cores][bug]") {
+TEST_CASE("Test_CoreAdviser_Web_0", "[adviser][core-adviser][available-cores][bug]" "[smoke-test]") {
     clear_databases();
     OpenMagnetics::Inputs inputs = OpenMagneticsTesting::fixtures::get_json("core-adviser-web-inductor-inputs");
     auto cores = load_test_data();
@@ -1656,7 +1656,7 @@ TEST_CASE("Test_CoreAdviser_Web_5", "[adviser][core-adviser][available-cores][bu
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviser_Web_6", "[adviser][core-adviser][available-cores][bug][smoke-test]") {
+TEST_CASE("Test_CoreAdviser_Web_6", "[adviser][core-adviser][available-cores][bug]") {
     clear_databases();
     std::string inputsString = R"({"designRequirements": {"magnetizingInductance": {"nominal": 0.0003 }, "name": "My Design Requirements", "turnsRatios": [] }, "operatingPoints": [{"name": "Operating Point No. 1", "conditions": {"ambientTemperature": 42 }, "excitationsPerWinding": [{"name": "Primary winding excitation", "frequency": 65000, "current": {"waveform": {"ancillaryLabel": null, "data": [0, 0.5192640591887595, 1.0372573922108386, 1.5527123825794238, 2.0643676255575296, 2.5709710150267626, 3.0712828076008143, 3.5640786564852687, 4.048152607659378, 4.522320051047631, 4.985420619459117, 5.4363210282004895, 5.873917848413508, 6.297140207350368, 6.704952408978751, 7.096356468503582, 7.4703945546030495, 7.826151333402349, 8.162756208449071, 8.4793854512086, 8.775264216865875, 9.04966844050049, 9.301926608994888, 9.53142140433949, 9.737591214313307, 9.919931506843154, 10.077996064678178, 10.211398077358242, 10.31981108780395, 10.40296979121181, 10.460670684299556, 10.49277256331278, 10.499196869574178, 10.479927881729795, 10.435012754221821, 10.364561401893765, 10.268746231010402, 10.147801717350784, 10.002023832406682, 9.831769319090768, 9.637454818726928, 9.419555851459123, 9.178605652573903, 8.915193867584328, 8.629965109268564, 8.323617380194417, 7.996900364590075, 7.6506135937411655, 7.285604489403754, 6.902766290021262, 6.50303586482034, 6.08739142113488, 5.656850110568721, 5.212465539855277, 4.755325192505255, 4.286547767552297, 3.8072804419090045, 3.318696063032752, 2.8219902787714473, 2.3183786114129172, 1.8090934830981307, 1.2953811998777258, 0.7784989017922882, 0.2597114864399443, -0.25971148643994635, -0.778498901792281, -1.295381199877728, -1.8090934830981236, -2.3183786114129146, -2.8219902787714495, -3.3186960630327453, -3.8072804419090023, -4.286547767552299, -4.755325192505249, -5.212465539855274, -5.656850110568722, -6.087391421134874, -6.503035864820341, -6.902766290021259, -7.285604489403753, -7.650613593741167, -7.99690036459007, -8.323617380194417, -8.629965109268564, -8.915193867584328, -9.178605652573903, -9.419555851459119, -9.637454818726926, -9.831769319090766, -10.00202383240668, -10.147801717350784, -10.268746231010402, -10.364561401893761, -10.435012754221821, -10.479927881729795, -10.499196869574178, -10.49277256331278, -10.460670684299556, -10.40296979121181, -10.31981108780395, -10.211398077358242, -10.077996064678176, -9.919931506843156, -9.73759121431331, -9.531421404339488, -9.301926608994888, -9.04966844050049, -8.775264216865875, -8.479385451208605, -8.162756208449075, -7.826151333402345, -7.470394554603051, -7.0963564685035845, -6.704952408978752, -6.297140207350374, -5.873917848413506, -5.436321028200488, -4.985420619459123, -4.522320051047634, -4.048152607659381, -3.5640786564852793, -3.0712828076008147, -2.570971015026762, -2.0643676255575367, -1.55271238257943, -1.0372573922108435, -0.519264059188754, -2.5717582782094417e-15 ], "numberPeriods": null, "time": [0, 1.2113870381586917e-7, 2.4227740763173833e-7, 3.634161114476075e-7, 4.845548152634767e-7, 6.056935190793458e-7, 7.26832222895215e-7, 8.479709267110842e-7, 9.691096305269533e-7, 0.0000010902483343428223, 0.0000012113870381586916, 0.0000013325257419745608, 0.00000145366444579043, 0.000001574803149606299, 0.0000016959418534221685, 0.0000018170805572380375, 0.0000019382192610539067, 0.000002059357964869776, 0.0000021804966686856447, 0.0000023016353725015143, 0.000002422774076317383, 0.0000025439127801332524, 0.0000026650514839491216, 0.000002786190187764991, 0.00000290732889158086, 0.0000030284675953967292, 0.000003149606299212598, 0.0000032707450030284677, 0.000003391883706844337, 0.0000035130224106602057, 0.000003634161114476075, 0.0000037552998182919437, 0.000003876438522107813, 0.000003997577225923682, 0.000004118715929739552, 0.000004239854633555421, 0.000004360993337371289, 0.000004482132041187159, 0.000004603270745003029, 0.0000047244094488188975, 0.000004845548152634766, 0.000004966686856450636, 0.000005087825560266505, 0.0000052089642640823735, 0.000005330102967898243, 0.000005451241671714112, 0.000005572380375529982, 0.000005693519079345851, 0.00000581465778316172, 0.000005935796486977589, 0.0000060569351907934585, 0.000006178073894609327, 0.000006299212598425196, 0.000006420351302241066, 0.000006541490006056935, 0.000006662628709872804, 0.000006783767413688674, 0.000006904906117504543, 0.000007026044821320411, 0.00000714718352513628, 0.00000726832222895215, 0.000007389460932768019, 0.0000075105996365838874, 0.000007631738340399757, 0.000007752877044215627, 0.000007874015748031496, 0.000007995154451847364, 0.000008116293155663234, 0.000008237431859479104, 0.000008358570563294972, 0.000008479709267110841, 0.00000860084797092671, 0.000008721986674742579, 0.000008843125378558448, 0.000008964264082374318, 0.000009085402786190188, 0.000009206541490006057, 0.000009327680193821927, 0.000009448818897637795, 0.000009569957601453665, 0.000009691096305269533, 0.000009812235009085402, 0.000009933373712901272, 0.00001005451241671714, 0.00001017565112053301, 0.000010296789824348879, 0.000010417928528164747, 0.000010539067231980617, 0.000010660205935796486, 0.000010781344639612354, 0.000010902483343428224, 0.000011023622047244094, 0.000011144760751059963, 0.000011265899454875833, 0.000011387038158691702, 0.00001150817686250757, 0.00001162931556632344, 0.00001175045427013931, 0.000011871592973955178, 0.000011992731677771047, 0.000012113870381586917, 0.000012235009085402785, 0.000012356147789218655, 0.000012477286493034524, 0.000012598425196850392, 0.000012719563900666262, 0.000012840702604482131, 0.000012961841308298, 0.00001308298001211387, 0.00001320411871592974, 0.000013325257419745608, 0.000013446396123561478, 0.000013567534827377348, 0.000013688673531193216, 0.000013809812235009085, 0.000013930950938824953, 0.000014052089642640823, 0.000014173228346456692, 0.00001429436705027256, 0.00001441550575408843, 0.0000145366444579043, 0.000014657783161720168, 0.000014778921865536037, 0.000014900060569351907, 0.000015021199273167775, 0.000015142337976983646, 0.000015263476680799514, 0.000015384615384615384 ] }, "processed": {"dutyCycle": 0.25, "peakToPeak": 21, "offset": 0, "label": "sinusoidal", "acEffectiveFrequency": 65000.000360815815, "effectiveFrequency": 65000.000360815815, "peak": 10.499196869574178, "rms": 7.395561908164924, "thd": 0.00005759172987244173 }, "harmonics": {"amplitudes": [1.851795626561792e-14, 10.497697022808778, 0.0005893000543027365, 0.0001234861844609525, 0.000046746660945999526, 0.00002280727141528787, 0.00001286335235090736, 0.000007976948556476238, 0.000005291078413078924, 0.0000036908418258942075, 0.000002677459292247501, 0.0000020042379606232204, 0.0000015393727539678285, 0.0000012079796198210968, 9.653252703145028e-7, 7.835471678152572e-7, 6.446657504660653e-7, 5.367210786865906e-7, 4.515448252188785e-7, 3.8342773867699213e-7, 3.28296907643635e-7, 2.831933622553178e-7, 2.4593201140179206e-7, 2.1487530029300243e-7, 1.887795081660895e-7, 1.6668846618496374e-7, 1.4785884454273265e-7, 1.3170683238510115e-7, 1.1776956206458994e-7, 1.056768351203901e-7, 9.513016376589268e-8, 8.588706124079704e-8, 7.774911777065636e-8, 7.055296075836333e-8, 6.41631899756511e-8, 5.84669460068633e-8, 5.336963842965032e-8, 4.879157084627916e-8, 4.466526231691933e-8, 4.093330047139088e-8, 3.7546619060158496e-8, 3.446310175801058e-8, 3.16464406754751e-8, 2.9065208779999603e-8, 2.6692094029812346e-8, 2.4503265897977743e-8, 2.24778489419825e-8, 2.0597488381568804e-8, 1.8845967199863474e-8, 1.7208923027832514e-8, 1.567355948695751e-8, 1.4228439782667332e-8, 1.286328939504102e-8, 1.1568836358136048e-8, 1.033666883870453e-8, 9.159114761840138e-9, 8.029130556351e-9, 6.9402166321552666e-9, 5.886324569094645e-9, 4.861790840873707e-9, 3.861265642846226e-9, 2.8796530980210227e-9, 1.912056254592697e-9, 9.537330925014646e-10 ], "frequencies": [0, 65000, 130000, 195000, 260000, 325000, 390000, 455000, 520000, 585000, 650000, 715000, 780000, 845000, 910000, 975000, 1040000, 1105000, 1170000, 1235000, 1300000, 1365000, 1430000, 1495000, 1560000, 1625000, 1690000, 1755000, 1820000, 1885000, 1950000, 2015000, 2080000, 2145000, 2210000, 2275000, 2340000, 2405000, 2470000, 2535000, 2600000, 2665000, 2730000, 2795000, 2860000, 2925000, 2990000, 3055000, 3120000, 3185000, 3250000, 3315000, 3380000, 3445000, 3510000, 3575000, 3640000, 3705000, 3770000, 3835000, 3900000, 3965000, 4030000, 4095000 ] } } } ] } ] })";
     std::string weightsString = R"({"COST":1,"EFFICIENCY":1,"DIMENSIONS":1})";
@@ -2813,7 +2813,7 @@ TEST_CASE("Test_CoreAdviser_Load_MAS_Direct_Planar", "[adviser][core-adviser][av
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviser_Load_MAS_Direct_Planar_With_Log", "[adviser][core-adviser][standard-cores][debug]") {
+TEST_CASE("Test_CoreAdviser_Load_MAS_Direct_Planar_With_Log", "[adviser][core-adviser][standard-cores][debug]" "[smoke-test]") {
     clear_databases();
     
     // Load the MAS from the direct_planar.json file
@@ -3571,7 +3571,7 @@ TEST_CASE("Test_Maximum_Design_Temperature_Comes_From_The_Design_Requirements", 
 // CMC core adviser smoke test (merged from TestCoreAdviserCmcBug.cpp)
 // =============================================================================
 
-TEST_CASE("Test_CoreAdviser_CMC_Simplified_Inputs", "[adviser][core-adviser][cmc][smoke-test]") {
+TEST_CASE("Test_CoreAdviser_CMC_Simplified_Inputs", "[adviser][core-adviser][cmc]") {
     clear_databases();
     settings.set_use_concentric_cores(false);
     settings.set_use_toroidal_cores(true);
@@ -3876,7 +3876,7 @@ TEST_CASE("Test_Loss_Model_Frequency_Span_Judges_The_Model_That_Runs", "[adviser
 // material that cannot run it, so the span filter must call such a material not evaluable instead of
 // judging the model the default cascade would have substituted. Its verdict must match CoreLosses'
 // own, material by material; without a request the cascade verdicts stand.
-TEST_CASE("Test_Loss_Model_Frequency_Span_Honours_An_Explicit_Model_Request", "[adviser][core-adviser][abt-1497]") {
+TEST_CASE("Test_Loss_Model_Frequency_Span_Honours_An_Explicit_Model_Request", "[adviser][core-adviser][abt-1497]" "[smoke-test]") {
     settings.reset();
     auto inputs = OpenMagneticsTesting::create_quick_test_inputs();  // 100 kHz
     auto operatingPoint = inputs.get_operating_points()[0];
@@ -3927,7 +3927,7 @@ TEST_CASE("Test_Loss_Model_Frequency_Span_Honours_An_Explicit_Model_Request", "[
 // them immediately. The ferrite pool must drop them, through the LOSS_MODEL_FREQUENCY_SPAN filter, and not
 // rank them. The pool is opened to every material in the catalogue (an unknown preferred manufacturer
 // degrades to all of them), since the default preferred brand holds none of the nine.
-TEST_CASE("Test_CoreAdviser_Ferrite_Pool_Drops_MHz_Grades_Out_Of_Span_At_100kHz", "[adviser][core-adviser][abt-1456]") {
+TEST_CASE("Test_CoreAdviser_Ferrite_Pool_Drops_MHz_Grades_Out_Of_Span_At_100kHz", "[adviser][core-adviser][abt-1456]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     settings.set_allow_material_data_extrapolation(false);  // the default is on since Alf, 2026-10-25
@@ -4059,7 +4059,7 @@ TEST_CASE("Test_MagnetizingInductance_Transformer_Stand_In_Coil_Flux_Equals_Full
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviser_Forward_Transformer_Advised_With_Its_Volt_Second_Flux_Passes_Temperature", "[adviser][core-adviser][standard-cores][temperature-filter]") {
+TEST_CASE("Test_CoreAdviser_Forward_Transformer_Advised_With_Its_Volt_Second_Flux_Passes_Temperature", "[adviser][core-adviser][standard-cores][temperature-filter]" "[smoke-test]") {
     // Henry corpus case forward-228w-19v-transformer: with the stand-in coil's primary current
     // taken as magnetizing current every core was too hot and the adviser returned nothing.
     // Judged by its volt-second flux, it returns designs, and every one of them passes the same
@@ -4250,7 +4250,7 @@ TEST_CASE("Test_CoreAdviser_Temperature_Lays_Out_Line_Frequency_Stand_In_Copper_
     settings.reset();
 }
 
-TEST_CASE("Test_CoreAdviser_Stand_In_Transformer_Losses_And_Temperature_Count_The_Copper_Of_Every_Winding", "[adviser][core-adviser][magnetic-filter][temperature-filter]") {
+TEST_CASE("Test_CoreAdviser_Stand_In_Transformer_Losses_And_Temperature_Count_The_Copper_Of_Every_Winding", "[adviser][core-adviser][magnetic-filter][temperature-filter]" "[smoke-test]") {
     // The core stage judges a transformer core with a one-winding stand-in coil. Its loss filter
     // used to reject such a candidate outright (winding count != excitation count) and the core
     // adviser passed every multi-winding candidate through unscored, while the temperature filter
@@ -4505,7 +4505,7 @@ TEST_CASE("Test_CoreAdviser_AreaProduct_First_Cull_Copies_Only_Kept_Survivors", 
 
 // ABT #1469 guards: with no topology, the categorical choices read magnetic_role (here the storage
 // ratio from the voltages and currents), never the shape of the magnetizing-inductance tolerance.
-TEST_CASE("Test_CoreAdviser_Min_Only_Lm_Flyback_Without_Topology_Is_Gapped", "[adviser][core-adviser][abt-1469]") {
+TEST_CASE("Test_CoreAdviser_Min_Only_Lm_Flyback_Without_Topology_Is_Gapped", "[adviser][core-adviser][abt-1469]" "[smoke-test]") {
     // The #1467 balanced DCM flyback (42:6, 100 kHz, no topology) asked for "at least 225 uH". A
     // minimum-only magnetizing inductance used to read as a transformer's, so the gapping stage left
     // the core ungapped; the flyback stores its energy in a gap.

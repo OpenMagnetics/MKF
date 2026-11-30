@@ -10,7 +10,7 @@ using namespace OpenMagnetics;
 
 
 namespace TestInsulation{
-    TEST_CASE("IEC_60664_Load_Data", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("IEC_60664_Load_Data", "[constructive-model][insulation]") {
         auto standard = InsulationIEC60664Model();
         DimensionWithTolerance altitude;
         altitude.set_maximum(2000);
@@ -29,7 +29,7 @@ namespace TestInsulation{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Test_Coordinated_Creepage_Distance", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Coordinated_Creepage_Distance", "[constructive-model][insulation]") {
         double maximumVoltageRms = 666;
         double maximumVoltagePeak = 800;
         DimensionWithTolerance altitude;
@@ -48,7 +48,7 @@ namespace TestInsulation{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Test_Coordinated_Distances_Throw_Without_A_Requirement", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Coordinated_Distances_Throw_Without_A_Requirement", "[constructive-model][insulation]") {
         // ABT #1228: a design with no insulation requirement, or one naming no standard, used to get
         // 0 mm clearance/creepage, 0 V withstand and 0 mm DTI, indistinguishable from a computed
         // "no separation needed". Every coordinator answer must throw instead.
@@ -100,7 +100,7 @@ namespace TestInsulation{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Test_Insulation_Web_0", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Insulation_Web_0", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         std::string inputString = R"({"designRequirements":{"insulation":{"altitude":{"maximum":2000},"cti":"groupI","pollutionDegree":"PD1","overvoltageCategory":"I","insulationType":"basic","mainSupplyVoltage":{"maximum":400},"standards":["IEC 60664-1"]},"magnetizingInductance":{"nominal":0.00001},"name":"My Design Requirements","turnsRatios":[],"wiringTechnology":"wound"},"operatingPoints":[{"conditions":{"ambientTemperature":25},"excitationsPerWinding":[{"frequency":30000,"voltage":{"processed":{"dutyCycle":0.5,"peak":800,"peakToPeak":1600,"rms":666,"offset":0,"label":"rectangular"}}}]}]})";
         OpenMagnetics::Inputs inputs = OpenMagnetics::Inputs(json::parse(inputString), false);
@@ -122,7 +122,7 @@ namespace TestInsulation{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Test_Insulation_Web_2", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Insulation_Web_2", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         std::string inputString = R"({"designRequirements":{"insulation":{"altitude":{"excludeMaximum":null,"excludeMinimum":null,"maximum":2000.0,"minimum":null,"nominal":null},"cti":"groupIIIB","insulationType":"double","mainSupplyVoltage":{"excludeMaximum":null,"excludeMinimum":null,"maximum":400.0,"minimum":null,"nominal":null},"overvoltageCategory":"III","pollutionDegree":"PD2","standards":["IEC 60664-1"]},"isolationSides":null,"leakageInductance":null,"magnetizingInductance":{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":0.0001},"market":null,"maximumDimensions":null,"maximumWeight":null,"name":"My Design Requirements","operatingTemperature":null,"strayCapacitance":null,"terminalType":null,"topology":null,"turnsRatios":[{"excludeMaximum":null,"excludeMinimum":null,"maximum":null,"minimum":null,"nominal":1.0}],"wiringTechnology":null},"operatingPoints":[{"conditions":{"ambientRelativeHumidity":null,"ambientTemperature":42.0,"cooling":null,"name":null},"excitationsPerWinding":[{"current":{"harmonics":{"amplitudes":[1.1608769501236793e-14,4.05366124583194,1.787369544444173e-15,0.4511310569983995,9.749053004706756e-16,0.16293015292554872,4.036157626725542e-16,0.08352979924600704,3.4998295008010614e-16,0.0508569581336163,3.1489164048780735e-16,0.034320410449418075,3.142469873118059e-16,0.024811988673843106,2.3653352035940994e-16,0.018849001010678823,2.9306524147249266e-16,0.014866633059596499,1.796485796132569e-16,0.012077180559557785,1.6247782523152451e-16,0.010049063750920609,1.5324769149805092e-16,0.008529750975091871,1.0558579733068502e-16,0.007363501410705499,7.513269775674661e-17,0.006450045785294609,5.871414177162291e-17,0.005722473794997712,9.294731722001391e-17,0.005134763398167541,1.194820309200107e-16,0.004654430423785411,8.2422739080512e-17,0.004258029771397032,9.5067306351894e-17,0.0039283108282380024,1.7540347128474968e-16,0.0036523670873925395,9.623794010508822e-17,0.0034204021424253787,1.4083470894369491e-16,0.0032248884817922927,1.4749333016985644e-16,0.0030599828465501895,1.0448590642474364e-16,0.002921112944200383,7.575487373767413e-18,0.002804680975178716,7.419510610361002e-17,0.0027078483284668376,3.924741709073613e-17,0.0026283777262804953,2.2684279102637236e-17,0.0025645167846443107,8.997077625295079e-17,0.0025149120164513483,7.131074184849219e-17,0.0024785457043284276,9.354417496250849e-17,0.0024546904085875065,1.2488589642405877e-16,0.0024428775264784264],"frequencies":[0.0,100000.0,200000.0,300000.0,400000.0,500000.0,600000.0,700000.0,800000.0,900000.0,1000000.0,1100000.0,1200000.0,1300000.0,1400000.0,1500000.0,1600000.0,1700000.0,1800000.0,1900000.0,2000000.0,2100000.0,2200000.0,2300000.0,2400000.0,2500000.0,2600000.0,2700000.0,2800000.0,2900000.0,3000000.0,3100000.0,3200000.0,3300000.0,3400000.0,3500000.0,3600000.0,3700000.0,3800000.0,3900000.0,4000000.0,4100000.0,4200000.0,4300000.0,4400000.0,4500000.0,4600000.0,4700000.0,4800000.0,4900000.0,5000000.0,5100000.0,5200000.0,5300000.0,5400000.0,5500000.0,5600000.0,5700000.0,5800000.0,5900000.0,6000000.0,6100000.0,6200000.0,6300000.0]},"processed":{"acEffectiveFrequency":110746.40291779551,"average":null,"dutyCycle":0.5,"effectiveFrequency":110746.40291779551,"label":"triangular","offset":0.0,"peak":5.0,"peakToPeak":10.0,"phase":null,"rms":2.8874560332150576,"thd":0.12151487440704967},"waveform":{"ancillaryLabel":null,"data":[-5.0,5.0,-5.0],"numberPeriods":null,"time":[0.0,5e-06,1e-05]}},"frequency":100000.0,"magneticFieldStrength":null,"magneticFluxDensity":null,"magnetizingCurrent":null,"name":"Primary winding excitation","voltage":{"harmonics":{"amplitudes":[24.2890625,57.92076613061847,1.421875,19.27588907896988,1.421875,11.528257939603122,1.421875,8.194467538528329,1.421875,6.331896912839248,1.421875,5.137996046859012,1.421875,4.304077056139349,1.421875,3.6860723299088454,1.421875,3.207698601961777,1.421875,2.8247804703632298,1.421875,2.509960393415185,1.421875,2.2453859950684323,1.421875,2.01890737840567,1.421875,1.8219644341144872,1.421875,1.6483482744897402,1.421875,1.4934420157473332,1.421875,1.3537375367153817,1.421875,1.2265178099275544,1.421875,1.1096421410704556,1.421875,1.0013973584174929,1.421875,0.9003924136274832,1.421875,0.8054822382572133,1.421875,0.7157117294021269,1.421875,0.6302738400635857,1.421875,0.5484777114167545,1.421875,0.46972405216147894,1.421875,0.3934858059809043,1.421875,0.31929270856030145,1.421875,0.24671871675852053,1.421875,0.17537155450693565,1.421875,0.10488380107099537,1.421875,0.034905072061178544],"frequencies":[0.0,100000.0,200000.0,300000.0,400000.0,500000.0,600000.0,700000.0,800000.0,900000.0,1000000.0,1100000.0,1200000.0,1300000.0,1400000.0,1500000.0,1600000.0,1700000.0,1800000.0,1900000.0,2000000.0,2100000.0,2200000.0,2300000.0,2400000.0,2500000.0,2600000.0,2700000.0,2800000.0,2900000.0,3000000.0,3100000.0,3200000.0,3300000.0,3400000.0,3500000.0,3600000.0,3700000.0,3800000.0,3900000.0,4000000.0,4100000.0,4200000.0,4300000.0,4400000.0,4500000.0,4600000.0,4700000.0,4800000.0,4900000.0,5000000.0,5100000.0,5200000.0,5300000.0,5400000.0,5500000.0,5600000.0,5700000.0,5800000.0,5900000.0,6000000.0,6100000.0,6200000.0,6300000.0]},"processed":{"acEffectiveFrequency":591485.5360118389,"average":null,"dutyCycle":0.5,"effectiveFrequency":553357.3374711702,"label":"rectangular","offset":0.0,"peak":70.5,"peakToPeak":100.0,"phase":null,"rms":51.572309672924284,"thd":0.4833151484524849},"waveform":{"ancillaryLabel":null,"data":[-20.5,70.5,70.5,-20.5,-20.5],"numberPeriods":null,"time":[0.0,0.0,5e-06,5e-06,1e-05]}}},{"current":{"harmonics":null,"processed":{"acEffectiveFrequency":null,"average":null,"dutyCycle":0.5,"effectiveFrequency":null,"label":"triangular","offset":0.0,"peak":null,"peakToPeak":10.0,"phase":null,"rms":null,"thd":null},"waveform":{"ancillaryLabel":null,"data":[-5.0,5.0,-5.0],"numberPeriods":null,"time":[0.0,5e-06,1e-05]}},"frequency":100000.0,"magneticFieldStrength":null,"magneticFluxDensity":null,"magnetizingCurrent":null,"name":"Primary winding excitation","voltage":{"harmonics":null,"processed":{"acEffectiveFrequency":null,"average":null,"dutyCycle":0.5,"effectiveFrequency":null,"label":"rectangular","offset":0.0,"peak":null,"peakToPeak":100.0,"phase":null,"rms":null,"thd":null},"waveform":{"ancillaryLabel":null,"data":[-20.5,70.5,70.5,-20.5,-20.5],"numberPeriods":null,"time":[0.0,0.0,5e-06,5e-06,1e-05]}}}],"name":"Operating Point No. 1"}]})";
         OpenMagnetics::Inputs inputs = OpenMagnetics::Inputs(json::parse(inputString), false);
@@ -132,7 +132,7 @@ namespace TestInsulation{
         CHECK(clearance > 0);
     }
 
-    TEST_CASE("Test_Basic_SIW_SIW_OVC_I_Kapton", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_SIW_SIW_OVC_I_Kapton", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -162,7 +162,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Reinforced_SIW_SIW_OVC_I_Tecroll_10B", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Reinforced_SIW_SIW_OVC_I_Tecroll_10B", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -192,7 +192,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Reinforced_SIW_SIW_OVC_IV_Kapton", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Reinforced_SIW_SIW_OVC_IV_Kapton", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -222,7 +222,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_SIW_SIW_OVC_IV_Kapton", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_SIW_SIW_OVC_IV_Kapton", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -252,7 +252,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_SIW_SIW_OVC_IV_ETFE", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_SIW_SIW_OVC_IV_ETFE", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -282,7 +282,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_DIW_SIW_OVC_I_ETFE", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_DIW_SIW_OVC_I_ETFE", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -312,7 +312,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::MECHANICAL == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_DIW_Enammeled_Wire_OVC_I_ETFE", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_DIW_Enammeled_Wire_OVC_I_ETFE", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         DimensionWithTolerance altitude;
@@ -343,7 +343,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::INSULATING == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_TIW_OVC_I_ETFE", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_TIW_OVC_I_ETFE", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         double maximumVoltageRms = 1000;
@@ -373,7 +373,7 @@ namespace TestInsulation{
         REQUIRE(CoilSectionInterface::LayerPurpose::MECHANICAL == coilSectionInterface.get_layer_purpose());
     }
 
-    TEST_CASE("Test_Basic_FIW_OVC_I_ETFE", "[constructive-model][insulation][smoke-test]") {
+    TEST_CASE("Test_Basic_FIW_OVC_I_ETFE", "[constructive-model][insulation]") {
         auto standardCoordinator = InsulationCoordinator();
         auto overvoltageCategory = OvervoltageCategory::I;
         auto cti = Cti::GROUP_I;
@@ -415,7 +415,7 @@ namespace TestInsulationIEC60664CreepageDistance{
     DimensionWithTolerance mainSupplyVoltage;
 
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -426,7 +426,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -437,7 +437,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0048 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -448,7 +448,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.004 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -459,7 +459,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.008 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -470,7 +470,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.01 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -481,7 +481,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.02 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -492,7 +492,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -503,7 +503,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0048 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -514,7 +514,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0056 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -525,7 +525,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0112 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -536,7 +536,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.011 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -547,7 +547,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.022 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -558,7 +558,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0024 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -569,7 +569,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0048 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -580,7 +580,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.008 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -591,7 +591,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.016 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -602,7 +602,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0125 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -613,7 +613,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.025 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -625,7 +625,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0038 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -637,7 +637,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0076 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -649,7 +649,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.00456 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -661,7 +661,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.00912 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -673,7 +673,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.01 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -685,7 +685,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.02 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -697,7 +697,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0038 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -709,7 +709,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0076 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -721,7 +721,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0056 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -733,7 +733,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0112 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -745,7 +745,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.011 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -757,7 +757,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.022 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -769,7 +769,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0038 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -781,7 +781,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0076 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -793,7 +793,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.008 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -805,7 +805,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.016 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -817,7 +817,7 @@ namespace TestInsulationIEC60664CreepageDistance{
         REQUIRE(0.0125 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_High_Frequency", "[constructive-model][insulation][iec-60664]") {
         frequency = 700000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -840,7 +840,7 @@ namespace TestInsulationIEC60664Clearance{
     DimensionWithTolerance altitude;
     DimensionWithTolerance mainSupplyVoltage;
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -851,7 +851,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.00004 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -862,7 +862,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0001 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -873,7 +873,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0002 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -884,7 +884,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0002 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -895,7 +895,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -906,7 +906,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -917,7 +917,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0001 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -928,7 +928,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -939,7 +939,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0002 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -950,7 +950,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -961,7 +961,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -972,7 +972,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -983,7 +983,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -994,7 +994,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1005,7 +1005,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1016,7 +1016,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1027,7 +1027,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1038,7 +1038,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1049,7 +1049,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1060,7 +1060,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1071,7 +1071,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1082,7 +1082,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1093,7 +1093,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1104,7 +1104,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-60664]") {
         altitude.set_maximum(8000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1115,7 +1115,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.00004 * 2.25 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_High_Voltage", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_High_Voltage", "[constructive-model][insulation][iec-60664]") {
         maximumVoltageRms = 666;
         maximumVoltagePeak = 800;
         altitude.set_maximum(2000);
@@ -1128,7 +1128,7 @@ namespace TestInsulationIEC60664Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage", "[constructive-model][insulation][iec-60664][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage", "[constructive-model][insulation][iec-60664]") {
         frequency = 500000;
         maximumVoltageRms = 666;
         maximumVoltagePeak = 800;
@@ -1177,7 +1177,7 @@ namespace TestInsulationIEC62368CreepageDistance{
     DimensionWithTolerance mainSupplyVoltage;
 
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1188,7 +1188,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1199,7 +1199,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1210,7 +1210,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0034 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1221,7 +1221,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0068 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1232,7 +1232,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0085 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1243,7 +1243,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0169 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1254,7 +1254,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1265,7 +1265,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1276,7 +1276,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0048 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1287,7 +1287,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1298,7 +1298,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -1309,7 +1309,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0189 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1320,7 +1320,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1331,7 +1331,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1342,7 +1342,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0067 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1353,7 +1353,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0134 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1364,7 +1364,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0106 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -1375,7 +1375,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0211 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1387,7 +1387,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1399,7 +1399,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1411,7 +1411,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0034 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1423,7 +1423,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0068 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1435,7 +1435,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0085 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1447,7 +1447,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0169 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1459,7 +1459,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1471,7 +1471,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1483,7 +1483,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0048 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1495,7 +1495,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1507,7 +1507,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1519,7 +1519,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0189 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1531,7 +1531,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1543,7 +1543,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0039 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1555,7 +1555,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0067 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1567,7 +1567,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0134 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1579,7 +1579,7 @@ namespace TestInsulationIEC62368CreepageDistance{
         REQUIRE(0.0106 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_High_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         frequency = 800000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -1602,7 +1602,7 @@ namespace TestInsulationIEC62368Clearance{
     DimensionWithTolerance altitude;
     DimensionWithTolerance mainSupplyVoltage;
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1613,7 +1613,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1624,7 +1624,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1635,7 +1635,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1646,7 +1646,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1657,7 +1657,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1668,7 +1668,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1679,7 +1679,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1690,7 +1690,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1701,7 +1701,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1712,7 +1712,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1723,7 +1723,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0018 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -1734,7 +1734,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0036 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1745,7 +1745,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1756,7 +1756,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1767,7 +1767,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1778,7 +1778,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1789,7 +1789,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -1800,7 +1800,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1811,7 +1811,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1822,7 +1822,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1833,7 +1833,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1844,7 +1844,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1855,7 +1855,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -1866,7 +1866,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_High_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_High_Altitude_Low_Frequency_2", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(5000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1877,7 +1877,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.00267 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(5000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -1888,7 +1888,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.00533 == clearance);
     }    
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         frequency = 400000;
         maximumVoltagePeak = 2000;
@@ -1901,7 +1901,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0106 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         frequency = 400000;
         maximumVoltagePeak = 2000;
@@ -1914,7 +1914,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0212 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         frequency = 400000;
         maximumVoltagePeak = 2000;
@@ -1927,7 +1927,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0132 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_High_Frequency_High_Voltage_Peak", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         frequency = 400000;
         maximumVoltagePeak = 2000;
@@ -1953,7 +1953,7 @@ namespace TestInsulationIEC62368Clearance{
         REQUIRE(0.0038 == clearance);
     }
 
-    TEST_CASE("Clearance_Printed_Reinforced", "[constructive-model][insulation][iec-62368][smoke-test]") {
+    TEST_CASE("Clearance_Printed_Reinforced", "[constructive-model][insulation][iec-62368]") {
         altitude.set_maximum(2000);
         frequency = 100000;
         maximumVoltagePeak = 2000;
@@ -1978,7 +1978,7 @@ namespace TestInsulationIEC61558CreepageDistance{
     DimensionWithTolerance mainSupplyVoltage;
 
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -1989,7 +1989,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00195 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -2000,7 +2000,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00458 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -2011,7 +2011,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00342 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -2022,7 +2022,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00666 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -2033,7 +2033,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.0085 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_I;
@@ -2044,7 +2044,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.01749 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2055,7 +2055,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00195 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2066,7 +2066,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00458 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2077,7 +2077,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00477 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2088,7 +2088,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2099,7 +2099,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.0095 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_II;
@@ -2110,7 +2110,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.01899 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2121,7 +2121,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00195 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2132,7 +2132,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00458 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2143,7 +2143,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00666 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2154,7 +2154,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.01332 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2165,7 +2165,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.01058 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto cti = Cti::GROUP_IIIA;
@@ -2188,7 +2188,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00290 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_High_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_High_Frequency", "[constructive-model][insulation][iec-61558]") {
         frequency = 600000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -2200,7 +2200,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.0058 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_High_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_High_Frequency", "[constructive-model][insulation][iec-61558]") {
         frequency = 600000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -2212,7 +2212,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00348 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_High_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_High_Frequency", "[constructive-model][insulation][iec-61558]") {
         frequency = 600000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -2224,7 +2224,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.00696 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_High_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_High_Frequency", "[constructive-model][insulation][iec-61558]") {
         frequency = 600000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -2236,7 +2236,7 @@ namespace TestInsulationIEC61558CreepageDistance{
         REQUIRE(0.0085 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_High_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_High_Frequency", "[constructive-model][insulation][iec-61558]") {
         frequency = 600000;
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
@@ -2270,7 +2270,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2281,7 +2281,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2292,7 +2292,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2303,7 +2303,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2314,7 +2314,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2325,7 +2325,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2336,7 +2336,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2347,7 +2347,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2358,7 +2358,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2369,7 +2369,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2380,7 +2380,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2391,7 +2391,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.014 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2402,7 +2402,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2413,7 +2413,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.014 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -2424,7 +2424,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.014 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -2435,7 +2435,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.025 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -2446,7 +2446,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.014 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_IV_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::IV;
@@ -2457,7 +2457,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.025 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_High_Altitude_Low_Frequency", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(5000);
         mainSupplyVoltage.set_nominal(400);
         frequency = 30000;
@@ -2469,7 +2469,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.00444 == clearance);
     }
 
-    TEST_CASE("Clearance_Printed_Basic_2", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Printed_Basic_2", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         frequency = 30000;
         maximumVoltagePeak = 2000;
@@ -2482,7 +2482,7 @@ namespace TestInsulationIEC61558Clearance{
         REQUIRE(0.0 == clearance);
     }
 
-    TEST_CASE("Clearance_Printed_Reinforced_2", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Clearance_Printed_Reinforced_2", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         frequency = 30000;
         maximumVoltagePeak = 2000;
@@ -2506,7 +2506,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
     DimensionWithTolerance altitude;
     DimensionWithTolerance mainSupplyVoltage;
 
-    TEST_CASE("Distance_Through_Insulation_Basic_Solid", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Basic_Solid", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2517,7 +2517,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
         REQUIRE(0 == dti);
     }
 
-    TEST_CASE("Distance_Through_Insulation_Supplementary_Solid", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Supplementary_Solid", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2528,7 +2528,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
         REQUIRE(0.0008 == dti);
     }
 
-    TEST_CASE("Distance_Through_Insulation_Reinforced_Solid", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Reinforced_Solid", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2539,7 +2539,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
         REQUIRE(0.00159 == dti);
     }
 
-    TEST_CASE("Distance_Through_Insulation_Basic_Thin_Sheet", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Basic_Thin_Sheet", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2550,7 +2550,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
         REQUIRE(0 == dti);
     }
 
-    TEST_CASE("Distance_Through_Insulation_Supplementary_Thin_Sheet", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Supplementary_Thin_Sheet", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2561,7 +2561,7 @@ namespace TestInsulationIEC61558DistanceThroughInsulation{
         REQUIRE(0.00021 == dti);
     }
 
-    TEST_CASE("Distance_Through_Insulation_Reinforced_Thin_Sheet", "[constructive-model][insulation][iec-61558][smoke-test]") {
+    TEST_CASE("Distance_Through_Insulation_Reinforced_Thin_Sheet", "[constructive-model][insulation][iec-61558]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(400);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2595,7 +2595,7 @@ namespace TestInsulationIEC60335Clearance{
     DimensionWithTolerance altitude;
     DimensionWithTolerance mainSupplyVoltage;
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2606,7 +2606,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2617,7 +2617,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2628,7 +2628,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0005 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2639,7 +2639,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2650,7 +2650,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0008 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_I_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::I;
@@ -2661,7 +2661,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2672,7 +2672,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_II_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2683,7 +2683,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2694,7 +2694,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2705,7 +2705,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2716,7 +2716,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0015 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_II_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::II;
@@ -2727,7 +2727,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2738,7 +2738,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P1_OVC_III_Low_Altitude_Low_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2749,7 +2749,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P2_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2760,7 +2760,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P2_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2771,7 +2771,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0055 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P3_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2782,7 +2782,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.003 == clearance);
     }
 
-    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Reinforced_P3_OVC_III_Low_Altitude_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto overvoltageCategory = OvervoltageCategory::III;
@@ -2805,7 +2805,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.00074 == clearance);
     }
 
-    TEST_CASE("Clearance_Printed_Basic_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Printed_Basic_3", "[constructive-model][insulation][iec-60335]") {
         maximumVoltageRms = 120;
         maximumVoltagePeak = 200;
         altitude.set_maximum(2000);
@@ -2820,7 +2820,7 @@ namespace TestInsulationIEC60335Clearance{
         REQUIRE(0.0002 == clearance);
     }
 
-    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Clearance_Basic_P1_OVC_I_Low_Altitude_High_Frequency", "[constructive-model][insulation][iec-60335]") {
         // Its own inputs: it read the namespace's altitude and voltages as Clearance_Printed_Basic_3
         // left them (120 V rms, 2000 V peak, 2000 m), and threw when run alone or first in a shard.
         // These are the values its 11 mm has always been computed from.
@@ -2870,7 +2870,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.001 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2881,7 +2881,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2892,7 +2892,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0016 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2903,7 +2903,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2914,7 +2914,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.004 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_I_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2925,7 +2925,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.004 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2936,7 +2936,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.005 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_I_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_I;
@@ -2947,7 +2947,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.01 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -2958,7 +2958,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.00075 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -2969,7 +2969,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.001 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -2980,7 +2980,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -2991,7 +2991,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0022 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -3002,7 +3002,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0028 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -3013,7 +3013,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0056 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_II_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -3024,7 +3024,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0045 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -3035,7 +3035,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0056 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_II_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_II;
@@ -3046,7 +3046,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0112 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3057,7 +3057,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.00075 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3068,7 +3068,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.001 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3079,7 +3079,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.002 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P2_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3090,7 +3090,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0032 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P2_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3101,7 +3101,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.004 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P2_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3112,7 +3112,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.008 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P3_GROUP_IIIA_Low_Frequency", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3123,7 +3123,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.005 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P3_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3134,7 +3134,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0063 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P3_GROUP_IIIA_Low_Frequency_4", "[constructive-model][insulation][iec-60335]") {
         altitude.set_maximum(2000);
         mainSupplyVoltage.set_nominal(250);
         auto cti = Cti::GROUP_IIIA;
@@ -3145,7 +3145,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.01260 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Functional_P1_GROUP_I_High_Frequency", "[constructive-model][insulation][iec-60335]") {
         frequency = 700000;
         maximumVoltagePeak = 800;
         altitude.set_maximum(2000);
@@ -3158,7 +3158,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0038 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Basic_P1_GROUP_I_High_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         frequency = 700000;
         maximumVoltagePeak = 800;
         altitude.set_maximum(2000);
@@ -3171,7 +3171,7 @@ namespace TestInsulationIEC60335CreepageDistance{
         REQUIRE(0.0038 == creepageDistance);
     }
 
-    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency_3", "[constructive-model][insulation][iec-60335][smoke-test]") {
+    TEST_CASE("Creepage_Distance_Reinforced_P1_GROUP_I_High_Frequency_3", "[constructive-model][insulation][iec-60335]") {
         frequency = 700000;
         maximumVoltagePeak = 800;
         altitude.set_maximum(2000);
@@ -3186,7 +3186,7 @@ namespace TestInsulationIEC60335CreepageDistance{
 }
 // ABT #1616: get_dielectric_strength_by_thickness read [0] of an empty dielectric-strength list and
 // .value() of a point without thickness. Both now throw INVALID_INSULATION_DATA naming the material.
-TEST_CASE("Test_Dielectric_Strength_By_Thickness_Throws_On_Unusable_Data", "[constructive-model][insulation][abt-1616]") {
+TEST_CASE("Test_Dielectric_Strength_By_Thickness_Throws_On_Unusable_Data", "[constructive-model][insulation][abt-1616]" "[smoke-test]") {
     OpenMagnetics::InsulationMaterial material(find_insulation_material_by_name("Kapton HN"));
     REQUIRE(material.get_dielectric_strength().size() > 1);
     REQUIRE(material.get_dielectric_strength_by_thickness(5e-05) > 0);

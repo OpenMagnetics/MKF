@@ -343,7 +343,7 @@ TEST_CASE("More windings than base sides, or two windings forced onto one side, 
 }
 
 TEST_CASE("R16: toroid base limits and the declared core coating, red and green (ABT #1173)",
-          "[adviser][manufacturability][abt1173]") {
+          "[adviser][manufacturability][abt1173]" "[smoke-test]") {
     Manufacturability manufacturability;
     auto make = [&](OpenMagnetics::Core core, double maximumOuterDiameter) {
         auto bobbin = OpenMagnetics::Bobbin::create_toroid_bobbin_on_base(core, base_bobbin(base_record("fixture 4P", "horizontal", 2, 0.0125, 0.0254, 0.001, maximumOuterDiameter)));
@@ -466,7 +466,7 @@ void check_htm_pins(OpenMagnetics::Bobbin seated, const OpenMagnetics::Bobbin& r
 }  // namespace
 
 TEST_CASE("The buck_inductor_complete ring seats on the smallest Lodestone HTM base that holds it, with its six tabs (ABT #1173)",
-          "[constructive-model][bobbin][coil][pins][abt1173]") {
+          "[constructive-model][bobbin][coil][pins][abt1173]" "[smoke-test]") {
     auto core = buck_core();
     const double coatedOuterDiameter = coated_outer_diameter(core);
     INFO("coated T 10/6/4 outer diameter " << coatedOuterDiameter * 1e3 << " mm");
@@ -500,7 +500,7 @@ TEST_CASE("The buck_inductor_complete ring seats on the smallest Lodestone HTM b
 }
 
 TEST_CASE("A common-mode choke on a real HTM base: the fixture ring fits none, a T 16/9.6/6.3 takes HTM600-6 and each winding its facing side (ABT #1173)",
-          "[constructive-model][bobbin][coil][pins][abt1173]") {
+          "[constructive-model][bobbin][coil][pins][abt1173]" "[smoke-test]") {
     // common_mode_choke_complete's T 25.3/14.8/10: coated, it exceeds HTM850-6's 25.4 mm, so no HTM base holds it.
     // The ring declares the coating its catalogue part states: MAS cores.ndjson "T 25.3/14.8/10 - epoxy coated - N30 -
     // Ungapped" (TDK B64290L0618X830) is epoxy coated. Since f2662e03 an undeclared coating is bare, and the bare

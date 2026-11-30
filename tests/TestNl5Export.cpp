@@ -34,7 +34,7 @@ TEST_CASE("nl5: factory constructs the exporter", "[circuit][export][nl5][smoke-
     CHECK_NOTHROW(CircuitSimulatorExporter(CircuitSimulatorExporterModels::NL5));
 }
 
-TEST_CASE("nl5: subcircuit export emits winding components", "[circuit][export][nl5][smoke-test]") {
+TEST_CASE("nl5: subcircuit export emits winding components", "[circuit][export][nl5]") {
     auto magnetic = wound_magnetic({10, 5});
     CircuitSimulatorExporter exporter(CircuitSimulatorExporterModels::NL5);
     std::string subckt = exporter.export_magnetic_as_subcircuit(magnetic, 100000.0, 25.0);
@@ -52,7 +52,7 @@ TEST_CASE("nl5: symbol export fails loudly (not implemented)", "[circuit][export
 
 // ABT #1647: Simba and NgSpice returned the string "Not supported" as if it were a symbol, and
 // CircuitSimulatorExporter wrote it to the caller's file. They have no symbol format: they throw.
-TEST_CASE("Simba and NgSpice symbol export throw instead of returning a placeholder string", "[circuit][export][abt-1647]") {
+TEST_CASE("Simba and NgSpice symbol export throw instead of returning a placeholder string", "[circuit][export][abt-1647]" "[smoke-test]") {
     auto magnetic = wound_magnetic({10});
     for (auto program : {CircuitSimulatorExporterModels::SIMBA, CircuitSimulatorExporterModels::NGSPICE}) {
         CircuitSimulatorExporter exporter(program);
@@ -63,7 +63,7 @@ TEST_CASE("Simba and NgSpice symbol export throw instead of returning a placehol
 // ABT #1623: the part reference is free text written into every export. In NL5 XML it must be
 // escaped; in SPICE and PLECS a line break would end the comment and run the rest as netlist or
 // script on open (PLECS init commands are executed), and a quote would end PLECS's quoted name.
-TEST_CASE("exporters: a hostile reference is escaped or refused, never written raw", "[circuit][export][nl5][smoke-test][abt-1623]") {
+TEST_CASE("exporters: a hostile reference is escaped or refused, never written raw", "[circuit][export][nl5][abt-1623]") {
     auto magnetic = wound_magnetic({10});
     auto setReference = [&](const std::string& reference) {
         MAS::MagneticManufacturerInfo manufacturerInfo;

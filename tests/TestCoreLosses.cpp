@@ -1849,7 +1849,7 @@ TEST_CASE("Test_PQ_20_20_3C94", "[physical-model][core-losses]" ALL_CORE_LOSSES_
     test_core_losses_magnet_verification_3C94(modelName);
 }
 
-TEST_CASE("Test_PQ_20_20_N27", "[physical-model][core-losses]" ALL_CORE_LOSSES_MODEL_TAGS) {
+TEST_CASE("Test_PQ_20_20_N27", "[physical-model][core-losses]" ALL_CORE_LOSSES_MODEL_TAGS "[smoke-test]") {
     auto modelName = generate_all_core_losses_models();
     INFO("Model: " << magic_enum::enum_name(modelName));
     test_core_losses_magnet_verification_N27(modelName);
@@ -2020,7 +2020,7 @@ TEST_CASE("Test_IGSE_composite_waveform_low_excitation_frequency", "[physical-mo
 // (dt = 0, dB != 0) inf * 0 = NaN; the NaN passed every `< 0` guard and silently turned the
 // loss-optimal turn search off for a whole flyback pool. A repeated sample adds nothing to the
 // integral; a flux step needs infinite volts per turn, and the model must say so.
-TEST_CASE("Core losses of a flux waveform with zero-length segments", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Core losses of a flux waveform with zero-length segments", "[physical-model][core-losses]") {
     settings.reset();
     clear_databases();
     Core core = OpenMagneticsTesting::get_quick_core("PQ 20/20", json::array(), 1, "3C95");
@@ -2091,7 +2091,7 @@ TEST_CASE("Core losses of a flux density with no AC swing", "[physical-model][co
     settings.reset();
 }
 
-TEST_CASE("Voltage_And_Current", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Voltage_And_Current", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"IGSE\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -2139,7 +2139,7 @@ TEST_CASE("Voltage_And_Current", "[physical-model][core-losses][smoke-test]") {
     CHECK(coreLosses.get_core_losses() > 0);
 }
 
-TEST_CASE("Only_Current_0", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Only_Current_0", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"IGSE\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -2184,7 +2184,7 @@ TEST_CASE("Only_Current_0", "[physical-model][core-losses][smoke-test]") {
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, 0.0001));
 }
 
-TEST_CASE("Only_Current_1", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Only_Current_1", "[physical-model][core-losses]") {
     auto models = json::parse(R"({"coreLosses": "IGSE", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(R"({"functionalDescription": {"gapping": [{"area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "length": 0.001, "sectionDimensions": null, "shape": null, "type": "subtractive"}, {"area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "length": 1e-05, "sectionDimensions": null, "shape": null, "type": "residual"}, {"area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "length": 1e-05, "sectionDimensions": null, "shape": null, "type": "residual"}], "material": "3C97", "numberStacks": 1, "shape": {"aliases": [], "dimensions": {"A": 0.0391, "B": 0.0198, "C": 0.0125, "D": 0.0146, "E": 0.030100000000000002, "F": 0.0125, "G": 0.0, "H": 0.0}, "family": "etd", "familySubtype": "1", "magneticCircuit": null, "name": "ETD 39/20/13", "type": "standard"}, "type": "twoPieceSet"}, "manufacturerInfo": null, "name": "My Core"})"));
     auto winding = OpenMagnetics::Coil(
@@ -2209,7 +2209,7 @@ TEST_CASE("Only_Current_1", "[physical-model][core-losses][smoke-test]") {
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, 0.0001));
 }
 
-TEST_CASE("Only_Voltage", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Only_Voltage", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "ROSHEN", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(
@@ -2235,7 +2235,7 @@ TEST_CASE("Only_Voltage", "[physical-model][core-losses][smoke-test]") {
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, 0.0001));
 }
 
-TEST_CASE("Only_Current_With_Dc", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Only_Current_With_Dc", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"IGSE\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -2285,7 +2285,7 @@ TEST_CASE("Only_Current_With_Dc", "[physical-model][core-losses][smoke-test]") {
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0.5108, 0.01));
 }
 
-TEST_CASE("Crash_Voltage_Sin", "[physical-model][core-losses][bug][smoke-test]") {
+TEST_CASE("Crash_Voltage_Sin", "[physical-model][core-losses][bug]") {
     auto models = json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(R"({"functionalDescription": {"gapping": [{"length": 0.001, "type": "subtractive", "area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "sectionDimensions": null, "shape": null}, {"length": 1e-05, "type": "residual", "area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "sectionDimensions": null, "shape": null}, {"length": 1e-05, "type": "residual", "area": null, "coordinates": null, "distanceClosestNormalSurface": null, "distanceClosestParallelSurface": null, "sectionDimensions": null, "shape": null}], "material": "75-Series 60", "shape": {"family": "etd", "type": "standard", "aliases": [], "dimensions": {"A": 0.0391, "B": 0.0198, "C": 0.0125, "D": 0.0146, "E": 0.030100000000000002, "F": 0.0125, "G": 0.0, "H": 0.0}, "familySubtype": "1", "magneticCircuit": null, "name": "ETD 39/20/13"}, "type": "twoPieceSet", "numberStacks": 1}, "geometricalDescription": null, "manufacturerInfo": null, "name": "My Core", "processedDescription": null}      )"));
     auto winding = OpenMagnetics::Coil(
@@ -2310,7 +2310,7 @@ TEST_CASE("Crash_Voltage_Sin", "[physical-model][core-losses][bug][smoke-test]")
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, 0.001));
 }
 
-TEST_CASE("Crash_Losses", "[physical-model][core-losses][bug][smoke-test]") {
+TEST_CASE("Crash_Losses", "[physical-model][core-losses][bug]") {
     auto models = json::parse(R"({"coreLosses": "STEINMETZ", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(R"({"functionalDescription": {"gapping": [{"length": 0.001, "type": "subtractive", "area": 0.000123, "coordinates": [0.0, 0.0005, 0.0], "distanceClosestNormalSurface": 0.0136, "distanceClosestParallelSurface": 0.0088, "sectionDimensions": [0.0125, 0.0125], "shape": "round"}, {"length": 5e-06, "type": "residual", "area": 6.2e-05, "coordinates": [0.017301, 0.0, 0.0], "distanceClosestNormalSurface": 0.014598, "distanceClosestParallelSurface": 0.0088, "sectionDimensions": [0.004501, 0.0125], "shape": "irregular"}, {"length": 5e-06, "type": "residual", "area": 6.2e-05, "coordinates": [-0.017301, 0.0, 0.0], "distanceClosestNormalSurface": 0.014598, "distanceClosestParallelSurface": 0.0088, "sectionDimensions": [0.004501, 0.0125], "shape": "irregular"}], "material": "3C95", "shape": {"family": "etd", "type": "standard", "aliases": [], "dimensions": {"A": 0.0391, "B": 0.0198, "C": 0.0125, "D": 0.0146, "E": 0.030100000000000002, "F": 0.0125, "G": 0.0, "H": 0.0}, "familySubtype": "1", "magneticCircuit": null, "name": "ETD 39/20/13"}, "type": "twoPieceSet", "numberStacks": 1}, "manufacturerInfo": null, "name": "My Core"})"));
     auto winding = OpenMagnetics::Coil(
@@ -2336,7 +2336,7 @@ TEST_CASE("Crash_Losses", "[physical-model][core-losses][bug][smoke-test]") {
     CHECK(coreLosses.get_core_losses() > 0);
 }
 
-TEST_CASE("Crash_Toroids", "[physical-model][core-losses][bug][smoke-test]") {
+TEST_CASE("Crash_Toroids", "[physical-model][core-losses][bug]") {
     auto models = json::parse(R"({"coreLosses": "IGSE", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(R"({"functionalDescription": {"gapping": [], "material": "3C97", "shape": {"family": "t", "type": "standard", "aliases": [], "dimensions": {"A": 0.0034300000000000003, "B": 0.0017800000000000001, "C": 0.00203}, "familySubtype": null, "magneticCircuit": "closed", "name": "T 3.43/1.78/2.03"}, "type": "toroidal", "numberStacks": 1}, "geometricalDescription": null, "manufacturerInfo": null, "name": "My Core", "processedDescription": null})"));
     auto winding = OpenMagnetics::Coil(
@@ -2361,7 +2361,7 @@ TEST_CASE("Crash_Toroids", "[physical-model][core-losses][bug][smoke-test]") {
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, 0.0001));
 }
 
-TEST_CASE("Test_Methods", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Methods", "[physical-model][core-losses]") {
     std::vector<std::string> methods = CoreLossesModel::get_methods_string("3C97");
     REQUIRE(methods.size() == 7);
     REQUIRE(methods[0] == "Steinmetz");
@@ -2457,7 +2457,7 @@ TEST_CASE("Test_Manufacturer_Micrometals", "[physical-model][core-losses]") {
     REQUIRE_THAT(coreLosses.get_core_losses(), Catch::Matchers::WithinAbs(23.1, 23.1 * maxError));
 }
 
-TEST_CASE("Test_Manufacturer_Magnetec", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Manufacturer_Magnetec", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(R"({"functionalDescription": {"gapping": [], "material": "Nanoperm 80000", "numberStacks": 1, "shape": {"magneticCircuit": "closed", "type": "custom", "family": "t", "aliases": [], "name": "T 63/50/30", "dimensions": {"A": {"nominal": 0.063}, "B": {"nominal": 0.050}, "C": {"nominal": 0.030}}}, "type": "toroidal"}, "manufacturerInfo": null, "name": "My Core"})"));
@@ -2505,7 +2505,7 @@ TEST_CASE("Test_Manufacturer_Magnetec", "[physical-model][core-losses][smoke-tes
     REQUIRE_THAT(coreLosses.get_core_losses(), Catch::Matchers::WithinAbs(79.01, 79.01 * maxError));
 }
 
-TEST_CASE("Test_Manufacturer_Magnetec_Obfuscated_Manufacturer", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Manufacturer_Magnetec_Obfuscated_Manufacturer", "[physical-model][core-losses]") {
     // Regression: downstream consumers (e.g. El Choker's supplier obfuscation) may rebrand a
     // core material's manufacturer to a single house name while leaving the loss METHOD intact.
     // Proprietary loss dispatch must key on the declared method, not the manufacturer string, so
@@ -2545,7 +2545,7 @@ TEST_CASE("Test_Manufacturer_Magnetec_Obfuscated_Manufacturer", "[physical-model
     REQUIRE_THAT(coreLosses.get_core_losses(), Catch::Matchers::WithinAbs(79.01, 79.01 * maxError));
 }
 
-TEST_CASE("Test_XFlux_19", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_XFlux_19", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"PROPRIETARY\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -2652,7 +2652,7 @@ TEST_CASE("Test_Kool_Mu_Ultra_60", "[physical-model][core-losses]") {
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }
 
-TEST_CASE("Test_NPF_26", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_NPF_26", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"PROPRIETARY\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(R"({"distributorsInfo": null, "functionalDescription": {"coating": null, "gapping": [], "material": "NPF 26", "numberStacks": 1, "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.07409 }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.04529 }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.035 } }, "family": "t", "familySubtype": null, "magneticCircuit": "closed", "name": "T 74/45/35", "type": "standard" }, "type": "toroidal" }, "geometricalDescription": [{"coordinates": [0, 0, 0 ], "dimensions": null, "insulationMaterial": null, "machining": null, "material": "NPF 26", "rotation": [1.5707963267948966, 1.5707963267948966, 0 ], "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.07409 }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.04529 }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": null, "minimum": null, "nominal": 0.035 } }, "family": "t", "familySubtype": null, "magneticCircuit": "closed", "name": "T 74/45/35", "type": "standard" }, "type": "toroidal" } ], "manufacturerInfo": null, "name": "custom", "processedDescription": {"columns": [{"area": 0.000505, "coordinates": [0, 0, 0 ], "depth": 0.035, "height": 0.18752166549277474, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "central", "width": 0.014400000000000003 } ], "depth": 0.035, "effectiveParameters": {"effectiveArea": 0.0005040000000000001, "effectiveLength": 0.18752166549277471, "effectiveVolume": 0.00009451091940835846, "minimumArea": 0.0005040000000000001 }, "height": 0.07409, "width": 0.07409, "windingWindows": [{"angle": 360, "area": 0.0016109962249300476, "coordinates": [0.014400000000000003, 0 ], "height": null, "radialHeight": 0.022645, "sectionsAlignment": null, "sectionsOrientation": null, "shape": null, "width": null } ] } })"));
     auto json_path_2589 = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_npf_26_2589.json");
@@ -2684,7 +2684,7 @@ TEST_CASE("Test_NPF_26", "[physical-model][core-losses][smoke-test]") {
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }
 
-TEST_CASE("Test_Core_Losses_Rosano_Forward", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Core_Losses_Rosano_Forward", "[physical-model][core-losses]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "forward.mas.json");
     auto mas = OpenMagneticsTesting::mas_loader(path.string());
     auto models = json::parse("{\"coreLosses\": \"STEINMETZ\", \"gapReluctance\": \"BALAKRISHNAN\"}");
@@ -2786,7 +2786,7 @@ TEST_CASE("Test_Core_Losses_Simple_Flyback", "[physical-model][core-losses]") {
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }
 
-TEST_CASE("Test_Core_Losses_Simple_Inductor", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Core_Losses_Simple_Inductor", "[physical-model][core-losses]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simple_inductor.json");
     auto mas = OpenMagneticsTesting::mas_loader(path.string());
     auto models = json::parse("{\"coreLosses\": \"STEINMETZ\", \"gapReluctance\": \"BALAKRISHNAN\"}");
@@ -2871,7 +2871,7 @@ TEST_CASE("Test_Core_Losses_Web_0", "[physical-model][core-losses][bug]") {
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }
 
-TEST_CASE("Test_MagnetizingInductanceModel_From_Excitation", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_MagnetizingInductanceModel_From_Excitation", "[physical-model][core-losses]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "no_losses_acme.json");
     // auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "hoganas_no_50_Hz.json");
     auto mas = OpenMagneticsTesting::mas_loader(path.string());
@@ -2898,7 +2898,7 @@ TEST_CASE("Test_MagnetizingInductanceModel_From_Excitation", "[physical-model][c
     REQUIRE_THAT(expectedMagnetizingInductance, Catch::Matchers::WithinAbs(magnetizingInductance, expectedMagnetizingInductance * maximumError));
 }
 
-TEST_CASE("Test_CoreLosses_Model_3C95", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_CoreLosses_Model_3C95", "[physical-model][core-losses]") {
     auto coreLossesModel = CoreLosses().get_core_losses_model("3C95");
     // A loss model must exist for this stock ferrite material.
     REQUIRE(coreLossesModel != nullptr);
@@ -2910,7 +2910,7 @@ TEST_CASE("Test_CoreLosses_Model_Nanoperm_8000", "[physical-model][core-losses][
     REQUIRE(coreLossesModel != nullptr);
 }
 
-TEST_CASE("Test_CoreLosses_Above_Curie_Temperature_Throws", "[physical-model][core-losses][smoke-test][abt-1485]") {
+TEST_CASE("Test_CoreLosses_Above_Curie_Temperature_Throws", "[physical-model][core-losses][abt-1485]") {
     // ABT #1485: a thermal loop that overshoots Curie (240 C on a badly wound first cut) read a
     // near-zero loss there. Above Curie the ferrite is paramagnetic; no loss model applies.
     settings.reset();
@@ -2947,7 +2947,7 @@ static std::pair<Core, OperatingPointExcitation> abt1497_core_and_excitation(con
     return {core, excitation};
 }
 
-TEST_CASE("Test_CoreLosses_Explicit_Request_Of_A_Model_The_Material_Lacks_Throws", "[physical-model][core-losses][smoke-test][abt-1497]") {
+TEST_CASE("Test_CoreLosses_Explicit_Request_Of_A_Model_The_Material_Lacks_Throws", "[physical-model][core-losses][abt-1497]") {
     // ABT #1497 (and #1485 problem 2): asking STEINMETZ or IGSE of a grade that carries only Roshen data
     // in MAS returned the Roshen result, visible only in method_used. An explicit request must run
     // exactly the requested model or throw, naming the model, the material and why. DMR40B is such a
@@ -3007,7 +3007,7 @@ TEST_CASE("Test_CoreLosses_Explicit_Request_Of_A_Model_The_Material_Lacks_Throws
     settings.reset();
 }
 
-TEST_CASE("Test_CoreLosses_Explicit_Request_Of_An_Available_Model_Runs_Exactly_That_Model", "[physical-model][core-losses][smoke-test][abt-1497]") {
+TEST_CASE("Test_CoreLosses_Explicit_Request_Of_An_Available_Model_Runs_Exactly_That_Model", "[physical-model][core-losses][abt-1497]") {
     settings.reset();
     double temperature = 25;
     auto [core, excitation] = abt1497_core_and_excitation("3C95");
@@ -3035,7 +3035,7 @@ TEST_CASE("Test_CoreLosses_Explicit_Request_Of_An_Available_Model_Runs_Exactly_T
     settings.reset();
 }
 
-TEST_CASE("Test_CoreLosses_Default_Preference_Keeps_The_Cascade", "[physical-model][core-losses][smoke-test][abt-1497]") {
+TEST_CASE("Test_CoreLosses_Default_Preference_Keeps_The_Cascade", "[physical-model][core-losses][abt-1497]") {
     // Without an explicit request the preference only heads the PROPRIETARY/LOSS_FACTOR/STEINMETZ/ROSHEN
     // cascade: the default IGSE reaches PC95's and 3C95's iGSE, unchanged by ABT #1497. PC95 read Roshen
     // here until MAS 0ceffb3 (ABT #1512) gave it a Steinmetz fit, so the cascade now stops at iGSE/Steinmetz.
@@ -3096,7 +3096,7 @@ TEST_CASE("Test_CoreLosses_Nanoperm_Data_Sheet_Bound_Is_Peak", "[physical-model]
     CHECK_THAT(model.get_core_mass_losses(material, halfExcitation, 25), Catch::Matchers::WithinRel(20.0, 1e-9));
 }
 
-TEST_CASE("Test_Core_Losses_Nanoperm_8000", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Test_Core_Losses_Nanoperm_8000", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"PROPRIETARY\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(R"({"distributorsInfo": [], "functionalDescription": {"coating": null, "gapping": [{"area": 0.000078, "coordinates": [0, 0.0003, 0 ], "distanceClosestNormalSurface": 0.00865, "distanceClosestParallelSurface": 0.005325, "length": 0.0006, "sectionDimensions": [0.00725, 0.01075 ], "shape": "rectangular", "type": "subtractive" }, {"area": 0.000039, "coordinates": [0.010738, 0, 0 ], "distanceClosestNormalSurface": 0.00895, "distanceClosestParallelSurface": 0.005325, "length": 0.000005, "sectionDimensions": [0.003575, 0.01075 ], "shape": "rectangular", "type": "residual" }, {"area": 0.000039, "coordinates": [-0.010738, 0, 0 ], "distanceClosestNormalSurface": 0.00895, "distanceClosestParallelSurface": 0.005325, "length": 0.000005, "sectionDimensions": [0.003575, 0.01075 ], "shape": "rectangular", "type": "residual" } ], "material": "Nanoperm 8000", "numberStacks": 1, "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "twoPieceSet", "magneticCircuit": "open" }, "geometricalDescription": [{"coordinates": [0, 0, 0 ], "dimensions": null, "insulationMaterial": null, "machining": [{"coordinates": [0, 0.0003, 0 ], "length": 0.0006 } ], "material": "A07", "rotation": [3.141592653589793, 3.141592653589793, 0 ], "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "halfSet" }, {"coordinates": [0, 0, 0 ], "dimensions": null, "insulationMaterial": null, "machining": null, "material": "A07", "rotation": [0, 0, 0 ], "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "halfSet" } ], "manufacturerInfo": null, "name": "custom", "processedDescription": {"columns": [{"area": 0.000078, "coordinates": [0, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "central", "width": 0.00725 }, {"area": 0.000039, "coordinates": [0.010738, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "lateral", "width": 0.003575 }, {"area": 0.000039, "coordinates": [-0.010738, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "lateral", "width": 0.003575 } ], "depth": 0.01075, "effectiveParameters": {"effectiveArea": 0.00007739519022938956, "effectiveLength": 0.05775787070464925, "effectiveVolume": 0.000004470181390430815, "minimumArea": 0.00007686249999999999 }, "height": 0.0251, "width": 0.02505, "windingWindows": [{"angle": null, "area": 0.00009531749999999999, "coordinates": [0.0036249999999999998, 0 ], "height": 0.0179, "radialHeight": null, "sectionsAlignment": null, "sectionsOrientation": null, "shape": null, "width": 0.005325 } ] } })"));
     auto winding = OpenMagnetics::Coil(OpenMagneticsTesting::fixtures::get_json("coil-e25-13-11-32-turn-round"));
@@ -3124,7 +3124,7 @@ TEST_CASE("Test_Core_Losses_Nanoperm_8000", "[physical-model][core-losses][smoke
     REQUIRE_THAT(calculatedMassCoreLosses, Catch::Matchers::WithinAbs(246.54, 246.54 * 0.05));
 }
 
-TEST_CASE("Test_Core_Losses_Web_1", "[physical-model][core-losses][bug][smoke-test]") {
+TEST_CASE("Test_Core_Losses_Web_1", "[physical-model][core-losses][bug]") {
     auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "EQ41_solo3khz.json");
     auto mas = OpenMagneticsTesting::mas_loader(path.string());
     auto models = json::parse("{\"coreLosses\": \"PROPRIETARY\", \"gapReluctance\": \"BALAKRISHNAN\"}");
@@ -3219,7 +3219,7 @@ TEST_CASE("Test_Core_Losses_DMEGC_DMR51W", "[physical-model][core-losses][bug][s
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }
 
-TEST_CASE("Test_Core_Losses_DMEGC_DMR52W", "[physical-model][core-losses][bug][smoke-test]") {
+TEST_CASE("Test_Core_Losses_DMEGC_DMR52W", "[physical-model][core-losses][bug]") {
     auto models = json::parse("{\"coreLosses\": \"STEINMETZ\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(R"({"distributorsInfo": [], "functionalDescription": {"coating": null, "gapping": [{"area": 0.000078, "coordinates": [0, 0.0003, 0 ], "distanceClosestNormalSurface": 0.00865, "distanceClosestParallelSurface": 0.005325, "length": 0.0006, "sectionDimensions": [0.00725, 0.01075 ], "shape": "rectangular", "type": "subtractive" }, {"area": 0.000039, "coordinates": [0.010738, 0, 0 ], "distanceClosestNormalSurface": 0.00895, "distanceClosestParallelSurface": 0.005325, "length": 0.000005, "sectionDimensions": [0.003575, 0.01075 ], "shape": "rectangular", "type": "residual" }, {"area": 0.000039, "coordinates": [-0.010738, 0, 0 ], "distanceClosestNormalSurface": 0.00895, "distanceClosestParallelSurface": 0.005325, "length": 0.000005, "sectionDimensions": [0.003575, 0.01075 ], "shape": "rectangular", "type": "residual" } ], "material": "DMR52W", "numberStacks": 1, "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "twoPieceSet", "magneticCircuit": "open" }, "geometricalDescription": [{"coordinates": [0, 0, 0 ], "dimensions": null, "insulationMaterial": null, "machining": [{"coordinates": [0, 0.0003, 0 ], "length": 0.0006 } ], "material": "DMR52W", "rotation": [3.141592653589793, 3.141592653589793, 0 ], "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "halfSet" }, {"coordinates": [0, 0, 0 ], "dimensions": null, "insulationMaterial": null, "machining": null, "material": "DMR52W", "rotation": [0, 0, 0 ], "shape": {"aliases": [], "dimensions": {"A": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0258, "minimum": 0.0243, "nominal": null }, "B": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0128, "minimum": 0.0123, "nominal": null }, "C": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.011, "minimum": 0.0105, "nominal": null }, "D": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0092, "minimum": 0.0087, "nominal": null }, "E": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0183, "minimum": 0.0175, "nominal": null }, "F": {"excludeMaximum": null, "excludeMinimum": null, "maximum": 0.0075, "minimum": 0.007, "nominal": null } }, "family": "e", "familySubtype": null, "magneticCircuit": "open", "name": "E 25/13/11", "type": "standard" }, "type": "halfSet" } ], "manufacturerInfo": null, "name": "custom", "processedDescription": {"columns": [{"area": 0.000078, "coordinates": [0, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "central", "width": 0.00725 }, {"area": 0.000039, "coordinates": [0.010738, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "lateral", "width": 0.003575 }, {"area": 0.000039, "coordinates": [-0.010738, 0, 0 ], "depth": 0.01075, "height": 0.0179, "minimumDepth": null, "minimumWidth": null, "shape": "rectangular", "type": "lateral", "width": 0.003575 } ], "depth": 0.01075, "effectiveParameters": {"effectiveArea": 0.00007739519022938956, "effectiveLength": 0.05775787070464925, "effectiveVolume": 0.000004470181390430815, "minimumArea": 0.00007686249999999999 }, "height": 0.0251, "width": 0.02505, "windingWindows": [{"angle": null, "area": 0.00009531749999999999, "coordinates": [0.0036249999999999998, 0 ], "height": 0.0179, "radialHeight": null, "sectionsAlignment": null, "sectionsOrientation": null, "shape": null, "width": 0.005325 } ] } })"));
     auto coil = OpenMagnetics::Coil(OpenMagneticsTesting::fixtures::get_json("coil-e25-13-11-32-turn-round"));
@@ -3374,7 +3374,7 @@ TEST_CASE("Frequency_From_Losses_Igse", "[physical-model][core-losses]") {
     REQUIRE_THAT(excitation.get_frequency(), Catch::Matchers::WithinAbs(frequencyFromCoreLosses, frequencyFromCoreLosses * maxError));
 }
 
-TEST_CASE("Frequency_From_Losses_Magnetics", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Frequency_From_Losses_Magnetics", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"PROPRIETARY\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -3423,7 +3423,7 @@ TEST_CASE("Frequency_From_Losses_Magnetics", "[physical-model][core-losses][smok
     REQUIRE_THAT(excitation.get_frequency(), Catch::Matchers::WithinAbs(frequencyFromCoreLosses, frequencyFromCoreLosses * maxError));
 }
 
-TEST_CASE("Frequency_From_Losses_Micrometals", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Frequency_From_Losses_Micrometals", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(
@@ -3479,7 +3479,7 @@ TEST_CASE("Frequency_From_Losses_Poco", "[physical-model][core-losses][smoke-tes
     REQUIRE_THAT(excitation.get_frequency(), Catch::Matchers::WithinAbs(frequencyFromCoreLosses, frequencyFromCoreLosses * maxError));
 }
 
-TEST_CASE("Frequency_From_Losses_TDG", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("Frequency_From_Losses_TDG", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(
@@ -3509,7 +3509,7 @@ TEST_CASE("Frequency_From_Losses_TDG", "[physical-model][core-losses][smoke-test
     REQUIRE_THAT(coreLosses.get_core_losses(), Catch::Matchers::WithinAbs(expectedLosses, expectedLosses * maxError));
 }
 
-TEST_CASE("MagneticFluxDensity_From_Losses_Steinmetz", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("MagneticFluxDensity_From_Losses_Steinmetz", "[physical-model][core-losses]") {
     auto models = json::parse("{\"coreLosses\": \"STEINMETZ\", \"gapReluctance\": \"BALAKRISHNAN\"}");
     auto core = Core(json::parse(
         "{\"functionalDescription\": {\"gapping\": [{\"area\": 9.8e-05, \"coordinates\": [0.0, 0.0001, 0.0], "
@@ -3633,7 +3633,7 @@ TEST_CASE("MagneticFluxDensity_From_Losses_Magnetics", "[physical-model][core-lo
     REQUIRE_THAT(magneticFluxDensity.get_processed().value().get_peak().value(), Catch::Matchers::WithinAbs(magneticFluxDensityFromCoreLossesPeak, magneticFluxDensityFromCoreLossesPeak * maxError));
 }
 
-TEST_CASE("MagneticFluxDensity_From_Losses_Micrometals", "[physical-model][core-losses][smoke-test]") {
+TEST_CASE("MagneticFluxDensity_From_Losses_Micrometals", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(
@@ -3738,7 +3738,7 @@ TEST_CASE("Calculate_Steinmetz_Coefficients_Synthetic", "[physical-model][core-l
 // AND in its best-of selection, so an all-negative ct scored as a good fit and
 // was returned: on MagNet 3C94 (25/50/70/90 C) it gave ct0 = -27285, which
 // get_temperature_factor then refuses at every temperature.
-TEST_CASE("Calculate_Steinmetz_Coefficients_Temperature", "[physical-model][core-losses][steinmetz-fit][abt-1517]") {
+TEST_CASE("Calculate_Steinmetz_Coefficients_Temperature", "[physical-model][core-losses][steinmetz-fit][abt-1517]" "[smoke-test]") {
     const double k = 2.0, alpha = 1.5, beta = 2.7;
     // ct(T) = ct2*T^2 - ct1*T + ct0, minimum 1.0 at 100 C (a typical MnZn shape).
     const double ct0 = 2.5, ct1 = 0.03, ct2 = 0.00015;
@@ -4236,7 +4236,7 @@ TEST_CASE("Test_Core_Losses_Drum_Ring_Smoke", "[physical-model][core-losses][dru
 // shielded-drum models built on the two datasheet-sourced NiZn grades (TAK DL5, SDE N5D).
 // Loss factor (tan_delta/mu_i vs frequency) is how NiZn makers publish loss — Steinmetz curves
 // are usually not published for these grades — so refusing it rejects vendor data, not bad data.
-TEST_CASE("Test_Subcircuit_Export_Accepts_LossFactor_Materials", "[processor][circuit-simulator][loss-factor]") {
+TEST_CASE("Test_Subcircuit_Export_Accepts_LossFactor_Materials", "[processor][circuit-simulator][loss-factor]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto core = OpenMagneticsTesting::get_quick_core("DR 2.3 + SRI 3.0", json::array(), 1, "DL5");
@@ -4332,7 +4332,7 @@ TEST_CASE("Test_Leakage_Inductance_Refuses_A_Winding_The_Coil_Does_Not_Have", "[
 // ABT #1002: a moulded body pressed from more than one powder prices each region with its own
 // grade over its own volume. One grade listed everywhere must reproduce the single-grade loss
 // exactly, and an unpriced or non-magnetic region is disclosed, never silently zeroed.
-TEST_CASE("Test_Core_Losses_Molded_Per_Region_Split", "[physical-model][core-losses][molded][abt-1002]") {
+TEST_CASE("Test_Core_Losses_Molded_Per_Region_Split", "[physical-model][core-losses][molded][abt-1002]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     auto buildCore = [](json material) {
@@ -4673,7 +4673,7 @@ bool dc_bias_warning_collected(const std::string& materialName) {
 }
 }  // namespace
 
-TEST_CASE("Test_Core_Losses_Dc_Bias_Factor_Disabled_Is_One", "[physical-model][core-losses][dc-bias]") {
+TEST_CASE("Test_Core_Losses_Dc_Bias_Factor_Disabled_Is_One", "[physical-model][core-losses][dc-bias]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     double temperature = 25;
@@ -4852,7 +4852,7 @@ TEST_CASE("Test_Core_Losses_Dc_Bias_Factor_Extrapolates_Past_The_Curve_When_Allo
 // hysteresis term below ~73 mT — 0.63 kW/m3 at 61 mT against 32.9 kW/m3 at 76 mT, the low
 // side scaling exactly as B^2 f^2 (eddy only). The analytical minor-loop tip has no positive
 // root for a small loop and the code silently used delta = 0, which gives a zero-area loop.
-TEST_CASE("Test_Roshen_Small_Minor_Loop_Keeps_Hysteresis", "[physical-model][core-losses][roshen-core-losses-model][smoke-test]") {
+TEST_CASE("Test_Roshen_Small_Minor_Loop_Keeps_Hysteresis", "[physical-model][core-losses][roshen-core-losses-model]") {
     settings.reset();
     clear_databases();
     double frequency = 100000;
@@ -5113,7 +5113,7 @@ TEST_CASE("Test_Material_Validator_Hysteresis_Bound_P63_Points", "[material-vali
     CHECK(count_findings(quiet, "MAT_LOSS_HYSTERESIS_BOUND") == 0);
 }
 
-TEST_CASE("Test_Material_Validator_Points_Inconsistent", "[material-validator]") {
+TEST_CASE("Test_Material_Validator_Points_Inconsistent", "[material-validator]" "[smoke-test]") {
     // DMR51W's 100 C B-sweep at 1 MHz reaches 1.32 MW/m3 at 58 mT, while its temperature-sweep
     // points at 1 MHz / 50 mT / ~100 C say ~90 kW/m3.
     settings.reset();
@@ -5131,7 +5131,7 @@ TEST_CASE("Test_Material_Validator_Points_Inconsistent", "[material-validator]")
     CHECK(count_findings(quiet, "MAT_LOSS_POINTS_INCONSISTENT") == 0);
 }
 
-TEST_CASE("Test_Material_Validator_Synthetic_Loss_Times_1000_Is_Impossible", "[material-validator]") {
+TEST_CASE("Test_Material_Validator_Synthetic_Loss_Times_1000_Is_Impossible", "[material-validator]" "[smoke-test]") {
     settings.reset();
     auto record = material_record("N87");
     for (auto& method : record["volumetricLosses"]["default"]) {
@@ -5191,7 +5191,7 @@ TEST_CASE("Test_Material_Validator_Remanence_Above_Saturation_Is_Impossible", "[
     CHECK_FALSE(verdict.valid);
 }
 
-TEST_CASE("Test_Material_Validator_Curie_And_Permeability", "[material-validator]") {
+TEST_CASE("Test_Material_Validator_Curie_And_Permeability", "[material-validator]" "[smoke-test]") {
     settings.reset();
     auto record = material_record("N87");
     record["curieTemperature"] = 60;  // below the class minimum AND below its own 100 C saturation point
@@ -5232,7 +5232,7 @@ TEST_CASE("Test_Material_Validator_Loss_Factor_And_Parse", "[material-validator]
     CHECK(count_findings(negative, "MAT_LOSS_FACTOR", MaterialFindingSeverity::IMPOSSIBLE) == 1);
 }
 
-TEST_CASE("Test_Material_Validator_Skips_Are_Reported", "[material-validator]") {
+TEST_CASE("Test_Material_Validator_Skips_Are_Reported", "[material-validator]" "[smoke-test]") {
     settings.reset();
     // A powder of unstated composition cannot be classed: every class-dependent check says so.
     auto record = material_record("N87");
@@ -5274,7 +5274,7 @@ TEST_CASE("Test_Material_Validator_Loss_Not_Positive_Inside_Span", "[material-va
     CHECK_FALSE(verdict.valid);
 }
 
-TEST_CASE("Test_Material_Validator_FeSi_Envelope_Covers_Micrometals_200C_Grades", "[material-validator][abt-2229]") {
+TEST_CASE("Test_Material_Validator_FeSi_Envelope_Covers_Micrometals_200C_Grades", "[material-validator][abt-2229]" "[smoke-test]") {
     // ABT #2229: Micrometals Mix 60/61/63/65/66 are silicon-iron (Micrometals 2023 Iron Powder catalogue,
     // High Temperature table, printed p14). Their curve-fit workbook gives 3433 / 5247 / 3033 / 3982 / 2860
     // kW/m3 at 100 kHz / 100 mT, so the FeSi powder envelope's worst published grade is Mix 61, not
@@ -5391,7 +5391,7 @@ TEST_CASE("P63 is fitted from 500 kHz and matches ACME's 1 MHz point", "[physica
 // evaluated the Steinmetz fit outside its span (1 kHz for N87, fitted from 25 kHz; the whole band for the MHz
 // grades). Alf's decision: fit over the material's own fitted span, so every Steinmetz material exports, and
 // state that window in the netlist.
-TEST_CASE("Subcircuit core-loss network is fitted over the material's span", "[circuit][core-losses][export][abt-1456]") {
+TEST_CASE("Subcircuit core-loss network is fitted over the material's span", "[circuit][core-losses][export][abt-1456]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     settings.set_allow_material_data_extrapolation(false);  // the default is on since Alf, 2026-10-25
@@ -5512,7 +5512,7 @@ TEST_CASE("Core-loss frequency sweep carries the flyback's magnetizing DC", "[sw
 // 100 kHz the DC solve has two fixed points: mu = 51.7 at 449 A/m, inside the table, and the saturated mu = 1 at
 // 5885 A/m. Plain iteration from the unbiased permeability stepped past the table end (647 A/m) in its first
 // move and settled on mu = 1, so the sweep reported a saturated core and no loss.
-TEST_CASE("Flyback DC operating point stays on the material's DC-bias table when a root lies there", "[sweeper][core-losses][magnetizing-inductance][abt-1809]") {
+TEST_CASE("Flyback DC operating point stays on the material's DC-bias table when a root lies there", "[sweeper][core-losses][magnetizing-inductance][abt-1809]" "[smoke-test]") {
     settings.reset();
     clear_databases();
     std::vector<int64_t> numberTurns = {20, 20};
@@ -5609,7 +5609,7 @@ TEST_CASE("Core-loss series resistance is continuous in the equivalent turns", "
 // ABT #1529: how many temperature coefficients a range carries is decided by the range's own
 // points. The fitter decided it from the whole data set, so Micrometals Mix 52 (22.2 C and 25 C
 // overall, one temperature per range) got a full quadratic ct per range: ct(100 C) = -2,085,899.
-TEST_CASE("Calculate_Steinmetz_Coefficients_Temperature_Per_Range", "[physical-model][core-losses][steinmetz-fit][abt-1529]") {
+TEST_CASE("Calculate_Steinmetz_Coefficients_Temperature_Per_Range", "[physical-model][core-losses][steinmetz-fit][abt-1529]" "[smoke-test]") {
     const double k = 2.0, alpha = 1.5, beta = 2.7;
     auto makePoint = [&](double frequency, double peak, double temperature, double factor) {
         json pointJson;
@@ -5977,7 +5977,7 @@ TEST_CASE("A line-cycle magnetizing current on its own grid is split with the fl
     settings.reset();
 }
 
-TEST_CASE("The envelope of a resampled line-cycle record is the line envelope", "[physical-model][core-losses][line-cycle-core-losses][smoke-test]") {
+TEST_CASE("The envelope of a resampled line-cycle record is the line envelope", "[physical-model][core-losses][line-cycle-core-losses]") {
     // MKF processes a line-cycle record on a uniform grid of a few samples per switching cycle, so the
     // record's valleys fall between samples and each cycle's average carries a residue of its ripple.
     // That residue alternates from cycle to cycle; the envelope priced from it must still be the line
@@ -6010,7 +6010,7 @@ TEST_CASE("The envelope of a resampled line-cycle record is the line envelope", 
     settings.reset();
 }
 
-TEST_CASE("The line envelope's span check follows allowMaterialDataExtrapolation", "[physical-model][core-losses][line-cycle-core-losses][material-extrapolation][smoke-test]") {
+TEST_CASE("The line envelope's span check follows allowMaterialDataExtrapolation", "[physical-model][core-losses][line-cycle-core-losses][material-extrapolation]") {
     // 3C95's Steinmetz ranges start at 25 kHz: a PFC record's switching cycles are in span, its 60 Hz
     // envelope is not. The envelope goes through the same span check as every other Steinmetz lookup, so
     // it throws with the flag off, is extrapolated with a WARNING with it on, and throws again inside an
@@ -6115,7 +6115,7 @@ TEST_CASE("Test_Loss_Factor_Interpolation_Stays_Between_Neighbouring_Points_Near
     CHECK_THAT(CoreLossesLossFactorModel::get_loss_factor(n4, 2113489.04), Catch::Matchers::WithinRel(2.5096, 1e-3));
 }
 
-TEST_CASE("Test_Core_Losses_Renamed_Library_Material_Priced_By_Its_Own_Data", "[physical-model][core-losses][abt-1911]") {
+TEST_CASE("Test_Core_Losses_Renamed_Library_Material_Priced_By_Its_Own_Data", "[physical-model][core-losses][abt-1911]" "[smoke-test]") {
     // CoreLosses picks the loss model from the methods of the material it is handed, not from the
     // library entry of the same name: a copy of a library material under a name the library does not
     // know (a user's material, a renamed copy) is priced exactly like the library material. Before

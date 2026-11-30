@@ -32,7 +32,7 @@ using namespace OpenMagnetics;
 using json = nlohmann::json;
 
 namespace {
-    TEST_CASE("Test_Expand_Magnetic", "[constructive-model][mas][smoke-test]") {
+    TEST_CASE("Test_Expand_Magnetic", "[constructive-model][mas]") {
 
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "example_basic.json");
         auto mas = OpenMagneticsTesting::mas_loader(path.string());
@@ -45,7 +45,7 @@ namespace {
 
     }
 
-    TEST_CASE("Test_Load_Mas_With_Microsign_In_Wire_Name", "[constructive-model][mas][encoding][smoke-test]") {
+    TEST_CASE("Test_Load_Mas_With_Microsign_In_Wire_Name", "[constructive-model][mas][encoding]") {
         // This test verifies that files containing the micro sign (µ) character in wire names
         // are loaded correctly across platforms (Windows/Linux encoding differences)
         auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "test_microsign_encoding.json");

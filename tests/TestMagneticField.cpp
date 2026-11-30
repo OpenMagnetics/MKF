@@ -63,7 +63,7 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Magnetic_Field_Frequencies", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_Frequencies", "[physical-model][magnetic-field]") {
         numberTurns = {2};
         numberParallels = {1};
         turnsRatios = {};
@@ -94,7 +94,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Magnetic_Field_One_Turn_Round", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_One_Turn_Round", "[physical-model][magnetic-field]") {
 
         numberTurns = {1};
         numberParallels = {1};
@@ -166,7 +166,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Same_Current", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Same_Current", "[physical-model][magnetic-field]") {
         numberTurns = {2};
         numberParallels = {1};
         turnsRatios = {};
@@ -204,7 +204,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Opposite_Current", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Opposite_Current", "[physical-model][magnetic-field]") {
         numberTurns = {1, 1};
         numberParallels = {1, 1};
         turnsRatios = {1};
@@ -242,7 +242,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Opposite_Current_Lammeraner", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_Two_Turns_Round_Opposite_Current_Lammeraner", "[physical-model][magnetic-field]") {
         numberTurns = {1, 1};
         numberParallels = {1, 1};
         turnsRatios = {1};
@@ -289,7 +289,7 @@ namespace {
         settings.reset();
     }
 
-    TEST_CASE("Test_Magnetic_Image_Method", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Image_Method", "[physical-model][magnetic-field]") {
         gapping = OpenMagneticsTesting::get_residual_gap();
         coreShape = "P 9/5";
         std::vector<int64_t> numberTurns = {1};
@@ -347,7 +347,7 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Magnetic_Field_One_Turn_Rectangular", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_One_Turn_Rectangular", "[physical-model][magnetic-field]") {
         numberTurns = {1};
         numberParallels = {1};
         turnsRatios = {};
@@ -436,7 +436,7 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Magnetic_Field_One_Turn_Foil", "[physical-model][magnetic-field][smoke-test]") {
+    TEST_CASE("Test_Magnetic_Field_One_Turn_Foil", "[physical-model][magnetic-field]") {
         numberTurns = {1};
         numberParallels = {1};
         turnsRatios = {};
@@ -529,7 +529,7 @@ namespace {
     // and each foil turn is a strip that screens the field crossing it -- the wall correction too, split by the wall it
     // answers. At 10 Hz a foil barely screens (W t / (pi delta^2) ~ 1e-4), so it must read the field of the same turns
     // as rectangles (no strips); at 1 MHz the field between two foils is the screened one, and differs.
-    TEST_CASE("Test_Magnetic_Field_Foil_Screening_On_A_Round_Post", "[physical-model][magnetic-field][axisymmetric]") {
+    TEST_CASE("Test_Magnetic_Field_Foil_Screening_On_A_Round_Post", "[physical-model][magnetic-field][axisymmetric]" "[smoke-test]") {
         auto fieldBetweenFoils = [&](WireType wireType, double testFrequency) {
             numberTurns = {3};
             numberParallels = {1};
@@ -617,7 +617,7 @@ namespace {
     // so the field is parallel to them and set only by the ampere-turns enclosed — H = MMF / b,
     // with no distance dependence at all. These assertions pin exactly that, because it is what
     // separates his model from the 2D ones next to it.
-    TEST_CASE("Test_Magnetic_Field_Dowell_Staircase", "[physical-model][magnetic-field][dowell]") {
+    TEST_CASE("Test_Magnetic_Field_Dowell_Staircase", "[physical-model][magnetic-field][dowell]" "[smoke-test]") {
         settings.reset();
         auto model = MagneticField::factory(MagneticFieldStrengthModels::DOWELL);
         REQUIRE(model != nullptr);
@@ -1191,7 +1191,7 @@ namespace {
     // (one and two mirror cells agree) and just inside a gapless wall the tangential H is that wall's ferrite sheet.
     // ABT #2267: LAMMERANER's finite-turn-length factor L / hypot(L, d) is the conductor's own; an image (label "image",
     // the core's reply) keeps the pure 2-D field I / (2 pi d), so the image lattice stays neutral with the wall sheets.
-    TEST_CASE("Test_Magnetic_Field_Lammeraner_Images_Are_Two_Dimensional", "[physical-model][magnetic-field][mmf-boundary]") {
+    TEST_CASE("Test_Magnetic_Field_Lammeraner_Images_Are_Two_Dimensional", "[physical-model][magnetic-field][mmf-boundary]" "[smoke-test]") {
         MagneticFieldStrengthLammeranerModel model;
         const double turnLength = 0.02;
         const double distance = 0.01;
@@ -1304,7 +1304,7 @@ namespace {
 // centre post's two faces. They used to coincide at x = 0 with opposite currents and cancel, so every
 // central gap returned exactly zero. Beside the post's +x face the field must point the way Roshen's
 // mouth field does (both are a positive gap MMF's fringing field there).
-TEST_CASE("Sullivan fringing field of a central-leg gap is not zero", "[physical-model][magnetic-field][fringing][abt-1466]") {
+TEST_CASE("Sullivan fringing field of a central-leg gap is not zero", "[physical-model][magnetic-field][fringing][abt-1466]" "[smoke-test]") {
     settings.reset();
     auto core = OpenMagneticsTesting::get_quick_core("E 42/21/15", OpenMagneticsTesting::get_ground_gap(1e-3), 1, "3C97");
     std::optional<CoreGap> mainGap;
@@ -1398,7 +1398,7 @@ TEST_CASE("Test_Axisymmetric_Window_Gap_Mouth_Is_Met_On_The_Post_Face", "[physic
     CHECK_THAT(window.correction_field(correction, 11.35e-3 - 2e-6, 5e-3).second, Catch::Matchers::WithinRel(1000.0 * 0.82e-3 / 22e-3, 0.05));
 }
 
-TEST_CASE("Test_Gmres_Batch_Throws_When_The_Operator_Returns_NaN", "[magnetic-field][gmres]") {
+TEST_CASE("Test_Gmres_Batch_Throws_When_The_Operator_Returns_NaN", "[magnetic-field][gmres]" "[smoke-test]") {
     // ABT #2384: an operator product that is NaN passed "nextNorm != 0" but not "nextNorm > 0", so the next Arnoldi step
     // read a basis vector that was never stored (an out-of-bounds read, seen as a crash in the WASM engine). It must throw.
     using Complex = std::complex<double>;

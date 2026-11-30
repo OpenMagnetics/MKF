@@ -47,7 +47,7 @@ std::vector<Core> first_concentric_test_cores(size_t count) {
 } // namespace
 
 TEST_CASE("Core adviser: a heatsink without its interface resistance stops the advise with that message",
-          "[adviser][core-adviser][available-cores][temperature][abt-2376]") {
+          "[adviser][core-adviser][available-cores][temperature][abt-2376]" "[smoke-test]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
     clear_databases();

@@ -39,7 +39,7 @@ auto masPath = std::filesystem::path{ std::source_location::current().file_name(
 std::string filePath = std::source_location::current().file_name();
 double maximumError = 0.05;
 
-TEST_CASE("E_55_21", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("E_55_21", "[constructive-model][core][processed-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -72,7 +72,7 @@ TEST_CASE("E_55_21", "[constructive-model][core][processed-description][smoke-te
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("E_55_28_21", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("E_55_28_21", "[constructive-model][core][processed-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_28_21_3C95_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -104,7 +104,7 @@ TEST_CASE("E_55_28_21", "[constructive-model][core][processed-description][smoke
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("E_19_8_5", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("E_19_8_5", "[constructive-model][core][processed-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_19_8_5_N87_substractive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -136,7 +136,7 @@ TEST_CASE("E_19_8_5", "[constructive-model][core][processed-description][smoke-t
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("ETD_39_20_13", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("ETD_39_20_13", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_ETD_39_20_13_N97_substractive";
@@ -169,7 +169,7 @@ TEST_CASE("ETD_39_20_13", "[constructive-model][core][processed-description][smo
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("ETD_19_14_8", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("ETD_19_14_8", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_ETD_19_14_8_N97_substractive";
@@ -202,7 +202,7 @@ TEST_CASE("ETD_19_14_8", "[constructive-model][core][processed-description][smok
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("ETD_54_28_19", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("ETD_54_28_19", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_ETD_54_28_19_N97_substractive";
@@ -235,7 +235,7 @@ TEST_CASE("ETD_54_28_19", "[constructive-model][core][processed-description][smo
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("ER_54_18_18", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("ER_54_18_18", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_ER_54_18_18_N97_substractive";
@@ -268,7 +268,7 @@ TEST_CASE("ER_54_18_18", "[constructive-model][core][processed-description][smok
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("ER_18_3_10", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("ER_18_3_10", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_ER_18_3_10_N97_substractive";
@@ -301,7 +301,7 @@ TEST_CASE("ER_18_3_10", "[constructive-model][core][processed-description][smoke
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("E_102_20_38", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("E_102_20_38", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_E_102_20_38_N97_substractive";
@@ -337,7 +337,7 @@ TEST_CASE("E_102_20_38", "[constructive-model][core][processed-description][smok
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("E_14_3_5_5", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("E_14_3_5_5", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_E_14_3.5_5_N97_substractive";
@@ -373,7 +373,7 @@ TEST_CASE("E_14_3_5_5", "[constructive-model][core][processed-description][smoke
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("EL_25_4_3", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EL_25_4_3", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_E_25_4.3_N97_substractive";
@@ -408,7 +408,7 @@ TEST_CASE("EL_25_4_3", "[constructive-model][core][processed-description][smoke-
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("EL_11_2", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EL_11_2", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_E_11_2_N97_substractive";
@@ -443,7 +443,7 @@ TEST_CASE("EL_11_2", "[constructive-model][core][processed-description][smoke-te
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("EC_70", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EC_70", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EC_70_N97_substractive";
@@ -476,7 +476,7 @@ TEST_CASE("EC_70", "[constructive-model][core][processed-description][smoke-test
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EFD_10_5_3", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EFD_10_5_3", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EFD_10_5_3_N97_substractive";
@@ -511,7 +511,7 @@ TEST_CASE("EFD_10_5_3", "[constructive-model][core][processed-description][smoke
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("EFD_30_15_9", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EFD_30_15_9", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EFD_30_15_9_N97_substractive";
@@ -546,7 +546,7 @@ TEST_CASE("EFD_30_15_9", "[constructive-model][core][processed-description][smok
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("EQ_30_8_20", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EQ_30_8_20", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EQ_30_8_20_N97_substractive";
@@ -579,7 +579,7 @@ TEST_CASE("EQ_30_8_20", "[constructive-model][core][processed-description][smoke
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EPX_10", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EPX_10", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EPX_10_N97_substractive";
@@ -613,7 +613,7 @@ TEST_CASE("EPX_10", "[constructive-model][core][processed-description][smoke-tes
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EPX_7", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EPX_7", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EPX_7_N97_substractive";
@@ -643,7 +643,7 @@ TEST_CASE("EPX_7", "[constructive-model][core][processed-description][smoke-test
     REQUIRE(core.get_processed_description()->get_columns()[1].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EPO_13", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EPO_13", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EPO_13_N97_substractive";
@@ -677,7 +677,7 @@ TEST_CASE("EPO_13", "[constructive-model][core][processed-description][smoke-tes
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("LP_42_25_15_8", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("LP_42_25_15_8", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_LP_42_25_15_8_N97_substractive";
@@ -711,7 +711,7 @@ TEST_CASE("LP_42_25_15_8", "[constructive-model][core][processed-description][sm
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EP_7", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EP_7", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EP_7_N97_substractive";
@@ -744,7 +744,7 @@ TEST_CASE("EP_7", "[constructive-model][core][processed-description][smoke-test]
     REQUIRE(core.get_processed_description()->get_columns()[1].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("EP_20", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("EP_20", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_EP_20_N97_substractive";
@@ -777,7 +777,7 @@ TEST_CASE("EP_20", "[constructive-model][core][processed-description][smoke-test
     REQUIRE(core.get_processed_description()->get_columns()[1].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("RM_14", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("RM_14", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_RM_14_N97_substractive";
@@ -808,7 +808,7 @@ TEST_CASE("RM_14", "[constructive-model][core][processed-description][smoke-test
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("RM_7LP", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("RM_7LP", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_RM_7LP_N97_substractive";
@@ -848,7 +848,7 @@ TEST_CASE("RM_7LP", "[constructive-model][core][processed-description][smoke-tes
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("PQ_20_16", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("PQ_20_16", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_PQ_20_16_N97_substractive";
@@ -879,7 +879,7 @@ TEST_CASE("PQ_20_16", "[constructive-model][core][processed-description][smoke-t
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("PQ_107_87", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("PQ_107_87", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_PQ_107_87_N97_substractive";
@@ -910,7 +910,7 @@ TEST_CASE("PQ_107_87", "[constructive-model][core][processed-description][smoke-
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("PM_114_93", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("PM_114_93", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_PM_114_93_N97_substractive";
@@ -941,7 +941,7 @@ TEST_CASE("PM_114_93", "[constructive-model][core][processed-description][smoke-
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("P_150_30", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("P_150_30", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_P_150_30_N97_substractive";
@@ -972,7 +972,7 @@ TEST_CASE("P_150_30", "[constructive-model][core][processed-description][smoke-t
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("P_11_7", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("P_11_7", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_P_11_7_N97_substractive";
@@ -1003,7 +1003,7 @@ TEST_CASE("P_11_7", "[constructive-model][core][processed-description][smoke-tes
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("P_7_4", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("P_7_4", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_P_7_4_N97_substractive";
@@ -1034,7 +1034,7 @@ TEST_CASE("P_7_4", "[constructive-model][core][processed-description][smoke-test
     REQUIRE(core.get_processed_description()->get_columns()[2].get_shape() == ColumnShape::IRREGULAR);
 }
 
-TEST_CASE("U_79_129_31", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("U_79_129_31", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_U_79_129_31_N97_substractive";
@@ -1066,7 +1066,7 @@ TEST_CASE("U_79_129_31", "[constructive-model][core][processed-description][smok
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("U_26_22_16", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("U_26_22_16", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_U_26_22_16_N97_substractive";
@@ -1098,7 +1098,7 @@ TEST_CASE("U_26_22_16", "[constructive-model][core][processed-description][smoke
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("UR_48_39_17", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("UR_48_39_17", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_UR_48_39_17_N97_substractive";
@@ -1130,7 +1130,7 @@ TEST_CASE("UR_48_39_17", "[constructive-model][core][processed-description][smok
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("UR_70_33_17", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("UR_70_33_17", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_UR_70_33_17_N97_substractive";
@@ -1161,7 +1161,7 @@ TEST_CASE("UR_70_33_17", "[constructive-model][core][processed-description][smok
     REQUIRE(core.get_processed_description()->get_columns()[1].get_shape() == ColumnShape::ROUND);
 }
 
-TEST_CASE("UR_55_39_36", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("UR_55_39_36", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_UR_55_39_36_N97_substractive";
@@ -1193,7 +1193,7 @@ TEST_CASE("UR_55_39_36", "[constructive-model][core][processed-description][smok
           ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("UR_64_40_20", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("UR_64_40_20", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_UR_64_40_20_N97_substractive";
@@ -1224,7 +1224,7 @@ TEST_CASE("UR_64_40_20", "[constructive-model][core][processed-description][smok
     REQUIRE(core.get_processed_description()->get_columns()[1].get_shape() == ColumnShape::ROUND);
 }
 
-TEST_CASE("UT_20", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("UT_20", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_UT_20_N97";
@@ -1297,7 +1297,7 @@ TEST_CASE("UT_20_Columns_Are_The_Wound_Leg_F_And_The_Return_Leg", "[constructive
     CHECK_THAT(effective.get_effective_length() * 1e3, Catch::Matchers::WithinAbs(53.20, 0.005));
 }
 
-TEST_CASE("T_40_24_16", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("T_40_24_16", "[constructive-model][core][processed-description]") {
     json coreJson;
     coreJson["functionalDescription"] = json();
     coreJson["name"] = "core_T_40_24_16_N97_substractive";
@@ -1325,7 +1325,7 @@ TEST_CASE("T_40_24_16", "[constructive-model][core][processed-description][smoke
     REQUIRE(core.get_processed_description()->get_columns()[0].get_shape() == ColumnShape::RECTANGULAR);
 }
 
-TEST_CASE("Core_Processed_Description_Web_0", "[constructive-model][core][processed-description][bug][smoke-test]") {
+TEST_CASE("Core_Processed_Description_Web_0", "[constructive-model][core][processed-description][bug]") {
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 0.000123, \"coordinates\": "
         "[0.0, 0.0, 0.0], \"distanceClosestNormalSurface\": 0.01455, \"length\": 0.0001, \"sectionDimensions\": "
@@ -1344,7 +1344,7 @@ TEST_CASE("Core_Processed_Description_Web_0", "[constructive-model][core][proces
     REQUIRE(core.get_processed_description()->get_columns().size() == 2u);
 }
 
-TEST_CASE("Core_Processed_Description_Web_1", "[constructive-model][core][processed-description][bug][smoke-test]") {
+TEST_CASE("Core_Processed_Description_Web_1", "[constructive-model][core][processed-description][bug]") {
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [], \"material\": \"3C97\", "
         "\"numberStacks\": 1, \"shape\": {\"aliases\": [], \"dimensions\": {\"A\": 0.0308, \"B\": 0.0264, \"C\": "
@@ -1357,7 +1357,7 @@ TEST_CASE("Core_Processed_Description_Web_1", "[constructive-model][core][proces
     auto functionalDescription = core.get_functional_description();
 }
 
-TEST_CASE("Test_Core_All_Shapes", "[constructive-model][core][processed-description][smoke-test]") {
+TEST_CASE("Test_Core_All_Shapes", "[constructive-model][core][processed-description]") {
     settings.set_use_toroidal_cores(true);
     auto shapeNames = get_core_shape_names();
     for (auto shapeName : shapeNames) {
@@ -1411,7 +1411,7 @@ TEST_CASE("Core_Processed_Description_Web_2", "[constructive-model][core][proces
     REQUIRE(functionalDescription.get_gapping().size() == gapping.size());
 }
 
-TEST_CASE("E_19_8_5_Geometrical_Description", "[constructive-model][core][geometrical-description][smoke-test]") {
+TEST_CASE("E_19_8_5_Geometrical_Description", "[constructive-model][core][geometrical-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_19_8_5_N87_substractive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1431,7 +1431,7 @@ TEST_CASE("E_19_8_5_Geometrical_Description", "[constructive-model][core][geomet
     REQUIRE(geometrical_description[1].get_type() == CoreGeometricalDescriptionElementType::HALF_SET);
 }
 
-TEST_CASE("E_55_21_GeometricalDescription", "[constructive-model][core][geometrical-description][smoke-test]") {
+TEST_CASE("E_55_21_GeometricalDescription", "[constructive-model][core][geometrical-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1456,7 +1456,7 @@ TEST_CASE("E_55_21_GeometricalDescription", "[constructive-model][core][geometri
     REQUIRE(geometrical_description[6].get_type() == CoreGeometricalDescriptionElementType::SPACER);
 }
 
-TEST_CASE("T_40_24_16_2", "[constructive-model][core][geometrical-description][smoke-test]") {
+TEST_CASE("T_40_24_16_2", "[constructive-model][core][geometrical-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_T_40_24_16_N97.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1472,7 +1472,7 @@ TEST_CASE("T_40_24_16_2", "[constructive-model][core][geometrical-description][s
     REQUIRE(geometrical_description.size() == 1u);
 }
 
-TEST_CASE("Core_Web_0", "[constructive-model][core][geometrical-description][smoke-test]") {
+TEST_CASE("Core_Web_0", "[constructive-model][core][geometrical-description]") {
     auto coreJson = json::parse(R"(
         {"name": "Custom_0", "functionalDescription": {"gapping": [{"area": 0.000114, "coordinates":
         [0.0, -0.00425, 0.0], "distanceClosestNormalSurface": 0.004201, "length": 0.0001,
@@ -1507,7 +1507,7 @@ TEST_CASE("Core_Web_0", "[constructive-model][core][geometrical-description][smo
     REQUIRE(geometrical_description[1].get_type() == CoreGeometricalDescriptionElementType::HALF_SET);
 }
 
-TEST_CASE("Test_Core_Geometrical_Description_Web_1", "[constructive-model][core][geometrical-description][smoke-test]") {
+TEST_CASE("Test_Core_Geometrical_Description_Web_1", "[constructive-model][core][geometrical-description]") {
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 0.000135, \"coordinates\": "
         "[0.0, 0.0078, 0.0], \"distanceClosestNormalSurface\": 0.00515, \"length\": 0.0001, \"sectionDimensions\": "
@@ -1540,7 +1540,7 @@ TEST_CASE("Test_Core_Geometrical_Description_Web_1", "[constructive-model][core]
     REQUIRE(geometrical_description[1].get_type() == CoreGeometricalDescriptionElementType::HALF_SET);
 }
 
-TEST_CASE("E_55_21_all_gaps_residual", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("E_55_21_all_gaps_residual", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1565,7 +1565,7 @@ TEST_CASE("E_55_21_all_gaps_residual", "[constructive-model][core][functional-de
           -(*functionalDescription.get_gapping()[2].get_coordinates())[0]);
 }
 
-TEST_CASE("E_55_21_central_gap", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("E_55_21_central_gap", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1589,7 +1589,7 @@ TEST_CASE("E_55_21_central_gap", "[constructive-model][core][functional-descript
           -(*functionalDescription.get_gapping()[2].get_coordinates())[0]);
 }
 
-TEST_CASE("E_55_21_gap_all_columns", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("E_55_21_gap_all_columns", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1616,7 +1616,7 @@ TEST_CASE("E_55_21_gap_all_columns", "[constructive-model][core][functional-desc
           -(*functionalDescription.get_gapping()[2].get_coordinates())[0]);
 }
 
-TEST_CASE("E_55_21_central_distributed_gap_even", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("E_55_21_central_distributed_gap_even", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1649,7 +1649,7 @@ TEST_CASE("E_55_21_central_distributed_gap_even", "[constructive-model][core][fu
           -(*functionalDescription.get_gapping()[3].get_coordinates())[0]);
 }
 
-TEST_CASE("E_55_21_central_distributed_gap_odd", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("E_55_21_central_distributed_gap_odd", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -1691,7 +1691,7 @@ TEST_CASE("E_55_21_central_distributed_gap_odd", "[constructive-model][core][fun
           -(*functionalDescription.get_gapping()[4].get_coordinates())[0]);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_0", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_0", "[constructive-model][core][functional-description][bug]") {
     auto coreJson = json::parse(
         ""
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [], \"material\": \"3C97\", \"shape\": "
@@ -1712,7 +1712,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_0", "[constructive-model][core][
     CHECK(effectiveParameters.get_effective_volume() > 0);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_1", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_1", "[constructive-model][core][functional-description][bug]") {
     // Tests that a missaligned gapping get recalculated
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 0.000123, \"coordinates\": "
@@ -1747,7 +1747,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_1", "[constructive-model][core][
     REQUIRE((*functionalDescription.get_gapping()[1].get_coordinates())[2] != 0);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_2", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_2", "[constructive-model][core][functional-description][bug]") {
     // Tests that a distributed but aligned gapping does not get recalculated
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 1.5e-05, \"coordinates\": "
@@ -1781,7 +1781,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_2", "[constructive-model][core][
     REQUIRE((*functionalDescription.get_gapping()[2].get_coordinates())[2] != 0);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_3", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_3", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 1.5e-05, \"coordinates\": "
@@ -1805,7 +1805,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_3", "[constructive-model][core][
     CHECK(effectiveParameters.get_effective_volume() > 0);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_4", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_4", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(
         "{\"name\": \"default\", \"functionalDescription\": {\"gapping\": [{\"area\": 0.000175, \"coordinates\": "
@@ -1833,7 +1833,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_4", "[constructive-model][core][
     CHECK(effectiveParameters.get_effective_volume() > 0);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_5", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_5", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(
         "{\"name\": \"dummy\", \"functionalDescription\": {\"gapping\": [{\"length\": 0.001, \"type\": "
@@ -1878,7 +1878,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_5", "[constructive-model][core][
     }
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_6", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_6", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(
         "{\"name\": \"My Core test 2\", \"functionalDescription\": {\"gapping\": [{\"area\": 0.000199, "
@@ -1902,7 +1902,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_6", "[constructive-model][core][
     REQUIRE(functionalDescription.get_gapping().size() == 2u);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_7", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_7", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(R"({"name":"My Core","functionalDescription":{"coating":null,"gapping":[{"area":0.000057,"coordinates":[0,0,0],"distanceClosestNormalSurface":0.010097499999999999,"distanceClosestParallelSurface":0.005050000000000001,"length":0.000005,"sectionDimensions":[0.0085,0.0085],"shape":"round","type":"residual"},{"area":0.000028,"coordinates":[0.01075,0,0],"distanceClosestNormalSurface":0.010097499999999999,"distanceClosestParallelSurface":0.005050000000000001,"length":0.000005,"sectionDimensions":[0.0029,0.0085],"shape":"irregular","type":"residual"},{"area":0.000028,"coordinates":[-0.01075,0,0],"distanceClosestNormalSurface":0.010097499999999999,"distanceClosestParallelSurface":0.005050000000000001,"length":0.000005,"sectionDimensions":[0.0029,0.0085],"shape":"irregular","type":"residual"}],"material":"3C97","numberStacks":1,"shape":{"aliases":[],"dimensions":{"A":0.0576,"B":0.028399999999999998,"C":0.0155,"D":0.016,"H":0.0159,"G":0},"family":"ur","familySubtype":"2","name":"UR 57/28/16","type":"standard"},"type":"twoPieceSet"}})");
 
@@ -1912,7 +1912,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_7", "[constructive-model][core][
     REQUIRE(functionalDescription.get_gapping().size() == 2u);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_8", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_8", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(R"({"functionalDescription": {"type": "twoPieceSet", "material": "3C97", "shape": "U 80/150/30", "gapping": [{"length": 0.003, "type": "additive", "coordinates": [0, 0, 0 ] }, {"length": 0.003, "type": "additive", "coordinates": [0.0595, 0, 0 ] } ], "numberStacks": 1 }, "name": "My Core", "geometricalDescription": null, "processedDescription": null })");
 
@@ -1922,7 +1922,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_8", "[constructive-model][core][
     REQUIRE(functionalDescription.get_gapping().size() == 2u);
 }
 
-TEST_CASE("Test_Core_Functional_Description_Web_9", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Functional_Description_Web_9", "[constructive-model][core][functional-description][bug]") {
     Core core = json::parse(R"({"distributorsInfo":[{"cost":1.17,"country":"USA","distributedArea":"International","email":null,"link":"https://www.digikey.com/en/products/detail/ferroxcube/E18-4-10-R-3F36/7041469","name":"Digi-Key","phone":null,"quantity":7063,"reference":"1779-1009-ND","updatedAt":"05/10/2023"},{"cost":null,"country":"UK","distributedArea":"International","email":null,"link":"https://www.shop.gatewaycando.com/magnetics/cores","name":"Gateway","phone":null,"quantity":5,"reference":"E18/4/10/R-3F36","updatedAt":"05/10/2023"}],"functionalDescription":{"coating":null,"gapping":[{"area":0.00004,"coordinates":[0,0,0],"distanceClosestNormalSurface":0.0019975,"distanceClosestParallelSurface":0.005,"length":0.000005,"sectionDimensions":[0.004,0.01],"shape":"rectangular","type":"residual"},{"area":0.000021,"coordinates":[0.008,0,0],"distanceClosestNormalSurface":0.0019975,"distanceClosestParallelSurface":0.005,"length":0.000005,"sectionDimensions":[0.002001,0.01],"shape":"rectangular","type":"residual"},{"area":0.000021,"coordinates":[-0.008,0,0],"distanceClosestNormalSurface":0.0019975,"distanceClosestParallelSurface":0.005,"length":0.000005,"sectionDimensions":[0.002001,0.01],"shape":"rectangular","type":"residual"}],"material":{"bhCycle":null,"coerciveForce":[{"magneticField":32,"magneticFluxDensity":0,"temperature":100},{"magneticField":37,"magneticFluxDensity":0,"temperature":25}],"curieTemperature":230,"density":4750,"family":"3F","heatCapacity":{"excludeMaximum":null,"excludeMinimum":null,"maximum":800,"minimum":700,"nominal":null},"heatConductivity":{"excludeMaximum":null,"excludeMinimum":null,"maximum":5,"minimum":3.5,"nominal":null},"manufacturerInfo":{"cost":null,"datasheetUrl":null,"family":null,"name":"Ferroxcube","reference":null,"status":null},"material":"ferrite","name":"3F36","permeability":{"amplitude":null,"initial":[{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":-40,"tolerance":null,"value":1577},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":-30,"tolerance":null,"value":1590},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":-20,"tolerance":null,"value":1611},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":-10,"tolerance":null,"value":1633},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":0,"tolerance":null,"value":1657},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":10,"tolerance":null,"value":1683},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":20,"tolerance":null,"value":1710},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":30,"tolerance":null,"value":1767},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":40,"tolerance":null,"value":1792},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":50,"tolerance":null,"value":1818},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":60,"tolerance":null,"value":1842},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":70,"tolerance":null,"value":1780},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":80,"tolerance":null,"value":1794},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":90,"tolerance":null,"value":1807},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":100,"tolerance":null,"value":1818},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":110,"tolerance":null,"value":1893},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":120,"tolerance":null,"value":1897},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":130,"tolerance":null,"value":1901},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":140,"tolerance":null,"value":1907},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":150,"tolerance":null,"value":1848},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":160,"tolerance":null,"value":1855},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":170,"tolerance":null,"value":1865},{"frequency":10000,"magneticFieldDcBias":null,"magneticFluxDensityPeak":null,"modifiers":null,"temperature":180,"tolerance":null,"value":1878}]},"remanence":[{"magneticField":0,"magneticFluxDensity":0.105,"temperature":100},{"magneticField":0,"magneticFluxDensity":0.125,"temperature":25}],"resistivity":[{"temperature":25,"value":12}],"saturation":[{"magneticField":1200,"magneticFluxDensity":0.42,"temperature":100},{"magneticField":1200,"magneticFluxDensity":0.52,"temperature":25}],"type":"commercial","volumetricLosses":{"default":[{"a":null,"b":null,"c":null,"coefficients":{"excessLossesCoefficient":1.82280296e-20,"resistivityFrequencyCoefficient":4.25672064e-28,"resistivityMagneticFluxDensityCoefficient":14.7587264,"resistivityOffset":6.465016450000001e-17,"resistivityTemperatureCoefficient":5.84938089e-16},"d":null,"method":"roshen","ranges":null,"referenceVolumetricLosses":null},{"a":null,"b":null,"c":null,"coefficients":null,"d":null,"method":"steinmetz","ranges":[{"alpha":1.43902,"beta":3.26718,"ct0":1.232717265,"ct1":0.010783518,"ct2":0.00008394600000000001,"k":6.83,"maximumFrequency":499999,"minimumFrequency":100000},{"alpha":2.19515,"beta":2.71986,"ct0":1.28161335,"ct1":0.011719438,"ct2":0.0000892639,"k":0.00011249900000000001,"maximumFrequency":800000,"minimumFrequency":500000},{"alpha":2.61053,"beta":2.49772,"ct0":1.010843873,"ct1":0.006141983,"ct2":0.0000611871,"k":2.23928e-7,"maximumFrequency":1200000,"minimumFrequency":800000}],"referenceVolumetricLosses":null}]}},"numberStacks":1,"shape":{"aliases":["ELP 18/4/10","E 18/4/10/R","E18/4","E18/8"],"dimensions":{"A":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.01835,"minimum":0.017650000000000002,"nominal":null},"B":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.0041,"minimum":0.0039000000000000003,"nominal":null},"C":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.0102,"minimum":0.0098,"nominal":null},"D":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.0021000000000000003,"minimum":0.0019,"nominal":null},"E":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.0143,"minimum":0.0137,"nominal":null},"F":{"excludeMaximum":null,"excludeMinimum":null,"maximum":0.0041,"minimum":0.0039000000000000003,"nominal":null}},"family":"planarE","familySubtype":null,"magneticCircuit":"open","name":"E 18/4/10/R","type":"standard"},"type":"twoPieceSet"},"geometricalDescription":null,"manufacturerInfo":{"cost":null,"datasheetUrl":null,"family":null,"name":"Ferroxcube","reference":"E18/4/10/R-3F36","status":"production"},"name":"E 18/4/10/R - 3F36 - Ungapped","processedDescription":{"columns":[{"area":0.00004,"coordinates":[0,0,0],"depth":0.01,"height":0.004,"minimumDepth":null,"minimumWidth":null,"shape":"rectangular","type":"central","width":0.004},{"area":0.000021,"coordinates":[0.008,0,0],"depth":0.01,"height":0.004,"minimumDepth":null,"minimumWidth":null,"shape":"rectangular","type":"lateral","width":0.002001},{"area":0.000021,"coordinates":[-0.008,0,0],"depth":0.01,"height":0.004,"minimumDepth":null,"minimumWidth":null,"shape":"rectangular","type":"lateral","width":0.002001}],"depth":0.01,"effectiveParameters":{"effectiveArea":0.00004,"effectiveLength":0.024283185307179586,"effectiveVolume":9.713274122871836e-7,"minimumArea":0.00004},"height":0.008,"width":0.018000000000000002,"windingWindows":[{"angle":null,"area":0.00002,"coordinates":[0.002,0],"height":0.004,"radialHeight":null,"width":0.005}]}})");
 
     auto magneticFluxDensity = core.get_magnetic_flux_density_saturation(25.0, false);
@@ -1941,7 +1941,7 @@ TEST_CASE("Test_Core_Functional_Description_Web_10", "[constructive-model][core]
     Core core(coreJson, true);
 }
 
-TEST_CASE("Missing_Core_Hermes", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Missing_Core_Hermes", "[constructive-model][core][functional-description][bug]") {
     // Check for segmentation fault
     auto coreJson = json::parse(R"({"functionalDescription": {"gapping": [], "material": "3C91", "numberStacks": 1, "shape": "P 11/7/I", "type": "twoPieceSet"}, "name": "temp"})");
     Core core(coreJson, true);
@@ -1955,7 +1955,7 @@ TEST_CASE("Missing_Core_Hermes", "[constructive-model][core][functional-descript
     CHECK(effectiveParameters.get_effective_volume() > 0);
 }
 
-TEST_CASE("Test_Core_Standard_Shape_Reference_By_Object", "[constructive-model][core][functional-description][bug][smoke-test]") {
+TEST_CASE("Test_Core_Standard_Shape_Reference_By_Object", "[constructive-model][core][functional-description][bug]") {
     // ABT #626: a core whose shape is a *reference* to the standard catalog given as a full
     // object ({"type": "standard", "family": <fam>, "name": <catalog name>}, no "dimensions" --
     // legal per core/shape.json, which does not require "dimensions") used to throw "bad
@@ -1997,7 +1997,7 @@ TEST_CASE("Test_Core_Standard_Shape_Reference_By_Object", "[constructive-model][
     }
 }
 
-TEST_CASE("Test_Core_Initial_Permeability", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("Test_Core_Initial_Permeability", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -2050,7 +2050,7 @@ TEST_CASE("Test_Core_Effective_Permeability", "[constructive-model][core][functi
     REQUIRE_THAT(expectedEffectivePermeability, Catch::Matchers::WithinAbs(effectivePermeability, expectedEffectivePermeability * maximumError));
 }
 
-TEST_CASE("Test_Core_Reluctance", "[constructive-model][core][functional-description][smoke-test]") {
+TEST_CASE("Test_Core_Reluctance", "[constructive-model][core][functional-description]") {
     auto coreFilePath = masPath + "samples/magnetic/core/core_E_55_21_N97_additive.json";
     std::ifstream json_file(coreFilePath);
 
@@ -2601,7 +2601,7 @@ namespace TestDrumCore {
     // consistent integrals it can never fall below the smallest of them. The drum flange c2 term was
     // copied from the pot core, which halves both c1 and c2 afterwards; the drum code halved only c1,
     // so c2 was doubled and Ae/Le came out 1-48 % low, below minimumArea on 83 catalogue shapes.
-    TEST_CASE("Test_Drum_Family_Effective_Area_Is_Not_Below_Minimum_Area", "[core][drum][drum-ring][drum-semishielded]") {
+    TEST_CASE("Test_Drum_Family_Effective_Area_Is_Not_Below_Minimum_Area", "[core][drum][drum-ring][drum-semishielded]" "[smoke-test]") {
         settings.reset();
         clear_databases();
         size_t checked = 0;
@@ -2696,7 +2696,7 @@ namespace TestDrumCore {
     // ABT #366/#362/#357: the 2D painter used to reconstruct a mirrored half-set for EVERY
     // non-toroidal family, drawing drums/drumRings/semi-shielded/molded as nonsense; they now
     // route to paint_drum_family_core. Smoke: each family paints a valid, non-empty SVG.
-    TEST_CASE("Test_Drum_Family_Core_Painter_Smoke", "[core][drum][drum-ring][drum-semishielded][molded][painter]") {
+    TEST_CASE("Test_Drum_Family_Core_Painter_Smoke", "[core][drum][drum-ring][drum-semishielded][molded][painter]" "[smoke-test]") {
         settings.reset();
         clear_databases();
         auto outputFilePath = std::filesystem::path{std::source_location::current().file_name()}
@@ -2904,7 +2904,7 @@ namespace TestMulticolumnWindows {
     // on the sections). Before the fix, re-processing collapsed 3 windows to 1, the coil's
     // section-derived window 2 then fell outside the core, and the thrown message blamed the
     // winding. Now the declared topology survives and the magnetic simulates.
-    TEST_CASE("Test_Core_Multicolumn_Mas_File_Simulates", "[core][multicolumn]") {
+    TEST_CASE("Test_Core_Multicolumn_Mas_File_Simulates", "[core][multicolumn]" "[smoke-test]") {
         settings.reset();
         auto path = std::filesystem::path{std::source_location::current().file_name()}
                         .parent_path().append("testData").append("multicolumn_e42_transformer.json");
@@ -3035,7 +3035,7 @@ TEST_CASE("Test_Catalogue_Core_With_Impossible_Gapping_Is_Refused_By_Name", "[co
 // mismatch is known. process_gap() itself must keep returning bare false: CoreAdviser sweeps
 // candidate gap lengths and depends on that bool to silently skip the ones that don't fit
 // (see the comment on the Core(json) constructor). process_gap_or_throw() is the loud variant.
-TEST_CASE("ABT680_Gap_Longer_Than_Column_Opening_Throws_Instead_Of_Returning_Null_Fields", "[core][gapping]") {
+TEST_CASE("ABT680_Gap_Longer_Than_Column_Opening_Throws_Instead_Of_Returning_Null_Fields", "[core][gapping]" "[smoke-test]") {
     // Same custom E+I geometry as the bug report, typed as the piece-and-plate set its EI family is
     // (ABT #2372): the column opening is the E's own leg length D, so the threshold is D, not the
     // 2*D the report measured on the mirrored E+E it was then processed as.
@@ -3697,7 +3697,7 @@ TEST_CASE("Unprocessed toroid still resolves its ring edge", "[core][coating][ab
 // The failure is SILENT, which is why it survived: a toroid wrongly typed twoPieceSet throws
 // bad_optional_access, while a UT returns entirely plausible numbers. It was found by
 // measuring a datasheet against the engine, not by anything failing.
-TEST_CASE("Test_Core_Type_UT_Is_Piece_And_Plate", "[core][core-type][smoke-test]") {
+TEST_CASE("Test_Core_Type_UT_Is_Piece_And_Plate", "[core][core-type]") {
     settings.reset();
 
     // The family cascade lives in Core(CoreShape, material) — the constructor that BUILDS a
@@ -3734,7 +3734,7 @@ TEST_CASE("Test_Core_Type_UT_Is_Piece_And_Plate", "[core][core-type][smoke-test]
 // Found by the heimdall CMC pipeline while adding ET 20 to MAS, immediately after the UT
 // fix — the same gap, one family over, which is why this test exists beside that one rather
 // than as an afterthought in it.
-TEST_CASE("Test_Core_Type_EI_Is_Piece_And_Plate", "[core][core-type][smoke-test]") {
+TEST_CASE("Test_Core_Type_EI_Is_Piece_And_Plate", "[core][core-type]") {
     settings.reset();
 
     // An EI core is an E piece closed by an I bar — the same construction as the UI already
@@ -3875,7 +3875,7 @@ TEST_CASE("Test_Molded_Region_Materials_Resolution", "[core][molded][abt-1002]")
 // ET 20 is published now (MAS e4b90d2, from ACME's ET core catalogue), so the assertion the EI
 // test above asks for can be made: a type-only check passes through a regression that keeps the
 // enum and changes the mirroring, which is exactly how the UT and EI gaps survived.
-TEST_CASE("Test_Core_Type_EI_Effective_Length_ET20", "[core][core-type][smoke-test]") {
+TEST_CASE("Test_Core_Type_EI_Effective_Length_ET20", "[core][core-type]") {
     settings.reset();
 
     auto coreShape = OpenMagnetics::find_core_shape_by_name("ET 20");
@@ -3957,7 +3957,7 @@ TEST_CASE("Test_Core_Type_DrumPlate_Is_Piece_And_Plate", "[core][core-type][smok
 
 // Data errors must not become plausible-looking cores — the same discipline drumSemishielded
 // applies to its shell envelope. Each of these is a geometry that cannot exist.
-TEST_CASE("Test_DrumPlate_Rejects_Impossible_Geometry", "[core][core-type][smoke-test]") {
+TEST_CASE("Test_DrumPlate_Rejects_Impossible_Geometry", "[core][core-type]") {
     settings.reset();
 
     auto build = [](std::map<std::string, Dimension> dimensions) {
@@ -3991,7 +3991,7 @@ TEST_CASE("Test_DrumPlate_Rejects_Impossible_Geometry", "[core][core-type][smoke
 // and the painter all branch on the family, so an H that only reached CorePiece::factory would be
 // mirrored as a two-piece set (twice the path) and skip the drum's air-return model. Each
 // assertion below is one of the doors an H shape can come in through.
-TEST_CASE("Test_H_Family_Is_A_Drum_Alias", "[core][core-type][drum][smoke-test]") {
+TEST_CASE("Test_H_Family_Is_A_Drum_Alias", "[core][core-type][drum]") {
     settings.reset();
     clear_databases();
 
@@ -4051,7 +4051,7 @@ TEST_CASE("Test_H_Family_Is_A_Drum_Alias", "[core][core-type][drum][smoke-test]"
 // (the catalogue gives most slab D/E/F only as a bound). The bands below are that acceptance,
 // set just outside the worst shipped row so they do not flap: le is within 7.7% on every row,
 // Ae within +23.4% (DS 26/16), Ve within 25.3%; the mean |Ae| error over all rows is 10.5%.
-TEST_CASE("Test_Slab_Cores_Match_Catalogue_Within_Accepted_Band", "[core][slab-core][smoke-test]") {
+TEST_CASE("Test_Slab_Cores_Match_Catalogue_Within_Accepted_Band", "[core][slab-core]") {
     settings.reset();
     clear_databases();
 
@@ -4111,7 +4111,7 @@ TEST_CASE("Test_Slab_Cores_Match_Catalogue_Within_Accepted_Band", "[core][slab-c
 }
 
 // The slab geometry refuses outlines that cannot exist rather than computing a number for them.
-TEST_CASE("Test_Slab_Core_Rejects_Impossible_Geometry", "[core][slab-core][smoke-test]") {
+TEST_CASE("Test_Slab_Core_Rejects_Impossible_Geometry", "[core][slab-core]") {
     settings.reset();
     auto build = [](std::map<std::string, Dimension> dimensions) {
         CoreShape shape;
@@ -4520,7 +4520,7 @@ TEST_CASE("Test_Piece_And_Plate_Gap_Reluctance_Models_Invalid_Against_A_Plate_Th
     settings.reset();
 }
 
-TEST_CASE("Test_Painter_Piece_And_Plate_Draws_Piece_And_Plate", "[support][painter][abt-2372]") {
+TEST_CASE("Test_Painter_Piece_And_Plate_Draws_Piece_And_Plate", "[support][painter][abt-2372]" "[smoke-test]") {
     settings.reset();
     auto magnetic = OpenMagneticsTesting::get_quick_magnetic(eiShape, OpenMagneticsTesting::get_ground_gap(gapLength), {10}, 1, "3C95");
     REQUIRE(magnetic.get_core().get_functional_description().get_type() == CoreType::PIECE_AND_PLATE);
