@@ -49,6 +49,8 @@ CMRC_DECLARE(coreLossesData);
 
 namespace OpenMagnetics {
 
+thread_local std::map<std::string, std::function<double(double)>> lossFactorInterps;
+
 namespace {
 
 // Duration of segment i of a piecewise-linear flux density waveform, for the core-loss models

@@ -48,7 +48,9 @@ inline const OpenMagnetics::Constants constants = OpenMagnetics::Constants();
 // initialized once (on whichever thread first touches it) and every other
 // thread reading `settings` would alias THAT thread's instance instead of
 // its own. Each thread's `settings` binds to its own Settings.
-inline thread_local OpenMagnetics::Settings& settings = OpenMagnetics::Settings::GetInstance();
+// Declared here, defined once in Utils.cpp: Apple's linker rejects an inline thread_local
+// used from several translation units (duplicate thread-local initialization routine).
+extern thread_local OpenMagnetics::Settings& settings;
 
 // ABT #113: the mutable memo caches below (_scorings, _inductanceFluxCache,
 // magneticsCache — and the interp memos in ComplexPermeability.h,
@@ -59,7 +61,9 @@ inline thread_local OpenMagnetics::Settings& settings = OpenMagnetics::Settings:
 // one would return). NOTE: they are NOT shared across threads — pre-warming
 // a cache on one thread does not benefit another, and anything loaded into
 // magneticsCache is only visible to the loading thread.
-inline thread_local std::map<OpenMagnetics::MagneticFilters, std::map<std::string, double>> _scorings;
+// Declared here, defined once in Utils.cpp: Apple's linker rejects an inline thread_local
+// used from several translation units (duplicate thread-local initialization routine).
+extern thread_local std::map<OpenMagnetics::MagneticFilters, std::map<std::string, double>> _scorings;
 
 // Per-adviser-invocation cache for the iterative
 // MagnetizingInductance::calculate_inductance_and_magnetic_flux_density

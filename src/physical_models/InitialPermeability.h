@@ -21,7 +21,9 @@ namespace OpenMagnetics {
 // catalog; per-thread copies are lock-free and semantically transparent).
 inline thread_local std::map<std::string, std::variant<double, tk::spline>> initialPermeabilityMagneticFieldDcBiasInterps;
 inline thread_local std::map<std::string, std::variant<double, tk::spline>> initialPermeabilityFrequencyInterps;
-inline thread_local std::map<std::string, std::function<double(double)>> initialPermeabilityTemperatureInterps;
+// Declared here, defined once in InitialPermeability.cpp: Apple's linker rejects an inline thread_local
+// used from several translation units (duplicate thread-local initialization routine).
+extern thread_local std::map<std::string, std::function<double(double)>> initialPermeabilityTemperatureInterps;
 
 class InitialPermeability {
 

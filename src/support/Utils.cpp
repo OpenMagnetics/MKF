@@ -116,6 +116,9 @@ static std::string load_ndjson_data(const std::string& resourcePath, std::option
 
 namespace OpenMagnetics {
 
+thread_local OpenMagnetics::Settings& settings = OpenMagnetics::Settings::GetInstance();
+thread_local std::map<OpenMagnetics::MagneticFilters, std::map<std::string, double>> _scorings;
+
 // ABT #113: freeze flag for the shared read-only catalogs (see the
 // THREAD-SAFETY CONTRACT in Utils.h). Atomic so workers can read it without
 // synchronization; only the orchestrating thread toggles it.

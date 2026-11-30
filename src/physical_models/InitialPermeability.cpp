@@ -34,6 +34,9 @@
 
 namespace OpenMagnetics {
 
+thread_local std::map<std::string, std::function<double(double)>> initialPermeabilityTemperatureInterps;
+thread_local curve_build::Scope curve_build::scope;
+
 double InitialPermeability::get_initial_permeability(std::string coreMaterialName,
                                                      std::optional<double> temperature,
                                                      std::optional<double> magneticFieldDcBias,

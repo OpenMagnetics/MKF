@@ -23,7 +23,9 @@ struct Scope {
     std::optional<std::vector<size_t>> temperatureIndexes;
 };
 
-inline thread_local Scope scope;
+// Declared here, defined once in InitialPermeability.cpp: Apple's linker rejects an inline thread_local
+// used from several translation units (duplicate thread-local initialization routine).
+extern thread_local Scope scope;
 
 inline bool same_temperature(double a, double b) {
     return std::memcmp(&a, &b, sizeof(double)) == 0;
