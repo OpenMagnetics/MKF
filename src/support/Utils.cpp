@@ -3871,13 +3871,18 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
     // exactly as a U two-piece set is (Alf, 2026-11-29). The planar E+plate sets that share the core type are not.
     const bool woundLikeTwoPieceSet = magnetic.get_mutable_core().get_type() == CoreType::TWO_PIECE_SET ||
                                       magnetic.get_mutable_core().get_shape_family() == CoreShapeFamily::UI;
+    // A rectangular or planar winding is not put on a quick former: an edgewise or flat coil is wound on the bare
+    // window (Alf, 2026-11-30), whichever way the former was asked for.
+    auto flatWire = [&magnetic]() {
+        return magnetic.get_wire(0).get_type() == WireType::RECTANGULAR || magnetic.get_wire(0).get_type() == WireType::PLANAR;
+    };
 
     if (std::holds_alternative<std::string>(magnetic.get_mutable_coil().get_bobbin())) {
         // "basic" and "Basic" are the same request, the fitted quick former (Alf, 2026-11-29): the lowercase
-        // spelling used to fall through to the per-core-type default below.
+        // spelling used to fall through to the per-core-type default below. A flat winding keeps the bare window.
         if (std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "Basic" ||
             std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "basic") {
-            bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), false, quickBobbinPins);
+            bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), flatWire(), quickBobbinPins);
         }
         else if (std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "Dummy" || std::get<std::string>(magnetic.get_mutable_coil().get_bobbin()) == "None") {
             bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), true, quickBobbinPins);
@@ -3891,7 +3896,7 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
     }
 
     if (!bobbin.get_functional_description() && !bobbin.get_processed_description()) {
-        if (woundLikeTwoPieceSet && magnetic.get_wire(0).get_type() != WireType::RECTANGULAR && magnetic.get_wire(0).get_type() != WireType::PLANAR) {
+        if (woundLikeTwoPieceSet && !flatWire()) {
             bobbin = Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), false, quickBobbinPins);
         }
         else {

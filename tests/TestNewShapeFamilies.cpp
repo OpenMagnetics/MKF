@@ -8,6 +8,9 @@
 #include "TestingUtils.h"
 #include "json.hpp"
 #include <numbers>
+#include <fstream>
+#include <filesystem>
+#include <source_location>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -343,6 +346,31 @@ TEST_CASE("Test_Ui_Basic_Bobbin_Is_A_Former_On_The_Leg", "[core][shape-families]
     auto flatProcessed = OpenMagnetics::Bobbin::create_quick_bobbin(flatCableCore, false).get_processed_description().value();
     CHECK(flatProcessed.get_wall_thickness() == 0);
     CHECK(flatProcessed.get_column_thickness() == 0);
+    settings.reset();
+}
+
+// A rectangular or planar winding is wound on the bare window, whichever spelling asks for the quick former
+// (Alf, 2026-11-30). The MAS example 03_buck_inductor_pq3230_n95 (PQ 32/30, bobbin "basic", 12 turns x 2 rectangular,
+// edgewise) had no former until "basic" started meaning "Basic", which gave it one: the coil moved out and its
+// edgewise lead bends were planned at zero inside radius.
+TEST_CASE("Test_Basic_Bobbin_Keeps_A_Flat_Winding_On_The_Bare_Window", "[core][shape-families][bobbin]") {
+    settings.reset();
+    clear_databases();
+    auto path = std::filesystem::path{std::source_location::current().file_name()}
+                    .parent_path().append("..").append("MAS").append("examples").append("03_buck_inductor_pq3230_n95.json");
+    REQUIRE(std::filesystem::exists(path));
+    json masJson = json::parse(std::ifstream(path));
+    REQUIRE(masJson["magnetic"]["coil"]["bobbin"] == "basic");
+    for (const std::string bobbinName : {"basic", "Basic"}) {
+        INFO(bobbinName);
+        json magneticJson = masJson["magnetic"];
+        magneticJson["coil"]["bobbin"] = bobbinName;
+        auto magnetic = magnetic_autocomplete(OpenMagnetics::Magnetic(magneticJson));
+        REQUIRE(magnetic.get_wire(0).get_type() == WireType::RECTANGULAR);
+        auto processed = magnetic.get_mutable_coil().resolve_bobbin().get_processed_description().value();
+        CHECK(processed.get_wall_thickness() == 0);
+        CHECK(processed.get_column_thickness() == 0);
+    }
     settings.reset();
 }
 
