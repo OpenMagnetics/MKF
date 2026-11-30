@@ -1416,3 +1416,35 @@ TEST_CASE("Test_Gmres_Batch_Throws_When_The_Operator_Returns_NaN", "[magnetic-fi
 }
 
 }  // namespace
+
+// ABT #2478 (Alf, 2026-11-30): a stored layout with two turns at one position (a file edited by hand) made the
+// parallel current split stop with the ring kernel's arithmetic, "Axisymmetric window: flux of a ring through
+// itself" (CALCULATION_INVALID_RESULT). MKF names the two turns instead, with its own ErrorCode.
+TEST_CASE("Parallel current split names two turns at one position", "[physical-model][magnetic-field][parallel-current-split][abt-2478]") {
+    settings.reset();
+    clear_databases();
+    const std::string shapeName = "PQ 35/35";
+    auto coil = OpenMagneticsTesting::get_quick_coil({6}, {2}, shapeName);
+    auto core = OpenMagneticsTesting::get_quick_core(shapeName, OpenMagneticsTesting::get_ground_gap(0.0005));
+    OpenMagnetics::Magnetic magnetic;
+    magnetic.set_core(core);
+    magnetic.set_coil(coil);
+    REQUIRE(AxisymmetricWindow::applies(magnetic.get_core(), magnetic.get_coil()));
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 100e-6, 25, WaveformLabel::TRIANGULAR, 10, 0.5, 0);
+    REQUIRE_NOTHROW(MagneticField::calculate_parallel_current_split(magnetic, inputs.get_operating_point(0), 25));
+
+    auto turns = magnetic.get_coil().get_turns_description().value();
+    REQUIRE(turns.size() == 12);
+    turns[1].set_coordinates(turns[0].get_coordinates());
+    magnetic.get_mutable_coil().set_turns_description(turns);
+    try {
+        MagneticField::calculate_parallel_current_split(magnetic, inputs.get_operating_point(0), 25);
+        FAIL("two turns at one position must be refused");
+    }
+    catch (const CoincidentTurnsException& exception) {
+        CHECK(exception.code() == ErrorCode::COIL_COINCIDENT_TURNS);
+        const std::string message = exception.what();
+        CHECK(message.find(turns[0].get_name()) != std::string::npos);
+        CHECK(message.find(turns[1].get_name()) != std::string::npos);
+    }
+}

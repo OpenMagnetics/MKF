@@ -1684,6 +1684,10 @@ class Coil : public MAS::Coil {
         // dimensions, with its winding's wire's (ABT #2109: a round or litz wire's outer diameter, a
         // rectangular, planar or foil wire's outer width and height). Throws when neither gives it;
         // turn_outlines_unknown_reason says so first.
+        // ABT #2478: throws CoincidentTurnsException, naming them, when two turns of the turns description are at
+        // the same position (to 1e-9 of the coordinates' unit). A turn overlapping another only in part is a
+        // finding (judge_copper_overlaps), not this.
+        void check_no_coincident_turns() const;
         std::vector<CopperOverlap> judge_copper_overlaps();
         // The same judgement of a given connection layout (the routes and reserved spaces that
         // get_connection_reserved_spaces returns): judge_copper_overlaps() passes the coil's own. Lets a

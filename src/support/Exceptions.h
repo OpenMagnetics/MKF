@@ -88,6 +88,7 @@ enum class ErrorCode : int {
     COIL_INVALID_TURNS = 202,
     COIL_WIRE_NOT_FOUND = 203,
     COIL_SHORTED_TURNS = 204,
+    COIL_COINCIDENT_TURNS = 205,
     
     // Material related errors (300-399)
     MATERIAL_NOT_FOUND = 300,
@@ -166,6 +167,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::COIL_INVALID_TURNS: return "COIL_INVALID_TURNS";
         case ErrorCode::COIL_WIRE_NOT_FOUND: return "COIL_WIRE_NOT_FOUND";
         case ErrorCode::COIL_SHORTED_TURNS: return "COIL_SHORTED_TURNS";
+        case ErrorCode::COIL_COINCIDENT_TURNS: return "COIL_COINCIDENT_TURNS";
         case ErrorCode::MATERIAL_NOT_FOUND: return "MATERIAL_NOT_FOUND";
         case ErrorCode::MATERIAL_DATA_MISSING: return "MATERIAL_DATA_MISSING";
         case ErrorCode::MATERIAL_INVALID_PROPERTY: return "MATERIAL_INVALID_PROPERTY";
@@ -323,6 +325,16 @@ class ShortedTurnsException : public CoilException {
 public:
     explicit ShortedTurnsException(const std::string& message)
         : CoilException(ErrorCode::COIL_SHORTED_TURNS, message) {}
+};
+
+// ABT #2478 (Alf, 2026-11-30): two turns described at one position (a stored layout edited by hand, or
+// written by a tool that stacked them) are not a layout: the ring of one passes through the other, and the
+// field kernels answered with their arithmetic ("flux of a ring through itself"). Named after the fault, with
+// the two turns, as ShortedTurns is.
+class CoincidentTurnsException : public CoilException {
+public:
+    explicit CoincidentTurnsException(const std::string& message)
+        : CoilException(ErrorCode::COIL_COINCIDENT_TURNS, message) {}
 };
 
 // ABT #1290 (Alf, 2026-09-20): a corner tighter than the wire's own minimum bend radius is not a

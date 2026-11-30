@@ -20672,6 +20672,32 @@ std::optional<std::string> Coil::turn_outlines_unknown_reason() {
     return std::nullopt;
 }
 
+void Coil::check_no_coincident_turns() const {
+    if (!get_turns_description()) {
+        throw CoilNotProcessedException("checking for turns at the same position: the coil has no turns description");
+    }
+    const auto turns = get_turns_description().value();
+    // Keyed by the position rounded to 1e-9 of its unit (1 nm for a cartesian turn): two turns at one position
+    // round to the same key.
+    std::map<std::pair<int64_t, int64_t>, size_t> turnAtPosition;
+    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+        const auto coordinates = turns[turnIndex].get_coordinates();
+        if (coordinates.size() < 2) {
+            throw CoilException(ErrorCode::COIL_INVALID_TURNS, "Turn '" + turns[turnIndex].get_name() + "' has " +
+                                std::to_string(coordinates.size()) + " coordinates; a turn is placed by two");
+        }
+        const std::pair<int64_t, int64_t> key{std::llround(coordinates[0] * 1e9), std::llround(coordinates[1] * 1e9)};
+        const auto [existing, inserted] = turnAtPosition.emplace(key, turnIndex);
+        if (!inserted) {
+            std::ostringstream position;
+            position << "(" << coordinates[0] << ", " << coordinates[1] << ")";
+            throw CoincidentTurnsException("Turns '" + turns[existing->second].get_name() + "' and '" + turns[turnIndex].get_name() +
+                                           "' are at the same position " + position.str() +
+                                           ": two turns cannot occupy one place. Move one of them, or wind the coil again.");
+        }
+    }
+}
+
 std::vector<CopperOverlap> Coil::judge_copper_overlaps() {
     std::vector<ConnectionRoute> routes;
     std::vector<ConnectionReservedSpace> spaces;

@@ -6395,6 +6395,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Parallel current split: the coil has no turns description");
     }
+    // Two turns at one position have no mutual flux to compute (the ring of one passes through the other): say which
+    // turns, rather than the ring kernel's arithmetic (ABT #2478).
+    coil.check_no_coincident_turns();
     const auto coilTurns = coil.get_turns_description().value();
     auto core = magnetic.get_core();
     if (!core.get_processed_description()) {
