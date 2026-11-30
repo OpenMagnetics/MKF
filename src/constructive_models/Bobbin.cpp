@@ -489,15 +489,25 @@ void load_interpolators() {
                     continue;
                 }
 
+                // The former sits in the ASSEMBLED core's window. A two-piece set mirrors the piece, so its
+                // window is twice the piece's; a piece closed by a plate (EI, the M laminations, UI, PQI, UT)
+                // already holds the whole window in its one shaped piece. Doubling those made the Norwe M
+                // formers read as 76 mm windows filled to 36-44 %, and every M core with its own former throw.
+                const auto coreType = core_type_for_shape_family(coreShape.get_family());
+                if (coreType != CoreType::TWO_PIECE_SET && coreType != CoreType::PIECE_AND_PLATE) {
+                    unusableBobbins.push_back(datum.first + " -> core shape '" + coreShapeName + "' is neither a two-piece set nor a piece and plate");
+                    continue;
+                }
+                const double piecesInWindow = coreType == CoreType::TWO_PIECE_SET ? 2 : 1;
                 double bobbinWindingWindowArea = bobbinWindingWindow.get_area() ?
                     bobbinWindingWindow.get_area().value() :
                     bobbinWindingWindow.get_width().value() * bobbinWindingWindow.get_height().value();
-                auto coreShapeWindingWindowArea = corePiece->get_winding_window().get_area().value() * 2; // Because if we are using a bobbin we have a two piece set
+                auto coreShapeWindingWindowArea = corePiece->get_winding_window().get_area().value() * piecesInWindow;
                 double bobbinFillingFactor = bobbinWindingWindowArea / coreShapeWindingWindowArea;
                 double bobbinWindingWindowWidth = bobbinWindingWindow.get_width().value();
                 double bobbinWindingWindowHeight = bobbinWindingWindow.get_height().value();
                 double coreWindingWindowWidth = corePiece->get_winding_window().get_width().value();
-                double coreWindingWindowHeight = corePiece->get_winding_window().get_height().value() * 2; // Because if we are using a bobbin we have a two piece set
+                double coreWindingWindowHeight = corePiece->get_winding_window().get_height().value() * piecesInWindow;
                 double bobbinWindingWindowWidthProportion = bobbinWindingWindowWidth / coreWindingWindowWidth;
                 double bobbinWindingWindowHeightProportion = bobbinWindingWindowHeight / coreWindingWindowHeight;
 

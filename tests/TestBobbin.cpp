@@ -234,6 +234,21 @@ TEST_CASE("Get_Winding_Window_Dimensions_Too_Large", "[constructive-model][bobbi
     REQUIRE_THAT(expectedHeightValue, Catch::Matchers::WithinAbs(height, max_error * expectedHeightValue));
 }
 
+TEST_CASE("Get_Winding_Window_Dimensions_Ei_Lamination_Uses_Its_Own_Former", "[constructive-model][bobbin]") {
+    // An EI lamination (M 55/21: E piece closed by an I bar) holds the whole 10.5 mm x 38 mm window in its E.
+    // The bobbin fit used to double every piece's window as for a two-piece set, so the Norwe M formers were
+    // filed against a 76 mm window and this call threw INVALID_BOBBIN_DATA for every M core with a former.
+    json coreJson = {{"name", "M 55/21"},
+                     {"functionalDescription", {{"type", "piece and plate"}, {"material", "3C95"}, {"shape", "M 55/21"},
+                                                {"gapping", json::array()}, {"numberStacks", 1}}}};
+    OpenMagnetics::Core core(coreJson);
+    auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(core);
+    REQUIRE(windingWindowDimensions[0] > 0);
+    REQUIRE(windingWindowDimensions[0] < 0.0105);
+    REQUIRE(windingWindowDimensions[1] > 0.5 * 0.038);
+    REQUIRE(windingWindowDimensions[1] < 0.038);
+}
+
 TEST_CASE("Get_Winding_Window_Dimensions_Error", "[constructive-model][bobbin]") {
     auto windingWindowDimensions = OpenMagnetics::Bobbin::get_winding_window_dimensions(0.003325, 0.0108);
 

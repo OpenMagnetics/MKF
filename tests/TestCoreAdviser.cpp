@@ -1193,12 +1193,15 @@ TEST_CASE("Core adviser post-processing winds a toroid's stand-in coil with the 
         CHECK(turns->size() == 8);
         CHECK(magnetic.get_mutable_coil().are_turns_inside_winding_window());
     }
-    SECTION("T 13/7/5, 2 x 8 turns: an exact fit, 2 rings per winding, every turn inside the window") {
-        auto mas = CoreAdviser().post_process_core(standIn("T 13/7/5", 8), inputs);
+    // Refitted with Alf's approval (2026-11-30) from 2 x 8 to 2 x 7: since ABT #2512 each ring is pitched at its
+    // own radius, and the inner ring (centres at 1.30 mm) takes 2 turns of the 1.468 mm wire in its 180 deg, not 3,
+    // so the exact fit is 5 + 2 per winding. The 2 x 8 "exact fit" relied on the over-count #2512 removed.
+    SECTION("T 13/7/5, 2 x 7 turns: an exact fit, 2 rings per winding, every turn inside the window") {
+        auto mas = CoreAdviser().post_process_core(standIn("T 13/7/5", 7), inputs);
         auto magnetic = mas.get_magnetic();
         auto turns = magnetic.get_coil().get_turns_description();
         REQUIRE(turns);
-        CHECK(turns->size() == 16);
+        CHECK(turns->size() == 14);
         CHECK(magnetic.get_mutable_coil().are_turns_inside_winding_window());
         auto layers = magnetic.get_coil().get_layers_description();
         REQUIRE(layers);
