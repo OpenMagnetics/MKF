@@ -6723,6 +6723,63 @@ TEST_CASE("Width cells: a band of harmonics with negligible current is solved on
     settings.reset();
 }
 
+// ABT #2594 (Quicksilver): a split cut in bands is evaluated by the field step one pass per cut, the passes on several
+// threads (Settings::get_maximum_threads) and joined in cut order. A 60 Hz line with tones at 1.8 kHz and 18 kHz is three
+// bands, so three passes: the per-turn losses are the same, bit for bit, on one thread and on several.
+TEST_CASE("Width cells: the field passes of a banded split do not depend on the threads that compute them", "[physical-model][winding-losses][parallel][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    const double line = 60;
+    auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(line, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+    auto current = excitation.get_current().value();
+    Harmonics harmonics;
+    harmonics.set_frequencies({0.0, line, 1800.0, 18000.0});
+    harmonics.set_amplitudes({0.0, 10.0, 1.0, 1.0});
+    Waveform waveform;
+    std::vector<double> time;
+    std::vector<double> data;
+    const size_t samples = 64 * 300;  // one line period, 64 samples per period of the highest tone
+    for (size_t sample = 0; sample <= samples; ++sample) {
+        const double t = sample / (line * samples);
+        time.push_back(t);
+        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
+    }
+    waveform.set_time(time);
+    waveform.set_data(data);
+    current.set_waveform(waveform);
+    current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+    current.set_harmonics(harmonics);
+    excitation.set_current(current);
+    operatingPoint.set_excitations_per_winding({excitation});
+    auto per_turn_proximity = [&]() {
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        std::vector<double> values;
+        const auto perTurn = losses.get_winding_losses_per_turn().value();  // a copy: never bind into a temporary
+        for (const auto& turn : perTurn) {
+            const auto proximity = turn.get_proximity_effect_losses().value();
+            for (double value : proximity.get_losses_per_harmonic()) {
+                values.push_back(value);
+            }
+        }
+        return values;
+    };
+    // The split is cut in three bands: three cuts, so three field passes.
+    const auto resolve = std::vector<bool>{true};
+    const auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, resolve);
+    REQUIRE(split);
+    REQUIRE(split->flatTurnsPerGeometry.size() == 3);
+    const auto several = per_turn_proximity();
+    REQUIRE(!several.empty());
+    settings.set_maximum_threads(1);
+    const auto one = per_turn_proximity();
+    settings.reset();
+    const auto severalAgain = per_turn_proximity();
+    CHECK(one == several);
+    CHECK(severalAgain == several);
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,

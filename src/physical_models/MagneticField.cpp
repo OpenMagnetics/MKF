@@ -1394,14 +1394,69 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 }
                 ~BandedPass() { field._bandedSplit = nullptr; }
             };
-            WindingWindowMagneticStrengthFieldPhasorOutput joined;
-            for (size_t geometry = 0; geometry < whole.flatTurnsPerGeometry.size(); ++geometry) {
-                WindingWindowMagneticStrengthFieldPhasorOutput pass;
-                {
-                    BandedPass guard(*this, &whole, geometry);
-                    pass = calculate_magnetic_field_strength_field(operatingPoint, magnetic, std::nullopt, customCurrentDirectionPerWinding, coilMesherModel,
-                                                                   whole.restricted_to_geometry(geometry));
+            // The passes are independent: the first runs here (it also loads whatever the field reads on first use), the
+            // others each on a thread of its own when the Settings allow more than one, every thread with its own field
+            // object (fresh models, this one's flags), this one's Settings and interpolation samples. They are then joined
+            // in cut order, as one after the other: a pass that threw throws where it would have.
+            const size_t passes = whole.flatTurnsPerGeometry.size();
+            std::vector<WindingWindowMagneticStrengthFieldPhasorOutput> passPerGeometry(passes);
+            std::vector<std::exception_ptr> thrownPerGeometry(passes);
+            auto run_pass = [&](MagneticField& field, size_t geometry) {
+                try {
+                    BandedPass guard(field, &whole, geometry);
+                    passPerGeometry[geometry] = field.calculate_magnetic_field_strength_field(operatingPoint, magnetic, std::nullopt, customCurrentDirectionPerWinding,
+                                                                                             coilMesherModel, whole.restricted_to_geometry(geometry));
                 }
+                catch (...) {
+                    thrownPerGeometry[geometry] = std::current_exception();
+                }
+            };
+            run_pass(*this, 0);
+            if (!thrownPerGeometry[0] && passes > 1) {
+                if (SharedBuildTasks::available_threads() > 1) {
+                    const Settings settings = Settings::GetInstance();
+                    const size_t interpolationSamples = FlatTurnCells::frequencyInterpolationSamples;
+                    auto fresh_field = [this]() {
+                        MagneticField field(_magneticFieldStrengthModel, _magneticFieldStrengthFringingEffectModel);
+                        field._includeRoundTurnEddyReaction = _includeRoundTurnEddyReaction;
+                        return field;
+                    };
+                    std::vector<std::thread> passThreads;
+                    auto join_all = [&passThreads]() {
+                        for (auto& passThread : passThreads) {
+                            passThread.join();
+                        }
+                    };
+                    try {
+                        for (size_t geometry = 2; geometry < passes; ++geometry) {
+                            passThreads.emplace_back([&, geometry]() {
+                                Settings::GetInstance() = settings;
+                                FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
+                                MagneticField field = fresh_field();
+                                run_pass(field, geometry);
+                            });
+                        }
+                    }
+                    catch (...) {
+                        join_all();  // the threads started so far, before the exception leaves
+                        throw;
+                    }
+                    MagneticField field = fresh_field();
+                    run_pass(field, 1);
+                    join_all();
+                }
+                else {
+                    for (size_t geometry = 1; geometry < passes && !thrownPerGeometry[geometry - 1]; ++geometry) {
+                        run_pass(*this, geometry);
+                    }
+                }
+            }
+            WindingWindowMagneticStrengthFieldPhasorOutput joined;
+            for (size_t geometry = 0; geometry < passes; ++geometry) {
+                if (thrownPerGeometry[geometry]) {
+                    std::rethrow_exception(thrownPerGeometry[geometry]);
+                }
+                WindingWindowMagneticStrengthFieldPhasorOutput pass = std::move(passPerGeometry[geometry]);
                 if (geometry == 0) {
                     joined = std::move(pass);
                     continue;
