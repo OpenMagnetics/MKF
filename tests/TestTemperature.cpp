@@ -3784,12 +3784,14 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
     auto tempsByType = temp.getTemperaturesByComponentType();
     auto tempsPerTurn = temp.getTemperaturePerTurn();
     
-    SECTION("Core temperature validation against Icepak") {
-        // Icepak core temperatures from solution overview
-        // core_0: 388.43°C (from Icepak)
-        // core_1: 484.58°C (from Icepak)
-        REQUIRE(tempsByType.at("core") <= 605.73); // Max Icepak: 484.58°C + 25% tolerance
-        REQUIRE(tempsByType.at("core") >= 363.44); // Min Icepak: 484.58°C - 25% tolerance
+    SECTION("Core temperature validation against OMFEM 3D") {
+        // REFERENCE: OMFEM's 3D thermal model on this design's own closed-turn mesh, fed the same recorded
+        // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
+        // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
+        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
+        // Core mean 293.04 C. The Icepak numbers this used to check, kept for the record:
+        // core_0 388.43 C, core_1 484.58 C (Icepak, Student Version), bracketed at 363.44..605.73 (+/-25 %).
+        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(293.04, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
@@ -3798,32 +3800,26 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
         }
     }
     
-    SECTION("Individual turn temperatures from Icepak export") {
-        // ABT #838: these lookups used the key "Turn_W0_Turn_N" (and, after a botched
-        // find-and-replace, "Turn_Wecondary_0_Warallel_0_Turn_0"), which getTemperaturePerTurn
-        // never emits -- its keys are "<winding> parallel <p> turn <n>". Every assertion sat
-        // behind an `if (find(...) != end())` that was never true, so the whole section ran
-        // green while asserting nothing at all. The keys are now the real ones and each one is
-        // REQUIREd to exist, so a naming change fails loudly instead of going quiet again.
-        //
-        // These comparisons are EXPECTED TO FAIL today, and that failure is the point: it is
-        // the only per-turn measurement in the repository, and it is how far the winding side
-        // of the thermal model is from Icepak. Do not widen the bracket to make it pass --
-        // fix the winding model (ABT #838). Alf, 2026-09-17: "repair them and let them fail".
-        auto checkIcepakTurn = [&](const std::string& key, double icepakTemperature) {
+    SECTION("Individual turn temperatures against OMFEM 3D") {
+        // ABT #838: the keys are the real "<winding> parallel <p> turn <n>" names and each is REQUIREd to
+        // exist, so a naming change fails loudly. The expected values are OMFEM 3D's per-turn means (region
+        // turn_<winding>_<n>, same model and losses as the core section above); each line keeps the Icepak value
+        // it replaced. These comparisons FAIL today, and that failure is the point: it is how far the network's
+        // winding side is from the reference. Do not widen the bracket -- fix the network (ABT #838/#1816).
+        auto checkOmfemTurn = [&](const std::string& key, double omfemTemperature) {
             REQUIRE(tempsPerTurn.count(key) == 1);
-            CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(icepakTemperature, 0.25));
+            CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(omfemTemperature, 0.10));
         };
-        checkIcepakTurn("Primary parallel 0 turn 3", 523.63);
-        checkIcepakTurn("Primary parallel 0 turn 12", 300.51);
-        checkIcepakTurn("Primary parallel 0 turn 21", 326.85);
-        checkIcepakTurn("Primary parallel 0 turn 4", 525.20);
-        checkIcepakTurn("Primary parallel 0 turn 15", 445.24);
-        checkIcepakTurn("Primary parallel 0 turn 18", 550.86);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 11", 328.13);
-        checkIcepakTurn("Primary parallel 0 turn 19", 551.13);
-        checkIcepakTurn("Primary parallel 0 turn 20", 328.04);
-        checkIcepakTurn("Primary parallel 0 turn 23", 188.64);
+        checkOmfemTurn("Primary parallel 0 turn 3", 247.31);  // Icepak 523.63
+        checkOmfemTurn("Primary parallel 0 turn 12", 212.81);  // Icepak 300.51
+        checkOmfemTurn("Primary parallel 0 turn 21", 229.29);  // Icepak 326.85
+        checkOmfemTurn("Primary parallel 0 turn 4", 254.09);  // Icepak 525.20
+        checkOmfemTurn("Primary parallel 0 turn 15", 231.88);  // Icepak 445.24
+        checkOmfemTurn("Primary parallel 0 turn 18", 237.42);  // Icepak 550.86
+        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 232.24);  // Icepak 328.13
+        checkOmfemTurn("Primary parallel 0 turn 19", 236.49);  // Icepak 551.13
+        checkOmfemTurn("Primary parallel 0 turn 20", 233.80);  // Icepak 328.04
+        checkOmfemTurn("Primary parallel 0 turn 23", 217.56);  // Icepak 188.64
     }
     
     SECTION("Winding temperature by index") {
@@ -3902,12 +3898,14 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
     auto tempsByType = temp.getTemperaturesByComponentType();
     auto tempsPerTurn = temp.getTemperaturePerTurn();
     
-    SECTION("Core temperature validation against Icepak") {
-        // Icepak core temperatures from solution overview
-        // core_0: 351.32°C (from Icepak)
-        // core_1: 378.43°C (from Icepak)
-        REQUIRE(tempsByType.at("core") <= 473.04); // Max Icepak: 378.43°C + 25% tolerance
-        REQUIRE(tempsByType.at("core") >= 283.82); // Min Icepak: 378.43°C - 25% tolerance
+    SECTION("Core temperature validation against OMFEM 3D") {
+        // REFERENCE: OMFEM's 3D thermal model on this design's own closed-turn mesh, fed the same recorded
+        // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
+        // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
+        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
+        // Core mean 280.82 C. The Icepak numbers this used to check, kept for the record:
+        // core_0 351.32 C, core_1 378.43 C (Icepak, Student Version), bracketed at 283.82..473.04 (+/-25 %).
+        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(280.82, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
@@ -3916,40 +3914,34 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
         }
     }
     
-    SECTION("Individual turn temperatures from Icepak export") {
-        // ABT #838: these lookups used the key "Turn_W0_Turn_N" (and, after a botched
-        // find-and-replace, "Turn_Wecondary_0_Warallel_0_Turn_0"), which getTemperaturePerTurn
-        // never emits -- its keys are "<winding> parallel <p> turn <n>". Every assertion sat
-        // behind an `if (find(...) != end())` that was never true, so the whole section ran
-        // green while asserting nothing at all. The keys are now the real ones and each one is
-        // REQUIREd to exist, so a naming change fails loudly instead of going quiet again.
-        //
-        // These comparisons are EXPECTED TO FAIL today, and that failure is the point: it is
-        // the only per-turn measurement in the repository, and it is how far the winding side
-        // of the thermal model is from Icepak. Do not widen the bracket to make it pass --
-        // fix the winding model (ABT #838). Alf, 2026-09-17: "repair them and let them fail".
-        auto checkIcepakTurn = [&](const std::string& key, double icepakTemperature) {
+    SECTION("Individual turn temperatures against OMFEM 3D") {
+        // ABT #838: the keys are the real "<winding> parallel <p> turn <n>" names and each is REQUIREd to
+        // exist, so a naming change fails loudly. The expected values are OMFEM 3D's per-turn means (region
+        // turn_<winding>_<n>, same model and losses as the core section above); each line keeps the Icepak value
+        // it replaced. These comparisons FAIL today, and that failure is the point: it is how far the network's
+        // winding side is from the reference. Do not widen the bracket -- fix the network (ABT #838/#1816).
+        auto checkOmfemTurn = [&](const std::string& key, double omfemTemperature) {
             REQUIRE(tempsPerTurn.count(key) == 1);
-            CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(icepakTemperature, 0.25));
+            CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(omfemTemperature, 0.10));
         };
-        checkIcepakTurn("Primary parallel 0 turn 3", 395.37);
-        checkIcepakTurn("Primary parallel 0 turn 21", 244.07);
-        checkIcepakTurn("Primary parallel 0 turn 18", 305.77);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 0", 242.76);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 8", 243.86);
-        checkIcepakTurn("Primary parallel 0 turn 1", 301.11);
-        checkIcepakTurn("Primary parallel 0 turn 4", 394.95);
-        checkIcepakTurn("Primary parallel 0 turn 16", 232.31);
-        checkIcepakTurn("Primary parallel 0 turn 7", 395.20);
-        checkIcepakTurn("Primary parallel 0 turn 19", 267.48);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 1", 242.76);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 3", 243.77);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 4", 243.47);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 6", 281.72);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 7", 243.46);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 11", 232.11);
-        checkIcepakTurn("Secondary 0 parallel 0 turn 12", 243.87);
-        checkIcepakTurn("Primary parallel 0 turn 14", 232.22);
+        checkOmfemTurn("Primary parallel 0 turn 3", 233.68);  // Icepak 395.37
+        checkOmfemTurn("Primary parallel 0 turn 21", 236.23);  // Icepak 244.07
+        checkOmfemTurn("Primary parallel 0 turn 18", 238.15);  // Icepak 305.77
+        checkOmfemTurn("Secondary 0 parallel 0 turn 0", 221.71);  // Icepak 242.76
+        checkOmfemTurn("Secondary 0 parallel 0 turn 8", 222.80);  // Icepak 243.86
+        checkOmfemTurn("Primary parallel 0 turn 1", 230.60);  // Icepak 301.11
+        checkOmfemTurn("Primary parallel 0 turn 4", 223.53);  // Icepak 394.95
+        checkOmfemTurn("Primary parallel 0 turn 16", 241.99);  // Icepak 232.31
+        checkOmfemTurn("Primary parallel 0 turn 7", 233.80);  // Icepak 395.20
+        checkOmfemTurn("Primary parallel 0 turn 19", 232.49);  // Icepak 267.48
+        checkOmfemTurn("Secondary 0 parallel 0 turn 1", 221.17);  // Icepak 242.76
+        checkOmfemTurn("Secondary 0 parallel 0 turn 3", 220.64);  // Icepak 243.77
+        checkOmfemTurn("Secondary 0 parallel 0 turn 4", 220.68);  // Icepak 243.47
+        checkOmfemTurn("Secondary 0 parallel 0 turn 6", 221.43);  // Icepak 281.72
+        checkOmfemTurn("Secondary 0 parallel 0 turn 7", 222.12);  // Icepak 243.46
+        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 224.92);  // Icepak 232.11
+        checkOmfemTurn("Secondary 0 parallel 0 turn 12", 226.01);  // Icepak 243.87
+        checkOmfemTurn("Primary parallel 0 turn 14", 241.37);  // Icepak 232.22
     }
     
     SECTION("Winding temperature by index") {
