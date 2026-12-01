@@ -6655,8 +6655,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // A band whose harmonics carry a negligible share of the AC loss is solved with the band below it, on that band's cut
     // (FlatTurnCells::negligibleBandLossRatio): each band costs one split solve on its own cells, whatever its share. The
     // share is weighed from the inputs before any solve: the band's squared current over every winding times the square root
-    // of its cut frequency (a skin-limited conductor's loss per ampere squared).
-    {
+    // of its cut frequency (a skin-limited conductor's loss per ampere squared). Without bands (no harmonic carries
+    // current: a DC-only operating point) there is nothing to weigh.
+    if (!bands.empty()) {
         std::vector<double> weightPerBand(bands.size(), 0);
         for (const auto& harmonics : harmonicsPerWinding) {
             const auto& frequencies = harmonics.get_frequencies();
@@ -6671,7 +6672,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
         }
         const double heaviest = *std::max_element(weightPerBand.begin(), weightPerBand.end());
-        if (!bands.empty() && !(heaviest > 0)) {
+        if (!(heaviest > 0)) {
             throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: bands of harmonics carry current, yet none weighs any loss");
         }
         std::vector<std::pair<double, double>> kept;
