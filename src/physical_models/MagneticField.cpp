@@ -5438,6 +5438,96 @@ SplitSection split_in_frame(const SplitSection& section, double angle) {
     return turned;
 }
 
+// Mean of ln |p - q| over two non-parallel rectangles near each other (neighbouring radial bars, split_mean_log): the
+// source's exact potential in its own frame, averaged over the target by Gauss-Legendre on pieces of it no larger than
+// their distance from the source.
+double split_mean_log_turned_near(const SplitSection& target, const SplitSection& source) {
+    static constexpr std::array<double, 8> nodes{-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+                                                  0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
+    static constexpr std::array<double, 8> weights{0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+                                                    0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
+    const double dx = target.x - source.x;
+    const double dy = target.y - source.y;
+    const double d2 = dx * dx + dy * dy;
+    const double reach = target.reach() + source.reach();
+    const double separation = std::max(std::sqrt(d2) - reach, 0.0);
+    const double targetReach = target.reach();
+    const size_t pieces = separation >= targetReach ? 1 : static_cast<size_t>(std::ceil(std::min(4.0, targetReach / std::max(separation, targetReach / 4))));
+    const auto [cosine, sine] = split_cosine_sine(target.angle);
+    const auto [sourceCosine, sourceSine] = split_cosine_sine(source.angle);
+    SplitSection centredSource = source;
+    centredSource.x = 0;
+    centredSource.y = 0;
+    centredSource.angle = 0;
+    double mean = 0;
+    for (size_t pieceU = 0; pieceU < pieces; ++pieceU) {
+        for (size_t pieceV = 0; pieceV < pieces; ++pieceV) {
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                const double u = target.halfWidth * ((2.0 * pieceU + 1 + nodes[i]) / pieces - 1);
+                for (size_t j = 0; j < nodes.size(); ++j) {
+                    const double v = target.halfHeight * ((2.0 * pieceV + 1 + nodes[j]) / pieces - 1);
+                    const double pointX = target.x + u * cosine - v * sine - source.x;
+                    const double pointY = target.y + u * sine + v * cosine - source.y;
+                    mean += weights[i] * weights[j] * split_mean_log_point(pointX * sourceCosine + pointY * sourceSine, -pointX * sourceSine + pointY * sourceCosine, centredSource);
+                }
+            }
+        }
+    }
+    return mean / (4.0 * static_cast<double>(pieces * pieces));
+}
+
+// The near non-parallel pairs of a toroid repeat from turn to turn, each a rotation of the others (ABT #2594, Alf
+// 2026-11-29: values may move 4e-11 per turn and harmonic). The mean log does not change when both sections turn
+// together, so each pair is evaluated in its target's frame: the target at the origin along its axes, the source where it
+// lies from there, both read back from the pair's key, the frame coordinates rounded to a femtometre and the angle between
+// them to 1e-14 rad. The value is a function of the key alone (whichever pair, thread or order evaluates it), and is kept
+// per thread.
+double split_mean_log_turned_near_in_frame(const SplitSection& target, const SplitSection& source) {
+    struct Key {
+        int64_t v[7];
+        bool operator==(const Key& other) const { return std::equal(std::begin(v), std::end(v), std::begin(other.v)); }
+    };
+    struct KeyHash {
+        size_t operator()(const Key& key) const {
+            uint64_t hash = 1469598103934665603ULL;
+            for (auto value : key.v) {
+                hash ^= static_cast<uint64_t>(value);
+                hash *= 1099511628211ULL;
+            }
+            return static_cast<size_t>(hash ^ (hash >> 29));
+        }
+    };
+    constexpr double lengthQuantum = 1e-15;
+    constexpr double angleQuantum = 1e-14;
+    constexpr size_t maximumKept = 1 << 21;
+    thread_local std::unordered_map<Key, double, KeyHash> kept;
+    const auto [cosine, sine] = split_cosine_sine(target.angle);
+    const double dx = source.x - target.x;
+    const double dy = source.y - target.y;
+    auto length_of = [](double value) { return static_cast<int64_t>(std::llround(value / lengthQuantum)); };
+    const Key key{{length_of(dx * cosine + dy * sine), length_of(-dx * sine + dy * cosine),
+                   static_cast<int64_t>(std::llround(std::remainder(source.angle - target.angle, 2 * std::numbers::pi) / angleQuantum)),
+                   length_of(target.halfWidth), length_of(target.halfHeight), length_of(source.halfWidth), length_of(source.halfHeight)}};
+    if (auto found = kept.find(key); found != kept.end()) {
+        return found->second;
+    }
+    SplitSection canonicalTarget;
+    canonicalTarget.halfWidth = static_cast<double>(key.v[3]) * lengthQuantum;
+    canonicalTarget.halfHeight = static_cast<double>(key.v[4]) * lengthQuantum;
+    SplitSection canonicalSource;
+    canonicalSource.x = static_cast<double>(key.v[0]) * lengthQuantum;
+    canonicalSource.y = static_cast<double>(key.v[1]) * lengthQuantum;
+    canonicalSource.angle = static_cast<double>(key.v[2]) * angleQuantum;
+    canonicalSource.halfWidth = static_cast<double>(key.v[5]) * lengthQuantum;
+    canonicalSource.halfHeight = static_cast<double>(key.v[6]) * lengthQuantum;
+    const double value = split_mean_log_turned_near(canonicalTarget, canonicalSource);
+    if (kept.size() >= maximumKept) {
+        kept.clear();  // only what is kept, never a value, depends on it
+    }
+    kept.emplace(key, value);
+    return value;
+}
+
 // Mean of ln |p - q| over p in the target conductor section and q in the source section.
 double split_mean_log(const SplitSection& target, const SplitSection& source) {
     // A round section has no axes: it takes the other's.
@@ -5471,42 +5561,14 @@ double split_mean_log(const SplitSection& target, const SplitSection& source) {
                                         source.moment4() * sourceTurn * sourceTurn;
         return 0.5 * std::log(d2) - std::real(m2 * inverse2) / 2 - std::real(m4 * inverse2 * inverse2) / 4;
     }
-    // Non-parallel rectangles near each other (neighbouring radial bars): the source's exact potential in its own frame,
-    // averaged over the target by Gauss-Legendre on pieces of it no larger than their distance from the source.
-    static constexpr std::array<double, 8> nodes{-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
-                                                  0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
-    static constexpr std::array<double, 8> weights{0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
-                                                    0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
+    // Non-parallel rectangles near each other (neighbouring radial bars): split_mean_log_turned_near, in the target's frame.
     if (target.round) {
         // Harmonic outside the source: the mean over the disk is the value at its centre.
         const auto local = split_in_frame(target, source.angle);
         auto aligned = split_in_frame(source, source.angle);
         return split_mean_log_point(local.x, local.y, aligned);
     }
-    const double separation = std::max(std::sqrt(d2) - reach, 0.0);
-    const double targetReach = target.reach();
-    const size_t pieces = separation >= targetReach ? 1 : static_cast<size_t>(std::ceil(std::min(4.0, targetReach / std::max(separation, targetReach / 4))));
-    const auto [cosine, sine] = split_cosine_sine(target.angle);
-    const auto [sourceCosine, sourceSine] = split_cosine_sine(source.angle);
-    SplitSection centredSource = source;
-    centredSource.x = 0;
-    centredSource.y = 0;
-    centredSource.angle = 0;
-    double mean = 0;
-    for (size_t pieceU = 0; pieceU < pieces; ++pieceU) {
-        for (size_t pieceV = 0; pieceV < pieces; ++pieceV) {
-            for (size_t i = 0; i < nodes.size(); ++i) {
-                const double u = target.halfWidth * ((2.0 * pieceU + 1 + nodes[i]) / pieces - 1);
-                for (size_t j = 0; j < nodes.size(); ++j) {
-                    const double v = target.halfHeight * ((2.0 * pieceV + 1 + nodes[j]) / pieces - 1);
-                    const double pointX = target.x + u * cosine - v * sine - source.x;
-                    const double pointY = target.y + u * sine + v * cosine - source.y;
-                    mean += weights[i] * weights[j] * split_mean_log_point(pointX * sourceCosine + pointY * sourceSine, -pointX * sourceSine + pointY * sourceCosine, centredSource);
-                }
-            }
-        }
-    }
-    return mean / (4.0 * static_cast<double>(pieces * pieces));
+    return split_mean_log_turned_near_in_frame(target, source);
 }
 
 // The far images of a rectangular window's lattice (the CENTER mesher's), summed once per design. An image k of a source at
