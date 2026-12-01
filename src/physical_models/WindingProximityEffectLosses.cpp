@@ -759,9 +759,6 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
             secondaryQuadrature = std::move(secondaryQuadratureFields);
         }
 
-        double primaryLength = hasSecondaryCrossing ? wireLength / 2 : wireLength;
-        double secondaryLength = hasSecondaryCrossing ? wireLength / 2 : 0;
-
         std::optional<double> perpendicularOutlineFactor;
         if (perpendicularOutlineFactorPerTurn) {
             perpendicularOutlineFactor = perpendicularOutlineFactorPerTurn.value()[turnIndex];
@@ -799,6 +796,11 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
         if (returnFlatTurnIndex && !hasSecondaryCrossing) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, "Turn " + turn.get_name() + " has cells at a return crossing it has no field points at");
         }
+        // Split the turn's length between its crossings only once both are known: a return crossing booked from its pieces
+        // alone (above) takes its half too. Split before that decision, such a crossing was booked over no length and the
+        // other crossing over the whole turn.
+        const double primaryLength = hasSecondaryCrossing ? wireLength / 2 : wireLength;
+        const double secondaryLength = hasSecondaryCrossing ? wireLength / 2 : 0;
         if (auto martinezModel = std::dynamic_pointer_cast<WindingProximityEffectLossesMartinezModel>(model)) {
             martinezModel->set_flat_turn(parallelCurrentSplit, flatTurnIndex);
         }
