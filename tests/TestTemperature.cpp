@@ -3789,6 +3789,10 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
         // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
         // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
         // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
+        // KNOWN GAP IN THE REFERENCE: the 3D mesh was built with accessories out, so it has NO BOBBIN, while
+        // this design has one (wall 1.11 mm, column 0.925 mm) and the network models it. Meshing with the
+        // bobbin fails today (air slivers where the turns touch the bobbin column, ABT #2701). Alf
+        // 2026-12-01: keep these values until #2701 lets the with-bobbin reference be meshed, then re-pin.
         // Core mean 293.04 C. The Icepak numbers this used to check, kept for the record:
         // core_0 388.43 C, core_1 484.58 C (Icepak, Student Version), bracketed at 363.44..605.73 (+/-25 %).
         CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(293.04, 0.10));
@@ -3903,6 +3907,10 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
         // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
         // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
         // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
+        // KNOWN GAP IN THE REFERENCE: the 3D mesh was built with accessories out, so it has NO BOBBIN, while
+        // this design has one (wall 1.11 mm, column 0.925 mm) and the network models it. Meshing with the
+        // bobbin fails today (air slivers where the turns touch the bobbin column, ABT #2701). Alf
+        // 2026-12-01: keep these values until #2701 lets the with-bobbin reference be meshed, then re-pin.
         // Core mean 280.82 C. The Icepak numbers this used to check, kept for the record:
         // core_0 351.32 C, core_1 378.43 C (Icepak, Student Version), bracketed at 283.82..473.04 (+/-25 %).
         CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(280.82, 0.10));
