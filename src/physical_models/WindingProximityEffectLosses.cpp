@@ -781,15 +781,23 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
             returnFlatTurnIndex = parallelCurrentSplit->returnFlatTurnPerTurn.at(turnIndex);
         }
         // ABT #2604: a return crossing cut into end pieces from end to end has no field points of its own; it is booked
-        // from its pieces all the same. With one cut per band of harmonics (ABT #2594) that holds only when it is pieces
-        // alone in every cut: a cut with a full-thickness cell there has cell samples, so no field points is an error.
-        if (returnFlatTurnIndex && !hasSecondaryCrossing && turnHasSecondCrossing) {
-            bool piecesOnlyInEveryCut = true;
-            for (const auto& cut : parallelCurrentSplit->flatTurnsPerGeometry) {
-                const auto& returnScreened = cut.at(returnFlatTurnIndex.value()).cellScreened;
-                piecesOnlyInEveryCut = piecesOnlyInEveryCut && std::find(returnScreened.begin(), returnScreened.end(), true) == returnScreened.end();
-            }
-            if (piecesOnlyInEveryCut) {
+        // from its pieces all the same. Decided per harmonic from the cut that harmonic was solved on (its band's, ABT
+        // #2594): at one band's skin depth the crossing can be pieces from end to end, at another's keep full-thickness
+        // cells, which have their samples. A harmonic with no point at a crossing that has full-thickness cells in its cut
+        // has lost the samples those cells are booked from.
+        if (returnFlatTurnIndex && turnHasSecondCrossing) {
+            for (const auto& secondaryField : secondaryFields) {
+                const double frequency = secondaryField.get_frequency();
+                if (!secondaryField.get_data().empty() || frequency == 0) {
+                    continue;  // booked from its samples; at DC the field induces nothing
+                }
+                const auto& returnScreened = parallelCurrentSplit->flat_turns_at(parallelCurrentSplit->frequency_index(frequency))
+                                                 .at(returnFlatTurnIndex.value()).cellScreened;
+                if (std::find(returnScreened.begin(), returnScreened.end(), true) != returnScreened.end()) {
+                    throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: turn " + turn.get_name() +
+                                               " has full-thickness cells at its return crossing at " + std::to_string(frequency) +
+                                               " Hz, yet no field point there");
+                }
                 hasSecondaryCrossing = true;
             }
         }
@@ -798,7 +806,7 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
         }
         // Split the turn's length between its crossings only once both are known: a return crossing booked from its pieces
         // alone (above) takes its half too. Split before that decision, such a crossing was booked over no length and the
-        // other crossing over the whole turn.
+        // other crossing over the whole turn, and a harmonic's loss depended on whether another band had field points.
         const double primaryLength = hasSecondaryCrossing ? wireLength / 2 : wireLength;
         const double secondaryLength = hasSecondaryCrossing ? wireLength / 2 : 0;
         if (auto martinezModel = std::dynamic_pointer_cast<WindingProximityEffectLossesMartinezModel>(model)) {

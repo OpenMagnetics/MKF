@@ -2032,7 +2032,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             // ABT #2604: a strip no wider than about two skin depths is cut into end pieces from end to end
             // (FlatTurnCells::cut_end_cells_into_pieces); its pieces are booked from their own split currents and have no
             // samples. When every turn is such a strip, the field step has no point to evaluate H at: its H per turn is
-            // empty, and the loss step books each turn from its pieces (calculate_flat_cell_losses).
+            // empty, and the loss step books each turn from its pieces (calculate_flat_cell_losses). The cut checked is the
+            // one of the band this pass solves (a split of several cuts is evaluated one cut per pass, ABT #2594): a strip
+            // can be pieces from end to end at one band's skin depth and keep full-thickness cells at another's.
             bool anyPointAfterCells = false;
             for (const auto& inducedField : inducedFields) {
                 anyPointAfterCells = anyPointAfterCells || !inducedField.get_data().empty();

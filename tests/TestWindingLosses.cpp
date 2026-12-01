@@ -5572,7 +5572,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Is_Resistive_Where_No_Frame_Exists
     auto operatingPoint = inputs.get_operating_point(0);
     auto requireResistiveSplit = [&](OpenMagnetics::Magnetic& magnetic) {
         REQUIRE(MagneticField::parallel_current_split_model(magnetic) == ParallelCurrentSplitModel::RESISTIVE);
-        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25);
+        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, std::vector<bool>{true});
         REQUIRE(split);
         CHECK(split->model == ParallelCurrentSplitModel::RESISTIVE);
         auto divider = WindingOhmicLosses::calculate_ohmic_losses(magnetic.get_coil(), operatingPoint, 25).get_current_divider_per_turn().value();
@@ -5606,7 +5606,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Is_Resistive_Where_No_Frame_Exists
         magnetic.set_core(core);
         magnetic.set_coil(coil);
         REQUIRE(MagneticField::parallel_current_split_model(magnetic) == ParallelCurrentSplitModel::RING_IMPEDANCE);
-        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25);
+        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, std::vector<bool>{true});
         REQUIRE(split);
         CHECK(split->model == ParallelCurrentSplitModel::RING_IMPEDANCE);
         const auto turns = magnetic.get_coil().get_turns_description().value();
@@ -5716,7 +5716,7 @@ TEST_CASE("Test_Winding_Losses_Parallel_Split_Is_Resistive_Where_No_Frame_Exists
         magnetic.set_core(core);
         magnetic.set_coil(coil);
         REQUIRE(MagneticField::parallel_current_split_model(magnetic) == ParallelCurrentSplitModel::RESISTIVE);
-        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25);
+        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, std::vector<bool>{true});
         REQUIRE(split);
         CHECK(split->model == ParallelCurrentSplitModel::RESISTIVE);
         settings.reset();
@@ -6802,5 +6802,102 @@ TEST_CASE("Width cells: a tone loses the same whatever fundamental the operating
     }
     INFO("labelled " << tone << " Hz: " << proximityPerLabel[0] << " W, labelled 60 Hz: " << proximityPerLabel[1] << " W");
     CHECK_THAT(proximityPerLabel[1], Catch::Matchers::WithinRel(proximityPerLabel[0], 1e-6));
+    settings.reset();
+}
+
+
+// ABT #2604 x #2594: a strip cut into end pieces from end to end is decided per band of harmonics. On the line choke's coil
+// (38 turns of Rectangular 7.10x4.50 on T 120/70/40, each turn crossing the window twice) the cells cut for 60 Hz keep
+// full-thickness cells, those cut for 600 Hz are end pieces from end to end at both crossings. With a 60 Hz line and a
+// 600 Hz harmonic the field step solves one pass per band: the 600 Hz pass has no point left and gives an empty H, the
+// 60 Hz pass samples its cells; the loss step books each harmonic's crossings from that harmonic's own cut. Each harmonic
+// then loses what it loses alone. Checked against the 60 Hz cut for every harmonic, the 600 Hz pass found full-thickness
+// cells with no sample (field step) and a return crossing with cells but no point (loss step).
+TEST_CASE("Width cells: a strip in end pieces at one band and in full cells at another is booked per band", "[physical-model][winding-losses][martinez-flat][abt-2604][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    const double line = 60;
+    const double harmonic = 600;  // the 10th harmonic of the line
+    auto operating_point = [&](double label, const std::vector<std::pair<double, double>>& tones) {
+        auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(label, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+        auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+        auto current = excitation.get_current().value();
+        std::vector<double> frequencies{0.0};
+        std::vector<double> amplitudes{0.0};
+        for (const auto& [frequency, amplitude] : tones) {
+            frequencies.push_back(frequency);
+            amplitudes.push_back(amplitude);
+        }
+        Harmonics harmonics;
+        harmonics.set_frequencies(frequencies);
+        harmonics.set_amplitudes(amplitudes);
+        // One period of the label, sampled finely enough for the highest tone.
+        Waveform waveform;
+        std::vector<double> time;
+        std::vector<double> data;
+        const size_t samples = static_cast<size_t>(std::round(64 * tones.back().first / label));
+        for (size_t sample = 0; sample <= samples; ++sample) {
+            const double t = sample / (label * samples);
+            double value = 0;
+            for (const auto& [frequency, amplitude] : tones) {
+                value += amplitude * std::sin(2 * std::numbers::pi * frequency * t);
+            }
+            time.push_back(t);
+            data.push_back(value);
+        }
+        waveform.set_time(time);
+        waveform.set_data(data);
+        current.set_waveform(waveform);
+        current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+        current.set_harmonics(harmonics);
+        excitation.set_current(current);
+        operatingPoint.set_excitations_per_winding({excitation});
+        return operatingPoint;
+    };
+    auto proximity_at = [&](const OperatingPoint& operatingPoint, double frequency) {
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        auto proximity = losses.get_winding_losses_per_winding().value().at(0).get_proximity_effect_losses().value();
+        const auto& frequencies = proximity.get_harmonic_frequencies();
+        const auto& perHarmonic = proximity.get_losses_per_harmonic();
+        double value = 0;
+        size_t found = 0;
+        for (size_t index = 0; index < frequencies.size(); ++index) {
+            if (frequencies[index] == frequency) {
+                value = perHarmonic.at(index);
+                ++found;
+            }
+        }
+        REQUIRE(found == 1);
+        return value;
+    };
+
+    const auto both = operating_point(line, {{line, 1.0}, {harmonic, 0.3}});
+    // The premise: two cuts, the 60 Hz one with full-thickness cells, the 600 Hz one in end pieces from end to end, at
+    // every crossing (every turn has a return crossing).
+    auto split = OpenMagnetics::MagneticField::calculate_parallel_current_split(magnetic, both, 25, std::nullopt, std::vector<bool>{true});
+    REQUIRE(split);
+    REQUIRE(split->flatTurnsPerGeometry.size() == 2);
+    auto screened_cells = [](const std::vector<OpenMagnetics::FlatTurnCells>& flatTurns) {
+        size_t screened = 0;
+        for (const auto& flat : flatTurns) {
+            screened += static_cast<size_t>(std::count(flat.cellScreened.begin(), flat.cellScreened.end(), true));
+        }
+        return screened;
+    };
+    REQUIRE(screened_cells(split->flat_turns_at(split->frequency_index(line))) > 0);
+    REQUIRE(screened_cells(split->flat_turns_at(split->frequency_index(harmonic))) == 0);
+    REQUIRE(std::count_if(split->returnFlatTurnPerTurn.begin(), split->returnFlatTurnPerTurn.end(), [](const auto& index) { return index.has_value(); }) > 0);
+
+    double lineInBoth = 0;
+    double harmonicInBoth = 0;
+    REQUIRE_NOTHROW(lineInBoth = proximity_at(both, line));
+    REQUIRE_NOTHROW(harmonicInBoth = proximity_at(both, harmonic));
+    const double lineAlone = proximity_at(operating_point(line, {{line, 1.0}}), line);
+    const double harmonicAlone = proximity_at(operating_point(harmonic, {{harmonic, 0.3}}), harmonic);
+    INFO("60 Hz: " << lineInBoth << " W with the harmonic, " << lineAlone << " W alone; 600 Hz: " << harmonicInBoth << " W with the line, " << harmonicAlone << " W alone");
+    CHECK(harmonicInBoth > 0);
+    CHECK_THAT(lineInBoth, Catch::Matchers::WithinRel(lineAlone, 1e-6));
+    CHECK_THAT(harmonicInBoth, Catch::Matchers::WithinRel(harmonicAlone, 1e-6));
     settings.reset();
 }
