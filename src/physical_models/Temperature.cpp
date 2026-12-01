@@ -2284,7 +2284,8 @@ void Temperature::createBobbinConnections() {
         double windowMidX = bobbinWindows[0].get_coordinates().value()[0];
         double flangeAnnulusArea = windowWidth * ThermalNetworkNode::computeTurnLengthAtRadius(
             windowMidX, bobbinColumnShape, bobbinColumnHalfWidth, bobbinColumnHalfDepth);
-        double flangeContactArea = inWindowFraction() * flangeAnnulusArea;
+        // ABT #1816: the in-window share at the flange's mid radius (inWindowFractionAtRadius).
+        double flangeContactArea = inWindowFractionAtRadius(windowMidX) * flangeAnnulusArea;
         auto closestYoke = [&](size_t fromIdx, const std::vector<size_t>& candidates) {
             size_t closestIdx = candidates[0];
             double minDist = std::numeric_limits<double>::max();
@@ -3520,9 +3521,46 @@ double Temperature::inWindowFraction() const {
     return columnDepth / (columnWidth + columnDepth);
 }
 
+double Temperature::inWindowFractionAtRadius(double radius) const {
+    // ABT #1816: the share of a main-column wrap at this radius that runs through the core windows. Only its two
+    // straight runs along the core's depth do (2 x the column depth); everything else -- the runs across the
+    // column's width AND the four corners -- lies beyond the core's depth and faces the room. At the column face
+    // that is depth / (width + depth) (inWindowFraction()); further out the corners grow and the share falls
+    // (E 25/13/7: 0.40 at the bobbin column, 0.28 at a second layer). The wrap's length is the one the turn
+    // areas use: computeTurnLengthAtRadius with the bobbin column.
+    if (!_wrapGeometry) {
+        auto coil = _magnetic.get_coil();
+        auto bobbinVariant = coil.get_bobbin();
+        if (!std::holds_alternative<Bobbin>(bobbinVariant) || !std::get<Bobbin>(bobbinVariant).get_processed_description() ||
+            !std::get<Bobbin>(bobbinVariant).get_processed_description()->get_column_width()) {
+            throw std::runtime_error("Temperature::inWindowFractionAtRadius: the bobbin is not resolved or has no column "
+                                     "width; the length of a wrap is undefined.");
+        }
+        auto description = std::get<Bobbin>(bobbinVariant).get_processed_description().value();
+        auto core = _magnetic.get_core();
+        auto column = core.find_closest_column_by_coordinates(std::vector<double>({0, 0, 0}));
+        _wrapGeometry = WrapGeometry{description.get_column_shape(), description.get_column_width().value(),
+                                     description.get_column_depth(), 2.0 * column.get_depth()};
+    }
+    const auto& g = *_wrapGeometry;
+    const double wrap = ThermalNetworkNode::computeTurnLengthAtRadius(radius, g.shape, g.halfWidth, g.halfDepth);
+    if (!(wrap > 0) || g.inWindow > wrap * (1 + 1e-9)) {
+        throw std::runtime_error("Temperature::inWindowFractionAtRadius: the wrap at this radius is shorter than its "
+                                 "runs through the windows.");
+    }
+    return g.inWindow / wrap;
+}
+
 double Temperature::inWindowFraction(const ThermalNetworkNode& node) const {
     if (!isLateralWound(node)) {
-        return inWindowFraction();
+        if (_isToroidal || _isPlanar) {
+            return inWindowFraction();
+        }
+        if (node.physicalCoordinates.empty()) {
+            throw std::runtime_error("Temperature::inWindowFraction: " + node.name + " has no coordinates.");
+        }
+        // ABT #1816: at the node's own radius, so a wrap's corners face the room.
+        return inWindowFractionAtRadius(std::abs(node.physicalCoordinates[0]));
     }
     // A wrap around an outer leg runs through a window on ONE side only: its inner segment along
     // the leg's depth. The segment on the leg's outer face lies outside the core, and the two
@@ -3963,8 +4001,6 @@ void Temperature::createWindingToCoreAcrossWindowConnections(size_t ambientIdx) 
     const double outerSurfaceX = woundColumn.get_width() / 2.0 + windows[0].get_width().value();
     const double topSurfaceY = windows[0].get_height().value() / 2.0;
     const double bottomSurfaceY = -windows[0].get_height().value() / 2.0;
-    const double phi = inWindowFraction();
-
     auto outerShares = unshadowedShares(items, false, false);
     std::vector<double> topShares, bottomShares;
     if (!hasBobbin) {
@@ -3999,7 +4035,7 @@ void Temperature::createWindingToCoreAcrossWindowConnections(size_t ambientIdx) 
         gap = std::max(gap, 0.0);
         const auto* q = _nodes[item.nodeIdx].getQuadrant(convection.quadrantFrom);
         double exposedShare = std::min(1.0, convection.area / q->surfaceArea);
-        double share = phi * std::min(sweepShare, exposedShare);
+        double share = inWindowFraction(_nodes[item.nodeIdx]) * std::min(sweepShare, exposedShare);
         if (share <= 0) continue;
 
         ThermalResistanceElement r;
@@ -5349,7 +5385,7 @@ void Temperature::createConvectionConnections() {
 
                 // Split the turn's radiating area by what each share of the wrap faces.
                 double nodeWindowFacingFraction =
-                    (_lateralPlacement && !_isToroidal && !_isPlanar) ? inWindowFraction(sourceNode) : windowFacingFraction;
+                    (!_isToroidal && !_isPlanar) ? inWindowFraction(sourceNode) : windowFacingFraction;
                 double coreFacingArea = convectionResistor.area * nodeWindowFacingFraction;
                 double roomFacingArea = convectionResistor.area - coreFacingArea;
                 // ABT #1735: a surface lining a cavity (a toroid's bore) reaches the room only
@@ -5409,7 +5445,12 @@ void Temperature::createConvectionConnections() {
                     part == ThermalNodePartType::CORE_LATERAL_COLUMN ||
                     part == ThermalNodePartType::CORE_TOP_YOKE ||
                     part == ThermalNodePartType::CORE_BOTTOM_YOKE ||
-                    part == ThermalNodePartType::CORE_TOROIDAL_SEGMENT;
+                    part == ThermalNodePartType::CORE_TOROIDAL_SEGMENT ||
+                    // ABT #1816: the bobbin's exposed plastic radiates to the room like the ferrite does (it had
+                    // convection only).
+                    part == ThermalNodePartType::BOBBIN_TOP_YOKE ||
+                    part == ThermalNodePartType::BOBBIN_BOTTOM_YOKE ||
+                    part == ThermalNodePartType::BOBBIN_CENTRAL_COLUMN;
                 if (!isOuterCoreSurface) continue;
 
                 double h_rad = ThermalResistance::calculateRadiationCoefficient(
@@ -7093,6 +7134,45 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
         } else if (exterior.lateralLegs > 0) {
             throw std::runtime_error("Temperature::createConcentricConvectionConnections: the core has a leg exterior "
                                      "but the network built no lateral column node to carry it.");
+        }
+    }
+
+    // ABT #1816: the flanges' overhang. A flange is a plate around the whole column; the core yoke covers it only
+    // inside the windows (the in-window share of its annulus). Beyond the core's depth its outer face and its rim
+    // face the room; the quadrant model gave a flange only its in-window strip (27 mm2 per flange on E 25/13/7,
+    // against ~180 mm2 of flange the 3D reference cools). The outer faces look up (top flange) and down (bottom
+    // flange) with the column axis vertical, as the OMFEM 3D reference is solved.
+    if (hasConcentricCoreNodes && hasBobbinNodes() && !_isPlanar && !_lateralPlacement) {
+        auto bobbin = std::get<Bobbin>(_magnetic.get_mutable_coil().get_bobbin());
+        auto description = bobbin.get_processed_description().value();
+        auto windows = description.get_winding_windows();
+        const double windowWidth = windows[0].get_width().value();
+        const double windowMidX = windows[0].get_coordinates().value()[0];
+        const double halfWidth = description.get_column_width().value();
+        const double halfDepth = description.get_column_depth();
+        const auto shape = description.get_column_shape();
+        const double wall = description.get_wall_thickness();
+        const double annulus = windowWidth * ThermalNetworkNode::computeTurnLengthAtRadius(windowMidX, shape, halfWidth, halfDepth);
+        const double rim = wall * ThermalNetworkNode::computeTurnLengthAtRadius(windowMidX + windowWidth / 2.0, shape, halfWidth, halfDepth);
+        const double overhang = 1.0 - inWindowFractionAtRadius(windowMidX);
+        for (size_t i = 0; i < _nodes.size(); ++i) {
+            const bool top = _nodes[i].part == ThermalNodePartType::BOBBIN_TOP_YOKE;
+            const bool bottom = _nodes[i].part == ThermalNodePartType::BOBBIN_BOTTOM_YOKE;
+            if (!top && !bottom) continue;
+            auto add = [&](double area, SurfaceOrientation orientation) {
+                ThermalResistanceElement r;
+                r.nodeFromId = i;
+                r.quadrantFrom = top ? ThermalNodeFace::TANGENTIAL_LEFT : ThermalNodeFace::TANGENTIAL_RIGHT;
+                r.nodeToId = ambientIdx;
+                r.quadrantTo = ThermalNodeFace::NONE;
+                r.type = _config.includeForcedConvection ? HeatTransferType::FORCED_CONVECTION : HeatTransferType::NATURAL_CONVECTION;
+                r.area = area;
+                r.orientation = orientation;
+                r.resistance = ThermalResistance::calculateConvectionResistance(h_conv, area);
+                _resistances.push_back(r);
+            };
+            add(overhang * annulus, top ? SurfaceOrientation::HORIZONTAL_TOP : SurfaceOrientation::HORIZONTAL_BOTTOM);
+            add(overhang * rim, SurfaceOrientation::VERTICAL);
         }
     }
 }

@@ -734,6 +734,11 @@ private:
     /// ABT #1735: in-window share of THIS node's wrap: the main column's for main-wound nodes; for a
     /// lateral leg only its inner segment runs through a window, depth / (2 (width + depth)).
     double inWindowFraction(const ThermalNetworkNode& node) const;
+    /// ABT #1816: in-window share of a main-column wrap at this radius: (2 x core column depth) / wrap length.
+    double inWindowFractionAtRadius(double radius) const;
+    /// The bobbin column and core depth inWindowFractionAtRadius reads, resolved once per network.
+    struct WrapGeometry { ColumnShape shape; double halfWidth; double halfDepth; double inWindow; };
+    mutable std::optional<WrapGeometry> _wrapGeometry;
     /// ABT #1735: across-window conduction in the shared -x window and the lateral leg's flanges.
     void createLateralAcrossWindowConnections(size_t ambientIdx);
 

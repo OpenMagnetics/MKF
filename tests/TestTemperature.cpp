@@ -197,6 +197,22 @@ void applySimulatedLosses(TemperatureConfig& config,
 // Unit Tests for Static Calculation Methods
 //=============================================================================
 
+// ABT #1816: the network's core temperature as OMFEM 3D reports it, the core's VOLUME MEAN. The core nodes carry
+// the core loss in proportion to their volume, so weighting each by its loss weights it by its volume.
+// getTemperaturesByComponentType() gives the HOTTEST node of each part, which is not what the reference measures.
+static double networkCoreMeanTemperature(const OpenMagnetics::Temperature& temp) {
+    double weighted = 0, weights = 0;
+    for (const auto& node : temp.getNodes()) {
+        const auto name = std::string(magic_enum::enum_name(node.part));
+        if (name.rfind("CORE", 0) != 0) continue;
+        REQUIRE(node.powerDissipation > 0);
+        weighted += node.temperature * node.powerDissipation;
+        weights += node.powerDissipation;
+    }
+    REQUIRE(weights > 0);
+    return weighted / weights;
+}
+
 TEST_CASE("Temperature: Toroidal Core T20 Ten Turns", "[temperature][round-winding-window]") {
     std::vector<int64_t> numberTurns({10});
     std::vector<int64_t> numberParallels({1});
@@ -1205,9 +1221,11 @@ TEST_CASE("Temperature: simulate settles an oscillating loss-temperature loop", 
     auto network = Temperature(magnetic, config).calculateTemperatures();
     REQUIRE(network.maximumCoreTemperature);
     CAPTURE(publishedCoreTemperature, network.maximumCoreTemperature.value(), output.get_core_losses()->get_core_losses());
-    // The operating point is the map's fixed point, which lies between 55 and 60 C.
-    CHECK(publishedCoreTemperature > 55.0 - OpenMagnetics::MagneticSimulator::kOperatingTemperatureTolerance);
-    CHECK(publishedCoreTemperature < 60.0 + OpenMagnetics::MagneticSimulator::kOperatingTemperatureTolerance);
+    // The operating point is the map's fixed point, which lies between 50 and 55 C. ABT #1816 (Alf 2026-12-01,
+    // "Re-pin the band"): it was 55-60 C before the network cooled the bobbin flanges' overhang and the wraps'
+    // corners to the room; it settles at 51.7 C since.
+    CHECK(publishedCoreTemperature > 50.0 - OpenMagnetics::MagneticSimulator::kOperatingTemperatureTolerance);
+    CHECK(publishedCoreTemperature < 55.0 + OpenMagnetics::MagneticSimulator::kOperatingTemperatureTolerance);
     CHECK(std::fabs(publishedCoreTemperature - network.maximumCoreTemperature.value()) <
           OpenMagnetics::MagneticSimulator::kOperatingTemperatureTolerance);
     auto excitation = operatingPoint.get_excitations_per_winding()[0];
@@ -3794,7 +3812,9 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
         // bobbin-less mesh's conductor target). Alf 2026-12-01: re-pinned from the bobbin-less values of 010a367a.
         // Core mean 307.33 C. The Icepak numbers this used to check, kept for the record:
         // core_0 388.43 C, core_1 484.58 C (Icepak, Student Version), bracketed at 363.44..605.73 (+/-25 %).
-        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(307.33, 0.10));
+        // ABT #1816 (Alf 2026-12-01, "Mean vs mean"): the network's core volume mean against OMFEM's; this compared
+        // the network's hottest core node with OMFEM's mean.
+        CHECK_THAT(networkCoreMeanTemperature(temp), Catch::Matchers::WithinRel(307.33, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
@@ -3911,7 +3931,9 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
         // bobbin-less mesh's conductor target). Alf 2026-12-01: re-pinned from the bobbin-less values of 010a367a.
         // Core mean 304.13 C. The Icepak numbers this used to check, kept for the record:
         // core_0 351.32 C, core_1 378.43 C (Icepak, Student Version), bracketed at 283.82..473.04 (+/-25 %).
-        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(304.13, 0.10));
+        // ABT #1816 (Alf 2026-12-01, "Mean vs mean"): the network's core volume mean against OMFEM's; this compared
+        // the network's hottest core node with OMFEM's mean.
+        CHECK_THAT(networkCoreMeanTemperature(temp), Catch::Matchers::WithinRel(304.13, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
