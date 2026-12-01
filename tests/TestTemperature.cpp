@@ -3788,14 +3788,13 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
         // REFERENCE: OMFEM's 3D thermal model on this design's own closed-turn mesh, fed the same recorded
         // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
         // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
-        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
-        // KNOWN GAP IN THE REFERENCE: the 3D mesh was built with accessories out, so it has NO BOBBIN, while
-        // this design has one (wall 1.11 mm, column 0.925 mm) and the network models it. Meshing with the
-        // bobbin fails today (air slivers where the turns touch the bobbin column, ABT #2701). Alf
-        // 2026-12-01: keep these values until #2701 lets the with-bobbin reference be meshed, then re-pin.
-        // Core mean 293.04 C. The Icepak numbers this used to check, kept for the record:
+        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25), WITH the
+        // design's bobbin (k 0.2 W/mK: PET, the material MKF resolves for a bobbin that names none). The mesh has the
+        // bobbin since ABT #2701 (a round turn resting on the bobbin sits in a 1 um seat; accessories on, the
+        // bobbin-less mesh's conductor target). Alf 2026-12-01: re-pinned from the bobbin-less values of 010a367a.
+        // Core mean 307.33 C. The Icepak numbers this used to check, kept for the record:
         // core_0 388.43 C, core_1 484.58 C (Icepak, Student Version), bracketed at 363.44..605.73 (+/-25 %).
-        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(293.04, 0.10));
+        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(307.33, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
@@ -3814,16 +3813,16 @@ TEST_CASE("Temperature: concentric_flyback_rectangular_column", "[temperature][s
             REQUIRE(tempsPerTurn.count(key) == 1);
             CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(omfemTemperature, 0.10));
         };
-        checkOmfemTurn("Primary parallel 0 turn 3", 247.31);  // Icepak 523.63
-        checkOmfemTurn("Primary parallel 0 turn 12", 212.81);  // Icepak 300.51
-        checkOmfemTurn("Primary parallel 0 turn 21", 229.29);  // Icepak 326.85
-        checkOmfemTurn("Primary parallel 0 turn 4", 254.09);  // Icepak 525.20
-        checkOmfemTurn("Primary parallel 0 turn 15", 231.88);  // Icepak 445.24
-        checkOmfemTurn("Primary parallel 0 turn 18", 237.42);  // Icepak 550.86
-        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 232.24);  // Icepak 328.13
-        checkOmfemTurn("Primary parallel 0 turn 19", 236.49);  // Icepak 551.13
-        checkOmfemTurn("Primary parallel 0 turn 20", 233.80);  // Icepak 328.04
-        checkOmfemTurn("Primary parallel 0 turn 23", 217.56);  // Icepak 188.64
+        checkOmfemTurn("Primary parallel 0 turn 3", 303.87);  // Icepak 523.63
+        checkOmfemTurn("Primary parallel 0 turn 12", 260.99);  // Icepak 300.51
+        checkOmfemTurn("Primary parallel 0 turn 21", 277.97);  // Icepak 326.85
+        checkOmfemTurn("Primary parallel 0 turn 4", 307.60);  // Icepak 525.20
+        checkOmfemTurn("Primary parallel 0 turn 15", 275.62);  // Icepak 445.24
+        checkOmfemTurn("Primary parallel 0 turn 18", 277.74);  // Icepak 550.86
+        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 287.98);  // Icepak 328.13
+        checkOmfemTurn("Primary parallel 0 turn 19", 278.46);  // Icepak 551.13
+        checkOmfemTurn("Primary parallel 0 turn 20", 278.56);  // Icepak 328.04
+        checkOmfemTurn("Primary parallel 0 turn 23", 266.67);  // Icepak 188.64
     }
     
     SECTION("Winding temperature by index") {
@@ -3906,14 +3905,13 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
         // REFERENCE: OMFEM's 3D thermal model on this design's own closed-turn mesh, fed the same recorded
         // losses (ABT #1475/#1816, Alf 2026-12-01: "Pin now, +/-10 %, red"): per-face natural convection by
         // MKF's law, radiation, still air with MKF's air law plus radiation across each pocket's gap, and
-        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25).
-        // KNOWN GAP IN THE REFERENCE: the 3D mesh was built with accessories out, so it has NO BOBBIN, while
-        // this design has one (wall 1.11 mm, column 0.925 mm) and the network models it. Meshing with the
-        // bobbin fails today (air slivers where the turns touch the bobbin column, ABT #2701). Alf
-        // 2026-12-01: keep these values until #2701 lets the with-bobbin reference be meshed, then re-pin.
-        // Core mean 280.82 C. The Icepak numbers this used to check, kept for the record:
+        // per-pocket Elenbaas deciding which air flows (OMFEM_THERMAL_GAP=0.008, UP=0,1,0, k_core 4.25), WITH the
+        // design's bobbin (k 0.2 W/mK: PET, the material MKF resolves for a bobbin that names none). The mesh has the
+        // bobbin since ABT #2701 (a round turn resting on the bobbin sits in a 1 um seat; accessories on, the
+        // bobbin-less mesh's conductor target). Alf 2026-12-01: re-pinned from the bobbin-less values of 010a367a.
+        // Core mean 304.13 C. The Icepak numbers this used to check, kept for the record:
         // core_0 351.32 C, core_1 378.43 C (Icepak, Student Version), bracketed at 283.82..473.04 (+/-25 %).
-        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(280.82, 0.10));
+        CHECK_THAT(tempsByType.at("core"), Catch::Matchers::WithinRel(304.13, 0.10));
     }
     
     SECTION("Bobbin temperature validation against Icepak") {
@@ -3932,24 +3930,24 @@ TEST_CASE("Temperature: concentric_transformer_contiguous_rectangular_wire", "[t
             REQUIRE(tempsPerTurn.count(key) == 1);
             CHECK_THAT(tempsPerTurn.at(key), Catch::Matchers::WithinRel(omfemTemperature, 0.10));
         };
-        checkOmfemTurn("Primary parallel 0 turn 3", 233.68);  // Icepak 395.37
-        checkOmfemTurn("Primary parallel 0 turn 21", 236.23);  // Icepak 244.07
-        checkOmfemTurn("Primary parallel 0 turn 18", 238.15);  // Icepak 305.77
-        checkOmfemTurn("Secondary 0 parallel 0 turn 0", 221.71);  // Icepak 242.76
-        checkOmfemTurn("Secondary 0 parallel 0 turn 8", 222.80);  // Icepak 243.86
-        checkOmfemTurn("Primary parallel 0 turn 1", 230.60);  // Icepak 301.11
-        checkOmfemTurn("Primary parallel 0 turn 4", 223.53);  // Icepak 394.95
-        checkOmfemTurn("Primary parallel 0 turn 16", 241.99);  // Icepak 232.31
-        checkOmfemTurn("Primary parallel 0 turn 7", 233.80);  // Icepak 395.20
-        checkOmfemTurn("Primary parallel 0 turn 19", 232.49);  // Icepak 267.48
-        checkOmfemTurn("Secondary 0 parallel 0 turn 1", 221.17);  // Icepak 242.76
-        checkOmfemTurn("Secondary 0 parallel 0 turn 3", 220.64);  // Icepak 243.77
-        checkOmfemTurn("Secondary 0 parallel 0 turn 4", 220.68);  // Icepak 243.47
-        checkOmfemTurn("Secondary 0 parallel 0 turn 6", 221.43);  // Icepak 281.72
-        checkOmfemTurn("Secondary 0 parallel 0 turn 7", 222.12);  // Icepak 243.46
-        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 224.92);  // Icepak 232.11
-        checkOmfemTurn("Secondary 0 parallel 0 turn 12", 226.01);  // Icepak 243.87
-        checkOmfemTurn("Primary parallel 0 turn 14", 241.37);  // Icepak 232.22
+        checkOmfemTurn("Primary parallel 0 turn 3", 287.34);  // Icepak 395.37
+        checkOmfemTurn("Primary parallel 0 turn 21", 275.89);  // Icepak 244.07
+        checkOmfemTurn("Primary parallel 0 turn 18", 279.95);  // Icepak 305.77
+        checkOmfemTurn("Secondary 0 parallel 0 turn 0", 272.75);  // Icepak 242.76
+        checkOmfemTurn("Secondary 0 parallel 0 turn 8", 268.56);  // Icepak 243.86
+        checkOmfemTurn("Primary parallel 0 turn 1", 280.00);  // Icepak 301.11
+        checkOmfemTurn("Primary parallel 0 turn 4", 267.14);  // Icepak 394.95
+        checkOmfemTurn("Primary parallel 0 turn 16", 285.84);  // Icepak 232.31
+        checkOmfemTurn("Primary parallel 0 turn 7", 283.23);  // Icepak 395.20
+        checkOmfemTurn("Primary parallel 0 turn 19", 273.98);  // Icepak 267.48
+        checkOmfemTurn("Secondary 0 parallel 0 turn 1", 271.87);  // Icepak 242.76
+        checkOmfemTurn("Secondary 0 parallel 0 turn 3", 270.39);  // Icepak 243.77
+        checkOmfemTurn("Secondary 0 parallel 0 turn 4", 269.77);  // Icepak 243.47
+        checkOmfemTurn("Secondary 0 parallel 0 turn 6", 268.83);  // Icepak 281.72
+        checkOmfemTurn("Secondary 0 parallel 0 turn 7", 268.58);  // Icepak 243.46
+        checkOmfemTurn("Secondary 0 parallel 0 turn 11", 271.28);  // Icepak 232.11
+        checkOmfemTurn("Secondary 0 parallel 0 turn 12", 272.56);  // Icepak 243.87
+        checkOmfemTurn("Primary parallel 0 turn 14", 287.03);  // Icepak 232.22
     }
     
     SECTION("Winding temperature by index") {
