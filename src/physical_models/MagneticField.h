@@ -237,6 +237,10 @@ struct FlatTurnCells {
     // whatever the operating point's fundamental: an 18 kHz ripple on a 60 Hz line choke was priced on cells cut for 60 Hz
     // (prox 2.6x the cells cut for 18 kHz on one tone), and a lone harmonic is cut exactly as it was.
     static constexpr double harmonicBandRatio = std::numbers::sqrt2;
+    // A band of harmonics whose weighed AC loss (squared current times the square root of its cut frequency) is under this
+    // share of the heaviest band's is solved with the band below it, on that band's cut: a band costs one split solve on
+    // its own cells, and on the WASM build (one thread) the bands' solves are most of a line choke's simulation.
+    static constexpr double negligibleBandLossRatio = 1e-2;
     static constexpr double maximumCellWidthInThicknesses = 10;
     // A point's coordinate along the wide axis of the conductor's frame.
     double along(double x, double y) const;

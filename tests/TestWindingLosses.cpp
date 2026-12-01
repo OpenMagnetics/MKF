@@ -6664,6 +6664,65 @@ TEST_CASE("Width cells: a toroid's losses do not depend on the threads that comp
     CHECK(severalAgain == several);
 }
 
+// ABT #2594: each band of harmonics costs one split solve on its own cells, and on the WASM build (one thread) the bands
+// were most of a line choke's simulation (45.6 s against 1.7 s before the bands). A band whose weighed AC loss (squared
+// current times the square root of its cut frequency) is under FlatTurnCells::negligibleBandLossRatio of the heaviest
+// band's is solved with the band below it, on that band's cells; a band above the ratio keeps its own cells.
+TEST_CASE("Width cells: a band of harmonics with negligible current is solved on the cells of the band below", "[physical-model][winding-losses][martinez-flat][abt-2594]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    const double line = 60;
+    const double ripple = 18000;
+    const double high = 144000;
+    auto split_for = [&](double highAmplitude) {
+        auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(line, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+        auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+        auto current = excitation.get_current().value();
+        Harmonics harmonics;
+        harmonics.set_frequencies({0.0, line, ripple, high});
+        harmonics.set_amplitudes({0.0, 1.0, 0.1, highAmplitude});
+        Waveform waveform;
+        std::vector<double> time;
+        std::vector<double> data;
+        const size_t samples = static_cast<size_t>(std::round(16 * high / line));
+        for (size_t sample = 0; sample <= samples; ++sample) {
+            const double t = sample / (line * samples);
+            time.push_back(t);
+            data.push_back(std::sin(2 * std::numbers::pi * line * t) + 0.1 * std::sin(2 * std::numbers::pi * ripple * t) +
+                           highAmplitude * std::sin(2 * std::numbers::pi * high * t));
+        }
+        waveform.set_time(time);
+        waveform.set_data(data);
+        current.set_waveform(waveform);
+        current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+        current.set_harmonics(harmonics);
+        excitation.set_current(current);
+        operatingPoint.set_excitations_per_winding({excitation});
+        auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, std::vector<bool>{true});
+        REQUIRE(split);
+        REQUIRE(split->has_flat_turns());
+        std::map<double, size_t> geometryPerFrequency;
+        for (size_t index = 0; index < split->frequencies.size(); ++index) {
+            geometryPerFrequency[split->frequencies[index]] = split->geometryPerFrequency.at(index);
+        }
+        REQUIRE(geometryPerFrequency.count(line) == 1);
+        REQUIRE(geometryPerFrequency.count(ripple) == 1);
+        REQUIRE(geometryPerFrequency.count(high) == 1);  // the harmonic carries current: it is solved, not pruned
+        return std::make_pair(split->flatTurnsPerGeometry.size(), geometryPerFrequency);
+    };
+    // Weights 1^2 sqrt(60) = 7.75 (heaviest), 0.1^2 sqrt(18000) = 1.34, 0.01^2 sqrt(144000) = 0.038 (0.5 % of the heaviest).
+    const auto [negligibleCuts, negligibleGeometries] = split_for(0.01);
+    CHECK(negligibleCuts == 2);
+    CHECK(negligibleGeometries.at(high) == negligibleGeometries.at(ripple));
+    CHECK(negligibleGeometries.at(ripple) != negligibleGeometries.at(line));
+    // 0.03^2 sqrt(144000) = 0.34 (4.4 %): its own cells.
+    const auto [keptCuts, keptGeometries] = split_for(0.03);
+    CHECK(keptCuts == 3);
+    CHECK(keptGeometries.at(high) != keptGeometries.at(ripple));
+    settings.reset();
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,

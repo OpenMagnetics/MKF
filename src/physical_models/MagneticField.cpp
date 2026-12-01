@@ -6647,6 +6647,46 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             bands.back().second = frequency;
         }
     }
+    // Each band is cut for the geometric mean of its own lowest and highest harmonic.
+    std::vector<double> cutPerBand;
+    for (const auto& band : bands) {
+        cutPerBand.push_back(std::sqrt(band.first * band.second));
+    }
+    // A band whose harmonics carry a negligible share of the AC loss is solved with the band below it, on that band's cut
+    // (FlatTurnCells::negligibleBandLossRatio): each band costs one split solve on its own cells, whatever its share. The
+    // share is weighed from the inputs before any solve: the band's squared current over every winding times the square root
+    // of its cut frequency (a skin-limited conductor's loss per ampere squared).
+    {
+        std::vector<double> weightPerBand(bands.size(), 0);
+        for (const auto& harmonics : harmonicsPerWinding) {
+            const auto& frequencies = harmonics.get_frequencies();
+            const auto& amplitudes = harmonics.get_amplitudes();
+            for (size_t index = 0; index < frequencies.size() && index < amplitudes.size(); ++index) {
+                for (size_t bandIndex = 0; bandIndex < bands.size(); ++bandIndex) {
+                    if (frequencies[index] >= bands[bandIndex].first && frequencies[index] <= bands[bandIndex].second) {
+                        weightPerBand[bandIndex] += amplitudes[index] * amplitudes[index] * std::sqrt(cutPerBand[bandIndex]);
+                        break;
+                    }
+                }
+            }
+        }
+        const double heaviest = *std::max_element(weightPerBand.begin(), weightPerBand.end());
+        if (!bands.empty() && !(heaviest > 0)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: bands of harmonics carry current, yet none weighs any loss");
+        }
+        std::vector<std::pair<double, double>> kept;
+        std::vector<double> keptCut;
+        for (size_t bandIndex = 0; bandIndex < bands.size(); ++bandIndex) {
+            if (!kept.empty() && weightPerBand[bandIndex] < FlatTurnCells::negligibleBandLossRatio * heaviest) {
+                kept.back().second = bands[bandIndex].second;
+                continue;
+            }
+            kept.push_back(bands[bandIndex]);
+            keptCut.push_back(cutPerBand[bandIndex]);
+        }
+        bands = std::move(kept);
+        cutPerBand = std::move(keptCut);
+    }
     if (bands.empty()) {
         // No harmonic carries current: every split is zero and no cut changes a result. The cells are cut for the
         // excitations' highest frequency, as one band.
@@ -6679,7 +6719,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             if (team) {
                 adoption.emplace(team.value());
             }
-            const FlatCellBand band{std::sqrt(bands[bandIndex].first * bands[bandIndex].second),
+            const FlatCellBand band{cutPerBand[bandIndex],
                                     bandIndex == 0 ? 0.0 : std::sqrt(bands[bandIndex - 1].second * bands[bandIndex].first),
                                     bandIndex + 1 == bands.size() ? std::numeric_limits<double>::infinity() : std::sqrt(bands[bandIndex].second * bands[bandIndex + 1].first)};
             try {
