@@ -784,10 +784,15 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
             returnFlatTurnIndex = parallelCurrentSplit->returnFlatTurnPerTurn.at(turnIndex);
         }
         // ABT #2604: a return crossing cut into end pieces from end to end has no field points of its own; it is booked
-        // from its pieces all the same.
+        // from its pieces all the same. With one cut per band of harmonics (ABT #2594) that holds only when it is pieces
+        // alone in every cut: a cut with a full-thickness cell there has cell samples, so no field points is an error.
         if (returnFlatTurnIndex && !hasSecondaryCrossing && turnHasSecondCrossing) {
-            const auto& returnScreened = parallelCurrentSplit->flatTurns.at(returnFlatTurnIndex.value()).cellScreened;
-            if (std::find(returnScreened.begin(), returnScreened.end(), true) == returnScreened.end()) {
+            bool piecesOnlyInEveryCut = true;
+            for (const auto& cut : parallelCurrentSplit->flatTurnsPerGeometry) {
+                const auto& returnScreened = cut.at(returnFlatTurnIndex.value()).cellScreened;
+                piecesOnlyInEveryCut = piecesOnlyInEveryCut && std::find(returnScreened.begin(), returnScreened.end(), true) == returnScreened.end();
+            }
+            if (piecesOnlyInEveryCut) {
                 hasSecondaryCrossing = true;
             }
         }

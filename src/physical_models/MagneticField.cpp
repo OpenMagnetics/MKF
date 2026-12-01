@@ -2044,7 +2044,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                                                    " is not resolved into cells, yet the field step has no point left to evaluate");
                     }
                 }
-                for (const auto& flat : parallelCurrentSplit->flatTurns) {
+                for (const auto& flat : parallelCurrentSplit->single_flat_turns()) {
                     if (std::find(flat.cellScreened.begin(), flat.cellScreened.end(), true) != flat.cellScreened.end()) {
                         throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: turn " + std::to_string(flat.turnIndex) +
                                                    " has full-thickness cells, yet the field step has no cell sample left to evaluate");
