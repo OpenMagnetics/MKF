@@ -9340,8 +9340,9 @@ void Coil::redistribute_section_turns_for_blocking() {
         // Each parallel of a bifilar/N-filar group is wound side by side, so a layer holds an equal
         // number of turns of every parallel: its capacity in PER-PARALLEL turns ("rows") is the
         // physical capacity divided by the parallel count. We redistribute in per-parallel turns
-        // (matching get_number_turns, which is per parallel) so interior sections end on whole blocked
-        // layers and the remainder is pushed to the outermost section. (K=1 keeps the previous result.)
+        // (matching get_number_turns, which is per parallel): sections as even as the turns allow, and
+        // after an overflow interior sections end on whole blocked layers with the remainder pushed to
+        // the outermost section (ABT #2740). (K=1 keeps the previous result.)
         const size_t numberParallelsInWinding = get_number_parallels(windingIndex);
 
         // This winding's conduction sections, in wound (radial) order. ABT #427: both layer
@@ -9529,9 +9530,32 @@ void Coil::redistribute_section_turns_for_blocking() {
                     // is acceptable; only interior orphans are the problem).
                     sectionTurns = remaining;
                 }
+                else if (!_redistributeToWholeLayersOnOverflow) {
+                    // ABT #2740 (Alf, 2026-12-02: "even split for all coils"): a winding's sections stay
+                    // as even as the turns allow -- ceil(remaining / sections left), so 31 turns in three
+                    // sections are 11/10/10 -- for one winding split into sections and for windings
+                    // interleaved with others alike. Filling each interior section's whole layers up to
+                    // its share instead (the branch below, from 9cc00190) gave the ETD 34 overlapping
+                    // three sections 29/1/1 and the contiguous ones a two-layer last section: one layer
+                    // is usually more than a fair share, so the first section took it whole and the rest
+                    // got the minimum. An even section may end on a part layer; that is a layout the
+                    // winder lays like any other. Only when that layout OVERFLOWS the window does the
+                    // whole-layer split below take over (_redistributeToWholeLayersOnOverflow, ABT #1496),
+                    // so a design that fits only on whole layers still winds.
+                    if (remaining <= leftForLaterSections) {
+                        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                            "Real winding: winding '" + get_name(windingIndex) + "' has " + std::to_string(remaining) +
+                                                " turns left for section '" + section.get_name() + "' and the " +
+                                                std::to_string(sectionsRemaining - 1) + " after it, which need " +
+                                                std::to_string(leftForLaterSections) + " of them");
+                    }
+                    const uint64_t evenShare = (remaining + sectionsRemaining - 1) / sectionsRemaining;
+                    sectionTurns = std::min<uint64_t>(evenShare, remaining - leftForLaterSections);
+                }
                 else {
-                    // Fill complete blocked layers up to this section's fair share, so it ends on a layer
-                    // boundary (no interior orphan). Always leave at least one turn for each later section.
+                    // After an overflow (see above): fill complete blocked layers up to this section's fair
+                    // share, so it ends on a layer boundary. Always leave at least one turn for each later
+                    // section.
                     uint64_t fairShare = uint64_t(std::round(double(remaining) / double(sectionsRemaining)));
                     uint64_t turns = 0;
                     size_t layer = 0;

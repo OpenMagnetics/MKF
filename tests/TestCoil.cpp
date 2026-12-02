@@ -17922,9 +17922,11 @@ TEST_CASE("Test_Coil_Real_Winding_Section_That_Cannot_Hold_Its_Turns_Is_Wound_Pa
     REQUIRE(refusal);
     INFO(refusal.value());
     // Alf, 2026-10-27 (assertion rewritten with his approval): with the crossing stations counted per
-    // parallel, the section that really does not fit is 'Primary section 1' (it needs 3 layers); the
-    // Secondary sections no longer read as unable to hold their turns.
-    CHECK((refusal->find("section 'Primary section 1' needs 3 layers") != std::string::npos &&
+    // parallel, the section that really does not fit was 'Primary section 1' (it needed 3 layers).
+    // Alf, 2026-12-03 (ABT #2740, rewritten with his approval): a winding's sections are now split evenly, so
+    // the first section that does not fit is 'Secondary 0 section 0' (2 layers); the design is still refused
+    // and no section reads as unable to hold its turns.
+    CHECK((refusal->find("section 'Secondary 0 section 0' needs 2 layers") != std::string::npos &&
            refusal->find("cannot hold its") == std::string::npos));
 
     // The web's rebuild of the same stored design: no throw, wound, and the turns outside the window

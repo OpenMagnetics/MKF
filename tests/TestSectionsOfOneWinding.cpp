@@ -39,6 +39,24 @@ std::vector<double> turns_per_section(OpenMagnetics::Coil& coil) {
     return turns;
 }
 
+// Turns each conduction section holds in the wound turns description, in wound order (lead endings not counted).
+// Under real winding these are what the winder laid, crossing stations included.
+std::vector<size_t> wound_turns_per_section(OpenMagnetics::Coil& coil) {
+    std::map<std::string, size_t> perSection;
+    const auto turns = coil.get_turns_description().value();
+    for (auto& turn : turns) {
+        if (turn.get_name().find("_ending") != std::string::npos) {
+            continue;
+        }
+        perSection[turn.get_section().value()]++;
+    }
+    std::vector<size_t> result;
+    for (auto& section : coil.get_sections_description_conduction()) {
+        result.push_back(perSection[section.get_name()]);
+    }
+    return result;
+}
+
 // The sections are in series in order: every turn of section k comes before every turn of section k + 1.
 void check_sections_in_series_in_order(OpenMagnetics::Coil& coil) {
     auto sections = coil.get_sections_description_conduction();
@@ -144,18 +162,59 @@ TEST_CASE("Test_Coil_Sections_Of_One_Winding_Bobbin", "[constructive-model][coil
     CHECK(coil.are_turns_inside_winding_window());
     check_sections_in_series_in_order(coil);
 
-    // Real winding keeps three sections and every turn. It does not keep the even split: the blocking
-    // re-split (Coil::redistribute_section_turns_for_blocking) fills the interior sections' layers and the
-    // outermost section takes the rest, exactly as it does for the sections of a winding interleaved with
-    // others. That split is not pinned here.
+    // Real winding keeps three sections, every turn, and the even split (Alf, 2026-12-02: "even split for
+    // all coils"). Before, the blocking re-split (Coil::redistribute_section_turns_for_blocking) filled the
+    // interior sections' layers and the outermost took the rest: 10/9/14 wound turns, the last section on
+    // two layers.
     auto magnetic = real_winding_of("ETD 34/17/11", coil);
     auto& realCoil = magnetic.get_mutable_coil();
     REQUIRE(realCoil.is_real_winding_blocking_applied());
     auto realTurns = turns_per_section(realCoil);
     REQUIRE(realTurns.size() == 3);
     CHECK(std::abs(realTurns[0] + realTurns[1] + realTurns[2] - 31) < 1e-9);
+    CHECK(wound_turns_per_section(realCoil) == std::vector<size_t>{11, 10, 10});
     CHECK(realCoil.are_turns_inside_winding_window());
     CHECK(realCoil.judge_copper_overlaps().empty());
     check_sections_in_series_in_order(realCoil);
+    settings.reset();
+}
+
+// Bobbin, overlapping layers: three sections of one 31-turn winding on ETD 34. One layer of the ETD window holds
+// more than a third of the turns, so filling whole layers gave 29/1/1 under real winding; the sections stay
+// even instead (ABT #2740).
+TEST_CASE("Test_Coil_Sections_Of_One_Winding_Bobbin_Overlapping_Even", "[constructive-model][coil][abt2740]") {
+    settings.reset();
+    auto coil = OpenMagneticsTesting::get_quick_coil({31}, {1}, "ETD 34/17/11", 1, WindingOrientation::OVERLAPPING,
+                                                     WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                     CoilAlignment::CENTERED);
+    REQUIRE(coil.wind({0, 0, 0}, 1));
+    auto magnetic = real_winding_of("ETD 34/17/11", coil);
+    auto& realCoil = magnetic.get_mutable_coil();
+    REQUIRE(realCoil.is_real_winding_blocking_applied());
+    CHECK(wound_turns_per_section(realCoil) == std::vector<size_t>{11, 10, 10});
+    CHECK(realCoil.are_turns_inside_winding_window());
+    CHECK(realCoil.judge_copper_overlaps().empty());
+    check_sections_in_series_in_order(realCoil);
+    settings.reset();
+}
+
+// The same rule holds for windings interleaved with others, with no special case for one winding: two 31-turn
+// windings interleaved [0, 1, 0, 1] on ETD 34 wind 16/15 per winding in both orientations (before: 13/18
+// contiguous, 30/1 overlapping).
+TEST_CASE("Test_Coil_Sections_Interleaved_Two_Windings_Even", "[constructive-model][coil][abt2740]") {
+    for (auto orientation : {WindingOrientation::CONTIGUOUS, WindingOrientation::OVERLAPPING}) {
+        INFO((orientation == WindingOrientation::CONTIGUOUS ? "contiguous" : "overlapping"));
+        settings.reset();
+        auto coil = OpenMagneticsTesting::get_quick_coil({31, 31}, {1, 1}, "ETD 34/17/11", 1, orientation,
+                                                         WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                         CoilAlignment::CENTERED);
+        REQUIRE(coil.wind({0, 1, 0, 1}, 1));
+        auto magnetic = real_winding_of("ETD 34/17/11", coil);
+        auto& realCoil = magnetic.get_mutable_coil();
+        REQUIRE(realCoil.is_real_winding_blocking_applied());
+        CHECK(wound_turns_per_section(realCoil) == std::vector<size_t>{16, 16, 15, 15});
+        CHECK(realCoil.are_turns_inside_winding_window());
+        CHECK(realCoil.judge_copper_overlaps().empty());
+    }
     settings.reset();
 }
