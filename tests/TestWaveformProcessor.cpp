@@ -17,7 +17,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <magic_enum.hpp>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -1606,4 +1608,110 @@ TEST_CASE("Test_Harmonics_Rms_At_Or_Above_A_Frequency", "[processor][waveform-pr
         Harmonics empty;
         CHECK_THROWS_AS(WaveformProcessor::calculate_harmonics_rms(empty, 600), CalculationException);
     }
+}
+
+// ABT #2718 (Alf, 2026-12-02): a processed offset is the waveform's time-weighted mean, the value
+// create_waveform centres these shapes' mean on, so rebuilding a waveform from its processed data
+// keeps its DC. It was the midpoint for custom waveforms and 0 for rectangles: a custom 0.63-duty
+// inductor voltage rebuilt as a rectangle (what the web does when a point is opened) came back
+// -10.12 .. +3.27 V with a 1.7 V DC term, instead of -8.39 .. +5.0 V.
+TEST_CASE("Test_Processed_Offset_Is_The_Mean_Round_Trip", "[processor][waveform-processor][offset-mean]") {
+    const double frequency = 100000;
+    struct Case {
+        WaveformLabel label;
+        double peakToPeak;
+        double dutyCycle;
+        double offset;
+        double deadTime;
+    };
+    const std::vector<Case> cases = {
+        {WaveformLabel::RECTANGULAR, 10, 0.3, 2, 0},
+        {WaveformLabel::RECTANGULAR, 13.39, 0.63, 0, 0},
+        {WaveformLabel::RECTANGULAR, 13.39, 0.63, -1.5, 0},
+        {WaveformLabel::TRIANGULAR, 4, 0.3, 1.5, 0},
+        {WaveformLabel::RECTANGULAR_WITH_DEADTIME, 10, 0.4, 0, 1e-6},
+        {WaveformLabel::UNIPOLAR_RECTANGULAR, 6, 0.3, 1, 0},
+        {WaveformLabel::UNIPOLAR_TRIANGULAR, 6, 0.4, 1, 0},
+    };
+    for (const auto& c : cases) {
+        INFO(std::string(magic_enum::enum_name(c.label)) << " pk-pk " << c.peakToPeak << " duty " << c.dutyCycle << " offset " << c.offset);
+        auto original = WaveformProcessor::create_waveform(c.label, c.peakToPeak, frequency, c.dutyCycle, c.offset, c.deadTime, 0, 0);
+        double originalMean = WaveformProcessor::calculate_waveform_average(original);
+        auto processed = WaveformProcessor::calculate_processed_data(original, frequency);
+        if (c.label == WaveformLabel::RECTANGULAR || c.label == WaveformLabel::TRIANGULAR) {
+            REQUIRE_THAT(processed.get_offset(), Catch::Matchers::WithinAbs(originalMean, 1e-9 * c.peakToPeak));
+        }
+        processed.set_dead_time(c.deadTime);
+        auto rebuilt = WaveformProcessor::create_waveform(processed, frequency);
+        REQUIRE_THAT(WaveformProcessor::calculate_waveform_average(rebuilt), Catch::Matchers::WithinAbs(originalMean, 1e-3 * c.peakToPeak));
+        auto [rebuiltMinimum, rebuiltMaximum] = std::minmax_element(rebuilt.get_data().begin(), rebuilt.get_data().end());
+        auto [originalMinimum, originalMaximum] = std::minmax_element(original.get_data().begin(), original.get_data().end());
+        REQUIRE_THAT(*rebuiltMaximum, Catch::Matchers::WithinAbs(*originalMaximum, 1e-2 * c.peakToPeak));
+        REQUIRE_THAT(*rebuiltMinimum, Catch::Matchers::WithinAbs(*originalMinimum, 1e-2 * c.peakToPeak));
+    }
+}
+
+// The ABT #2718 repro: a measured, unlabelled 0.63-duty voltage with no DC (an inductor's), its
+// processed data relabelled rectangular and rebuilt, as the web's Operating Points step does.
+TEST_CASE("Test_Processed_Offset_Is_The_Mean_Measured_Voltage_Rebuilt_As_Rectangle", "[processor][waveform-processor][offset-mean]") {
+    const double frequency = 100000;
+    const double period = 1 / frequency;
+    const double dutyCycle = 0.63;
+    const double high = 13.39 * (1 - dutyCycle);
+    const double low = -13.39 * dutyCycle;
+    const size_t numberPoints = 128;
+    std::vector<double> data, time;
+    for (size_t i = 0; i < numberPoints; ++i) {
+        double t = i * period / numberPoints;
+        time.push_back(t);
+        // A sag on the high level and a lift on the low one, as a measured voltage has, so it is no clean rectangle.
+        double phase = t / period;
+        data.push_back(phase < dutyCycle ? high - 0.1 * phase / dutyCycle : low + 0.1 * (phase - dutyCycle) / (1 - dutyCycle));
+    }
+    Waveform measured;
+    measured.set_data(data);
+    measured.set_time(time);
+    double measuredMean = std::accumulate(data.begin(), data.end(), 0.0) / data.size();
+
+    auto processed = WaveformProcessor::calculate_processed_data(measured, frequency);
+    REQUIRE_THAT(processed.get_offset(), Catch::Matchers::WithinAbs(measuredMean, 0.02));
+
+    processed.set_label(WaveformLabel::RECTANGULAR);
+    processed.set_duty_cycle(dutyCycle);
+    auto rebuilt = WaveformProcessor::create_waveform(processed, frequency);
+    auto [minimum, maximum] = std::minmax_element(rebuilt.get_data().begin(), rebuilt.get_data().end());
+    REQUIRE_THAT(WaveformProcessor::calculate_waveform_average(rebuilt), Catch::Matchers::WithinAbs(measuredMean, 0.02));
+    REQUIRE_THAT(*maximum, Catch::Matchers::WithinAbs(high, 0.15));
+    REQUIRE_THAT(*minimum, Catch::Matchers::WithinAbs(low, 0.15));
+}
+
+// The AC-peak readers subtract the level a waveform swings about, not its mean: for an asymmetric
+// custom flux density the two differ, and the AC amplitude is half the swing (ABT #2718).
+TEST_CASE("Test_Swing_Centre_Is_The_Midpoint_Of_A_Custom_Waveform", "[processor][waveform-processor][offset-mean]") {
+    ProcessedWaveform processed;
+    processed.set_label(WaveformLabel::CUSTOM);
+    processed.set_offset(0.05);
+    processed.set_positive_peak(0.3);
+    processed.set_negative_peak(-0.1);
+    REQUIRE_THAT(WaveformProcessor::calculate_swing_centre(processed), Catch::Matchers::WithinAbs(0.1, 1e-12));
+
+    ProcessedWaveform unipolar;
+    unipolar.set_label(WaveformLabel::UNIPOLAR_TRIANGULAR);
+    unipolar.set_offset(0.02);
+    unipolar.set_positive_peak(0.3);
+    unipolar.set_negative_peak(0.02);
+    REQUIRE_THAT(WaveformProcessor::calculate_swing_centre(unipolar), Catch::Matchers::WithinAbs(0.02, 1e-12));
+
+    ProcessedWaveform givenRectangle;
+    givenRectangle.set_label(WaveformLabel::RECTANGULAR);
+    givenRectangle.set_offset(0);
+    givenRectangle.set_peak_to_peak(10);
+    givenRectangle.set_duty_cycle(0.3);
+    // max 7, min -3: the midpoint is 2.
+    REQUIRE_THAT(WaveformProcessor::calculate_swing_centre(givenRectangle), Catch::Matchers::WithinAbs(2, 1e-12));
+
+    ProcessedWaveform customWithoutPeaks;
+    customWithoutPeaks.set_label(WaveformLabel::CUSTOM);
+    customWithoutPeaks.set_offset(0);
+    REQUIRE_THROWS(WaveformProcessor::calculate_swing_centre(customWithoutPeaks));
 }

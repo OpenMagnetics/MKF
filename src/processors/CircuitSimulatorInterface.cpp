@@ -9,6 +9,7 @@
 #include "processors/CircuitSimulatorInterface.h"
 #include "processors/CircuitSimulatorExporterHelpers.h"
 #include "processors/Inputs.h"
+#include "processors/WaveformProcessor.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/LeakageInductance.h"
 #include "physical_models/MagnetizingInductance.h"
@@ -2744,7 +2745,8 @@ std::optional<CoreLossReferenceFlux> CircuitSimulatorExporter::core_loss_referen
     }
     else {
         double offset = magneticFluxDensity.get_processed()->get_offset();
-        acPeak = std::fabs(magneticFluxDensity.get_processed()->get_peak().value() - offset);
+        // The AC peak is taken above the level the flux swings about, not above its mean (ABT #2718).
+        acPeak = std::fabs(magneticFluxDensity.get_processed()->get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity));
         reference.frequency = Inputs::get_switching_frequency(evaluated.get_excitations_per_winding()[0]);
         reference.magneticFluxDensityDcBias = offset;
     }

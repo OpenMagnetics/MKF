@@ -429,23 +429,35 @@ void throw_if_label_reads_past_the_end(const Waveform& waveform, WaveformLabel l
                                 ": its label does not describe its data, so no offset or duty cycle can be read from it.");
 }
 
+// The time-weighted mean of a waveform: over its time axis when it has one, else over its
+// uniform samples (a data-only waveform, which the schema allows).
+double waveform_mean(const Waveform& waveform) {
+    if (waveform.get_time()) {
+        return WaveformProcessor::calculate_waveform_average(waveform);
+    }
+    return std::accumulate(waveform.get_data().begin(), waveform.get_data().end(), 0.0) / waveform.get_data().size();
+}
+
+// A processed offset is the waveform's time-weighted MEAN (ABT #2718; Alf, 2026-12-02), the value
+// create_waveform puts the mean of these shapes on. It was the midpoint (max + min) / 2 for
+// triangular, sinusoidal and custom waveforms and 0 for rectangular ones, while create_waveform
+// centres a rectangle's mean on the offset: rebuilding a custom 0.63-duty voltage as a rectangle
+// from its processed data put a 1.7 V DC term on an inductor's voltage, and a rectangle with a DC
+// part lost it. For a triangle and a sine the mean is the midpoint. Readers that want the level
+// the AC part swings about take calculate_swing_centre, not the offset.
+//
+// The unipolar, flyback and dead-time shapes are not changed: there the offset is a parameter of
+// the shape (the floor, the ramp's start, the conduction levels' shift) that create_waveform reads
+// back the same way, not the mean.
 double calculate_offset(const Waveform& waveform, WaveformLabel label) {
     throw_if_label_reads_past_the_end(waveform, label);
     switch (label) {
         case WaveformLabel::TRIANGULAR:
-            // The midpoint between the two extremes. This used to read
-            // (data[0] + data[1]) / 2, which IS that midpoint for the 3-point
-            // analytical form [trough, peak, trough] and nothing at all for any
-            // other: on a SAMPLED triangle those are merely the first two
-            // samples. It went unnoticed while TRIANGULAR was unreachable for
-            // measured data, and returned 0.199 T instead of 0.266 T for the
-            // ABT #907 flybuck flux the moment it became reachable.
-            return (*max_element(waveform.get_data().begin(), waveform.get_data().end()) +
-                    *min_element(waveform.get_data().begin(), waveform.get_data().end())) / 2;
+            return waveform_mean(waveform);
         case WaveformLabel::UNIPOLAR_TRIANGULAR:
             return *min_element(waveform.get_data().begin(), waveform.get_data().end());
         case WaveformLabel::RECTANGULAR:
-            return 0;
+            return waveform_mean(waveform);
         case WaveformLabel::UNIPOLAR_RECTANGULAR:
             return *min_element(waveform.get_data().begin(), waveform.get_data().end());
         case WaveformLabel::BIPOLAR_RECTANGULAR:
@@ -453,9 +465,9 @@ double calculate_offset(const Waveform& waveform, WaveformLabel label) {
         case WaveformLabel::BIPOLAR_TRIANGULAR:
             return 0;
         case WaveformLabel::SINUSOIDAL:
-            return (*max_element(waveform.get_data().begin(), waveform.get_data().end()) + *min_element(waveform.get_data().begin(), waveform.get_data().end())) / 2;
+            return waveform_mean(waveform);
         case WaveformLabel::CUSTOM:
-            return (*max_element(waveform.get_data().begin(), waveform.get_data().end()) + *min_element(waveform.get_data().begin(), waveform.get_data().end())) / 2;
+            return waveform_mean(waveform);
         case WaveformLabel::FLYBACK_PRIMARY:
             if (waveform.get_data().size() == 4) {
                 return waveform.get_data()[0];
@@ -466,10 +478,11 @@ double calculate_offset(const Waveform& waveform, WaveformLabel label) {
         case WaveformLabel::FLYBACK_SECONDARY:
             return waveform.get_data()[3];
     // FIXED: BUG-06 — Handle missing waveform labels
-    case WaveformLabel::RECTANGULAR_WITH_DEADTIME:
     case WaveformLabel::SECONDARY_RECTANGULAR:
+        return waveform_mean(waveform);
+    case WaveformLabel::RECTANGULAR_WITH_DEADTIME:
     case WaveformLabel::SECONDARY_RECTANGULAR_WITH_DEADTIME:
-        return 0; // Rectangular variants: zero offset like RECTANGULAR
+        return 0; // The dead time sits at 0, not at the offset: the offset shifts the conduction levels only
     case WaveformLabel::TRIANGULAR_WITH_DEADTIME:
     case WaveformLabel::FLYBACK_SECONDARY_WITH_DEADTIME:
         return (*max_element(waveform.get_data().begin(), waveform.get_data().end()) +
@@ -521,6 +534,56 @@ double WaveformProcessor::calculate_waveform_average(const Waveform& waveform) {
         integration += area;
     }
     return integration / period;
+}
+
+double WaveformProcessor::calculate_swing_centre(const ProcessedWaveform& processed) {
+    const auto label = processed.get_label();
+    switch (label) {
+        case WaveformLabel::TRIANGULAR:
+        case WaveformLabel::RECTANGULAR:
+        case WaveformLabel::SECONDARY_RECTANGULAR:
+        case WaveformLabel::SINUSOIDAL:
+        case WaveformLabel::CUSTOM:
+            break;
+        default:
+            return processed.get_offset();
+    }
+    if (processed.get_positive_peak() && processed.get_negative_peak()) {
+        return (processed.get_positive_peak().value() + processed.get_negative_peak().value()) / 2;
+    }
+    // No peaks: the processed data was given, not measured, and the label's shape fixes the midpoint.
+    switch (label) {
+        case WaveformLabel::TRIANGULAR:
+        case WaveformLabel::SINUSOIDAL:
+            return processed.get_offset();
+        case WaveformLabel::RECTANGULAR:
+        case WaveformLabel::SECONDARY_RECTANGULAR: {
+            if (!processed.get_peak_to_peak() || !processed.get_duty_cycle()) {
+                throw InvalidInputException(ErrorCode::MISSING_DATA,
+                    "The swing centre of a rectangular processed waveform without its peaks needs its peak to peak and duty cycle");
+            }
+            // create_waveform's rectangle: max = pp (1 - d) + offset, min = -pp d + offset (mirrored for the secondary).
+            double halfSpan = processed.get_peak_to_peak().value() * (0.5 - processed.get_duty_cycle().value());
+            return label == WaveformLabel::RECTANGULAR ? processed.get_offset() + halfSpan : processed.get_offset() - halfSpan;
+        }
+        default:
+            throw InvalidInputException(ErrorCode::MISSING_DATA,
+                "The swing centre of a custom processed waveform needs its positive and negative peaks: a custom shape is only known from its data");
+    }
+}
+
+double WaveformProcessor::calculate_swing_centre(const SignalDescriptor& signal) {
+    if (!signal.get_processed()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "The swing centre of a signal needs its processed data");
+    }
+    const auto processed = signal.get_processed().value();  // get_processed returns a copy
+    const bool hasPeaks = processed.get_positive_peak() && processed.get_negative_peak();
+    if (processed.get_label() == WaveformLabel::CUSTOM && !hasPeaks && signal.get_waveform() &&
+        !signal.get_waveform()->get_data().empty()) {
+        const auto data = signal.get_waveform()->get_data();
+        return (*std::max_element(data.begin(), data.end()) + *std::min_element(data.begin(), data.end())) / 2;
+    }
+    return calculate_swing_centre(processed);
 }
 
 Waveform WaveformProcessor::compress_waveform(const Waveform& waveform, std::optional<double> frequency) {

@@ -1480,9 +1480,12 @@ TEST_CASE("Test_Derivative_And_Integral_Sinusoidal", "[processor][inputs][smoke-
     double offset = 0;
     double max_error = 0.01;
     size_t numberPointsSampledWaveforms = 69;
-    for (size_t i = 0; i < numberPointsSampledWaveforms; ++i) {
+    // One whole period, closed by its last sample (angle 2 pi at time 1): the processed offset is the
+    // waveform's time-weighted mean (ABT #2718), and the 69 samples used to stop one step short of
+    // the period while sitting on a time axis stretched to 1, a span whose mean is 0.03, not 0.
+    for (size_t i = 0; i <= numberPointsSampledWaveforms; ++i) {
         double angle = i * 2 * M_PI / numberPointsSampledWaveforms;
-        time.push_back(i * 1.0 / (numberPointsSampledWaveforms - 1));
+        time.push_back(i * 1.0 / numberPointsSampledWaveforms);
         data.push_back((sin(angle) * peakToPeak / 2) + offset);
     }
     waveform.set_data(data);

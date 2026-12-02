@@ -182,6 +182,16 @@ class WaveformProcessor {
     static bool is_waveform_sampled(const MAS::Waveform& waveform, size_t numberPointsSampledWaveforms = 128);
     static bool is_waveform_imported(const MAS::Waveform& waveform, size_t numberPointsSampledWaveforms = 128);
     static double calculate_waveform_average(const MAS::Waveform& waveform);
+    // The level a processed waveform's AC part swings about, as the AC-peak readers subtract it
+    // from the peak (ABT #2718): the midpoint (max + min) / 2 of the shapes whose offset is their
+    // mean (triangular, rectangular, secondary rectangular, sinusoidal, custom), from the positive
+    // and negative peaks, or from the shape when they are absent; the offset itself for the shapes
+    // whose offset is a shape parameter (unipolar, flyback, dead-time, bipolar). Throws for a
+    // custom waveform without its peaks: it has no shape to read the midpoint from.
+    static double calculate_swing_centre(const MAS::ProcessedWaveform& processed);
+    // The same for a signal: a custom processed block given without its peaks (the schema allows
+    // it) takes the midpoint of the signal's own waveform, the data the shape is known from.
+    static double calculate_swing_centre(const MAS::SignalDescriptor& signal);
     // Keeps only the corners of a waveform (points where the slope changes) and closes it
     // periodically. Without a frequency the axis is taken as sampled, open by one step
     // ([t0, t0 + T - dt]), and the first sample is appended at t_N-1 + dt. With the excitation

@@ -3083,14 +3083,13 @@ SignalDescriptor Inputs::integrate_magnetizing_current(OperatingPointExcitation&
         calculate_harmonics_data(sampledMagnetizingCurrentWaveform, sampledMagnetizingCurrentWaveform, excitation.get_frequency()));
     {
         auto processedData = calculate_processed_data(magnetizingCurrentExcitation, sampledMagnetizingCurrentWaveform);
-        // The 'offset' field represents the AC mean of the magnetizing current (DC bias is captured in harmonics[0]).
-        // We need to calculate the actual midpoint of the waveform (not rely on label-based offset which may return 0).
-        // After subtracting dcCurrent, the result should be the offset of the underlying AC component.
-        double waveformMidpoint = (*max_element(sampledMagnetizingCurrentWaveform.get_data().begin(), 
-                                                 sampledMagnetizingCurrentWaveform.get_data().end()) +
-                                   *min_element(sampledMagnetizingCurrentWaveform.get_data().begin(), 
-                                                 sampledMagnetizingCurrentWaveform.get_data().end())) / 2;
-        processedData.set_offset(waveformMidpoint - dcCurrent);
+        // The offset is the magnetizing current's time-weighted mean, its DC included (ABT #2718), whatever
+        // label its shape is guessed as. It was the midpoint less dcCurrent, the centre of the AC part, which
+        // the readers that take the offset as the DC current (the moulded core's bias) read as about 0.
+        if (!processedData.get_average()) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "The magnetizing current's processed data has no average to take its offset from");
+        }
+        processedData.set_offset(processedData.get_average().value());
         magnetizingCurrentExcitation.set_processed(processedData);
     }
 

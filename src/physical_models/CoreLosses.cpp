@@ -703,6 +703,16 @@ CoreLossesOutput CoreLosses::calculate_semishielded_core_losses(Core core, Opera
         if (processed.get_offset() != 0) {
             processed.set_offset(processed.get_offset() * areaRatio);
         }
+        // The extremes scale with the rest: the AC-peak readers take the swing centre from them (ABT #2718).
+        if (processed.get_positive_peak()) {
+            processed.set_positive_peak(processed.get_positive_peak().value() * areaRatio);
+        }
+        if (processed.get_negative_peak()) {
+            processed.set_negative_peak(processed.get_negative_peak().value() * areaRatio);
+        }
+        if (processed.get_average()) {
+            processed.set_average(processed.get_average().value() * areaRatio);
+        }
         if (processed.get_rms()) {
             processed.set_rms(processed.get_rms().value() * areaRatio);
         }
@@ -773,6 +783,16 @@ CoreLossesOutput CoreLosses::calculate_molded_core_losses(Core core, OperatingPo
         }
         if (processed.get_offset() != 0) {
             processed.set_offset(processed.get_offset() * areaRatio);
+        }
+        // The extremes scale with the rest: the AC-peak readers take the swing centre from them (ABT #2718).
+        if (processed.get_positive_peak()) {
+            processed.set_positive_peak(processed.get_positive_peak().value() * areaRatio);
+        }
+        if (processed.get_negative_peak()) {
+            processed.set_negative_peak(processed.get_negative_peak().value() * areaRatio);
+        }
+        if (processed.get_average()) {
+            processed.set_average(processed.get_average().value() * areaRatio);
         }
         if (processed.get_rms()) {
             processed.set_rms(processed.get_rms().value() * areaRatio);
@@ -1788,13 +1808,13 @@ PiecewiseLinearSummary summarize_piecewise_linear(const std::vector<double>& tim
 }
 
 // A measured (CUSTOM) signal descriptor of one loop, its processed fields following MKF's CUSTOM
-// conventions (offset = (max + min) / 2, peak = the larger magnitude of the two extremes).
+// conventions (offset = the time-weighted mean, ABT #2718; peak = the larger magnitude of the two extremes).
 SignalDescriptor make_loop_signal(std::vector<double> time, std::vector<double> data) {
     auto summary = summarize_piecewise_linear(time, data);
     double duration = time.back() - time.front();
     ProcessedWaveform processed;
     processed.set_label(WaveformLabel::CUSTOM);
-    processed.set_offset((summary.maximum + summary.minimum) / 2);
+    processed.set_offset(summary.average);
     processed.set_peak_to_peak(summary.maximum - summary.minimum);
     processed.set_peak(std::max(summary.maximum, -summary.minimum));
     processed.set_positive_peak(summary.maximum);
@@ -1814,8 +1834,7 @@ SignalDescriptor make_loop_signal(std::vector<double> time, std::vector<double> 
 
 // make_loop_signal(time, data).get_processed()->get_offset(), without building the signal.
 double loop_signal_offset(const std::vector<double>& time, const std::vector<double>& data) {
-    auto summary = summarize_piecewise_linear(time, data);
-    return (summary.maximum + summary.minimum) / 2;
+    return summarize_piecewise_linear(time, data).average;
 }
 
 // A periodic record read at `time` by linear interpolation, wrapping from its last sample to its first
@@ -2315,8 +2334,8 @@ double CoreLossesSteinmetzModel::compute_core_volumetric_losses(const CoreMateri
     }
     auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
     double frequency = Inputs::get_switching_frequency(excitation);
-    double mainHarmonicMagneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
-    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
+    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     // AC peak amplitude must be non-negative; see CoreLossesProprietaryModel for rationale.
     mainHarmonicMagneticFluxDensityAcPeak = std::fabs(mainHarmonicMagneticFluxDensityAcPeak);
     magneticFluxDensityAcPeak = std::fabs(magneticFluxDensityAcPeak);
@@ -2888,9 +2907,9 @@ double CoreLossesAlbachModel::compute_core_volumetric_losses(const CoreMaterial&
     double frequency = Inputs::get_switching_frequency(excitation);
     // AC amplitude: subtract the DC offset (Steinmetz convention; the raw peak
     // inflated the pow(B_main, beta-2) factor for DC-biased excitations)
-    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     double magneticFluxDensityPeakToPeak = Inputs::get_magnetic_flux_density_peak_to_peak(excitation, frequency);
-    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - magneticFluxDensity.get_processed().value().get_offset();
+    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     magneticFluxDensityAcPeak = std::fabs(magneticFluxDensityAcPeak);
     if (magneticFluxDensityPeakToPeak == 0) {
         // No AC swing: the flux density never moves, so nothing remagnetises the core. The loss is the limit
@@ -3013,10 +3032,10 @@ double CoreLossesMSEModel::compute_core_volumetric_losses(const CoreMaterial& co
     magneticFluxDensity = Inputs::standardize_waveform(magneticFluxDensity, frequency);
     // AC amplitude: subtract the DC offset (Steinmetz convention; the raw peak
     // inflated the pow(B_main, beta-2) factor for DC-biased excitations)
-    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     double magneticFluxDensityPeakToPeak = Inputs::get_magnetic_flux_density_peak_to_peak(excitation, frequency);
     double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) -
-                                       magneticFluxDensity.get_processed().value().get_offset();
+                                       WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     magneticFluxDensityAcPeak = std::fabs(magneticFluxDensityAcPeak);
     if (magneticFluxDensityPeakToPeak == 0) {
         // No AC swing: the flux density never moves, so nothing remagnetises the core. The loss is the limit
@@ -3157,7 +3176,7 @@ double CoreLossesNSEModel::compute_core_volumetric_losses(const CoreMaterial& co
     double frequency = Inputs::get_switching_frequency(excitation);
     // AC amplitude (DeltaB/2): subtract the DC offset like every sibling model;
     // the raw peak inflated NSE losses for DC-biased excitations
-    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
 
     magneticFluxDensity = Inputs::standardize_waveform(magneticFluxDensity, frequency);
     auto magneticFluxDensityWaveform = magneticFluxDensity.get_waveform().value().get_data();
@@ -3260,9 +3279,9 @@ double CoreLossesBargModel::compute_core_volumetric_losses(const CoreMaterial& c
     magneticFluxDensity = Inputs::standardize_waveform(magneticFluxDensity, frequency);
     // AC amplitude: subtract the DC offset (Steinmetz convention; the raw peak
     // inflated the pow(B_main, beta-2) factor for DC-biased excitations)
-    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) -
-                                       magneticFluxDensity.get_processed().value().get_offset();
+                                       WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     magneticFluxDensityAcPeak = std::fabs(magneticFluxDensityAcPeak);
 
 
@@ -3421,7 +3440,7 @@ std::map<std::string, double> CoreLossesRoshenModel::get_roshen_parameters(Core 
         double frequency = excitation.get_frequency();
         magneticFluxDensity = Inputs::standardize_waveform(magneticFluxDensity, frequency);
         double magneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() -
-                                           magneticFluxDensity.get_processed().value().get_offset();
+                                           WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
 
         auto roshenCoefficients = roshenData.get_coefficients().value();
         roshenParameters["excessLossesCoefficient"] = roshenCoefficients.get_excess_losses_coefficient();
@@ -3756,8 +3775,8 @@ double roshen_bh_loop_delta(const std::map<std::string, double>& parameters, dou
 
 // The minor loop's AC peak get_bh_loop cuts to: the processed peak above the offset.
 double roshen_bh_loop_ac_peak(const OperatingPointExcitation& excitation) {
-    const auto& processed = mas_access::processed_ref(mas_access::magnetic_flux_density_ref(excitation).value()).value();
-    return processed.get_peak().value() - processed.get_offset();
+    const auto& signal = mas_access::magnetic_flux_density_ref(excitation).value();
+    return mas_access::processed_ref(signal).value().get_peak().value() - WaveformProcessor::calculate_swing_centre(signal);
 }
 }  // namespace
 
@@ -4457,9 +4476,9 @@ double CoreLossesProprietaryModel::compute_core_volumetric_losses(const CoreMate
     double frequency = Inputs::get_switching_frequency(excitation);
     // AC amplitude: subtract the DC offset (Steinmetz convention; the raw peak
     // inflated the pow(B_main, beta-2) factor for DC-biased excitations)
-    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double mainHarmonicMagneticFluxDensityPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
 
-    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - magneticFluxDensity.get_processed().value().get_offset();
+    double magneticFluxDensityAcPeak = Inputs::get_magnetic_flux_density_peak(excitation, frequency) - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     // AC peak is an amplitude (magnitude); harmonic-path of get_magnetic_flux_density_peak
     // may return the AC harmonic amplitude directly, which when offset is subtracted can
     // yield a negative number. pow(neg, 2.3) returns NaN. Use magnitude.
@@ -4580,7 +4599,7 @@ double CoreLossesProprietaryModel::compute_core_mass_losses(const CoreMaterial& 
 
     auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
     double frequency = Inputs::get_switching_frequency(excitation);
-    double magneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double magneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
 
     CoreLossesOutput result;
     double massLosses = -1;
@@ -4603,7 +4622,7 @@ double CoreLossesSteinmetzModel::get_frequency_from_core_losses(Core core,
                                                                 SignalDescriptor magneticFluxDensity,
                                                                 double temperature,
                                                                 double coreLosses) {
-    double magneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - magneticFluxDensity.get_processed().value().get_offset();
+    double magneticFluxDensityAcPeak = magneticFluxDensity.get_processed().value().get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity);
     double effectiveVolume = core.get_processed_description().value().get_effective_parameters().get_effective_volume();
 
     SteinmetzCoreLossesMethodRangeDatum steinmetzDatum;
