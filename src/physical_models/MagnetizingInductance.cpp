@@ -1658,7 +1658,24 @@ static SaturationVerdict sizing_saturation_verdict(Core& core, const SignalDescr
                                              temperature, 1.0, dcBiasPoint);
 }
 
-std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core core, Coil coil, int64_t numberTurns, Inputs* inputs) {
+// What a turns-for-inductance solve that refused for saturation can tell the user to change (ABT #2739).
+// The generic remedy of ResultsAnalyzer::check_saturation (add turns, add or widen the gap, ...) is wrong
+// here: more turns only raise the inductance and the flux density the solve is sizing for, and a toroid
+// has no gap to add. The advice follows the core's shape family, never the text of a message.
+static std::string sizing_saturation_remedy(const Core& core) {
+    if (core.get_shape_family() == CoreShapeFamily::T) {
+        return "Choose a larger core, a lower-permeability material (a powder or distributed-gap material), or lower the "
+               "volt-seconds or the current";
+    }
+    return "Add or widen the gap, choose a larger core, or lower the volt-seconds";
+}
+
+static std::string sizing_saturation_message(const Core& core, const std::string& messageWithoutRemedy) {
+    return messageWithoutRemedy + " The results of this operating point are those of a saturated core. " + sizing_saturation_remedy(core);
+}
+
+std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core core, Coil coil, int64_t numberTurns, Inputs* inputs,
+                                                                           std::string* messageWithoutRemedy) {
     RequiredTurnsRatiosScope requiredTurnsRatiosScope(*this, *inputs);
     if (inputs->get_operating_points().empty()) {
         throw InvalidInputException(ErrorCode::MISSING_DATA,
@@ -1680,6 +1697,9 @@ std::pair<bool, std::string> MagnetizingInductance::check_sizing_saturation(Core
         const auto verdict = sizing_saturation_verdict(core, fluxDensity, temperature, get_last_dc_bias_point());
         if (verdict.saturates) {
             std::string where = numberOperatingPoints > 1 ? "at operating point " + std::to_string(operatingPointIndex) + ": " : "";
+            if (messageWithoutRemedy != nullptr) {
+                *messageWithoutRemedy = where + verdict.messageWithoutRemedy;
+            }
             return {true, where + verdict.message};
         }
     }
@@ -1856,8 +1876,10 @@ int MagnetizingInductance::solve_number_turns_from_gapping_and_inductance(Core c
     }
 
     // The combined count was verified only at the point that chose it: check it at every point.
-    auto [saturates, saturationMessage] = check_sizing_saturation(core, coil, numberTurns, inputs);
+    std::string saturationMessageWithoutRemedy;
+    auto [saturates, saturationMessage] = check_sizing_saturation(core, coil, numberTurns, inputs, &saturationMessageWithoutRemedy);
     if (saturates) {
+        saturationMessage = sizing_saturation_message(core, saturationMessageWithoutRemedy);
         throw SaturationException("core '" + core.get_name().value_or("unnamed") + "' cannot reach the magnetizing inductance of " +
                                   std::to_string(desiredMagnetizingInductance * 1e6) + " uH at every operating point with a core that is not saturated: at " +
                                   std::to_string(numberTurns) + " turns " + saturationMessage,
@@ -2077,7 +2099,8 @@ int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, 
     if (saturation.saturates) {
         // The refused turn count travels with the exception (ABT #1875): the core adviser re-gaps from it.
         throw SaturationException(describeTarget() + " with a core that is not saturated: at " +
-                                  std::to_string(numberTurnsPrimary) + " turns " + saturation.message,
+                                  std::to_string(numberTurnsPrimary) + " turns " +
+                                  sizing_saturation_message(core, saturation.messageWithoutRemedy),
                                   numberTurnsPrimary);
     }
     // The same winding on the core as if its material had relative permeability 1: nothing

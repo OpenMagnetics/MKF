@@ -4057,3 +4057,72 @@ TEST_CASE("Test_Magnetizing_Inductance_Of_A_Stand_In_Coil_Reads_The_Design_Turns
     CHECK(!magnetizing_model_turns_ratios(inputsWithoutRatios));
     settings.reset();
 }
+
+// ABT #2739: the turns solve's saturation refusal advised "add turns" (which only raises the inductance and the flux
+// the solve is sizing for) and "add or widen the gap" on a toroid (which cannot be gapped). The refusal keeps its type,
+// its error code and the refused turn count; its remedy follows the core's shape family.
+namespace {
+OpenMagnetics::Magnetic ferrite_core_for_saturation_refusal(const std::string& shape, const std::string& type, const std::string& material,
+                                                           const json& gapping) {
+    return magnetic_autocomplete(OpenMagnetics::Magnetic(json{
+        {"core", {{"name", shape}, {"functionalDescription", {{"type", type}, {"shape", shape}, {"material", material},
+                                                              {"gapping", gapping}, {"numberStacks", 1}}}}},
+        {"coil", {{"bobbin", "Basic"}, {"functionalDescription", {{{"name", "Primary"}, {"numberTurns", 1}, {"numberParallels", 1},
+                                                                    {"isolationSide", "primary"}, {"wire", "Round 1.25 - Grade 1"}}}}}}}));
+}
+
+struct SizingRefusal {
+    bool refused = false;
+    OpenMagnetics::ErrorCode code = OpenMagnetics::ErrorCode::UNKNOWN_ERROR;
+    std::optional<int64_t> numberTurns;
+    std::string message;
+};
+
+SizingRefusal refusal_of_turns_solve(OpenMagnetics::Magnetic& magnetic, double inductance, double dcCurrent) {
+    settings.reset();
+    OpenMagnetics::Inputs inputs = buck_like_inputs({dcCurrent}, json{{"minimum", inductance}});
+    MagnetizingInductance model(ReluctanceModels::ZHANG);
+    SizingRefusal result;
+    try {
+        model.calculate_number_turns_from_gapping_and_inductance(magnetic.get_core(), magnetic.get_coil(), &inputs, DimensionalValues::MINIMUM);
+    }
+    catch (const SaturationException& e) {
+        result.refused = true;
+        result.code = e.code();
+        result.numberTurns = e.number_turns();
+        result.message = e.what();
+    }
+    return result;
+}
+}  // namespace
+
+TEST_CASE("Test_Sizing_Saturation_Refusal_Remedy_Fits_The_Core", "[physical-model][magnetizing-inductance][saturation][abt-2739][smoke-test]") {
+    SECTION("A toroid cannot be gapped: the remedy is a larger core, a lower-permeability material or lower volt-seconds / current") {
+        auto toroid = ferrite_core_for_saturation_refusal("T 25/15/10", "toroidal", "A06", json::array());
+        REQUIRE(toroid.get_core().get_shape_family() == CoreShapeFamily::T);
+        auto refusal = refusal_of_turns_solve(toroid, 100e-6, 2.0);
+        REQUIRE(refusal.refused);
+        CHECK(refusal.code == OpenMagnetics::ErrorCode::CALCULATION_CORE_SATURATES);
+        REQUIRE(refusal.numberTurns.has_value());
+        CHECK(refusal.numberTurns.value() > 0);
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("larger core"));
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("lower-permeability material"));
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("volt-seconds or the current"));
+        CHECK_THAT(refusal.message, !Catch::Matchers::ContainsSubstring("widen the gap"));
+        CHECK_THAT(refusal.message, !Catch::Matchers::ContainsSubstring("Add turns"));
+    }
+    SECTION("A gappable core: add or widen the gap, a larger core or lower volt-seconds, and no 'add turns'") {
+        auto gapped = ferrite_core_for_saturation_refusal("E 42/21/15", "twoPieceSet", "A06",
+                                                          json::array({{{"type", "subtractive"}, {"length", 0.0001}}}));
+        REQUIRE(gapped.get_core().get_shape_family() != CoreShapeFamily::T);
+        auto refusal = refusal_of_turns_solve(gapped, 1000e-6, 30.0);
+        REQUIRE(refusal.refused);
+        CHECK(refusal.code == OpenMagnetics::ErrorCode::CALCULATION_CORE_SATURATES);
+        REQUIRE(refusal.numberTurns.has_value());
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("add or widen the gap") || Catch::Matchers::ContainsSubstring("Add or widen the gap"));
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("larger core"));
+        CHECK_THAT(refusal.message, Catch::Matchers::ContainsSubstring("lower the volt-seconds"));
+        CHECK_THAT(refusal.message, !Catch::Matchers::ContainsSubstring("Add turns"));
+        CHECK_THAT(refusal.message, !Catch::Matchers::ContainsSubstring("lower-permeability"));
+    }
+}

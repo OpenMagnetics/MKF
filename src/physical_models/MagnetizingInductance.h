@@ -188,7 +188,8 @@ class MagnetizingInductance {
     // model. Returns {saturates at any point, the check's message for the first point that does}. Throws when inputs has no operating point:
     // without one there is no flux to check. A caller that changes the gap after a refusal (the
     // core adviser's re-gap, ABT #1875) asks this whether the changed design still saturates.
-    std::pair<bool, std::string> check_sizing_saturation(Core core, Coil coil, int64_t numberTurns, Inputs* inputs);
+    std::pair<bool, std::string> check_sizing_saturation(Core core, Coil coil, int64_t numberTurns, Inputs* inputs,
+                                                         std::string* messageWithoutRemedy = nullptr);
 
     // Flux density a winding of numberTurns imposes when the magnetic has exactly
     // magnetizingInductance: flux from the operating point's magnetizing current through the
