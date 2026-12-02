@@ -3522,12 +3522,13 @@ double Temperature::inWindowFraction() const {
 }
 
 double Temperature::inWindowFractionAtRadius(double radius) const {
-    // ABT #1816: the share of a main-column wrap at this radius that runs through the core windows. Only its two
-    // straight runs along the core's depth do (2 x the column depth); everything else -- the runs across the
-    // column's width AND the four corners -- lies beyond the core's depth and faces the room. At the column face
-    // that is depth / (width + depth) (inWindowFraction()); further out the corners grow and the share falls
-    // (E 25/13/7: 0.40 at the bobbin column, 0.28 at a second layer). The wrap's length is the one the turn
-    // areas use: computeTurnLengthAtRadius with the bobbin column.
+    // ABT #1816: the share of a main-column wrap at this radius that the core encloses: the part of the wrap whose
+    // plan position lies inside the core's footprint, between its two plates. On an E core the footprint is as deep
+    // as the column, so only the runs along the column's depth are inside; the runs across the column's width and
+    // the corners lie beyond the core's depth and face the room (E 25/13/7: 0.40 at the bobbin column, 0.28 at a
+    // second layer). A pot-like core (EP, P, PQ, RM) is deeper than its column and encloses most of the wrap: EP 17
+    // leaves only the arc past its open front outside. The wrap's path and length are the ones the turn areas use
+    // (computeTurnLengthAtRadius with the bobbin column).
     if (!_wrapGeometry) {
         auto coil = _magnetic.get_coil();
         auto bobbinVariant = coil.get_bobbin();
@@ -3537,18 +3538,84 @@ double Temperature::inWindowFractionAtRadius(double radius) const {
                                      "width; the length of a wrap is undefined.");
         }
         auto description = std::get<Bobbin>(bobbinVariant).get_processed_description().value();
-        auto core = _magnetic.get_core();
-        auto column = core.find_closest_column_by_coordinates(std::vector<double>({0, 0, 0}));
+        auto processed = _magnetic.get_core().get_processed_description();
+        if (!processed || processed->get_columns().empty() || !(processed->get_width() > 0) || !(processed->get_depth() > 0)) {
+            throw std::runtime_error("Temperature::inWindowFractionAtRadius: the core has no processed width, depth or "
+                                     "columns; its footprint is undefined.");
+        }
+        // The footprint's back edge is the column reaching furthest back (an E core's columns are all as deep as the
+        // core, centred on z = 0; an EP's back wall is its lateral column); the footprint is the core's depth deep.
+        double back = std::numeric_limits<double>::max();
+        for (const auto& c : processed->get_columns()) {
+            if (c.get_coordinates().size() < 3 || !(c.get_depth() > 0)) {
+                throw std::runtime_error("Temperature::inWindowFractionAtRadius: a core column has no z coordinate or "
+                                         "no depth; the core's footprint is undefined.");
+            }
+            back = std::min(back, c.get_coordinates()[2] - c.get_depth() / 2.0);
+        }
         _wrapGeometry = WrapGeometry{description.get_column_shape(), description.get_column_width().value(),
-                                     description.get_column_depth(), 2.0 * column.get_depth()};
+                                     description.get_column_depth(), processed->get_width() / 2.0, back,
+                                     back + processed->get_depth()};
     }
     const auto& g = *_wrapGeometry;
     const double wrap = ThermalNetworkNode::computeTurnLengthAtRadius(radius, g.shape, g.halfWidth, g.halfDepth);
-    if (!(wrap > 0) || g.inWindow > wrap * (1 + 1e-9)) {
-        throw std::runtime_error("Temperature::inWindowFractionAtRadius: the wrap at this radius is shorter than its "
-                                 "runs through the windows.");
+    if (!(wrap > 0)) {
+        throw std::runtime_error("Temperature::inWindowFractionAtRadius: the wrap at this radius has no length.");
     }
-    return g.inWindow / wrap;
+    auto inside = [&](double x, double z) {
+        return std::abs(x) <= g.footprintHalfWidth && z >= g.footprintBack && z <= g.footprintFront;
+    };
+    // an axis-aligned straight run: its length inside the footprint
+    auto runAlongZ = [&](double x, double z0, double z1) {
+        if (std::abs(x) > g.footprintHalfWidth) return 0.0;
+        return std::max(0.0, std::min(z1, g.footprintFront) - std::max(z0, g.footprintBack));
+    };
+    auto runAlongX = [&](double z, double x0, double x1) {
+        if (z < g.footprintBack || z > g.footprintFront) return 0.0;
+        return std::max(0.0, std::min(x1, g.footprintHalfWidth) - std::max(x0, -g.footprintHalfWidth));
+    };
+    // an arc about (cx, cz) of radius R from a0 to a1: exactly, split at its crossings of the footprint's four edges
+    // and each piece judged by its midpoint
+    auto arc = [&](double cx, double cz, double R, double a0, double a1) {
+        double cuts[10]; int n = 0;
+        cuts[n++] = a0;
+        auto crossings = [&](double offset, bool alongX) {   // the circle meets x = offset (alongX) or z = offset
+            const double c = (offset - (alongX ? cx : cz)) / R;
+            if (std::abs(c) > 1.0) return;
+            const double base = alongX ? std::acos(c) : std::asin(c);
+            const double candidates[2] = {alongX ? base : base, alongX ? -base : std::numbers::pi - base};
+            for (double a : candidates) {
+                while (a < a0) a += 2.0 * std::numbers::pi;
+                while (a > a0 + 2.0 * std::numbers::pi) a -= 2.0 * std::numbers::pi;
+                if (a > a0 && a < a1) cuts[n++] = a;
+            }
+        };
+        crossings(g.footprintHalfWidth, true); crossings(-g.footprintHalfWidth, true);
+        crossings(g.footprintBack, false); crossings(g.footprintFront, false);
+        cuts[n++] = a1;
+        std::sort(cuts, cuts + n);
+        double in = 0.0;
+        for (int k = 0; k + 1 < n; ++k) {
+            const double m = 0.5 * (cuts[k] + cuts[k + 1]);
+            if (inside(cx + R * std::cos(m), cz + R * std::sin(m))) in += R * (cuts[k + 1] - cuts[k]);
+        }
+        return in;
+    };
+    const double r = std::max(radius, 1e-6), pi = std::numbers::pi;
+    double enclosed = 0.0;
+    if (g.shape == ColumnShape::ROUND) {
+        enclosed = arc(0.0, 0.0, r, 0.0, 2.0 * pi);
+    } else if (g.shape == ColumnShape::OBLONG) {
+        const double s = g.halfDepth - g.halfWidth;   // half the straight part, as computeTurnLengthAtRadius counts it
+        enclosed = runAlongZ(r, -s, s) + runAlongZ(-r, -s, s) + arc(0.0, s, r, 0.0, pi) + arc(0.0, -s, r, pi, 2.0 * pi);
+    } else {
+        const double c = std::max(r - g.halfWidth, 1e-6);   // the corner radius, as computeTurnLengthAtRadius counts it
+        enclosed = runAlongZ(g.halfWidth + c, -g.halfDepth, g.halfDepth) + runAlongZ(-g.halfWidth - c, -g.halfDepth, g.halfDepth) +
+                   runAlongX(g.halfDepth + c, -g.halfWidth, g.halfWidth) + runAlongX(-g.halfDepth - c, -g.halfWidth, g.halfWidth) +
+                   arc(g.halfWidth, g.halfDepth, c, 0.0, pi / 2.0) + arc(-g.halfWidth, g.halfDepth, c, pi / 2.0, pi) +
+                   arc(-g.halfWidth, -g.halfDepth, c, pi, 1.5 * pi) + arc(g.halfWidth, -g.halfDepth, c, 1.5 * pi, 2.0 * pi);
+    }
+    return enclosed / wrap;
 }
 
 double Temperature::inWindowFraction(const ThermalNetworkNode& node) const {
@@ -4009,6 +4076,7 @@ void Temperature::createWindingToCoreAcrossWindowConnections(size_t ambientIdx) 
     }
 
     const size_t existing = _resistances.size();
+    std::vector<size_t> enclosedConvections;   // ascending: removed from the back once the loop is done
     for (size_t k = 0; k < existing; ++k) {
         const ThermalResistanceElement convection = _resistances[k];  // copy: push_back reallocates
         if (convection.nodeToId != ambientIdx || convection.area <= 0) continue;
@@ -4053,14 +4121,23 @@ void Temperature::createWindingToCoreAcrossWindowConnections(size_t ambientIdx) 
         }
         _resistances.push_back(r);
 
-        // The conducting share no longer convects; resistance scales with the remaining area.
+        // The conducting share no longer convects; resistance scales with the remaining area. A face the core
+        // encloses entirely (a pot-like core's footprint covers the whole wrap, ABT #1816) conducts all of it across
+        // the window and keeps no convection to the room.
         double remainingArea = convection.area - r.area;
-        if (remainingArea <= 0) {
-            throw std::runtime_error("Temperature::createWindingToCoreAcrossWindowConnections: no convecting area left "
-                                     "on " + _nodes[item.nodeIdx].name + ".");
+        if (remainingArea < -1e-12 * convection.area) {
+            throw std::runtime_error("Temperature::createWindingToCoreAcrossWindowConnections: the conducting share of " +
+                                     _nodes[item.nodeIdx].name + " exceeds its convecting area.");
+        }
+        if (remainingArea <= 1e-12 * convection.area) {
+            enclosedConvections.push_back(k);
+            continue;
         }
         _resistances[k].resistance *= convection.area / remainingArea;
         _resistances[k].area = remainingArea;
+    }
+    for (auto it = enclosedConvections.rbegin(); it != enclosedConvections.rend(); ++it) {
+        _resistances.erase(_resistances.begin() + static_cast<std::ptrdiff_t>(*it));
     }
 }
 
@@ -7160,6 +7237,7 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
             const bool bottom = _nodes[i].part == ThermalNodePartType::BOBBIN_BOTTOM_YOKE;
             if (!top && !bottom) continue;
             auto add = [&](double area, SurfaceOrientation orientation) {
+                if (area <= 0) return;   // a flange the core's footprint encloses entirely has no room-facing face
                 ThermalResistanceElement r;
                 r.nodeFromId = i;
                 r.quadrantFrom = top ? ThermalNodeFace::TANGENTIAL_LEFT : ThermalNodeFace::TANGENTIAL_RIGHT;

@@ -1184,6 +1184,90 @@ TEST_CASE("Temperature: Very High Losses", "[temperature]") {
 // 0.188 T. The map: 13.9 W at -40 C -> 259 C; 2.93 W at 60 C -> 54.7 C; fixed point between 55 and
 // 60 C with slope -1.35. With the step halving disabled, simulate() throws after 100 iterations for
 // every level from 0.24 to 0.40 of B_sat; with it, this level settles at 58.0 C with 3.04 W.
+// ABT #1816: a bobbin flange faces the room only where the core does not cover it, i.e. outside the core's plan
+// footprint (core width x depth, from the column reaching furthest back). On an E core the footprint is as deep
+// as the column, so the covered share of a wrap is its two runs along the column depth: 2 x depth / wrap. An EP
+// is deeper than its column and open at the front: on EP 17 only the arc of the wrap past the front edge is
+// outside, (pi - 2 asin(front / r)) / (2 pi) of a circle of radius r. The flange's room-facing outer face is that
+// share of its annulus (window width x the wrap at mid-window). 8c9b2456 gave EP 17's flanges the E-core share
+// (0.64 of the annulus instead of 0.30), and the network ran 13 % cold on the turns against OMFEM 3D.
+static double flangeTopOverhangArea(const OpenMagnetics::Temperature& temp) {
+    const auto& nodes = temp.getNodes();
+    double area = 0; int found = 0;
+    for (const auto& r : temp.getResistances()) {
+        if (r.orientation != OpenMagnetics::SurfaceOrientation::HORIZONTAL_TOP) continue;
+        if (r.type != OpenMagnetics::HeatTransferType::NATURAL_CONVECTION) continue;
+        if (nodes[r.nodeFromId].part != OpenMagnetics::ThermalNodePartType::BOBBIN_TOP_YOKE) continue;
+        if (nodes[r.nodeToId].part != OpenMagnetics::ThermalNodePartType::AMBIENT) continue;
+        area += r.area; ++found;
+    }
+    REQUIRE(found == 1);
+    return area;
+}
+
+TEST_CASE("Temperature: a flange faces the room only outside the core's footprint", "[temperature]") {
+    SECTION("EP 17: the core encloses the wrap except past its open front") {
+        auto mas = OpenMagneticsTesting::mas_loader(
+            OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "simple_inductor.json"));
+        auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+        REQUIRE(magnetic.get_core().get_shape_family() == MAS::CoreShapeFamily::EP);
+        auto outputs = mas.get_outputs();
+        REQUIRE(!outputs.empty());
+        TemperatureConfig config;
+        config.ambientTemperature = 25;
+        config.coreLosses = outputs[0].get_core_losses()->get_core_losses();
+        config.windingLosses = outputs[0].get_winding_losses()->get_winding_losses();
+        config.windingLossesOutput = outputs[0].get_winding_losses().value();
+        config.plotSchematic = false;
+        Temperature temp(magnetic, config);
+        REQUIRE(temp.calculateTemperatures().converged);   // the network is built by the solve
+
+        auto processed = magnetic.get_core().get_processed_description().value();
+        double back = 1e9;
+        for (const auto& c : processed.get_columns()) back = std::min(back, c.get_coordinates()[2] - c.get_depth() / 2.0);
+        const double front = back + processed.get_depth();
+        auto bobbin = std::get<OpenMagnetics::Bobbin>(magnetic.get_coil().get_bobbin()).get_processed_description().value();
+        REQUIRE(bobbin.get_column_shape() == MAS::ColumnShape::ROUND);
+        const auto window = bobbin.get_winding_windows()[0];
+        const double mid = window.get_coordinates().value()[0], width = window.get_width().value();
+        REQUIRE(mid > front);                              // the wrap reaches past the open front
+        REQUIRE(mid < processed.get_width() / 2.0);        // and stays inside the core's width
+        const double outside = (std::numbers::pi - 2.0 * std::asin(front / mid)) / (2.0 * std::numbers::pi);
+        const double expected = outside * width * 2.0 * std::numbers::pi * mid;
+        INFO("EP 17 room-facing share of the flange " << outside);
+        CHECK_THAT(flangeTopOverhangArea(temp), Catch::Matchers::WithinRel(expected, 1e-9));
+    }
+    SECTION("E 25/13/7: the core covers the two runs along the column depth") {
+        auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(
+            std::source_location::current(), "concentric_flyback_rectangular_column.json"));
+        auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+        std::ifstream recorded(OpenMagneticsTesting::get_test_data_path(
+            std::source_location::current(), "concentric_flyback_rectangular_column_max_input_voltage_outputs.json"));
+        REQUIRE(recorded.good());
+        MAS::Outputs outputs(json::parse(recorded));
+        TemperatureConfig config;
+        config.ambientTemperature = 25;
+        config.coreLosses = outputs.get_core_losses()->get_core_losses();
+        config.windingLosses = outputs.get_winding_losses()->get_winding_losses();
+        config.windingLossesOutput = outputs.get_winding_losses().value();
+        config.plotSchematic = false;
+        Temperature temp(magnetic, config);
+        REQUIRE(temp.calculateTemperatures().converged);   // the network is built by the solve
+
+        auto core = magnetic.get_core();   // a copy: the column lookup is not const
+        auto column = core.find_closest_column_by_coordinates({0, 0, 0});
+        auto bobbin = std::get<OpenMagnetics::Bobbin>(magnetic.get_coil().get_bobbin()).get_processed_description().value();
+        REQUIRE(bobbin.get_column_shape() == MAS::ColumnShape::RECTANGULAR);
+        const double hw = bobbin.get_column_width().value(), hd = bobbin.get_column_depth();
+        const auto window = bobbin.get_winding_windows()[0];
+        const double mid = window.get_coordinates().value()[0], width = window.get_width().value();
+        const double wrap = 4.0 * hd + 4.0 * hw + 2.0 * std::numbers::pi * (mid - hw);
+        const double expected = (1.0 - 2.0 * column.get_depth() / wrap) * width * wrap;
+        CHECK_THAT(flangeTopOverhangArea(temp), Catch::Matchers::WithinRel(expected, 1e-9));
+    }
+}
+
+
 TEST_CASE("Temperature: simulate settles an oscillating loss-temperature loop", "[temperature]") {
     const int64_t turns = 10;
     const double ambientTemperature = -40.0;

@@ -737,7 +737,10 @@ private:
     /// ABT #1816: in-window share of a main-column wrap at this radius: (2 x core column depth) / wrap length.
     double inWindowFractionAtRadius(double radius) const;
     /// The bobbin column and core depth inWindowFractionAtRadius reads, resolved once per network.
-    struct WrapGeometry { ColumnShape shape; double halfWidth; double halfDepth; double inWindow; };
+    // ABT #1816: a main-column wrap (bobbin column shape and half dimensions) and the core's plan footprint
+    // (|x| <= footprintHalfWidth, footprintBack <= z <= footprintFront), whose plates enclose what lies inside.
+    struct WrapGeometry { ColumnShape shape; double halfWidth; double halfDepth;
+                          double footprintHalfWidth; double footprintBack; double footprintFront; };
     mutable std::optional<WrapGeometry> _wrapGeometry;
     /// ABT #1735: across-window conduction in the shared -x window and the lateral leg's flanges.
     void createLateralAcrossWindowConnections(size_t ambientIdx);
