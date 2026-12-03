@@ -699,18 +699,20 @@ TEST_CASE("Saturation flux density outside its temperatures: both flags extrapol
         double above = 0, below = 0;
         CHECK_NOTHROW(above = Core::get_magnetic_flux_density_saturation(material, 150, false));
         CHECK_NOTHROW(below = Core::get_magnetic_flux_density_saturation(material, -40, false));
-        CHECK(above == Catch::Approx(0.5 - 125 * 0.1 / 75));
+        // ABT #2885 (Alf, 2026-12-03): above its last point (0.4 T at 100 C) it falls to zero at 3C95's Curie
+        // temperature, 244 C, with the mean-field square-root law, without a warning.
+        CHECK(above == Catch::Approx(0.4 * std::sqrt((244 - 150) / (244 - 100.0))));
         CHECK(below == Catch::Approx(0.5 + 65 * 0.1 / 75));
         auto records = extrapolation_records(Logger::getInstance().drainCollected());
-        REQUIRE(records.size() == 1);  // one material and quantity: the two asks merge into one record
+        REQUIRE(records.size() == 1);  // the ask below the data; the one above runs to Curie and is not extrapolation
         CHECK(records[0].level == LogLevel::WARNING);
         CHECK_THAT(records[0].message, Catch::Matchers::ContainsSubstring("3C95 with a two-point saturation table") &&
                                        Catch::Matchers::ContainsSubstring("saturation flux density") &&
                                        Catch::Matchers::ContainsSubstring("from 25 C to 100 C"));
-        // 0.5 T - 475 C * 0.1 T / 75 C = -0.133 T at 500 C: unphysical, refused whatever the flag.
+        // 500 C is above Curie (ABT #2885: there it has no saturation flux density), refused whatever the flag.
         CHECK(thrown_code([&] { Core::get_magnetic_flux_density_saturation(material, 500, false); }) == ErrorCode::MATERIAL_INVALID_PROPERTY);
         CHECK_THAT(thrown_message([&] { Core::get_magnetic_flux_density_saturation(material, 500, false); }),
-                   Catch::Matchers::ContainsSubstring("is unphysical"));
+                   Catch::Matchers::ContainsSubstring("Curie temperature"));
     }
     settings.reset();
 }

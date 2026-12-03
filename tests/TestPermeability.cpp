@@ -1724,6 +1724,52 @@ namespace {
         }
     }
 
+    // ABT #2885 (Alf, 2026-12-03): past its last tabulated point the saturation flux density falls to zero at the
+    // Curie temperature with the mean-field square-root law, as remanence, coercive force and saturation field
+    // strength reach zero there (linearly). Running the table's end slope left N87 at 205 C with Bsat 0.24 T against
+    // Br 0.003 T: the knee loop behind the secant amplitude permeability could not be built there.
+    TEST_CASE("Saturation flux density falls to zero at Curie past its data (square-root law), and the secant loop builds up to there", "[physical-model][amplitude-permeability][abt-2885]") {
+        auto n87 = OpenMagnetics::Core::resolve_material("N87");
+        double curieTemperature = OpenMagnetics::Core::get_curie_temperature(n87);
+        double lastTemperature = std::numeric_limits<double>::lowest();
+        double lastFluxDensity = 0;
+        for (const auto& datum : n87.get_saturation()) {
+            if (datum.get_temperature() > lastTemperature) {
+                lastTemperature = datum.get_temperature();
+                lastFluxDensity = datum.get_magnetic_flux_density();
+            }
+        }
+        REQUIRE(lastTemperature < curieTemperature);
+        // Inside the data nothing moved.
+        CHECK(OpenMagnetics::Core::get_magnetic_flux_density_saturation(n87, lastTemperature, false) == lastFluxDensity);
+        for (double temperature : {150.0, 205.0, curieTemperature - 0.5}) {
+            INFO("N87 at " << temperature << " C");
+            double expected = lastFluxDensity * std::sqrt((curieTemperature - temperature) / (curieTemperature - lastTemperature));
+            double saturation = OpenMagnetics::Core::get_magnetic_flux_density_saturation(n87, temperature, false);
+            CHECK_THAT(saturation, Catch::Matchers::WithinRel(expected, 1e-12));
+            // Bsat, Br, Hc and Hsat all reach zero at Curie: the secant amplitude permeability (knee loop) is
+            // built, positive and finite, up to where the curve ends.
+            auto [lowest, highest] = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability_range(n87, temperature);
+            CHECK(highest > 0);
+            CHECK(highest <= saturation);
+            double permeability = 0;
+            REQUIRE_NOTHROW(permeability = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(n87, 0.5 * highest, temperature));
+            CHECK(std::isfinite(permeability));
+            CHECK(permeability > 1);
+        }
+        // At and above Curie the material is not ferromagnetic: no saturation flux density, refused with its own code.
+        for (double temperature : {curieTemperature, curieTemperature + 20}) {
+            INFO("N87 at " << temperature << " C");
+            try {
+                OpenMagnetics::Core::get_magnetic_flux_density_saturation(n87, temperature, false);
+                FAIL("no exception");
+            }
+            catch (const OpenMagnetics::MaterialException& e) {
+                CHECK(e.code() == OpenMagnetics::ErrorCode::MATERIAL_INVALID_PROPERTY);
+            }
+        }
+    }
+
     // ABT #1951: the Roshen loop behind the amplitude permeability is fitted through Br and Hc. A material
     // without them (Nanoperm grades have no remanence, A07 no coercive force, R12KZ neither) got NaN from
     // Core::get_remanence / get_coercive_force, and get_amplitude_permeability returned that NaN as a value

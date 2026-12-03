@@ -3505,7 +3505,10 @@ TEST_CASE("Loss loop whose heated core cannot carry the voltage's flux on its cu
             REQUIRE(magnetic.get_mutable_coil().are_sections_and_layers_fitting());
             OperatingPoint operatingPoint = allInputs.get_operating_points()[1];
             operatingPoint.get_mutable_conditions().set_ambient_temperature(ambientTemperature);
-            const std::string refusal = ambientTemperature < 100 ? "beyond the end of the magnetisation curve" : "reaches only";
+            // ABT #2885 (Alf, 2026-12-03): since B_sat itself falls to zero at Curie, 185 C meets the same refusal as 85 C: past
+            // the curve's end above B_sat. Its "reaches only ... under B_sat" refusal came from B_sat held high while
+            // H_sat ran to zero, which no longer happens (Alf chose to expect the new refusal; the design is unchanged).
+            const std::string refusal = "beyond the end of the magnetisation curve";
             {
                 OperatingPoint thrown = operatingPoint;
                 std::optional<WindingLossesOutput> windingLossesOutput;
@@ -3730,7 +3733,8 @@ namespace {
     // ABT #2052: slow_simulation (flyback) whose second operating point ('Max. input volt.') is simulated twice: at its
     // own 25 C, where it is fine, and at an ambient so hot that its voltage's flux density, read on the core material's
     // magnetisation curve at that ambient, lies past the curve's end: at 160 C above B_sat (SaturationException), at
-    // 185 C under it, where the curve ends below B_sat (MagnetisationCurveExhaustedException).
+    // 185 C under it, where the curve ended below B_sat (MagnetisationCurveExhaustedException; since ABT #2885 B_sat falls
+    // to zero at Curie and 185 C is above B_sat too).
     // ABT #2060 (Alf approved, 2026-10-31): the core material is L5D, in the functional description and in every
     // geometrical piece. The stored material 95 no longer goes past its curve at any ambient since its remanence was
     // corrected (MAS b21f3cc, 0.08 T at 100 C, was 0.8 T, above its own B_sat).
@@ -3764,7 +3768,10 @@ namespace {
     // The two ambients of the guards below and the refusal each meets at it.
     const std::vector<std::pair<double, std::string>> pastCurveAtAmbientCases = {
         {160.0, "beyond the end of the magnetisation curve"},
-        {185.0, "reaches only"}};
+        // ABT #2885 (Alf, 2026-12-03): B_sat now falls to zero at Curie (L5D: 0.094 T at 185 C, was held at 0.32 T), so
+        // 185 C is past the curve's end above B_sat too; its old "reaches only" refusal came from B_sat held high while
+        // H_sat ran to zero. Alf chose to expect the new refusal; the design is unchanged.
+        {185.0, "beyond the end of the magnetisation curve"}};
 }
 
 TEST_CASE("A point whose flux density lies past the end of the magnetisation curve at ambient is that point's CORE_SATURATES",

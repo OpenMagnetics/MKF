@@ -2741,8 +2741,8 @@ void Core::process_data() {
 // Inside the data, and below its first point, the value is what interp() gives, as before.
 // A material without a Curie temperature cannot be evaluated past its data: that throws.
 // Anchored: remanence and coercive force (Alf, 2026-10-12) and the saturation field strength
-// (Alf, 2026-10-17, ABT #1908). The saturation flux density is not: the tip of the loop keeps
-// get_magnetic_flux_density_saturation, so the loop and the saturation gates share one B_sat(T).
+// (Alf, 2026-10-17, ABT #1908). The saturation flux density also reaches zero at Curie, with the
+// mean-field square-root law (get_magnetic_flux_density_saturation, ABT #2885).
 static double interpolate_ferromagnetic_property_to_curie(const CoreMaterial& coreMaterial,
                                                           const std::vector<std::pair<double, double>>& data,
                                                           double temperature,
@@ -2828,11 +2828,36 @@ double Core::get_magnetic_flux_density_saturation(const CoreMaterial& coreMateri
     }
     data = saturation_points_at_highest_field(coreMaterial, true);
 
-    // ABT #2235: outside its tabulated temperatures the saturation flux density is the table extrapolated
-    // as before (interp() runs its end slope), with a WARNING whatever the flag. data is sorted by temperature (one point per temperature).
-    warn_if_material_temperature_outside_data(coreMaterial.get_name(), "saturation flux density", data.front().first,
-                                             data.back().first, temperature);
-    double saturationMagneticFluxDensity = interp(data, temperature);
+    // ABT #2885 (Alf, 2026-12-03): past its last tabulated point, a material with a Curie temperature has its
+    // saturation flux density fall to zero at Curie with the mean-field law of a ferromagnet's spontaneous
+    // magnetisation, Bsat = B_last ((Tc - T) / (Tc - T_last))^(1/2). Running the table's end slope (or holding a
+    // one-point table) left Bsat well above zero where remanence, coercive force and saturation field strength had
+    // nearly reached it (N87 at 205 C: Br 0.003 T against Bsat 0.24 T), a loop no knee passes through. Against the
+    // 322 MAS materials that tabulate Bsat at 25 and 100 C, the law from the 25 C point predicts the 100 C value
+    // within 2.9 % (median; 17.7 % 90th percentile), where holding was 27 % and a straight line 23 %. The exponent is
+    // the mean-field one, not fitted. At and above Curie there is no saturation flux density: refused below.
+    // ABT #2235: below its first point, and above its last for a material with no Curie temperature, the
+    // table is extrapolated as before (interp() runs its end slope), with a WARNING whatever the flag. data is
+    // sorted by temperature (one point per temperature).
+    const bool pastDataTowardsCurie = coreMaterial.get_curie_temperature() && temperature > data.back().first &&
+                                      data.back().first < coreMaterial.get_curie_temperature().value();
+    double saturationMagneticFluxDensity;
+    if (pastDataTowardsCurie) {
+        const double curieTemperature = coreMaterial.get_curie_temperature().value();
+        if (temperature >= curieTemperature) {
+            throw MaterialException(ErrorCode::MATERIAL_INVALID_PROPERTY,
+                                    "Material " + coreMaterial.get_name() + " is not ferromagnetic at or above its Curie temperature (" +
+                                        format_significant(curieTemperature) + " C): it has no saturation flux density at " +
+                                        format_significant(temperature) + " C",
+                                    coreMaterial.get_name());
+        }
+        saturationMagneticFluxDensity = data.back().second * std::sqrt((curieTemperature - temperature) / (curieTemperature - data.back().first));
+    }
+    else {
+        warn_if_material_temperature_outside_data(coreMaterial.get_name(), "saturation flux density", data.front().first,
+                                                 data.back().first, temperature);
+        saturationMagneticFluxDensity = interp(data, temperature);
+    }
     // A material's saturation flux density is positive. Where the extrapolated table reaches zero or below
     // (A10, DN100H above 200 C) it says nothing physical: that is refused whatever the flag, not clamped.
     if (!(saturationMagneticFluxDensity > 0)) {
