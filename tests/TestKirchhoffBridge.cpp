@@ -164,3 +164,41 @@ TEST_CASE("Kirchhoff bridge simulates through KH's ngspice", "[kirchhoff][bridge
         }
     }
 }
+
+// ABT #2733: Kirchhoff returns a refusal as "Exception: " + {"error":{"code","codeNumber","message","data"}}. The
+// bridge put that raw envelope into its exception text; it now throws ConverterDesignRefusedException with
+// Kirchhoff's sentence as the message and its code, number and data as fields. Asserts the codes, not the text.
+TEST_CASE("Kirchhoff bridge: a coded refusal arrives as ConverterDesignRefusedException with Kirchhoff's code",
+          "[kirchhoff][bridge][abt-2733]" "[smoke-test]") {
+    // Single-switch forward, 1:1 demag winding (reset limit D <= 1/2), Np/Ns pinned for D = 0.55 at 36 V.
+    const double vinMin = 36.0, vo = 12.0, vd = 0.7;
+    const double n = 0.55 * vinMin / (vo + vd);
+    json s;
+    s["designRequirements"]["inputVoltage"] = {{"minimum", vinMin}, {"maximum", 72.0}};
+    s["designRequirements"]["switchingFrequency"]["nominal"] = 200e3;
+    s["designRequirements"]["efficiency"] = 0.92;
+    s["designRequirements"]["outputs"] = json::array({{{"name", "out"}, {"voltage", {{"nominal", vo}}}, {"regulation", "voltage"}}});
+    s["designRequirements"]["turnsRatios"] = json::array({json{{"nominal", 1.0}}, json{{"nominal", n}}});
+    s["designRequirements"]["magnetizingInductance"]["nominal"] = 200e-6;
+    s["operatingPoints"] = json::array({{{"name", "op"}, {"inputVoltage", vinMin}, {"ambientTemperature", 25.0},
+                                         {"outputs", json::array({{{"name", "out"}, {"power", vo * 3.0}}})}}});
+    s["config"]["diodeVoltageDrop"] = vd;
+
+    bool thrown = false;
+    try {
+        design_converter_tas("forward", s);
+    }
+    catch (const ConverterDesignRefusedException& e) {
+        thrown = true;
+        CHECK(e.code() == ErrorCode::CONVERTER_DESIGN_REFUSED);
+        CHECK(e.kirchhoff_code() == "FORWARD_DUTY_ABOVE_RESET_LIMIT");
+        CHECK(e.kirchhoff_code_number() > 0);
+        const json data = json::parse(e.kirchhoff_data());
+        CHECK(data.at("required").get<double>() > data.at("limit").get<double>());
+        CHECK(data.at("maximumTurnsRatio").get<double>() < n);
+        const std::string text = e.what();
+        CHECK(text.find("{\"error\"") == std::string::npos);
+        CHECK(text.find("codeNumber") == std::string::npos);
+    }
+    CHECK(thrown);
+}

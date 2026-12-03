@@ -146,7 +146,10 @@ enum class ErrorCode : int {
     CALCULATION_INVALID_RESULT = 1300,
     CALCULATION_TIMEOUT = 1301,
     INVALID_LOSS_DATA = 1302,
-    CALCULATION_CORE_SATURATES = 1303
+    CALCULATION_CORE_SATURATES = 1303,
+
+    // Converter design errors (1400-1499)
+    CONVERTER_DESIGN_REFUSED = 1400  // Kirchhoff refused the converter design; its own code travels with it (ABT #2733)
 };
 
 /**
@@ -206,6 +209,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::CALCULATION_TIMEOUT: return "CALCULATION_TIMEOUT";
         case ErrorCode::INVALID_LOSS_DATA: return "INVALID_LOSS_DATA";
         case ErrorCode::CALCULATION_CORE_SATURATES: return "CALCULATION_CORE_SATURATES";
+        case ErrorCode::CONVERTER_DESIGN_REFUSED: return "CONVERTER_DESIGN_REFUSED";
         default: return "UNKNOWN";
     }
 }
@@ -761,6 +765,33 @@ public:
         : ModelException(ErrorCode::MODEL_NOT_AVAILABLE, 
                         "Model '" + modelName + "' not available" + 
                         (materialName.empty() ? "" : " for material: " + materialName)) {}
+};
+
+// ============================================================================
+// Converter design (Kirchhoff) Exceptions
+// ============================================================================
+
+/**
+ * @brief Kirchhoff refused a converter design. Kirchhoff's string API returns every refusal as
+ * "Exception: " + {"error":{"code","codeNumber","message","data"}} (Kirchhoff src/ApiError.hpp); the bridge
+ * turns that into this exception: the message is Kirchhoff's sentence, and Kirchhoff's code, its number and
+ * its data (JSON text) travel as fields, so a caller decides on the code, never on the text (ABT #2733).
+ */
+class ConverterDesignRefusedException : public OpenMagneticsException {
+public:
+    ConverterDesignRefusedException(const std::string& kirchhoffCode, int kirchhoffCodeNumber,
+                                    const std::string& kirchhoffData, const std::string& message)
+        : OpenMagneticsException(ErrorCode::CONVERTER_DESIGN_REFUSED, message),
+          _kirchhoffCode(kirchhoffCode), _kirchhoffCodeNumber(kirchhoffCodeNumber), _kirchhoffData(kirchhoffData) {}
+
+    const std::string& kirchhoff_code() const noexcept { return _kirchhoffCode; }
+    int kirchhoff_code_number() const noexcept { return _kirchhoffCodeNumber; }
+    const std::string& kirchhoff_data() const noexcept { return _kirchhoffData; }
+
+private:
+    std::string _kirchhoffCode;
+    int _kirchhoffCodeNumber;
+    std::string _kirchhoffData;
 };
 
 // ============================================================================
