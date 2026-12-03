@@ -687,9 +687,14 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_planar_dataset(Windi
 // so DC/LF designs are unaffected. The exact Sullivan closed-form optimum is not
 // hard-coded; the strand grid spans delta/2..delta/4 and the loss-aware scoring
 // (and #4's core re-rank simulate) select the empirical optimum.
+// With a preferred wire standard (ABT #2883), the strand is the catalogue's enamelled round wire of that standard
+// nearest the target diameter, and the bundle is sized from that strand's own diameter and carries the standard.
+// Before, the strand was the nearest wire of any standard (IEC in practice) and the bundle had no standard, so the
+// adviser's standard filter let it through: under NEMA MW 1000 C (the web's imperial units) it offered IEC litz.
 static std::vector<Wire> synthesize_litz_candidates(const SignalDescriptor& current,
                                                     double temperature,
-                                                    double maximumEffectiveCurrentDensity) {
+                                                    double maximumEffectiveCurrentDensity,
+                                                    std::optional<WireStandard> wireStandard) {
     std::vector<Wire> out;
     auto& settings = Settings::GetInstance();
     if (!settings.get_wire_adviser_include_litz()) return out;
@@ -719,11 +724,21 @@ static std::vector<Wire> synthesize_litz_candidates(const SignalDescriptor& curr
     for (int k : {2, 3, 4}) {
         double strandDiameter = skinDepth / k;
         if (strandDiameter < 25e-6) continue;                 // impractically fine
-        double strandArea = std::numbers::pi * strandDiameter * strandDiameter / 4.0;
-        int64_t numberStrands = std::max<int64_t>(3, static_cast<int64_t>(std::ceil(targetCopperArea / strandArea)));
-        if (numberStrands > 2000) continue;                   // unbuildable bundle
         try {
+            std::optional<WireRound> strand;
+            if (wireStandard) {
+                strand = Wire::convert_from_wire_to_strand(find_wire_by_dimension(
+                    strandDiameter, WireType::ROUND, wireStandard, false, InsulationWireCoatingType::ENAMELLED));
+                strandDiameter = resolve_dimensional_values(strand->get_conducting_diameter());
+            }
+            double strandArea = std::numbers::pi * strandDiameter * strandDiameter / 4.0;
+            int64_t numberStrands = std::max<int64_t>(3, static_cast<int64_t>(std::ceil(targetCopperArea / strandArea)));
+            if (numberStrands > 2000) continue;               // unbuildable bundle
             auto litz = Wire::create_quick_litz_wire(strandDiameter, numberStrands);
+            if (strand) {
+                litz.set_strand(strand.value());
+                litz.set_standard(wireStandard);
+            }
             // Name it so MAS/frontend show a meaningful label (create_quick_litz_wire
             // leaves the name unset). e.g. "Synthesized Litz 76x0.070mm".
             std::ostringstream name;
@@ -895,7 +910,7 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
     // Extend the candidate pool with synthesized fine-strand litz (ABT #5), after the catalogue as
     // before; the caller's wire list is not mutated.
     if (_synthesizeLitz) {
-        auto synthesizedLitz = synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity);
+        auto synthesizedLitz = synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity, _commonWireStandard);
         for (auto& wire : synthesizedLitz) {
             add_candidates(wire);
         }

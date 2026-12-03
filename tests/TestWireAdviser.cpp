@@ -179,6 +179,42 @@ namespace {
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
+    // ABT #2883: a synthesized litz (ABT #5) takes its strand from the preferred wire standard and carries
+    // it. Its strand used to be the nearest round wire of any standard (IEC), and the bundle had no standard,
+    // so under NEMA MW 1000 C (the web's imperial units) the adviser offered IEC litz.
+    TEST_CASE("Test_Synthesized_Litz_Follows_Preferred_Standard", "[constructive-model][wire-adviser][wire-standard][litz]") {
+        settings.reset();
+        clear_databases();
+        numberTurns = 2;
+        currentRms = 10;
+        currentEffectiveFrequency = 134567;
+        setup();
+        settings.set_wire_adviser_include_foil(false);
+        settings.set_wire_adviser_include_rectangular(false);
+        settings.set_wire_adviser_include_litz(true);
+        settings.set_wire_adviser_include_round(false);
+
+        for (auto standard : {WireStandard::NEMA_MW_1000_C, WireStandard::IEC_60317}) {
+            WireAdviser wireAdviser;
+            wireAdviser.set_common_wire_standard(standard);
+            wireAdviser.set_synthesize_litz(true);
+            auto advised = wireAdviser.get_advised_wire(coilFunctionalDescription, section, current, temperature, numberSections, 100000);
+            size_t synthesized = 0;
+            for (auto& [winding, score] : advised) {
+                auto wire = OpenMagnetics::Coil::resolve_wire(winding);
+                if (wire.get_name().value_or("").rfind("Synthesized Litz", 0) != 0) {
+                    continue;
+                }
+                ++synthesized;
+                REQUIRE(wire.get_standard() == standard);
+                auto strand = OpenMagnetics::Wire::resolve_strand(wire);
+                REQUIRE(strand.get_standard() == standard);
+            }
+            REQUIRE(synthesized > 0);
+        }
+        settings.reset();
+    }
+
     TEST_CASE("Test_Rectangular", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
