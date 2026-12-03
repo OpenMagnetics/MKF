@@ -602,11 +602,11 @@ NormalCurve normal_curve(const CoreMaterial& coreMaterial, double temperature) {
             throw InvalidInputException(ErrorCode::MATERIAL_DATA_MISSING, "Material " + coreMaterial.get_name() + " has no " + what + " at " + std::to_string(temperature) + " C, which its B-H curve needs");
         }
     }
-    auto parameters = BHLoopRoshenModel().get_major_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity, coerciveForce, remanence);
-    double a1 = parameters["a1"], b1 = parameters["b1"], b2 = parameters["b2"];
+    auto parameters = BHLoopRoshenModel::get_knee_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity, coerciveForce, remanence);
+    double Bm = parameters["fluxDensityScale"], H0 = parameters["fieldScale"];
     return {[=](double H) {
-                return 0.5 * (BHLoopRoshenModel::major_loop_flux_density(H, true, coerciveForce, a1, b1, b2) +
-                              BHLoopRoshenModel::major_loop_flux_density(H, false, coerciveForce, a1, b1, b2));
+                return 0.5 * (BHLoopRoshenModel::knee_loop_flux_density(H, true, coerciveForce, Bm, H0) +
+                              BHLoopRoshenModel::knee_loop_flux_density(H, false, coerciveForce, Bm, H0));
             },
             0.0, saturationMagneticFieldStrength};
 }
@@ -644,6 +644,62 @@ double BHLoopRoshenModel::major_loop_flux_density(double magneticFieldStrength, 
         return -bh_curve_half_loop(-magneticFieldStrength, a1, b1);
     }
     return -bh_curve_half_loop(-magneticFieldStrength, a1, b2);
+}
+
+// The secant curve's branch shape. Roshen's branches are hyperbolas B = Bm u / (1 + u) (u = (H +- Hc) / H0), and
+// with Bm and H0 fixed by Br and (Hsat, Bsat) a hyperbola's knee is too soft: on 3F36 at 100 C its secant
+// amplitude permeability was 30-70 % of the measured loop's between 0.14 and 0.41 T. The family
+// B = Bm u / (1 + u^n)^(1/n) keeps Roshen's data (n = 1 is a hyperbola through the same points) and sharpens the
+// knee. n is ONE constant for every material, fitted to the 53 MAS measured loops with Bsat/Br/Hc at the loop's
+// temperature (Alf approved 2026-12-03, ABT #2885). Against those loops, n = 1 -> 1.75: branch error (RMS of B
+// over both measured branches, / Bsat) median 9.0 % -> 5.9 %; secant mu_a error at 0.3/0.5/0.7/0.9 of the loop
+// tip, median 28 % -> 12 %, at 0.9 of the tip 44 % -> 24 %. The best n per loop ranges 1 .. 3: one constant
+// fixes the typical material, not every one (N30 at 100 C and 80 stay ~25 % off at any n).
+// USED ONLY by get_secant_amplitude_permeability (Alf, 2026-12-03): the DC-bias path (get_hysteresis_loop ->
+// get_amplitude_permeability) keeps the original hyperbolas; there n = 1.75 was not more accurate against the
+// 888 measured mu(H_dc) points in MAS (median error 122 % -> 131 %) and cost +60 % per call.
+static constexpr double kRoshenKneeExponent = 1.75;
+
+double BHLoopRoshenModel::knee_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
+                                                 double fluxDensityScale, double fieldScale) {
+    // one odd function per branch: the upper (falling) branch passes +Br at H = 0, the lower one -Br
+    const double x = upper ? magneticFieldStrength + coerciveForce : magneticFieldStrength - coerciveForce;
+    const double u = fabs(x) / fieldScale;
+    const double value = fluxDensityScale * u / std::pow(1 + std::pow(u, kRoshenKneeExponent), 1 / kRoshenKneeExponent);
+    return x < 0 ? -value : value;
+}
+
+std::map<std::string, double> BHLoopRoshenModel::get_knee_loop_parameters(double saturationMagneticFieldStrength,
+                                                                          double saturationMagneticFluxDensity,
+                                                                          double coerciveForce,
+                                                                          double remanence) {
+    // Bm and H0 from the branch through (0, Br) and (Hsat, Bsat): with g(u) = u / (1 + u^n)^(1/n),
+    // Bm = Br / g(Hc / H0) and Br g((Hsat + Hc) / H0) / g(Hc / H0) = Bsat, increasing in H0 (bisection in log H0)
+    const double n = kRoshenKneeExponent;
+    auto g = [n](double u) { return u / std::pow(1 + std::pow(u, n), 1 / n); };
+    const double Hc = coerciveForce, Hs = saturationMagneticFieldStrength, Bs = saturationMagneticFluxDensity, Br = remanence;
+    if (!(Hc > 0 && Br > 0 && Bs > Br && Hs > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_MATERIAL_DATA, "B-H curve needs Hc > 0, Hsat > 0 and 0 < Br < Bsat (Hc " + std::to_string(Hc) + " A/m, Hsat " + std::to_string(Hs) + " A/m, Br " + std::to_string(Br) + " T, Bsat " + std::to_string(Bs) + " T)");
+    }
+    if (!(Bs < Br * (Hs + Hc) / Hc)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_MATERIAL_DATA, "B-H curve: Bsat " + std::to_string(Bs) + " T at Hsat " + std::to_string(Hs) + " A/m is above what a branch through Br " + std::to_string(Br) + " T with Hc " + std::to_string(Hc) + " A/m can reach (Br (Hsat + Hc) / Hc)");
+    }
+    double logLow = std::log(Hc * 1e-6), logHigh = std::log((Hs + Hc) * 1e6);
+    for (int iteration = 0; iteration < 50; iteration++) {    // log range ~37: 2^-50 of it is < 1e-13 relative
+        const double H0 = std::exp(0.5 * (logLow + logHigh));
+        if (Br * g((Hs + Hc) / H0) / g(Hc / H0) > Bs) {
+            logHigh = std::log(H0);
+        }
+        else {
+            logLow = std::log(H0);
+        }
+    }
+    const double H0 = std::exp(0.5 * (logLow + logHigh));
+    std::map<std::string, double> parameters;
+    parameters["fluxDensityScale"] = Br / g(Hc / H0);
+    parameters["fieldScale"] = H0;
+    parameters["kneeExponent"] = n;
+    return parameters;
 }
 
 std::map<std::string, double> BHLoopRoshenModel::get_major_loop_parameters(double saturationMagneticFieldStrength,

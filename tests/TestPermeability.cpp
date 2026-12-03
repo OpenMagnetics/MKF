@@ -1452,39 +1452,38 @@ namespace {
         const double Bsat = OpenMagnetics::Core::get_magnetic_flux_density_saturation(material, T, false);
         const double Hc = OpenMagnetics::Core::get_coercive_force(material, T);
         const double Br = OpenMagnetics::Core::get_remanence(material, T);
-        auto p = OpenMagnetics::BHLoopRoshenModel().get_major_loop_parameters(Hsat, Bsat, Hc, Br);
+        auto p = OpenMagnetics::BHLoopRoshenModel::get_knee_loop_parameters(Hsat, Bsat, Hc, Br);
 
-        // small amplitude: the normal curve's slope at the origin, a1 / (a1 + b1 Hc)^2 for both branches
-        const double slope0 = p["a1"] / std::pow(p["a1"] + p["b1"] * Hc, 2) / OpenMagnetics::constants.vacuumPermeability;
+        // small amplitude: the normal curve's slope at the origin, the branch slope at u = Hc / H0:
+        // (Bm / H0) (1 + u^n)^(-1 - 1/n) for both branches
+        const double n = p["kneeExponent"], u = Hc / p["fieldScale"];
+        const double slope0 = p["fluxDensityScale"] / p["fieldScale"] * std::pow(1 + std::pow(u, n), -1 - 1 / n) / OpenMagnetics::constants.vacuumPermeability;
+        // the branches pass through the material's own data
+        CHECK_THAT(OpenMagnetics::BHLoopRoshenModel::knee_loop_flux_density(0, true, Hc, p["fluxDensityScale"], p["fieldScale"]), Catch::Matchers::WithinRel(Br, 1e-9));
+        CHECK_THAT(OpenMagnetics::BHLoopRoshenModel::knee_loop_flux_density(Hsat, true, Hc, p["fluxDensityScale"], p["fieldScale"]), Catch::Matchers::WithinRel(Bsat, 1e-9));
         CHECK_THAT(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 1e-5, T), Catch::Matchers::WithinRel(slope0, 1e-3));
 
-        // the tip of MKF's own symmetric minor loop at H_pk lies at B_pk
+        // the tip of the symmetric minor loop at H_pk (the branches shifted until they meet: their mean) lies at B_pk
         for (double Bpk : {0.05, 0.2, 0.35}) {
             double mua = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, Bpk, T);
             double Hpk = Bpk / (OpenMagnetics::constants.vacuumPermeability * mua);
-            auto loop = OpenMagnetics::BHLoopRoshenModel().get_hysteresis_loop(material, T, std::nullopt, Hpk);
-            const auto& x = loop.first.get_x_points();
-            const auto& y = loop.first.get_y_points();
-            size_t tip = std::max_element(x.begin(), x.end()) - x.begin();
+            double tip = 0.5 * (OpenMagnetics::BHLoopRoshenModel::knee_loop_flux_density(Hpk, true, Hc, p["fluxDensityScale"], p["fieldScale"]) +
+                                OpenMagnetics::BHLoopRoshenModel::knee_loop_flux_density(Hpk, false, Hc, p["fluxDensityScale"], p["fieldScale"]));
             INFO("B_pk " << Bpk << " mu_a " << mua << " H_pk " << Hpk);
-            CHECK_THAT(x[tip], Catch::Matchers::WithinRel(Hpk, 1e-9));
-            CHECK_THAT(y[tip], Catch::Matchers::WithinRel(Bpk, 1e-6));
+            CHECK_THAT(tip, Catch::Matchers::WithinRel(Bpk, 1e-9));
         }
-        // a ferrite's amplitude permeability rises with the peak first, then falls into saturation: one
-        // maximum, falling after it, and near Bsat well below its small-signal value
+        // saturating: mu_a falls as the peak rises (the mean of the major-loop branches has no low-field rise;
+        // with the 1.75 knee it falls from the origin), and near Bsat it is well below its small-signal value
         std::vector<double> mua;
         for (double Bpk = 0.02; Bpk < 0.5; Bpk += 0.02) mua.push_back(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, Bpk, T));
-        size_t peak = std::max_element(mua.begin(), mua.end()) - mua.begin();
-        INFO("mu_a(0) " << slope0 << ", peak " << mua[peak] << " at " << 0.02 * (peak + 1) << " T, at 0.48 T " << mua.back());
-        CHECK(peak > 0);
-        CHECK(peak + 1 < mua.size());
-        for (size_t i = 1; i <= peak; i++) CHECK(mua[i] > mua[i - 1]);
-        for (size_t i = peak + 1; i < mua.size(); i++) CHECK(mua[i] < mua[i - 1]);
+        INFO("mu_a(0) " << slope0 << ", at 0.02 T " << mua.front() << ", at 0.48 T " << mua.back());
+        for (size_t i = 1; i < mua.size(); i++) CHECK(mua[i] < mua[i - 1]);
         CHECK(mua.back() < 0.5 * slope0);
-        // its range: from 0 to Bsat, where Roshen's two branches meet (the loop closes at H_sat)
+        // its range: from 0 to the normal curve at H_sat, just under Bsat (the rising branch lags the falling one)
         auto [lowest, highest] = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability_range(material, T);
         CHECK(lowest == 0.0);
-        CHECK_THAT(highest, Catch::Matchers::WithinRel(Bsat, 1e-12));
+        CHECK(highest < Bsat);
+        CHECK(highest > 0.99 * Bsat);
         CHECK_NOTHROW(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, highest, T));
         // never outside the curve
         CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 0.0, T); }) == OpenMagnetics::ErrorCode::CALCULATION_INVALID_INPUT);

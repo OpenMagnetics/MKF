@@ -136,6 +136,14 @@ class BHLoopRoshenModel : public BHLoopModel {
     // parameters from get_major_loop_parameters)
     static double major_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
                                           double a1, double b1, double b2);
+    // The secant amplitude permeability's branch shape, B = Bm u / (1 + u^n)^(1/n), u = (H +- Hc) / H0, n = 1.75
+    // (Roshen's hyperbola is n = 1; see AmplitudePermeability.cpp). Bm, H0 ("fluxDensityScale", "fieldScale") from
+    // Br and (Hsat, Bsat). Used only by get_secant_amplitude_permeability.
+    static double knee_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
+                                         double fluxDensityScale, double fieldScale);
+    static std::map<std::string, double> get_knee_loop_parameters(double saturationMagneticFieldStrength,
+                                                                  double saturationMagneticFluxDensity,
+                                                                  double coerciveForce, double remanence);
     std::map<std::string, double> get_major_loop_parameters(double saturationMagneticFieldStrength,
                                                             double saturationMagneticFluxDensity,
                                                             double coerciveForce,
