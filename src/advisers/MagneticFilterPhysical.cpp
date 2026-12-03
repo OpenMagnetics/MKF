@@ -180,7 +180,9 @@ std::pair<bool, double> MagneticFilterSaturation::evaluate_magnetic(Magnetic* ma
                 auto excitation = Inputs::get_primary_excitation(operatingPoint);
                 if (!excitation.get_current() || !excitation.get_current()->get_processed() ||
                     !excitation.get_current()->get_processed()->get_peak()) {
-                    throw InvalidInputException(ErrorCode::MISSING_DATA,
+                    // The inputs lack it, not this candidate: an adviser must stop with this, not cull every
+                    // candidate for it and answer an empty list (ABT #2689, as #2376).
+                    throw InvalidOperatingConditionsException(ErrorCode::MISSING_DATA,
                         "Saturation filter needs the processed peak of the primary current to gate by saturation current");
                 }
                 currentPeak = excitation.get_current()->get_processed()->get_peak().value();

@@ -1431,7 +1431,11 @@ namespace OpenMagnetics {
         // check_collisions path flagged them on ~1e-9 m rounding noise, unlike the
         // round-window path which already tolerates it. With that reconciled (see
         // check_collisions in Utils.cpp) the gate is no longer needed.
-        _wireAdviser.set_synthesize_litz(true);
+        // Synthesized litz joins the pool only where catalogue litz could: a wire-type allowlist without
+        // LITZ, or the settings leaving litz out, kept the catalogue's litz out and let the synthesized
+        // ones in, so a FOIL or ROUND request came back litz (ABT #2690).
+        _wireAdviser.set_synthesize_litz(acceptsWireType(_wireConstraints.wireType, WireType::LITZ) &&
+                                         settings.get_wire_adviser_include_litz());
 
         if (needsMargin) {
             // If we want to use margin, we set the maximum so the wires chosen will need margin (and be faster)

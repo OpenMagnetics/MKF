@@ -2216,6 +2216,60 @@ namespace OpenMagnetics {
         return std::min(coatingThicknessWidth, coatingThicknessHeight);
     }
 
+    double Wire::get_litz_bundle_film_thickness(const Wire& wire) {
+        const std::string name = wire.get_name().value_or("(unnamed)");
+        if (wire.get_type() != WireType::LITZ) {
+            throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Wire " + name + " is not litz; it has no bundle film");
+        }
+        auto coating = resolve_coating(wire);
+        if (!coating || !coating->get_type()) {
+            throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                "Litz " + name + " does not say whether it is served, insulated or bare; the film around its copper is unknown");
+        }
+        switch (coating->get_type().value()) {
+            case InsulationWireCoatingType::SERVED:
+            case InsulationWireCoatingType::INSULATED: {
+                if (!coating->get_thickness_layers() || !coating->get_number_layers()) {
+                    throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                        "Litz " + name + " is served or insulated but its coating gives no thicknessLayers and numberLayers;"
+                        " the film around its copper is unknown");
+                }
+                return coating->get_thickness_layers().value() * coating->get_number_layers().value();
+            }
+            case InsulationWireCoatingType::BARE: {
+                auto strand = resolve_strand(wire);
+                if (!strand.get_outer_diameter()) {
+                    throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                        "The strand of litz " + name + " has no outer diameter; its enamel, the film of an unserved bundle, is unknown");
+                }
+                const double film = (resolve_dimensional_values(strand.get_outer_diameter().value()) -
+                                     resolve_dimensional_values(strand.get_conducting_diameter())) / 2;
+                if (!(film > 0)) {
+                    throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                        "The strand of litz " + name + " is no wider outside than its copper; its enamel is not a film");
+                }
+                return film;
+            }
+            default:
+                throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                    "Litz " + name + " has a coating type that is neither served, insulated nor bare; its film is unknown");
+        }
+    }
+
+    double Wire::get_conducting_bundle_radius(const Wire& wire) {
+        if (wire.get_type() == WireType::LITZ && wire.get_wound_footprint()) {
+            throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                "Litz " + wire.get_name().value_or("(unnamed)") + " is pressed to a wound footprint; its copper is not a round bundle");
+        }
+        const double film = get_litz_bundle_film_thickness(wire);
+        const double radius = wire.get_maximum_outer_width() / 2 - film;
+        if (!(radius > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,
+                "Litz " + wire.get_name().value_or("(unnamed)") + " has a film as thick as half its outer diameter; no copper is left");
+        }
+        return radius;
+    }
+
     double Wire::get_coating_dielectric_strength(Wire wire) {
         auto coatingInsulationMaterial = resolve_coating_insulation_material(wire);
         auto coatingThickness = get_coating_thickness(wire);

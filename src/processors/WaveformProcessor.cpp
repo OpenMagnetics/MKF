@@ -2471,6 +2471,26 @@ ProcessedWaveform WaveformProcessor::calculate_processed_data(Harmonics harmonic
     ProcessedWaveform processedResult;
     if (processed) {
         processedResult = processed.value();
+        // ABT #2689: a processed description given as label + peak-to-peak + offset + duty cycle has no
+        // peak. The waveform it defines is in hand, so its peaks are read off it, as the rms is below;
+        // a peak the producer gave is kept. Without this, every reader of the peak (the saturation
+        // filter among them) met an absent value, and the advisers culled every candidate for it.
+        const auto& data = sampledDataToProcess.get_data();
+        if (data.empty()) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA,
+                                        "calculate_processed_data: the waveform has no data to read its peaks from");
+        }
+        const double positivePeak = *std::max_element(data.begin(), data.end());
+        const double negativePeak = *std::min_element(data.begin(), data.end());
+        if (!processedResult.get_positive_peak()) {
+            processedResult.set_positive_peak(positivePeak);
+        }
+        if (!processedResult.get_negative_peak()) {
+            processedResult.set_negative_peak(negativePeak);
+        }
+        if (!processedResult.get_peak()) {
+            processedResult.set_peak(std::max(positivePeak, -negativePeak));
+        }
     }
     else {
         processedResult = calculate_basic_processed_data(sampledDataToProcess, numberPointsSampledWaveforms, givenWaveform ? givenWaveform.value() : waveform);

@@ -1158,3 +1158,30 @@ TEST_CASE("A litz bundle that states no standard is sized by its strand's standa
     CHECK(OpenMagnetics::Wire::calculate_outer_diameter(unstated) == Catch::Approx(OpenMagnetics::Wire::calculate_outer_diameter(nema)));
     CHECK(OpenMagnetics::Wire::calculate_outer_diameter(unstated) < OpenMagnetics::Wire::calculate_outer_diameter(iec));
 }
+
+TEST_CASE("Litz bundle film and copper radius come from the data", "[constructive-model][wire][abt-2688]") {
+    // ABT #1406/#2688: the copper of a round litz bundle sits inside a film: the serving MAS gives a served
+    // litz (20 um per layer since MAS 032ba32), or the strands' own enamel on an unserved one. MVB++ draws the
+    // bundle's copper at the radius MKF gives, and OMFEM meshes the film between touching bundles.
+    auto single = OpenMagnetics::find_wire_by_name("Litz 10x0.02 - Grade 1 - Single Served");
+    auto twice = OpenMagnetics::find_wire_by_name("Litz 10x0.02 - Grade 1 - Double Served");
+    CHECK_THAT(OpenMagnetics::Wire::get_litz_bundle_film_thickness(single), Catch::Matchers::WithinAbs(20e-6, 1e-15));
+    CHECK_THAT(OpenMagnetics::Wire::get_litz_bundle_film_thickness(twice), Catch::Matchers::WithinAbs(40e-6, 1e-15));
+    CHECK_THAT(OpenMagnetics::Wire::get_conducting_bundle_radius(single),
+               Catch::Matchers::WithinAbs(single.get_maximum_outer_width() / 2 - 20e-6, 1e-15));
+
+    // unserved: the strand's enamel, Round 0.1 - Grade 1: (mid of 108 and 117 um - 100 um) / 2 = 6.25 um
+    auto bare = OpenMagnetics::find_wire_by_name("Litz 10x0.1 - Grade 1 - Unserved");
+    CHECK_THAT(OpenMagnetics::Wire::get_litz_bundle_film_thickness(bare), Catch::Matchers::WithinAbs(6.25e-6, 1e-12));
+    CHECK_THAT(OpenMagnetics::Wire::get_conducting_bundle_radius(bare),
+               Catch::Matchers::WithinAbs(bare.get_maximum_outer_width() / 2 - 6.25e-6, 1e-12));
+
+    // a served litz that does not give its serving is refused, never read as no film
+    auto unstated = single;
+    auto coating = OpenMagnetics::Wire::resolve_coating(single).value();
+    coating.set_thickness_layers(std::nullopt);
+    unstated.set_coating(coating);
+    CHECK_THROWS_AS(OpenMagnetics::Wire::get_litz_bundle_film_thickness(unstated), InvalidInputException);
+    // and a round wire has no bundle
+    CHECK_THROWS_AS(OpenMagnetics::Wire::get_conducting_bundle_radius(OpenMagnetics::find_wire_by_name("Round 0.1 - Grade 1")), InvalidInputException);
+}

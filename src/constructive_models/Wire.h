@@ -336,6 +336,15 @@ class Wire : public MAS::Wire {
         double get_coating_dielectric_strength();
         double get_coating_thermal_conductivity();  // NEW: Thermal conductivity for thermal modeling
         static double get_coating_thickness(Wire wire);
+        // ABT #1406/#2688: the film that sits between a round litz bundle's copper and its outer diameter. Served or
+        // insulated: its layers (thicknessLayers x numberLayers, from the data; throws when absent). Unserved: the
+        // strands' own enamel, (strand outer - strand conducting diameter) / 2 from the strand record. Two touching
+        // bundles therefore have twice this between their copper, a real gap a mesher can fill.
+        static double get_litz_bundle_film_thickness(const Wire& wire);
+        // The radius of a round litz bundle's copper: half the outer diameter the winder spaces it with, less its
+        // film. A drawn bundle (MVB++) has this radius. Throws for a non-litz wire or a bundle pressed to a
+        // non-round wound footprint.
+        static double get_conducting_bundle_radius(const Wire& wire);
         static double get_coating_dielectric_strength(Wire wire);
         static double get_coating_thermal_conductivity(Wire wire);  // NEW: Static version
         // NEW: Overloads that work directly with InsulationWireCoating (for thermal modeling)

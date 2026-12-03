@@ -6,6 +6,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <set>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -322,4 +323,40 @@ TEST_CASE("LibraryContext: wire advising inside a scope never lazily reloads the
 
     // The public catalog is restored once the scoped call returns.
     REQUIRE(!wireDatabase.empty());
+}
+
+TEST_CASE("MagneticAdviser: a single wire type allowlist keeps synthesized litz out", "[library-context][adviser][abt-2690]") {
+    // ABT #2690: the wire-type allowlist filtered the catalogue, but the litz the wire adviser synthesizes joined the
+    // coil adviser's pool afterwards whatever was allowed: the buck inductor of MAS examples/03_buck_inductor_pq3230_n95
+    // asked on PQ cores with FOIL only came back 'PQ 65/44 ... | Synthesized Litz 68x0.177mm'. A request is answered
+    // with the type it allows, or with nothing.
+    OpenMagnetics::Inputs inputs(json::parse(R"({"designRequirements": {"magnetizingInductance": {"nominal": 2.2e-05}, "turnsRatios": [], "topology": "buckConverter"},
+        "operatingPoints": [{"name": "Operating Point 1", "conditions": {"ambientTemperature": 60}, "excitationsPerWinding": [{"frequency": 200000,
+        "current": {"processed": {"label": "triangular", "peakToPeak": 4.0, "offset": 20.0, "dutyCycle": 0.5}},
+        "voltage": {"processed": {"label": "rectangular", "peakToPeak": 48, "offset": 0, "dutyCycle": 0.35}}}]}]})"));
+    auto advisedWireTypes = [&](const std::string& wireType) {
+        AdviserConstraints constraints;
+        constraints.shapeFamily.allowed = {"PQ"};
+        constraints.wireType.allowed = {wireType};
+        MagneticAdviser adviser;
+        adviser.set_application(MAS::MagneticApplication::POWER);
+        adviser.set_core_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+        std::set<WireType> types;
+        for (auto& [mas, score] : adviser.get_advised_magnetic(inputs, size_t(1), nullptr, constraints)) {
+            auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
+            for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
+                types.insert(coil.get_wire_type(windingIndex));
+            }
+        }
+        return types;
+    };
+    // the premise: litz is what the adviser winds these cores with when it may
+    REQUIRE(advisedWireTypes("LITZ") == std::set<WireType>{WireType::LITZ});
+    for (const std::string wireType : {"FOIL", "ROUND"}) {
+        CAPTURE(wireType);
+        auto types = advisedWireTypes(wireType);
+        CHECK(types.count(WireType::LITZ) == 0);
+        CHECK(types.size() <= 1);
+    }
+    CHECK(advisedWireTypes("ROUND") == std::set<WireType>{WireType::ROUND});
 }
