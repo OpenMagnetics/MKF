@@ -629,6 +629,35 @@ double AmplitudePermeability::get_secant_amplitude_permeability(const CoreMateri
     return magneticFluxDensityPeak / (constants.vacuumPermeability * magneticFieldStrengthPeak);
 }
 
+Hysteresis::LoopData AmplitudePermeability::get_hysteresis_loop_data(const CoreMaterial& coreMaterial, double temperature) {
+    Hysteresis::LoopData data{};
+    data.saturationFluxDensity = Core::get_magnetic_flux_density_saturation(coreMaterial, temperature, false);
+    data.saturationFieldStrength = Core::get_magnetic_field_strength_saturation(coreMaterial, temperature);
+    data.remanence = Core::get_remanence(coreMaterial, temperature);
+    data.coerciveForce = Core::get_coercive_force(coreMaterial, temperature);
+    data.initialPermeability = InitialPermeability::get_initial_permeability(coreMaterial, temperature);
+    // Core's getters answer NaN for a property MAS does not have: refuse by name
+    for (auto [value, what] : {std::pair<double, const char*>{data.remanence, "remanence"}, {data.coerciveForce, "coercive force"}}) {
+        if (!std::isfinite(value)) {
+            throw InvalidInputException(ErrorCode::MATERIAL_DATA_MISSING, "Material " + coreMaterial.get_name() + " has no " + what + " at " +
+                                                                              std::to_string(temperature) + " C, which its hysteresis loop needs");
+        }
+    }
+    return data;
+}
+
+Hysteresis::LorentzianPreisach AmplitudePermeability::get_hysteresis_operator(const CoreMaterial& coreMaterial, double temperature) {
+    auto data = get_hysteresis_loop_data(coreMaterial, temperature);
+    try {
+        auto parameters = Hysteresis::identify_preisach(data, Hysteresis::kPreisachShape);
+        return Hysteresis::LorentzianPreisach(std::make_shared<const Hysteresis::LorentzianPreisach::Everett>(parameters));
+    }
+    catch (const std::invalid_argument& e) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_MATERIAL_DATA, "Material " + coreMaterial.get_name() + " at " + std::to_string(temperature) +
+                                                                               " C: " + e.what());
+    }
+}
+
 double BHLoopRoshenModel::major_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
                                                   double a1, double b1, double b2) {
     auto bh_curve_half_loop = [&](double H, double a, double b) {

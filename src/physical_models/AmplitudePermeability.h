@@ -4,6 +4,7 @@
 #include "support/Utils.h"
 
 #include "constructive_models/Core.h"
+#include "physical_models/HysteresisOperator.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -95,6 +96,17 @@ class AmplitudePermeability {
         static std::pair<double, double> get_secant_amplitude_permeability_range(const CoreMaterial& coreMaterial, double temperature);
         // which source the function above uses for this material and temperature
         static bool secant_amplitude_permeability_uses_measured_loop(const CoreMaterial& coreMaterial, double temperature);
+
+        // ABT #2814: the rate-independent hysteresis operator of a material (HysteresisOperator.h: Lorentzian
+        // Preisach plus a reversible curve, with remanence, coercivity and closed minor loops). Its loop data at this
+        // temperature: Bsat and Hsat (Core::get_magnetic_flux_density_saturation / _field_strength_saturation), Br and
+        // Hc (Core::get_remanence / get_coercive_force) and mu_i (InitialPermeability::get_initial_permeability).
+        // Throws MATERIAL_DATA_MISSING for a property MAS does not have.
+        static Hysteresis::LoopData get_hysteresis_loop_data(const CoreMaterial& coreMaterial, double temperature);
+        // the operator identified from that loop data with the shape the measured MAS loops favour
+        // (Hysteresis::kPreisachShape), starting demagnetised. Throws INVALID_CORE_MATERIAL_DATA when the data cannot
+        // form such a loop (e.g. Br at or above Bsat - mu0 Hsat).
+        static Hysteresis::LorentzianPreisach get_hysteresis_operator(const CoreMaterial& coreMaterial, double temperature);
 
 };
 

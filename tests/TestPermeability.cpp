@@ -1770,6 +1770,106 @@ namespace {
         }
     }
 
+    // ABT #2814: the rate-independent hysteresis operator (HysteresisOperator.h, Lorentzian Preisach), identified from
+    // a material's Bsat, Hsat, Br, Hc and mu_i. Its major loop passes through them, it starts on mu_i (Rayleigh: no
+    // irreversible slope at the origin, so a small signal is the linear permeability), its minor loops close and a
+    // larger excursion wipes out a smaller one, the remanent states hold +-Br, and its loop follows the measured one.
+    TEST_CASE("Hysteresis operator from a material's loop data: major loop, small signal, minor loops, remanence", "[physical-model][amplitude-permeability][hysteresis][abt-2814]" "[smoke-test]") {
+        auto material = OpenMagnetics::Core::resolve_material("N87");
+        const double temperature = 25;
+        auto data = OpenMagnetics::AmplitudePermeability::get_hysteresis_loop_data(material, temperature);
+        auto op = OpenMagnetics::AmplitudePermeability::get_hysteresis_operator(material, temperature);
+        const double mu0 = OpenMagnetics::Hysteresis::kVacuumPermeability;
+
+        // the major loop at Hsat passes through the data
+        auto loop = OpenMagnetics::Hysteresis::measure_major_loop(op, data.saturationFieldStrength);
+        CHECK_THAT(loop.tipFluxDensity, Catch::Matchers::WithinRel(data.saturationFluxDensity, 1e-3));
+        CHECK_THAT(loop.remanence, Catch::Matchers::WithinRel(data.remanence, 1e-3));
+        CHECK_THAT(loop.coerciveForce, Catch::Matchers::WithinRel(data.coerciveForce, 5e-3));
+
+        // demagnetised: B(0) = 0, the small-signal permeability is mu_i, and it rises with the amplitude (Rayleigh)
+        CHECK(std::fabs(op.flux_density_at(0)) < 1e-4 * data.saturationFluxDensity);
+        auto secant = [&](double h) { return (op.flux_density_at(h) - op.flux_density_at(0)) / (mu0 * h); };
+        CHECK_THAT(secant(1e-3), Catch::Matchers::WithinRel(data.initialPermeability, 1e-3));
+        CHECK(secant(0.5 * data.coerciveForce) > secant(0.05 * data.coerciveForce));
+
+        // a biased minor loop closes: the same B at its top every cycle
+        {
+            auto minor = op;
+            const double bias = 3 * data.coerciveForce, swing = data.coerciveForce;
+            minor.apply(bias);
+            double firstTop = 0, top = 0;
+            for (int cycle = 0; cycle < 10; cycle++) {
+                top = minor.apply(bias + swing);
+                minor.apply(bias - swing);
+                if (cycle == 1) firstTop = top;
+            }
+            CHECK(top == firstTop);
+        }
+        // wiping-out: an excursion inside a larger one leaves no trace once the field passes the larger one's extremum
+        {
+            auto direct = op, withExcursion = op;
+            const double hc = data.coerciveForce;
+            direct.apply(2 * hc);
+            double expected = direct.apply(4 * hc);
+            withExcursion.apply(3 * hc);
+            withExcursion.apply(hc);
+            withExcursion.apply(2 * hc);
+            CHECK_THAT(withExcursion.apply(4 * hc), Catch::Matchers::WithinRel(expected, 1e-12));
+        }
+        // remanent states hold +-Br at H = 0
+        {
+            auto remanent = op;
+            remanent.set_remanent(1);
+            CHECK_THAT(remanent.flux_density_at(0), Catch::Matchers::WithinRel(data.remanence, 1e-6));
+            remanent.set_remanent(-1);
+            CHECK_THAT(remanent.flux_density_at(0), Catch::Matchers::WithinRel(-data.remanence, 1e-6));
+        }
+
+        // against the measured MAS loop at 25 C (bhCycle): RMS difference on both branches, as a share of Bsat (3.6 %
+        // when the shape was chosen; the median over the 53 measured MAS loops is 6.8 %)
+        std::vector<std::pair<double, double>> measured;
+        auto bhCycle = material.get_bh_cycle().value();
+        for (const auto& point : bhCycle) {
+            if (point.get_temperature() == temperature) {
+                measured.push_back({point.get_magnetic_field(), point.get_magnetic_flux_density()});
+            }
+        }
+        REQUIRE(measured.size() > 10);
+        size_t tip = 0;
+        for (size_t i = 1; i < measured.size(); i++) {
+            if (measured[i].first > measured[tip].first) tip = i;
+        }
+        const double tipField = measured[tip].first;
+        auto model = op;
+        for (int cycle = 0; cycle < 2; cycle++) { model.apply(tipField); model.apply(-tipField); }
+        model.apply(tipField);
+        // the falling branch is the measured loop after its tip, the rising one before it (the bhCycle starts on the rising branch)
+        double sum = 0;
+        auto falling = model, rising = model;
+        rising.apply(-tipField);
+        for (size_t i = 0; i < measured.size(); i++) {
+            double b = (i >= tip) ? falling.apply(measured[i].first) : 0;
+            if (i >= tip) sum += std::pow((b - measured[i].second) / data.saturationFluxDensity, 2);
+        }
+        for (size_t i = 0; i <= tip; i++) {
+            double b = rising.apply(measured[i].first);
+            sum += std::pow((b - measured[i].second) / data.saturationFluxDensity, 2);
+        }
+        const double rms = std::sqrt(sum / (measured.size() + 1));
+        INFO("N87 at 25 C: RMS branch difference " << 100 * rms << " % of Bsat");
+        CHECK(rms < 0.06);
+
+        // a material without a coercive force has no loop: refused as missing data
+        try {
+            OpenMagnetics::AmplitudePermeability::get_hysteresis_operator(OpenMagnetics::Core::resolve_material("A07"), 25);
+            FAIL("no exception");
+        }
+        catch (const OpenMagnetics::OpenMagneticsException& e) {
+            CHECK(e.code() == OpenMagnetics::ErrorCode::MATERIAL_DATA_MISSING);
+        }
+    }
+
     // ABT #1951: the Roshen loop behind the amplitude permeability is fitted through Br and Hc. A material
     // without them (Nanoperm grades have no remanence, A07 no coercive force, R12KZ neither) got NaN from
     // Core::get_remanence / get_coercive_force, and get_amplitude_permeability returned that NaN as a value
