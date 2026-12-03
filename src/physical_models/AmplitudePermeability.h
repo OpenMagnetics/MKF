@@ -82,6 +82,20 @@ class AmplitudePermeability {
         static std::optional<double> get_amplitude_permeability(const CoreMaterial& coreMaterial, std::optional<double> magneticFluxDensityPeak, std::optional<double> magneticFieldStrengthPeak, double temperature=defaults.ambientTemperature);
         static std::optional<double> get_amplitude_permeability(std::string coreMaterialName, std::optional<double> magneticFluxDensityPeak, std::optional<double> magneticFieldStrengthPeak, double temperature=defaults.ambientTemperature);
 
+        // SECANT amplitude permeability mu_a(B_pk) = B_pk / (mu0 H_pk) on the normal magnetisation curve,
+        // the locus of the tips of symmetric minor loops: what a sine drive of peak B_pk sees. (The function
+        // above is a different quantity, a slope near the loop tip, used for DC bias.)
+        // Source: the material's measured bhCycle when MAS has one at exactly this temperature, otherwise the
+        // Roshen loop built from its own Bsat, Hsat, Br and Hc at this temperature. A symmetric minor loop is the
+        // major loop's two branches shifted towards each other until they meet, so its tip lies on the mean of
+        // the branches at equal H: B_n(H) = (B_up(H) + B_down(H)) / 2.
+        // Throws (CALCULATION_INVALID_INPUT) for B_pk <= 0 and outside the curve's range. Never extrapolates.
+        static double get_secant_amplitude_permeability(const CoreMaterial& coreMaterial, double magneticFluxDensityPeak, double temperature);
+        // the [lowest, highest] peak flux density get_secant_amplitude_permeability answers for (Roshen: 0 .. Bsat)
+        static std::pair<double, double> get_secant_amplitude_permeability_range(const CoreMaterial& coreMaterial, double temperature);
+        // which source the function above uses for this material and temperature
+        static bool secant_amplitude_permeability_uses_measured_loop(const CoreMaterial& coreMaterial, double temperature);
+
 };
 
 class BHLoopModel {
@@ -118,6 +132,10 @@ class BHLoopRoshenModel : public BHLoopModel {
                                                     double temperature,
                                                     std::optional<double> magneticFluxDensityPeak,
                                                     std::optional<double> magneticFieldStrengthPeak);
+    // B on the major loop's upper or lower branch at field H (Roshen's two half-loop hyperbolas,
+    // parameters from get_major_loop_parameters)
+    static double major_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
+                                          double a1, double b1, double b2);
     std::map<std::string, double> get_major_loop_parameters(double saturationMagneticFieldStrength,
                                                             double saturationMagneticFluxDensity,
                                                             double coerciveForce,

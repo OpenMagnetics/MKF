@@ -1437,6 +1437,82 @@ namespace {
     }
 
 
+    // Secant amplitude permeability (what a sine drive of peak B sees): B_pk / (mu0 H_pk) on the normal
+    // magnetisation curve, the tips of symmetric minor loops. 3F36 has no measured loop at 25 C, so the Roshen
+    // loop from its own Bsat/Hsat/Br/Hc answers; at 100 C its measured bhCycle does.
+    static auto secantCode = [](auto&& call) {
+        try { call(); } catch (const OpenMagnetics::OpenMagneticsException& e) { return e.code(); }
+        return OpenMagnetics::ErrorCode::UNKNOWN_ERROR;
+    };
+    TEST_CASE("Test_Secant_Amplitude_Permeability_Roshen", "[physical-model][amplitude-permeability][smoke-test]") {
+        auto material = OpenMagnetics::Core::resolve_material("3F36");
+        const double T = 25;
+        REQUIRE_FALSE(OpenMagnetics::AmplitudePermeability::secant_amplitude_permeability_uses_measured_loop(material, T));
+        const double Hsat = OpenMagnetics::Core::get_magnetic_field_strength_saturation(material, T);
+        const double Bsat = OpenMagnetics::Core::get_magnetic_flux_density_saturation(material, T, false);
+        const double Hc = OpenMagnetics::Core::get_coercive_force(material, T);
+        const double Br = OpenMagnetics::Core::get_remanence(material, T);
+        auto p = OpenMagnetics::BHLoopRoshenModel().get_major_loop_parameters(Hsat, Bsat, Hc, Br);
+
+        // small amplitude: the normal curve's slope at the origin, a1 / (a1 + b1 Hc)^2 for both branches
+        const double slope0 = p["a1"] / std::pow(p["a1"] + p["b1"] * Hc, 2) / OpenMagnetics::constants.vacuumPermeability;
+        CHECK_THAT(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 1e-5, T), Catch::Matchers::WithinRel(slope0, 1e-3));
+
+        // the tip of MKF's own symmetric minor loop at H_pk lies at B_pk
+        for (double Bpk : {0.05, 0.2, 0.35}) {
+            double mua = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, Bpk, T);
+            double Hpk = Bpk / (OpenMagnetics::constants.vacuumPermeability * mua);
+            auto loop = OpenMagnetics::BHLoopRoshenModel().get_hysteresis_loop(material, T, std::nullopt, Hpk);
+            const auto& x = loop.first.get_x_points();
+            const auto& y = loop.first.get_y_points();
+            size_t tip = std::max_element(x.begin(), x.end()) - x.begin();
+            INFO("B_pk " << Bpk << " mu_a " << mua << " H_pk " << Hpk);
+            CHECK_THAT(x[tip], Catch::Matchers::WithinRel(Hpk, 1e-9));
+            CHECK_THAT(y[tip], Catch::Matchers::WithinRel(Bpk, 1e-6));
+        }
+        // a ferrite's amplitude permeability rises with the peak first, then falls into saturation: one
+        // maximum, falling after it, and near Bsat well below its small-signal value
+        std::vector<double> mua;
+        for (double Bpk = 0.02; Bpk < 0.5; Bpk += 0.02) mua.push_back(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, Bpk, T));
+        size_t peak = std::max_element(mua.begin(), mua.end()) - mua.begin();
+        INFO("mu_a(0) " << slope0 << ", peak " << mua[peak] << " at " << 0.02 * (peak + 1) << " T, at 0.48 T " << mua.back());
+        CHECK(peak > 0);
+        CHECK(peak + 1 < mua.size());
+        for (size_t i = 1; i <= peak; i++) CHECK(mua[i] > mua[i - 1]);
+        for (size_t i = peak + 1; i < mua.size(); i++) CHECK(mua[i] < mua[i - 1]);
+        CHECK(mua.back() < 0.5 * slope0);
+        // its range: from 0 to Bsat, where Roshen's two branches meet (the loop closes at H_sat)
+        auto [lowest, highest] = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability_range(material, T);
+        CHECK(lowest == 0.0);
+        CHECK_THAT(highest, Catch::Matchers::WithinRel(Bsat, 1e-12));
+        CHECK_NOTHROW(OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, highest, T));
+        // never outside the curve
+        CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 0.0, T); }) == OpenMagnetics::ErrorCode::CALCULATION_INVALID_INPUT);
+        CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 1.01 * Bsat, T); }) == OpenMagnetics::ErrorCode::CALCULATION_INVALID_INPUT);
+        // a material without coercive force (A07 in MAS) has no Roshen curve: refused as missing data
+        auto a07 = OpenMagnetics::Core::resolve_material("A07");
+        CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(a07, 0.1, T); }) == OpenMagnetics::ErrorCode::MATERIAL_DATA_MISSING);
+    }
+
+    TEST_CASE("Test_Secant_Amplitude_Permeability_Measured_Loop", "[physical-model][amplitude-permeability]") {
+        auto material = OpenMagnetics::Core::resolve_material("3F36");
+        const double T = 100;
+        REQUIRE(OpenMagnetics::AmplitudePermeability::secant_amplitude_permeability_uses_measured_loop(material, T));
+        // the measured half loop (MAS): rising branch from (34.5 A/m, 0.039 T) to its tip (941 A/m, 0.4265 T),
+        // falling branch back to (-20 A/m, 0.039 T). At H = 109.2 A/m the rising branch reads 0.31479 T and the
+        // falling one lies between (119.5, 0.3638) and (71.6, 0.3058): the normal curve there is their mean.
+        const double falling = 0.3058 + (109.158 - 71.6) / (119.5 - 71.6) * (0.3638 - 0.3058);
+        const double Bn = 0.5 * (0.31479 + falling);
+        double mua = OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, Bn, T);
+        CHECK_THAT(Bn / (OpenMagnetics::constants.vacuumPermeability * mua), Catch::Matchers::WithinRel(109.158, 2e-3));
+        // the Roshen loop at the same temperature, for comparison only (the measured loop is what answers)
+        auto roshenOnly = material; roshenOnly.set_bh_cycle(std::nullopt);
+        INFO("100 C, B_n " << Bn << ": measured mu_a " << mua << ", Roshen " << OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(roshenOnly, Bn, T));
+        // outside the measured branches: refused, never extrapolated
+        CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 0.05, T); }) == OpenMagnetics::ErrorCode::CALCULATION_INVALID_INPUT);
+        CHECK(secantCode([&] { OpenMagnetics::AmplitudePermeability::get_secant_amplitude_permeability(material, 0.43, T); }) == OpenMagnetics::ErrorCode::CALCULATION_INVALID_INPUT);
+    }
+
     TEST_CASE("Test_Initial_Permeability_Below_Vacuum_Is_Refused", "[physical-model][initial-permeability][abt-1740]") {
         // Past the knee the amplitude permeability of a ferrite (the slope of its Roshen loop) tends to 0, not
         // to the vacuum's 1: 3C96 gave mu_r = 0.499 at 6.2 kA/m and 8e-13 at 5e9 A/m, which the DC-bias fixed

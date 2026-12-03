@@ -5,6 +5,7 @@
 #include "support/Exceptions.h"
 #include <magic_enum.hpp>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -507,6 +508,144 @@ std::optional<double> AmplitudePermeability::get_amplitude_permeability(const Co
     return amplitudePermeability;
 }
 
+namespace {
+// the measured loop's points at exactly this temperature (empty if none)
+std::vector<std::pair<double, double>> measured_loop_at(const CoreMaterial& coreMaterial, double temperature) {
+    std::vector<std::pair<double, double>> points;
+    auto bhCycle = coreMaterial.get_bh_cycle();
+    if (!bhCycle) {
+        return points;
+    }
+    for (const auto& point : bhCycle.value()) {
+        if (fabs(point.get_temperature() - temperature) < 1e-9) {
+            points.push_back({point.get_magnetic_field(), point.get_magnetic_flux_density()});
+        }
+    }
+    return points;
+}
+
+// linear interpolation of y(x) on points sorted by increasing x
+double interpolate(const std::vector<std::pair<double, double>>& curve, double x) {
+    for (size_t i = 1; i < curve.size(); i++) {
+        if (x <= curve[i].first) {
+            double t = (x - curve[i - 1].first) / (curve[i].first - curve[i - 1].first);
+            return curve[i - 1].second + t * (curve[i].second - curve[i - 1].second);
+        }
+    }
+    return curve.back().second;
+}
+
+// H at which the increasing function normalCurve(H) on [hLow, hHigh] equals target (bisection)
+template <typename F>
+double solve_increasing(F normalCurve, double hLow, double hHigh, double target) {
+    for (int iteration = 0; iteration < 200; iteration++) {
+        double hMid = 0.5 * (hLow + hHigh);
+        if (normalCurve(hMid) < target) {
+            hLow = hMid;
+        }
+        else {
+            hHigh = hMid;
+        }
+    }
+    return 0.5 * (hLow + hHigh);
+}
+}  // namespace
+
+bool AmplitudePermeability::secant_amplitude_permeability_uses_measured_loop(const CoreMaterial& coreMaterial, double temperature) {
+    return !measured_loop_at(coreMaterial, temperature).empty();
+}
+
+namespace {
+// the normal magnetisation curve B_n(H) on [hLow, hHigh] (increasing), from the measured loop at this
+// temperature or else the Roshen loop
+struct NormalCurve {
+    std::function<double(double)> B;
+    double hLow, hHigh;
+};
+NormalCurve normal_curve(const CoreMaterial& coreMaterial, double temperature) {
+    auto measured = measured_loop_at(coreMaterial, temperature);
+    if (!measured.empty()) {
+        // the measured branches: rising H up to the loop tip, then falling H
+        size_t tip = 0;
+        for (size_t i = 1; i < measured.size(); i++) {
+            if (measured[i].first > measured[tip].first) {
+                tip = i;
+            }
+        }
+        std::vector<std::pair<double, double>> rising(measured.begin(), measured.begin() + tip + 1);
+        std::vector<std::pair<double, double>> falling(measured.begin() + tip, measured.end());
+        std::reverse(falling.begin(), falling.end());
+        auto increasing = [](const std::vector<std::pair<double, double>>& branch) {
+            for (size_t i = 1; i < branch.size(); i++) {
+                if (!(branch[i].first > branch[i - 1].first)) {
+                    return false;
+                }
+            }
+            return branch.size() >= 2;
+        };
+        if (!increasing(rising) || !increasing(falling)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_MATERIAL_DATA, "Material " + coreMaterial.get_name() + ": its measured B-H loop at " + std::to_string(temperature) + " C is not one rising and one falling branch");
+        }
+        double hLow = std::max(rising.front().first, falling.front().first);
+        double hHigh = measured[tip].first;
+        return {[rising, falling](double H) { return 0.5 * (interpolate(rising, H) + interpolate(falling, H)); }, hLow, hHigh};
+    }
+    double saturationMagneticFieldStrength = Core::get_magnetic_field_strength_saturation(coreMaterial, temperature);
+    double saturationMagneticFluxDensity = Core::get_magnetic_flux_density_saturation(coreMaterial, temperature, false);
+    double coerciveForce = Core::get_coercive_force(coreMaterial, temperature);
+    double remanence = Core::get_remanence(coreMaterial, temperature);
+    // Core's getters answer NaN for a property MAS does not have: refuse by name
+    for (auto [value, what] : {std::pair<double, const char*>{saturationMagneticFieldStrength, "saturation field strength"},
+                               {saturationMagneticFluxDensity, "saturation flux density"},
+                               {coerciveForce, "coercive force"}, {remanence, "remanence"}}) {
+        if (!std::isfinite(value) || !(value > 0)) {
+            throw InvalidInputException(ErrorCode::MATERIAL_DATA_MISSING, "Material " + coreMaterial.get_name() + " has no " + what + " at " + std::to_string(temperature) + " C, which its B-H curve needs");
+        }
+    }
+    auto parameters = BHLoopRoshenModel().get_major_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity, coerciveForce, remanence);
+    double a1 = parameters["a1"], b1 = parameters["b1"], b2 = parameters["b2"];
+    return {[=](double H) {
+                return 0.5 * (BHLoopRoshenModel::major_loop_flux_density(H, true, coerciveForce, a1, b1, b2) +
+                              BHLoopRoshenModel::major_loop_flux_density(H, false, coerciveForce, a1, b1, b2));
+            },
+            0.0, saturationMagneticFieldStrength};
+}
+}  // namespace
+
+std::pair<double, double> AmplitudePermeability::get_secant_amplitude_permeability_range(const CoreMaterial& coreMaterial, double temperature) {
+    auto curve = normal_curve(coreMaterial, temperature);
+    return {curve.B(curve.hLow), curve.B(curve.hHigh)};
+}
+
+double AmplitudePermeability::get_secant_amplitude_permeability(const CoreMaterial& coreMaterial, double magneticFluxDensityPeak, double temperature) {
+    if (!(magneticFluxDensityPeak > 0)) {
+        throw InvalidInputException(ErrorCode::CALCULATION_INVALID_INPUT, "Secant amplitude permeability needs a peak flux density > 0");
+    }
+    auto curve = normal_curve(coreMaterial, temperature);
+    if (magneticFluxDensityPeak < curve.B(curve.hLow) || magneticFluxDensityPeak > curve.B(curve.hHigh)) {
+        throw InvalidInputException(ErrorCode::CALCULATION_INVALID_INPUT, "Material " + coreMaterial.get_name() + ": peak flux density " + std::to_string(magneticFluxDensityPeak) + " T is outside its B-H curve at " + std::to_string(temperature) + " C (" + std::to_string(curve.B(curve.hLow)) + " .. " + std::to_string(curve.B(curve.hHigh)) + " T)");
+    }
+    double magneticFieldStrengthPeak = solve_increasing(curve.B, curve.hLow, curve.hHigh, magneticFluxDensityPeak);
+    return magneticFluxDensityPeak / (constants.vacuumPermeability * magneticFieldStrengthPeak);
+}
+
+double BHLoopRoshenModel::major_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
+                                                  double a1, double b1, double b2) {
+    auto bh_curve_half_loop = [&](double H, double a, double b) {
+        return (H + coerciveForce) / (a + b * fabs(H + coerciveForce));
+    };
+    if (upper) {
+        if (magneticFieldStrength < -coerciveForce) {
+            return bh_curve_half_loop(magneticFieldStrength, a1, b2);
+        }
+        return bh_curve_half_loop(magneticFieldStrength, a1, b1);
+    }
+    if (magneticFieldStrength < coerciveForce) {
+        return -bh_curve_half_loop(-magneticFieldStrength, a1, b1);
+    }
+    return -bh_curve_half_loop(-magneticFieldStrength, a1, b2);
+}
+
 std::map<std::string, double> BHLoopRoshenModel::get_major_loop_parameters(double saturationMagneticFieldStrength,
                                                                            double saturationMagneticFluxDensity,
                                                                            double coerciveForce,
@@ -641,30 +780,8 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMat
         magneticFieldStrengthPoints.push_back(saturationMagneticFieldStrength);
     }
 
-    auto bh_curve_half_loop = [&](double magneticFieldStrength, double a, double b) {
-        return (magneticFieldStrength + coerciveForce) / (a + b * fabs(magneticFieldStrength + coerciveForce));
-    };
-
     auto calculate_magnetic_flux_density = [&](double magneticFieldStrength, bool loop_is_upper = true) {
-        double magneticFluxDensity;
-        if (loop_is_upper) {
-            if (magneticFieldStrength < -coerciveForce) {
-                magneticFluxDensity = bh_curve_half_loop(magneticFieldStrength, a1, b2);
-            }
-            else {
-                magneticFluxDensity = bh_curve_half_loop(magneticFieldStrength, a1, b1);
-            }
-        }
-        else {
-            if (magneticFieldStrength < coerciveForce) {
-                magneticFluxDensity = -bh_curve_half_loop(-magneticFieldStrength, a1, b1);
-            }
-            else {
-                magneticFluxDensity = -bh_curve_half_loop(-magneticFieldStrength, a1, b2);
-            }
-        }
-
-        return magneticFluxDensity;
+        return major_loop_flux_density(magneticFieldStrength, loop_is_upper, coerciveForce, a1, b1, b2);
     };
 
     auto calculate_magnetic_flux_density_waveform = [&](const std::vector<double>& magneticFieldStrengthWaveform,
