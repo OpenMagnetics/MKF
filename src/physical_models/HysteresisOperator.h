@@ -18,7 +18,8 @@
 //   Preisach (a = 0.75 Hp): 52 of 53 identified; branch error rms median 6.8 % of Bsat, secant mu_a error median
 //     18 %; minor loops closed; 55 ns per step; identification 2 ms.
 //   Jiles-Atherton (best c = 0.4): 34 of 53 identified (the rest cannot reach Bsat, Br and Hc together: the loop
-//     folds over), 6.2 % / 15 % on those; a biased minor loop drifts by 23-37 % of its height over 50 cycles;
+//     folds over), 6.2 % / 15 % on those; a biased minor loop ratchets for its first ~5 cycles before it closes
+//     (N87: by 40 % of its height);
 //     330 ns per step; identification 60 ms.
 // The comparison code is kept with the bored-core simulator's report (hysteresis_evaluation).
 //
