@@ -129,6 +129,81 @@ enum class RoutePlane {
     //     consumer may infer it from the rectangle (a radial climb of a tall RECTANGULAR/FOIL wire
     //     can be SHORTER than the wire's own height, so even "the longer dimension" misreads it).
     FRONT_YZ,
+    // ABT #2879: a toroid's TOP face (+Z), where the return of a ring wound Z runs azimuthally back
+    // at its last turn's radius (ConnectionRoute::toroidalReturn). Out of the XY cut like FRONT_YZ:
+    // the XY Painter skips the rectangle, it blocks no slot and charges no filling factor; its copper
+    // is its routedLength.
+    TOROID_TOP_FACE,
+};
+
+// ABT #2879: how a toroidal Z return leaves its ring. RISER_AT_LAST_TURN: the last turn's inner
+// crossing (its bore leg, at the ring's radius and the last turn's azimuth) carries on straight up,
+// past the top face, to the lane height; at that height the wire steps radially out to its lane
+// radius (0 for lane 0) and bends into the azimuthal arc.
+enum class ToroidalReturnDeparture {
+    RISER_AT_LAST_TURN,
+};
+
+// ABT #2879: how a toroidal Z return reaches the next ring. WRAP_AT_DROP_AZIMUTH: at the drop
+// azimuth the wire leaves the lane radially OUTWARD over the top face at the lane height, goes down
+// the core's outside and back in along the bottom face at the next ring's level -- the top, outside
+// and bottom of the ring's last turn, whose inner crossing was the riser -- and then rises in the bore
+// as the next ring's first turn. The drop azimuth is NOT that turn's station: the bottom face takes
+// the wire from the drop azimuth to it (ToroidalReturn::landingWaypoints).
+enum class ToroidalReturnLanding {
+    WRAP_AT_DROP_AZIMUTH,
+};
+
+// ABT #2879: how a lifted turn comes back down past the returns it rides over. TWO_BENDS: a plain
+// step, two opposite bends of ToroidalTurnLift::bendRadius between stepDownStartRadius (the end of the
+// plateau, where the first bend starts) and stepDownEndRadius (where the second ends, the turn back at
+// its own height); a vertical joins the two bends when the lift is more than twice the bend radius,
+// else they meet tangent (an S of two arcs). No ramp at any other angle.
+enum class ToroidalStepDown {
+    TWO_BENDS,
+};
+
+// ABT #2879 (Alf, 2026-12-03): the return of a toroidal ring wound Z, ring j -> ring j+1, one per
+// parallel. "The return turns on a wire that runs at constant radius, on the top part (+Z), from the
+// same radius that the last turn: when it finishes in its internal XY coordinate, we just increase a
+// bit the height, and do a azimuthal wire there, at that radius." Every length in metres, every angle
+// in radians, azimuths about the core axis in the core's XY plane (atan2(y, x) of the turn coordinates),
+// radii from the core axis. Heights are above the core's TOP face; MKF lays a ring's top-face run as
+// far above that face as its inner crossing is from the winding window's wall (windowRadius - r).
+struct ToroidalReturn {
+    RoutePlane plane = RoutePlane::TOROID_TOP_FACE;
+    int64_t laneIndex = 0;            // = the parallel: lanes side by side radially, lane i at ringRadius + i * wire OD
+    double ringRadius = 0;            // the radius of ring j's inner crossings (its last turn's)
+    double laneRadius = 0;            // the arc's centreline radius: ringRadius + laneIndex * wire OD
+    double laneHeight = 0;            // the arc's centreline height above the top face: ring j's top-run height, plus
+                                      // the largest lift of ring j's turns under the arc, plus one wire OD (touching)
+    double startAzimuth = 0;          // the last turn's azimuth, where the riser stands
+    double dropAzimuth = 0;           // where the arc ends and the wrap leaves (ToroidalReturnLanding)
+    double sweep = 0;                 // signed arc from startAzimuth to dropAzimuth: negative = clockwise seen from +Z
+    double wireOuterDiameter = 0;     // the lane wire's OD, the bump it lays
+    double nextRingRadius = 0;        // the radius of ring j+1's inner crossings
+    ToroidalReturnDeparture departure = ToroidalReturnDeparture::RISER_AT_LAST_TURN;
+    ToroidalReturnLanding landing = ToroidalReturnLanding::WRAP_AT_DROP_AZIMUTH;
+    // The bottom-face path of the wrap, XY {x, y} at ring j+1's radius: the drop azimuth's point, then
+    // ring j+1's first turn's (the turn named ConnectionRoute::toTurn). Equal when the two coincide.
+    std::vector<std::vector<double>> landingWaypoints;
+};
+
+// ABT #2879: a turn whose TOP-face run rides over one or more toroidal Z returns (and over the lifted
+// turns of the rings beneath it): the bumps add up, ring k of a section rises k wire ODs. Units and
+// frame as ToroidalReturn. The run leaves the turn's inner crossing at plateauStartRadius (the turn's
+// own radius: its bore leg carries on straight up by `lift`), stays `lift` above its own height up to
+// stepDownStartRadius and steps down as `stepDown` says, back at its own height from stepDownEndRadius.
+struct ToroidalTurnLift {
+    std::string turn;
+    std::string winding;
+    double lift = 0;                  // added to the run's height above the top face
+    double height = 0;                // the run's own height above the top face, unlifted (windowRadius - r)
+    double plateauStartRadius = 0;
+    double stepDownStartRadius = 0;
+    double stepDownEndRadius = 0;
+    double bendRadius = 0;            // = ConnectionLayout::wireBendRadius of the turn's winding
+    ToroidalStepDown stepDown = ToroidalStepDown::TWO_BENDS;
 };
 
 // ABT #685 (Alf, 2026-08-16): WHAT a connection between two electrically-consecutive turns of one
@@ -718,6 +793,10 @@ struct ConnectionRoute {
     // (an exit's reversed) -- the radial run toroidal_connection_reserved_spaces reserves. Such a lead has
     // no connection face, so no lane, slot or wrap direction; its copper is its footprint in that plane.
     bool toroidal = false;
+    // ABT #2879: on a TOROIDAL Z_DRAGBACK (toroidal == true), the return of a ring wound Z, laid on the top face
+    // (ToroidalReturn). Its `waypoints` are then XY {x, y}: the last turn, the lane at the start azimuth, the arc
+    // sampled every 5 degrees or less, the lane at the drop azimuth, then landingWaypoints. Empty on every other route.
+    std::optional<ToroidalReturn> toroidalReturn;
     // ABT #1174: the sleeve's outer diameter on a sleeved TERMINAL route, empty otherwise.
     std::optional<double> sleeveOuterDiameter;
     // ABT #1269: where this SLEEVED lead crosses the margin's INNER face, on the turn axis and in
@@ -1163,6 +1242,9 @@ struct ConnectionLayout {
     // draws a corner at exactly this radius where its tangent fits the space the corner has, and otherwise sharp; it
     // never picks a radius of its own. Filled by get_connection_layout for every winding.
     std::map<std::string, double> wireBendRadius;
+    // ABT #2879: every turn of a toroid whose top-face run rides over a Z return (ToroidalTurnLift), in turn
+    // order. Empty for every other coil, and for a toroid with no stated Z.
+    std::vector<ToroidalTurnLift> toroidalTurnLifts;
     // Total displacement a turn at `radius` on `side` rides over.
     double ride_at(double radius, int side) const {
         double ride = 0;
@@ -2088,6 +2170,15 @@ class Coil : public MAS::Coil {
         // Resolves the U/Z winding order for a section: the section's own windingOrder if set,
         // else the bobbin winding window's windingOrder, else WindingOrder::Z (current behaviour).
         WindingOrder get_winding_order(const std::string& sectionName) const;
+        // ABT #2879: the U/Z order the design STATES for a section (the section's own, else the bobbin
+        // winding window's), empty when neither states one. get_winding_order resolves an unstated order
+        // to Z; a toroid's rings, which have been wound as U since ABT #1253, keep that unless Z is stated.
+        std::optional<WindingOrder> get_stated_winding_order(const std::string& sectionName) const;
+        // ABT #2879 (Alf, 2026-12-03): under real winding, a toroidal section whose stated order is Z
+        // winds every ring forward from its own start, and each ring returns to the next ring's start on
+        // the top face (+Z): the ring's last turn rises one wire OD above its own top at its own radius
+        // and runs azimuthally back at that radius (ConnectionKind::Z_DRAGBACK, RoutePlane::TOROID_TOP_FACE).
+        bool toroidal_rings_return_on_top_face(const std::string& sectionName, bool realWinding) const;
 
         // Real winding geometry (only meaningful when there is more than one conduction layer in a
         // section). Returns the rectangles of space reserved by terminal/connection leads crossing

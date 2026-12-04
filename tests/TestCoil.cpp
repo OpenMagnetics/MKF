@@ -14842,6 +14842,298 @@ TEST_CASE("Test_Toroidal_Ring_To_Ring_Hops_Are_Short_And_Do_Not_Cross", "[coil][
     settings.reset();
 }
 
+// ABT #2879 (Alf, 2026-12-03): a toroid whose winding order is STATED Z winds every ring forward and returns from each
+// ring to the next on the top face: the last turn's inner crossing rises one wire OD (touching), runs back azimuthally
+// at its own radius (parallel p's lane p ODs further out), and drops at slot 1 + j*P + p of the next ring ("corridor").
+// The next ring's turns crossing the return rise one OD, and the bumps add up (ring k rises k ODs).
+namespace {
+struct ToroidalZFixture {
+    OpenMagnetics::Coil coil;
+    OpenMagnetics::Magnetic magnetic;
+    OpenMagnetics::ConnectionLayout layout;
+};
+
+ToroidalZFixture wind_stated_z_toroid(int64_t numberTurns, int64_t numberParallels, const std::string& shapeName,
+                                      const std::string& wireName, std::optional<WindingOrder> stated) {
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto coil = OpenMagneticsTesting::get_quick_coil({numberTurns}, {numberParallels}, shapeName, 1,
+                                                     MAS::WindingOrientation::OVERLAPPING,
+                                                     MAS::WindingOrientation::OVERLAPPING,
+                                                     MAS::CoilAlignment::CENTERED, MAS::CoilAlignment::CENTERED,
+                                                     {OpenMagnetics::find_wire_by_name(wireName)});
+    if (stated) {
+        auto bobbin = std::get<OpenMagnetics::Bobbin>(coil.get_bobbin());
+        auto processed = bobbin.get_processed_description().value();
+        auto windingWindows = processed.get_winding_windows();
+        windingWindows[0].set_winding_order(stated.value());
+        processed.set_winding_windows(windingWindows);
+        bobbin.set_processed_description(processed);
+        coil.set_bobbin(bobbin);
+        coil.wind();
+    }
+    ToroidalZFixture fixture;
+    fixture.coil = coil;
+    fixture.magnetic.set_core(OpenMagneticsTesting::get_quick_core(shapeName, json::parse("[]"), 1, "Dummy"));
+    fixture.magnetic.set_coil(coil);
+    fixture.layout = fixture.coil.get_connection_layout();
+    return fixture;
+}
+
+// Writes the design (MAS) and MKF's Painter drawing of it, real winding and terminal leads on, to tests/output.
+void write_toroidal_z_outputs(ToroidalZFixture& fixture, const std::string& stem) {
+    auto outputFilePath = std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("..").append("output");
+    json masJson;
+    json magneticJson;
+    to_json(magneticJson, fixture.magnetic);
+    masJson["magnetic"] = magneticJson;
+    std::ofstream(outputFilePath / (stem + ".json")) << masJson.dump(2);
+    auto svgFile = outputFilePath / (stem + ".svg");
+    std::filesystem::remove(svgFile);
+    Painter painter(svgFile);
+    painter.paint_magnetic(fixture.magnetic);
+    painter.export_svg();
+}
+
+double ring_radius_of(const MAS::Turn& turn) {
+    return std::hypot(turn.get_coordinates()[0], turn.get_coordinates()[1]);
+}
+
+// Checks every published fact of a stated-Z toroid with `expectedRings` rings, and returns nothing: failures are CHECKs.
+void check_toroidal_z_returns(ToroidalZFixture& fixture, size_t expectedRings, int64_t numberParallels) {
+    auto& coil = fixture.coil;
+    const auto& layout = fixture.layout;
+    const auto turns = coil.get_turns_description().value();
+    const double d = coil.get_wires()[0].get_maximum_outer_width();
+    const double windowRadius = std::get<OpenMagnetics::Bobbin>(coil.get_bobbin()).get_processed_description().value()
+                                    .get_winding_windows()[0].get_radial_height().value();
+    const double pi = std::numbers::pi;
+    auto azimuth = [&](const MAS::Turn& turn) {
+        double a = std::atan2(turn.get_coordinates()[1], turn.get_coordinates()[0]);
+        return a < 0 ? a + 2 * pi : a;
+    };
+
+    // The premise: the design spills into exactly this many rings. Without it the test measures nothing.
+    std::map<std::string, std::vector<size_t>> ringTurns;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        ringTurns[turns[t].get_layer().value()].push_back(t);
+    }
+    REQUIRE(ringTurns.size() == expectedRings);
+    std::vector<std::string> rings;
+    for (const auto& [name, indexes] : ringTurns) {
+        rings.push_back(name);
+    }
+    std::sort(rings.begin(), rings.end(), [&](const std::string& x, const std::string& y) {
+        return ring_radius_of(turns[ringTurns.at(x)[0]]) > ring_radius_of(turns[ringTurns.at(y)[0]]);
+    });
+    std::map<std::string, size_t> ringIndex;
+    for (size_t k = 0; k < rings.size(); ++k) {
+        ringIndex[rings[k]] = k;
+    }
+
+    // Series order: each parallel winds ring 0, then ring 1, ...; every ring forward (increasing azimuth).
+    std::map<int64_t, std::vector<size_t>> turnsOfParallel;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        turnsOfParallel[turns[t].get_parallel()].push_back(t);
+    }
+    REQUIRE(turnsOfParallel.size() == size_t(numberParallels));
+    for (const auto& [parallel, indexes] : turnsOfParallel) {
+        for (size_t k = 1; k < indexes.size(); ++k) {
+            const auto& before = turns[indexes[k - 1]];
+            const auto& after = turns[indexes[k]];
+            const size_t ringBefore = ringIndex.at(before.get_layer().value());
+            const size_t ringAfter = ringIndex.at(after.get_layer().value());
+            INFO("parallel " << parallel << ": '" << before.get_name() << "' -> '" << after.get_name() << "'");
+            CHECK((ringAfter == ringBefore || ringAfter == ringBefore + 1));
+            if (ringAfter == ringBefore) {
+                // Forward across the 0/360 deg seam too: the step, taken the short way round, is positive.
+                CHECK(std::remainder(azimuth(after) - azimuth(before), 2 * pi) > 0);
+            }
+        }
+    }
+
+    // One return per parallel per ring boundary, each on the top face, at its last turn's radius.
+    std::vector<const OpenMagnetics::ConnectionRoute*> returns;
+    for (const auto& route : layout.routes) {
+        if (route.toroidalReturn) {
+            returns.push_back(&route);
+        }
+        if (route.toroidal && route.kind == OpenMagnetics::ConnectionKind::U_ADJACENT) {
+            FAIL("a stated-Z toroid published a U ring hop from '" << route.fromTurn << "'");
+        }
+    }
+    REQUIRE(returns.size() == (expectedRings - 1) * size_t(numberParallels));
+    std::map<std::string, size_t> turnIndexByName;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        turnIndexByName[turns[t].get_name()] = t;
+    }
+    std::map<std::string, double> liftOf;
+    for (const auto& lift : layout.toroidalTurnLifts) {
+        liftOf[lift.turn] = lift.lift;
+    }
+    for (const auto* route : returns) {
+        const auto& arc = route->toroidalReturn.value();
+        const auto& last = turns[turnIndexByName.at(route->fromTurn)];
+        const auto& next = turns[turnIndexByName.at(route->toTurn)];
+        const size_t j = ringIndex.at(last.get_layer().value());
+        INFO("return of parallel " << route->parallel << " from '" << route->fromTurn << "' (ring " << j << ") to '"
+             << route->toTurn << "'");
+        CHECK(route->kind == OpenMagnetics::ConnectionKind::Z_DRAGBACK);
+        CHECK(arc.plane == OpenMagnetics::RoutePlane::TOROID_TOP_FACE);
+        CHECK(arc.departure == OpenMagnetics::ToroidalReturnDeparture::RISER_AT_LAST_TURN);
+        CHECK(arc.landing == OpenMagnetics::ToroidalReturnLanding::WRAP_AT_DROP_AZIMUTH);
+        CHECK(ringIndex.at(next.get_layer().value()) == j + 1);
+        CHECK(last.get_parallel() == route->parallel);
+        CHECK(next.get_parallel() == route->parallel);
+        // The last turn of its ring and the first of the next, for this parallel.
+        const auto& ofParallel = turnsOfParallel.at(route->parallel);
+        auto position = std::find(ofParallel.begin(), ofParallel.end(), turnIndexByName.at(route->fromTurn));
+        REQUIRE(position + 1 != ofParallel.end());
+        CHECK(*(position + 1) == turnIndexByName.at(route->toTurn));
+        // On the top face at the last turn's radius, lane p one OD further out per parallel.
+        CHECK_THAT(arc.ringRadius, Catch::Matchers::WithinAbs(ring_radius_of(last), 1e-9));
+        CHECK(arc.laneIndex == route->parallel);
+        CHECK_THAT(arc.laneRadius, Catch::Matchers::WithinAbs(ring_radius_of(last) + double(route->parallel) * d, 1e-9));
+        CHECK_THAT(arc.startAzimuth, Catch::Matchers::WithinAbs(azimuth(last), 1e-9));
+        // Back against the winding direction, to the drop.
+        CHECK(arc.sweep < 0);
+        CHECK_THAT(std::remainder(arc.startAzimuth + arc.sweep - arc.dropAzimuth, 2 * pi), Catch::Matchers::WithinAbs(0, 1e-9));
+        // Exactly one OD over the highest turn of its own ring under it (touching, no gap): ring j's turns rise j ODs.
+        CHECK_THAT(arc.laneHeight, Catch::Matchers::WithinAbs(windowRadius - ring_radius_of(last) + double(j) * d + d, 1e-6));
+        // The drop slot holds no turn of the next ring or any deeper one: nothing lies over the wrap.
+        for (size_t t = 0; t < turns.size(); ++t) {
+            if (ringIndex.at(turns[t].get_layer().value()) <= j) {
+                continue;
+            }
+            const double separation = std::abs(std::remainder(azimuth(turns[t]) - arc.dropAzimuth, 2 * pi)) * ring_radius_of(turns[t]);
+            INFO("turn '" << turns[t].get_name() << "' vs the drop at " << arc.dropAzimuth * 180 / pi << " deg");
+            CHECK(separation >= d * (1 - 1e-6));
+        }
+    }
+
+    // The bump: every turn of ring k crossing a return rises k ODs, exactly; no turn of ring 0 rises.
+    size_t liftedTurns = 0;
+    for (const auto& lift : layout.toroidalTurnLifts) {
+        const auto& turn = turns[turnIndexByName.at(lift.turn)];
+        const size_t k = ringIndex.at(turn.get_layer().value());
+        INFO("turn '" << lift.turn << "' of ring " << k);
+        CHECK(k >= 1);
+        CHECK_THAT(lift.lift, Catch::Matchers::WithinAbs(double(k) * d, 1e-6));
+        CHECK(lift.stepDown == OpenMagnetics::ToroidalStepDown::TWO_BENDS);
+        CHECK_THAT(lift.plateauStartRadius, Catch::Matchers::WithinAbs(ring_radius_of(turn), 1e-9));
+        CHECK(lift.stepDownEndRadius > lift.stepDownStartRadius);
+        CHECK(lift.bendRadius == layout.wireBendRadius.at(turn.get_winding()));
+        ++liftedTurns;
+    }
+    // Exactly the turns of ring k >= 1 whose run crosses a return of ring k - 1 rise: the return sweeps back from ring
+    // k - 1's last turn to its drop, so the turns of ring k past that last turn's azimuth cross none of it, and a ring
+    // k - 2 return lies no higher than ring k's own run (the rings stack one OD apart).
+    size_t crossingTurns = 0;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        const size_t k = ringIndex.at(turns[t].get_layer().value());
+        if (k == 0) {
+            continue;
+        }
+        for (const auto* route : returns) {
+            const auto& arc = route->toroidalReturn.value();
+            if (ringIndex.at(turns[turnIndexByName.at(route->fromTurn)].get_layer().value()) + 1 != k) {
+                continue;
+            }
+            const double margin = d / arc.laneRadius;   // touching: half a wire each side
+            const double fromDrop = std::fmod(azimuth(turns[t]) - arc.dropAzimuth + 4 * pi, 2 * pi);
+            if (fromDrop <= std::abs(arc.sweep) + margin || fromDrop >= 2 * pi - margin) {
+                ++crossingTurns;
+                break;
+            }
+        }
+    }
+    CHECK(crossingTurns > 0);
+    CHECK(liftedTurns == crossingTurns);
+
+    // No copper of the returns meets a turn: over every lane it crosses, a lifted run is a whole OD clear, and it steps
+    // down only past the lane.
+    for (const auto& lift : layout.toroidalTurnLifts) {
+        const auto& turn = turns[turnIndexByName.at(lift.turn)];
+        for (const auto* route : returns) {
+            const auto& arc = route->toroidalReturn.value();
+            if (arc.ringRadius <= ring_radius_of(turn) + 1e-9) {
+                continue;
+            }
+            const double fromDrop = std::fmod(azimuth(turn) - arc.dropAzimuth + 4 * pi, 2 * pi);
+            if (fromDrop > std::abs(arc.sweep)) {
+                continue;
+            }
+            INFO("turn '" << lift.turn << "' over the return from '" << route->fromTurn << "'");
+            CHECK(lift.height + lift.lift - arc.laneHeight >= d * (1 - 1e-6));
+            CHECK(lift.stepDownStartRadius >= arc.laneRadius - 1e-9);
+        }
+    }
+    // And the 2D window section stays free of copper overlaps.
+    for (const auto& overlap : coil.judge_copper_overlaps()) {
+        FAIL("copper overlap " << overlap.first << " x " << overlap.second << ": " << overlap.overlap * 1e3 << " mm");
+    }
+}
+}  // namespace
+
+TEST_CASE("Test_Toroidal_Stated_Z_Two_Rings_Return_On_Top_Face", "[coil][toroidal][real-geometry][abt-2879]") {
+    auto fixture = wind_stated_z_toroid(30, 1, "T 10/6/4", "Round 0.63 - Grade 1", WindingOrder::Z);
+    write_toroidal_z_outputs(fixture, "Test_Toroidal_Stated_Z_Two_Rings");
+    check_toroidal_z_returns(fixture, 2, 1);
+    settings.reset();
+}
+
+TEST_CASE("Test_Toroidal_Stated_Z_Three_Rings_Bumps_Add_Up", "[coil][toroidal][real-geometry][abt-2879]") {
+    auto fixture = wind_stated_z_toroid(42, 1, "T 10/6/4", "Round 0.63 - Grade 1", WindingOrder::Z);
+    write_toroidal_z_outputs(fixture, "Test_Toroidal_Stated_Z_Three_Rings");
+    check_toroidal_z_returns(fixture, 3, 1);
+    settings.reset();
+}
+
+TEST_CASE("Test_Toroidal_Stated_Z_Two_Parallels_Lanes_Side_By_Side", "[coil][toroidal][real-geometry][abt-2879]") {
+    auto fixture = wind_stated_z_toroid(15, 2, "T 10/6/4", "Round 0.63 - Grade 1", WindingOrder::Z);
+    write_toroidal_z_outputs(fixture, "Test_Toroidal_Stated_Z_Two_Parallels");
+    check_toroidal_z_returns(fixture, 2, 2);
+    settings.reset();
+}
+
+// ABT #2879 (Alf, 2026-12-03): a toroid that states NO winding order stays U (ABT #1253): ring 1 starts where ring 0
+// closed, with a U hop and no top-face return or lift. The same design as the two-ring Z test above.
+TEST_CASE("Test_Toroidal_Unstated_Order_Stays_U", "[coil][toroidal][real-geometry][abt-2879]") {
+    auto fixture = wind_stated_z_toroid(30, 1, "T 10/6/4", "Round 0.63 - Grade 1", std::nullopt);
+    const auto turns = fixture.coil.get_turns_description().value();
+    std::set<std::string> rings;
+    for (const auto& turn : turns) {
+        rings.insert(turn.get_layer().value());
+    }
+    REQUIRE(rings.size() == 2);
+    CHECK(fixture.layout.toroidalTurnLifts.empty());
+    size_t hops = 0;
+    for (const auto& route : fixture.layout.routes) {
+        CHECK_FALSE(route.toroidalReturn.has_value());
+        CHECK(route.kind != OpenMagnetics::ConnectionKind::Z_DRAGBACK);
+    }
+    for (const auto& space : fixture.coil.get_connection_reserved_spaces()) {
+        CHECK(space.plane != OpenMagnetics::RoutePlane::TOROID_TOP_FACE);
+        hops += space.kind == OpenMagnetics::ConnectionKind::U_ADJACENT ? 1 : 0;
+    }
+    CHECK(hops == 1);
+    // U: the second ring winds BACK (decreasing azimuth along the wound sequence), starting where the first closed.
+    size_t firstOfSecond = 0;
+    while (turns[firstOfSecond].get_layer().value() == turns[0].get_layer().value()) {
+        ++firstOfSecond;
+    }
+    REQUIRE(turns.size() - firstOfSecond >= 2);
+    auto azimuth = [](const MAS::Turn& turn) {
+        double a = std::atan2(turn.get_coordinates()[1], turn.get_coordinates()[0]);
+        return a < 0 ? a + 2 * std::numbers::pi : a;
+    };
+    for (size_t t = firstOfSecond + 1; t < turns.size(); ++t) {
+        INFO("'" << turns[t - 1].get_name() << "' -> '" << turns[t].get_name() << "'");
+        CHECK(std::remainder(azimuth(turns[t]) - azimuth(turns[t - 1]), 2 * std::numbers::pi) < 0);
+    }
+    settings.reset();
+}
+
 TEST_CASE("Test_Toroidal_Bifilar_Ring_Lays_Each_Parallel_Its_Own_Turn_Count", "[coil][toroidal][real-geometry]") {
     // ABT #1734: a toroidal ring whose capacity is not a multiple of the parallel count splits
     // its turns unevenly between the parallels (19 slots of a bifilar winding: 10 + 9). The

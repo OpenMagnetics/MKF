@@ -1190,6 +1190,38 @@ WindingOrder Coil::get_winding_order(const std::string& sectionName) const {
     return WindingOrder::Z;
 }
 
+std::optional<WindingOrder> Coil::get_stated_winding_order(const std::string& sectionName) const {
+    if (mas_access::sections_description_ref(*this)) {
+        const auto sections = get_sections_description().value();
+        for (const auto& section : sections) {
+            if (section.get_name() == sectionName) {
+                if (section.get_winding_order()) {
+                    return section.get_winding_order().value();
+                }
+                break;
+            }
+        }
+    }
+    if (std::holds_alternative<Bobbin>(get_bobbin())) {
+        const auto& bobbin = std::get<Bobbin>(get_bobbin());
+        if (bobbin.get_processed_description()) {
+            auto windingWindows = bobbin.get_processed_description().value().get_winding_windows();
+            if (!windingWindows.empty() && windingWindows[0].get_winding_order()) {
+                return windingWindows[0].get_winding_order().value();
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool Coil::toroidal_rings_return_on_top_face(const std::string& sectionName, bool realWinding) const {
+    if (!realWinding) {
+        return false;
+    }
+    auto stated = get_stated_winding_order(sectionName);
+    return stated && stated.value() == WindingOrder::Z;
+}
+
 // ABT #1487: a concentric (rectangular-window, non-planar) coil whose sections are stacked AXIALLY
 // -- the contiguous section arrangement. Toroids (round windows) and planar coils are excluded.
 static bool sections_stacked_axially_on_concentric_core(Coil& coil) {
@@ -1661,6 +1693,180 @@ static std::map<std::pair<std::string, int64_t>, std::string> full_parallel_sect
     return sectionByConductor;
 }
 
+// ABT #2879: the radius of a toroid's winding window (its bore, as the bobbin's round window gives it). Throws when the
+// window states none: the top-face heights of a toroidal Z return are measured from it.
+static double toroidal_window_radius(Coil& coil) {
+    auto windingWindows = coil.resolve_bobbin().get_processed_description().value().get_winding_windows();
+    if (windingWindows.empty() || !windingWindows[0].get_radial_height()) {
+        throw CoilException(ErrorCode::COIL_NOT_PROCESSED,
+                            "Toroidal Z return: the round winding window states no radial height, so the height of "
+                            "the return over the core's top face cannot be laid");
+    }
+    return windingWindows[0].get_radial_height().value();
+}
+
+// ABT #2879: the index of a toroidal ring within its section, from the layer name the winder gives it
+// ("<section> layer N"). Throws for a ring named otherwise: the return's drop slot is counted from it.
+static size_t toroidal_ring_index_in_section(const Layer& layer) {
+    const auto& name = layer.get_name();
+    auto marker = name.rfind(" layer ");
+    if (marker == std::string::npos || marker + 7 >= name.size() ||
+        name.find_first_not_of("0123456789", marker + 7) != std::string::npos) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                            "Toroidal Z return: ring '" + name + "' does not carry its index within its section "
+                            "(' layer N'), so the slot its return drops into cannot be counted");
+    }
+    return std::stoul(name.substr(marker + 7));
+}
+
+// ABT #2879 (Alf, 2026-12-03): the return of a toroidal ring wound Z, ring `ring` -> `nextRing` of one section, for one
+// parallel. Decisions, all Alf's:
+//  - "the return turns on a wire that runs at constant radius, on the top part (+Z), from the same radius that the last
+//    turn": the last turn's inner crossing rises EXACTLY one wire OD above its ring's top-face run (touching), and the
+//    arc runs back at the ring's radius; the P parallels' lanes lie side by side radially, lane p at r + p * OD.
+//  - "corridor": ring k of the section starts 1 + k * P slots after the section's start (wind_by_round_turns leaves
+//    them), and ring j's return for parallel p drops 1 + j * P + p slots of ring j + 1's own pitch forward of the
+//    section's entrance (`entranceAzimuth`: the most forward of its parallels' first turns on the section's first ring,
+//    whose ABT #723 corridor runs through every ring). The stations are measured from that entrance, not from the
+//    section's nominal start, because align_blocked_ring_turns re-spreads the rings round everything the markers leave
+//    free. A LAYER_SQUEEZE marker on ring j + 1 and on every deeper ring at each drop keeps their turns out of it.
+//  - the next ring's bump is one OD high and P * OD wide, and the bumps add up: get_connection_layout lifts the turns
+//    (ConnectionLayout::toroidalTurnLifts) and raises laneHeight by the lift of the ring's turns under the arc.
+// The ring is wound forward (increasing azimuth), so the arc sweeps back, clockwise seen from +Z.
+static void lay_toroidal_z_return(Coil& coil, const Layer& ring, const Layer& nextRing, const Wire& wire,
+                                  const std::string& windingName, int64_t parallel, int64_t numberParallels,
+                                  const Turn& lastTurn, const Turn& nextFirstTurn, double entranceAzimuth,
+                                  const std::vector<Layer>& deeperRings,
+                                  std::vector<ConnectionReservedSpace>& spaces, std::vector<ConnectionRoute>* routesOut) {
+    const double windowRadius = toroidal_window_radius(coil);
+    const double wireDiameter = wire.get_maximum_outer_width();
+    const double wireHeight = wire.get_maximum_outer_height();
+    if (!(wireDiameter > 0) || !(wireHeight > 0)) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                            "Toroidal Z return: the wire of winding '" + windingName + "' has no outer dimension");
+    }
+    const auto a = lastTurn.get_coordinates();
+    const auto b = nextFirstTurn.get_coordinates();
+    const double ringRadius = std::hypot(a[0], a[1]);
+    const double nextRingRadius = std::hypot(b[0], b[1]);
+    if (!(nextRingRadius < ringRadius)) {
+        throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                            "Toroidal Z return: ring '" + nextRing.get_name() + "' (radius " + std::to_string(nextRingRadius) +
+                                " m) does not lie inside ring '" + ring.get_name() + "' (" + std::to_string(ringRadius) + " m)");
+    }
+    const size_t ringIndex = toroidal_ring_index_in_section(ring);
+    // The slot pitch of the next ring, exactly as wind_by_round_turns pitches it (and leaves its corridor).
+    const double nextWireRadius = wire.get_type() == WireType::RECTANGULAR
+                                      ? windowRadius - nextRing.get_coordinates()[0] - wireDiameter / 2
+                                      : windowRadius - nextRing.get_coordinates()[0];
+    const double slotDegrees = is_flattened_litz(wire) ? flattened_litz_ring_pitch_angle(wire, nextWireRadius)
+                                                       : wound_distance_to_angle(wireHeight, nextWireRadius);
+    if (!(slotDegrees > 0) || slotDegrees > 180) {
+        throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                            "Toroidal Z return: ring '" + nextRing.get_name() + "' has no slot pitch for the drop");
+    }
+    const double dropSlot = 1.0 + double(ringIndex) * double(numberParallels) + double(parallel);
+    const double pi = std::numbers::pi;
+    auto normalizeRadians = [&](double angle) {
+        double n = std::fmod(angle, 2 * pi);
+        return n < 0 ? n + 2 * pi : n;
+    };
+    const double dropAzimuth = normalizeRadians(entranceAzimuth + dropSlot * slotDegrees * pi / 180.0);
+    const double startAzimuth = normalizeRadians(std::atan2(a[1], a[0]));
+    const double nextFirstAzimuth = normalizeRadians(std::atan2(b[1], b[0]));
+    // Back against the winding direction, from the last turn to the drop: (-2 pi, 0].
+    const double sweep = -normalizeRadians(startAzimuth - dropAzimuth);
+    // The wrap's bottom-face path runs forward, from the drop to the next ring's first turn.
+    const double landingSweep = normalizeRadians(nextFirstAzimuth - dropAzimuth);
+    if (landingSweep > pi) {
+        throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                            "Toroidal Z return of '" + lastTurn.get_name() + "': the drop at " +
+                                std::to_string(dropAzimuth * 180 / pi) + " deg lies past ring '" + nextRing.get_name() +
+                                "''s first turn '" + nextFirstTurn.get_name() + "' at " +
+                                std::to_string(nextFirstAzimuth * 180 / pi) + " deg, so the wrap would run back over it");
+    }
+
+    ToroidalReturn toroidalReturn;
+    toroidalReturn.laneIndex = parallel;
+    toroidalReturn.ringRadius = roundFloat(ringRadius, 9);
+    toroidalReturn.laneRadius = roundFloat(ringRadius + double(parallel) * wireDiameter, 9);
+    toroidalReturn.laneHeight = roundFloat(windowRadius - ringRadius + wireDiameter, 9);
+    toroidalReturn.startAzimuth = startAzimuth;
+    toroidalReturn.dropAzimuth = dropAzimuth;
+    toroidalReturn.sweep = sweep;
+    toroidalReturn.wireOuterDiameter = wireDiameter;
+    toroidalReturn.nextRingRadius = roundFloat(nextRingRadius, 9);
+    toroidalReturn.landingWaypoints = {
+        {roundFloat(nextRingRadius * std::cos(dropAzimuth), 9), roundFloat(nextRingRadius * std::sin(dropAzimuth), 9)},
+        {roundFloat(b[0], 9), roundFloat(b[1], 9)}};
+
+    const double laneRadius = toroidalReturn.laneRadius;
+    const double arcLength = laneRadius * std::abs(sweep);
+    // Copper beyond the two turns: the riser (one OD), the step out to the lane, the arc, and the bottom-face path to the
+    // next ring's first turn. The wrap's top, outside and bottom are the last turn's own (its inner crossing is the riser).
+    const double routedLength = wireDiameter + double(parallel) * wireDiameter + arcLength + nextRingRadius * landingSweep;
+    const double midAzimuth = startAzimuth + sweep / 2;
+
+    ConnectionReservedSpace space;
+    space.coordinateSystem = CoordinateSystem::POLAR;
+    space.plane = RoutePlane::TOROID_TOP_FACE;
+    space.winding = windingName;
+    space.parallel = parallel;
+    space.section = ring.get_section().value_or("");
+    space.layer = "";
+    space.coordinates = {roundFloat(laneRadius * std::cos(midAzimuth), 9), roundFloat(laneRadius * std::sin(midAzimuth), 9)};
+    space.dimensions = {roundFloat(wireDiameter, 9), roundFloat(arcLength, 9)};
+    space.kind = ConnectionKind::Z_DRAGBACK;
+    space.fromTurn = lastTurn.get_name();
+    space.toTurn = nextFirstTurn.get_name();
+    space.routedLength = roundFloat(routedLength, 9);
+    space.rotation = roundFloat(midAzimuth * 180.0 / pi, 6);
+    spaces.push_back(space);
+
+    // The drop slot is not ring j + 1's to wind in, nor any deeper ring's of the section: the wrap leaves the lane there
+    // outwards over the whole top face and goes down the core's outside, and a turn over it could not step down again.
+    for (const auto& deeperRing : deeperRings) {
+        const double deeperRadius = &deeperRing == &deeperRings.front() ? nextRingRadius
+                                                                         : windowRadius - deeperRing.get_coordinates()[0];
+        ConnectionReservedSpace drop;
+        drop.coordinateSystem = CoordinateSystem::POLAR;
+        drop.winding = windingName;
+        drop.parallel = parallel;
+        drop.section = deeperRing.get_section().value_or("");
+        drop.layer = deeperRing.get_name();
+        drop.coordinates = {roundFloat(deeperRadius * std::cos(dropAzimuth), 9), roundFloat(deeperRadius * std::sin(dropAzimuth), 9)};
+        drop.dimensions = {roundFloat(wireDiameter, 9), roundFloat(wireHeight, 9)};
+        drop.routedLength = 0;  // space only: the wrap's copper is the last turn's and the return's
+        drop.kind = ConnectionKind::LAYER_SQUEEZE;
+        drop.fromTurn = lastTurn.get_name();
+        drop.toTurn = nextFirstTurn.get_name();
+        drop.rotation = roundFloat(dropAzimuth * 180.0 / pi, 6);
+        spaces.push_back(drop);
+    }
+
+    if (routesOut != nullptr) {
+        ConnectionRoute route;
+        route.toroidal = true;
+        route.winding = windingName;
+        route.parallel = parallel;
+        route.kind = ConnectionKind::Z_DRAGBACK;
+        route.fromTurn = lastTurn.get_name();
+        route.toTurn = nextFirstTurn.get_name();
+        route.waypoints.push_back({roundFloat(a[0], 9), roundFloat(a[1], 9)});
+        const size_t arcSteps = std::max<size_t>(1, size_t(std::ceil(std::abs(sweep) / (5.0 * pi / 180.0))));
+        for (size_t step = 0; step <= arcSteps; ++step) {
+            const double azimuth = startAzimuth + sweep * double(step) / double(arcSteps);
+            route.waypoints.push_back({roundFloat(laneRadius * std::cos(azimuth), 9), roundFloat(laneRadius * std::sin(azimuth), 9)});
+        }
+        for (const auto& point : toroidalReturn.landingWaypoints) {
+            route.waypoints.push_back(point);
+        }
+        route.routedLength = roundFloat(routedLength, 9);
+        route.toroidalReturn = std::move(toroidalReturn);
+        routesOut->push_back(std::move(route));
+    }
+}
+
 // Connection leads for a TOROIDAL winding. Toroidal turns are stored in cartesian coordinates on
 // circles around the core centre; layers are concentric polar rings. Each parallel is its own
 // conductor: its entrance/exit terminal leads run radially out to the winding-window border, and its
@@ -1905,6 +2111,54 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
             return orderA < orderB;
         });
 
+        // ABT #2879: the rings of the same section after ring i, in winding order.
+        auto deeperRingsOfSection = [&](size_t i) {
+            std::vector<Layer> deeper;
+            for (size_t k = i + 1; k < windingLayers.size(); ++k) {
+                if (windingLayers[k].get_section().value_or("") == windingLayers[i].get_section().value_or("")) {
+                    deeper.push_back(windingLayers[k]);
+                }
+            }
+            return deeper;
+        };
+        // ABT #2879: the azimuth of a section's entrance, the most forward of its parallels' first turns on the section's
+        // first ring (radians, [0, 2 pi)). Throws when a parallel has no first turn there: the drops are counted from it.
+        auto sectionEntranceAzimuth = [&](const std::string& sectionName) {
+            const Layer* firstRing = nullptr;
+            for (const auto& layer : windingLayers) {
+                if (layer.get_section().value_or("") == sectionName) {
+                    firstRing = &layer;
+                    break;
+                }
+            }
+            const double twoPi = 2 * std::numbers::pi;
+            auto normalize = [&](double angle) {
+                double n = std::fmod(angle, twoPi);
+                return n < 0 ? n + twoPi : n;
+            };
+            double base = 0;
+            double mostForward = 0;
+            for (int64_t p = 0; p < numberParallels; ++p) {
+                auto key = std::make_pair(firstRing->get_name(), p);
+                if (!firstTurnInLayer.count(key)) {
+                    throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                        "Toroidal Z return: parallel " + std::to_string(p) + " of winding '" + windingName +
+                                            "' has no first turn on ring '" + firstRing->get_name() +
+                                            "', so the section's entrance, which the returns' drops are counted from, is unknown");
+                }
+                auto c = firstTurnInLayer.at(key).get_coordinates();
+                const double azimuth = normalize(std::atan2(c[1], c[0]));
+                if (p == 0) {
+                    base = azimuth;
+                    continue;
+                }
+                const double ahead = normalize(azimuth - base);
+                if (ahead < std::numbers::pi) {
+                    mostForward = std::max(mostForward, ahead);
+                }
+            }
+            return normalize(base + mostForward);
+        };
         for (int64_t parallel = 0; parallel < numberParallels; ++parallel) {
             for (size_t i = 0; i + 1 < windingLayers.size(); ++i) {
                 auto exitKey = std::make_pair(windingLayers[i].get_name(), parallel);
@@ -1916,6 +2170,15 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
                 auto b = firstTurnInLayer.at(entryKey).get_coordinates();
                 const std::string aTurnName = lastTurnInLayer.at(exitKey).get_name();
                 const std::string bTurnName = firstTurnInLayer.at(entryKey).get_name();
+                const std::string ringSection = windingLayers[i].get_section().value_or("");
+                if (!ringSection.empty() && windingLayers[i + 1].get_section().value_or("") == ringSection &&
+                    coil.toroidal_rings_return_on_top_face(ringSection, settings.get_coil_use_real_winding_geometry())) {
+                    lay_toroidal_z_return(coil, windingLayers[i], windingLayers[i + 1], wires[windingIndex], windingName,
+                                          parallel, numberParallels, lastTurnInLayer.at(exitKey),
+                                          firstTurnInLayer.at(entryKey), sectionEntranceAzimuth(ringSection),
+                                          deeperRingsOfSection(i), spaces, routesOut);
+                    continue;
+                }
                 double deltaX = b[0] - a[0];
                 double deltaY = b[1] - a[1];
                 double length = std::hypot(deltaX, deltaY);
@@ -8338,6 +8601,232 @@ void Coil::record_connection_layout(const ConnectionLayoutRecords& records, bool
     }
 }
 
+// ABT #2879: the centreline of a ToroidalStepDown::TWO_BENDS step in the (radius, height) plane, sampled: from
+// (start, fromHeight) down to (end, toHeight), two opposite bends of bendRadius, a vertical between them when the step is
+// more than twice the bend radius. Returns the samples and, through `end`, the radius where the second bend ends.
+static std::vector<std::pair<double, double>> toroidal_step_down_profile(double start, double fromHeight, double toHeight,
+                                                                        double bendRadius, double& end) {
+    std::vector<std::pair<double, double>> points;
+    const double step = fromHeight - toHeight;
+    const size_t samples = 24;
+    if (step >= 2 * bendRadius) {
+        for (size_t i = 0; i <= samples; ++i) {
+            const double phi = (std::numbers::pi / 2) * double(i) / double(samples);
+            points.push_back({start + bendRadius * std::sin(phi), fromHeight - bendRadius + bendRadius * std::cos(phi)});
+        }
+        for (size_t i = 1; i < samples; ++i) {
+            points.push_back({start + bendRadius, fromHeight - bendRadius - (step - 2 * bendRadius) * double(i) / double(samples)});
+        }
+        for (size_t i = 0; i <= samples; ++i) {
+            const double phi = (std::numbers::pi / 2) * double(i) / double(samples);
+            points.push_back({start + 2 * bendRadius - bendRadius * std::cos(phi), toHeight + bendRadius - bendRadius * std::sin(phi)});
+        }
+        end = start + 2 * bendRadius;
+        return points;
+    }
+    const double alpha = std::acos(1 - step / (2 * bendRadius));
+    const double secondCentre = start + 2 * bendRadius * std::sin(alpha);
+    for (size_t i = 0; i <= samples; ++i) {
+        const double phi = alpha * double(i) / double(samples);
+        points.push_back({start + bendRadius * std::sin(phi), fromHeight - bendRadius + bendRadius * std::cos(phi)});
+    }
+    for (size_t i = 0; i <= samples; ++i) {
+        const double psi = alpha * (1 - double(i) / double(samples));
+        points.push_back({secondCentre - bendRadius * std::sin(psi), toHeight + bendRadius - bendRadius * std::cos(psi)});
+    }
+    end = secondCentre;
+    return points;
+}
+
+// ABT #2879 (Alf, 2026-12-03: "The next layer must have a bump in +Z equal to that diameter"; the bumps add up): the lift
+// of every toroid turn whose top-face run crosses a Z return, and each return's final lane height. Rings are taken from
+// the core's wall inwards, so a ring's lifts are known before its own returns are laid over them:
+//  - a turn rides one wire clear (touching) over every return lane whose ring lies outside it and whose arc spans its
+//    azimuth, and over every lifted turn beneath it at its azimuth;
+//  - a return lane lies one wire over the highest turn of its own ring under its arc (laneHeight);
+//  - the turn steps back down (TWO_BENDS, at its winding's wireBendRadius) at the first radius past the plateau where
+//    the step clears every lane it crossed by the touching distance, and not before a lifted turn beneath it is down.
+static void lay_toroidal_turn_lifts(Coil& coil, ConnectionLayout& layout) {
+    std::vector<size_t> returnIndexes;
+    for (size_t routeIndex = 0; routeIndex < layout.routes.size(); ++routeIndex) {
+        if (layout.routes[routeIndex].toroidalReturn) {
+            returnIndexes.push_back(routeIndex);
+        }
+    }
+    if (returnIndexes.empty()) {
+        return;
+    }
+    const double windowRadius = toroidal_window_radius(coil);
+    const auto turns = coil.get_turns_description().value();
+    const auto wires = coil.get_wires();
+    const double pi = std::numbers::pi;
+    auto normalizeRadians = [&](double angle) {
+        double n = std::fmod(angle, 2 * pi);
+        return n < 0 ? n + 2 * pi : n;
+    };
+    std::map<std::string, size_t> turnIndexByName;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        turnIndexByName[turns[t].get_name()] = t;
+    }
+    auto turnDiameter = [&](const Turn& turn) {
+        return wires.at(coil.get_winding_index_by_name(turn.get_winding())).get_maximum_outer_width();
+    };
+    auto radiusOf = [](const Turn& turn) { return std::hypot(turn.get_coordinates()[0], turn.get_coordinates()[1]); };
+    auto azimuthOf = [&](const Turn& turn) {
+        return normalizeRadians(std::atan2(turn.get_coordinates()[1], turn.get_coordinates()[0]));
+    };
+    // Does a radial run at `azimuth` of a wire `diameter` meet an arc from `drop` back to `drop - sweep` at `radius`?
+    auto underArc = [&](double azimuth, double diameter, const ToroidalReturn& arc) {
+        const double margin = (diameter + arc.wireOuterDiameter) / 2 / arc.laneRadius;
+        const double fromDrop = normalizeRadians(azimuth - arc.dropAzimuth);
+        return fromDrop <= std::abs(arc.sweep) + margin || fromDrop >= 2 * pi - margin;
+    };
+
+    // Rings from the wall inwards.
+    std::map<std::string, std::vector<size_t>> ringTurns;
+    std::map<std::string, double> ringRadius;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        if (!turns[t].get_layer()) {
+            throw CoilException(ErrorCode::COIL_NOT_PROCESSED,
+                                "Toroidal Z return: turn '" + turns[t].get_name() + "' has no layer, so its ring is unknown");
+        }
+        ringTurns[turns[t].get_layer().value()].push_back(t);
+    }
+    std::vector<std::string> ringOrder;
+    for (auto& [ringName, indexes] : ringTurns) {
+        double sum = 0;
+        for (size_t t : indexes) {
+            sum += radiusOf(turns[t]);
+        }
+        ringRadius[ringName] = sum / double(indexes.size());
+        ringOrder.push_back(ringName);
+    }
+    std::sort(ringOrder.begin(), ringOrder.end(), [&](const std::string& x, const std::string& y) {
+        return ringRadius.at(x) > ringRadius.at(y);
+    });
+
+    std::map<size_t, ToroidalTurnLift> liftByTurn;
+    std::vector<size_t> laidReturns;   // route indexes whose laneHeight is final
+    for (const auto& ringName : ringOrder) {
+        for (size_t t : ringTurns.at(ringName)) {
+            const Turn& turn = turns[t];
+            const double radius = radiusOf(turn);
+            const double azimuth = azimuthOf(turn);
+            const double diameter = turnDiameter(turn);
+            const double height = windowRadius - radius;
+            double lift = 0;
+            std::vector<const ToroidalReturn*> crossed;
+            for (size_t routeIndex : laidReturns) {
+                const auto& arc = layout.routes[routeIndex].toroidalReturn.value();
+                if (arc.ringRadius <= radius + 1e-9 || !underArc(azimuth, diameter, arc)) {
+                    continue;
+                }
+                crossed.push_back(&arc);
+                lift = std::max(lift, arc.laneHeight + (arc.wireOuterDiameter + diameter) / 2 - height);
+                // The wrap leaves the drop outwards over the whole top face at the lane height: a turn over it cannot step
+                // down before the core's edge, so none may lie there (the drop markers keep this winding's rings out).
+                const double dropMargin = (diameter + arc.wireOuterDiameter) / 2 / arc.laneRadius;
+                const double fromDrop = std::abs(std::remainder(azimuth - arc.dropAzimuth, 2 * pi));
+                if (fromDrop < dropMargin && height < arc.laneHeight + (arc.wireOuterDiameter + diameter) / 2 - 1e-9) {
+                    throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                                        "Toroidal Z return: turn '" + turn.get_name() + "' lies over the wrap of the return "
+                                        "dropping at " + std::to_string(arc.dropAzimuth * 180 / pi) + " deg, which runs out "
+                                        "over the top face below its run");
+                }
+            }
+            std::vector<const ToroidalTurnLift*> liftedBeneath;
+            for (const auto& [beneathIndex, beneathLift] : liftByTurn) {
+                const Turn& beneath = turns[beneathIndex];
+                const double beneathRadius = radiusOf(beneath);
+                if (beneathRadius <= radius + 1e-9) {
+                    continue;
+                }
+                const double beneathDiameter = turnDiameter(beneath);
+                const double margin = (diameter + beneathDiameter) / 2 / beneathRadius;
+                if (std::abs(std::remainder(azimuth - azimuthOf(beneath), 2 * pi)) >= margin) {
+                    continue;
+                }
+                liftedBeneath.push_back(&beneathLift);
+                lift = std::max(lift, beneathLift.height + beneathLift.lift + (beneathDiameter + diameter) / 2 - height);
+            }
+            lift = roundFloat(lift, 9);
+            if (lift <= 0) {
+                continue;
+            }
+            ToroidalTurnLift turnLift;
+            turnLift.turn = turn.get_name();
+            turnLift.winding = turn.get_winding();
+            turnLift.lift = lift;
+            turnLift.height = roundFloat(height, 9);
+            turnLift.plateauStartRadius = roundFloat(radius, 9);
+            turnLift.bendRadius = layout.wireBendRadius.at(turn.get_winding());
+            double earliest = radius;
+            for (const auto* beneath : liftedBeneath) {
+                earliest = std::max(earliest, beneath->stepDownEndRadius);
+            }
+            for (const auto* arc : crossed) {
+                earliest = std::max(earliest, arc->laneRadius);
+            }
+            const double stride = diameter / 200;
+            bool cleared = false;
+            for (double start = earliest; start <= earliest + 200 * diameter; start += stride) {
+                double end = 0;
+                auto profile = toroidal_step_down_profile(start, height + lift, height, turnLift.bendRadius, end);
+                bool clear = true;
+                for (const auto* arc : crossed) {
+                    const double touching = (arc->wireOuterDiameter + diameter) / 2;
+                    for (const auto& [x, z] : profile) {
+                        if (std::hypot(x - arc->laneRadius, z - arc->laneHeight) < touching - 1e-9) {
+                            clear = false;
+                            break;
+                        }
+                    }
+                    if (!clear) {
+                        break;
+                    }
+                }
+                if (clear) {
+                    turnLift.stepDownStartRadius = roundFloat(start, 9);
+                    turnLift.stepDownEndRadius = roundFloat(end, 9);
+                    cleared = true;
+                    break;
+                }
+            }
+            if (!cleared) {
+                throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                                    "Toroidal Z return: turn '" + turn.get_name() + "' finds no radius within 200 wire "
+                                    "diameters past its plateau where it can step down past the returns it rides over");
+            }
+            liftByTurn[t] = turnLift;
+        }
+        // This ring's returns lie over its (now lifted) turns.
+        for (size_t routeIndex : returnIndexes) {
+            auto& route = layout.routes[routeIndex];
+            auto from = turnIndexByName.find(route.fromTurn);
+            if (from == turnIndexByName.end()) {
+                throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
+                                    "Toroidal Z return: its last turn '" + route.fromTurn + "' is not a turn of the coil");
+            }
+            if (turns[from->second].get_layer().value() != ringName) {
+                continue;
+            }
+            auto& arc = route.toroidalReturn.value();
+            double highest = 0;
+            for (size_t t : ringTurns.at(ringName)) {
+                auto lifted = liftByTurn.find(t);
+                if (lifted != liftByTurn.end() && underArc(azimuthOf(turns[t]), turnDiameter(turns[t]), arc)) {
+                    highest = std::max(highest, lifted->second.lift);
+                }
+            }
+            arc.laneHeight = roundFloat(windowRadius - arc.ringRadius + highest + arc.wireOuterDiameter, 9);
+            laidReturns.push_back(routeIndex);
+        }
+    }
+    for (auto& [t, turnLift] : liftByTurn) {
+        layout.toroidalTurnLifts.push_back(std::move(turnLift));
+    }
+}
+
 ConnectionLayout Coil::get_connection_layout() {
     if (_coreLeadExitRefusal) {
         // The core closes every azimuth around the winding and has no lead exit.
@@ -8381,6 +8870,8 @@ ConnectionLayout Coil::get_connection_layout() {
         layout.wireBendRadius[layoutWindings[windingIndex].get_name()] =
             lead_bend_radius(wire, std::nullopt, sweptRadius, is_real_winding_blocking_applied());
     }
+    // ABT #2879: the lifts a toroid's Z returns impose, and their final lane heights.
+    lay_toroidal_turn_lifts(*this, layout);
     return layout;
 }
 
@@ -8453,6 +8944,11 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
     const std::vector<Layer> layoutLayers = get_layers_description() ? get_layers_description().value() : std::vector<Layer>{};
     auto laysLane = [&](const ConnectionRoute& route) {
         if (route.kind != ConnectionKind::Z_DRAGBACK && route.kind != ConnectionKind::EDGE_CONTINUATION) {
+            return false;
+        }
+        // ABT #2879: a toroid's Z return lies on the core's top face, not in a concentric column's lane; its
+        // turns' lifts are ConnectionLayout::toroidalTurnLifts (compute_toroidal_turn_lifts).
+        if (route.toroidal) {
             return false;
         }
         // ABT #2274 (Alf, 2026-11-15, "MKF: level step, no lane"): a link over other layers whose two stations share a
@@ -26519,7 +27015,27 @@ bool Coil::wind_by_round_turns() {
                     std::stoul(layerNameForCorridor.substr(marker + 7)) >= 1) {
                     double corridorAngle =
                         (double(get_number_parallels(windingIndex)) + 1.0) * wireAngle;
-                    corridorAngle = std::min(corridorAngle, layerAngularDimension / 2);
+                    if (toroidal_rings_return_on_top_face(layer.get_section().value(), true)) {
+                        // ABT #2879 (Alf, 2026-12-03, "corridor"): a Z ring's return drops into the next
+                        // ring in the P slots just before that ring's first station, so ring k leaves
+                        // the entrance slot plus k x P return slots: ring j's return for parallel p
+                        // drops at slot 1 + j*P + p. Never squeezed: a corridor the ring cannot spare
+                        // means the returns cannot be laid, and the coil does not fit.
+                        const double ringIndexInSection = double(std::stoul(layerNameForCorridor.substr(marker + 7)));
+                        corridorAngle = (1.0 + ringIndexInSection * double(get_number_parallels(windingIndex))) * wireAngle;
+                        if (corridorAngle + double(physicalTurnsInLayer) * wireAngle > layerAngularDimension * (1 + fitTolerance)) {
+                            std::ostringstream reason;
+                            reason << std::fixed << std::setprecision(3) << "layer '" << layer.get_name()
+                                   << "' winds Z on a toroid: its " << physicalTurnsInLayer << " turns of " << wireAngle
+                                   << " deg and the " << corridorAngle << " deg its ring leaves for the entrance and the "
+                                   << "returns of the rings below it do not fit its " << layerAngularDimension << " deg";
+                            _lastFitFailure = reason.str();
+                            return false;
+                        }
+                    }
+                    else {
+                        corridorAngle = std::min(corridorAngle, layerAngularDimension / 2);
+                    }
                     layerAngularDimension -= corridorAngle;
                     layerAngularCentre += corridorAngle / 2;
                 }
@@ -26609,16 +27125,20 @@ bool Coil::wind_by_round_turns() {
             int64_t windingLayerOrdinal = windingLayerOrderCount[windingNameForOrder]++;
             bool toroidalRingsWindAsU =
                 get_winding_order(layer.get_section().value()) == WindingOrder::U;
-            if (!toroidalRingsWindAsU && settings.get_coil_use_real_winding_geometry() &&
+            // ABT #2879: a STATED Z winds as Z under real winding: every ring forward from its own
+            // start, each ring returning on the top face (toroidal_connection_reserved_spaces lays the
+            // return). An unstated order keeps the ABT #1253 U.
+            const bool toroidalRingsReturnOnTop =
+                toroidal_rings_return_on_top_face(layer.get_section().value(), settings.get_coil_use_real_winding_geometry());
+            if (!toroidalRingsWindAsU && !toroidalRingsReturnOnTop && settings.get_coil_use_real_winding_geometry() &&
                 !std::getenv("MKF_NO_TOROIDAL_U_FALLBACK")) {
                 toroidalRingsWindAsU = true;
                 if (!loggedToroidalZFallback && windingLayerOrdinal > 0) {
                     loggedToroidalZFallback = true;
-                    logEntry("Toroidal winding order Z on section '" + layer.get_section().value() +
-                                 "': a Z ring-to-ring return needs a reserved angular return "
-                                 "corridor, which toroidal geometry does not model yet. Winding "
-                                 "the rings as U instead — each ring starts where the previous one "
-                                 "closed.",
+                    logEntry("Toroidal section '" + layer.get_section().value() +
+                                 "' states no winding order: its rings wind as U, each ring starting "
+                                 "where the previous one closed. State Z to wind every ring forward "
+                                 "with a return on the top face.",
                              "Coil", 1);
                 }
             }

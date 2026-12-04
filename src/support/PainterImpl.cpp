@@ -654,6 +654,10 @@ void Painter::paint_coil_connections(Magnetic magnetic) {
         if (space.plane == RoutePlane::FRONT_YZ) {
             continue;
         }
+        // ABT #2879: a toroid's Z return lies on the top face, over the turns: drawn below as its arc.
+        if (space.plane == RoutePlane::TOROID_TOP_FACE) {
+            continue;
+        }
         if (space.isTerminal && terminalLeadsHaveNoRoute) {
             continue;
         }
@@ -669,6 +673,50 @@ void Painter::paint_coil_connections(Magnetic magnetic) {
         // paint_rectangle rotates around center*_scale while scale_points flips y (y -> -y*_scale), so
         // the rotation pivot's y must be negated to match the drawn polygon's centre.
         paint_rectangle(space.coordinates[0], space.coordinates[1], space.dimensions[0], space.dimensions[1], cssClassName, shapes, space.rotation, {space.coordinates[0], -space.coordinates[1]}, label);
+    }
+    // ABT #2879: a toroid's Z return, seen from +Z: the riser's step out to its lane and the arc at the lane radius, as a
+    // stroke one wire OD wide over the turns, then the wrap's bottom-face path to the next ring's first turn, dashed (it
+    // lies under the core). The title gives the numbers MKF laid it with.
+    if (std::any_of(reservedSpaces.begin(), reservedSpaces.end(),
+                    [](const auto& space) { return space.plane == RoutePlane::TOROID_TOP_FACE; })) {
+        for (const auto& route : coil.get_connection_layout().routes) {
+            if (!route.toroidalReturn) {
+                continue;
+            }
+            const auto& arc = route.toroidalReturn.value();
+            const size_t landingPoints = arc.landingWaypoints.size();
+            if (route.waypoints.size() < landingPoints + 2) {
+                throw InvalidInputException(ErrorCode::INVALID_INPUT,
+                    "Painter: the toroidal Z return from '" + route.fromTurn + "' carries no arc waypoints");
+            }
+            auto top = shapes->add_child<SVG::Path>();
+            for (size_t k = 1; k + landingPoints < route.waypoints.size(); ++k) {
+                top->line_to(route.waypoints[k][0] * _scale, -route.waypoints[k][1] * _scale);
+            }
+            top->set_attr("stroke", "#1E88E5");
+            top->set_attr("stroke-width", arc.wireOuterDiameter * _scale);
+            top->set_attr("fill", "none");
+            top->set_attr("opacity", 0.6);
+            top->set_attr("stroke-linecap", "round");
+            std::ostringstream title;
+            title << std::fixed << std::setprecision(3) << route.winding << " parallel " << route.parallel
+                  << " Z return (top face) from '" << route.fromTurn << "' to '" << route.toTurn << "': lane "
+                  << arc.laneIndex << " at r = " << arc.laneRadius * 1e3 << " mm, " << arc.laneHeight * 1e3
+                  << " mm over the top face, from " << arc.startAzimuth * 180 / std::numbers::pi << " deg to "
+                  << arc.dropAzimuth * 180 / std::numbers::pi << " deg (sweep " << arc.sweep * 180 / std::numbers::pi << " deg)";
+            top->add_child<SVG::Title>(escape_xml(title.str()));
+            auto bottom = shapes->add_child<SVG::Path>();
+            for (size_t k = route.waypoints.size() - landingPoints; k < route.waypoints.size(); ++k) {
+                bottom->line_to(route.waypoints[k][0] * _scale, -route.waypoints[k][1] * _scale);
+            }
+            bottom->set_attr("stroke", "#1E88E5");
+            bottom->set_attr("stroke-width", arc.wireOuterDiameter * _scale);
+            bottom->set_attr("fill", "none");
+            bottom->set_attr("opacity", 0.4);
+            bottom->set_attr("stroke-dasharray", "4,3");
+            bottom->add_child<SVG::Title>(escape_xml(route.winding + " parallel " + std::to_string(route.parallel) +
+                                                     " Z return wrap, bottom face, to '" + route.toTurn + "'"));
+        }
     }
     // Spec section 15 (Alf, 2026-10-26: "The sleeve goes only until the winding layers start"): a
     // sleeved terminal lead's sleeve is drawn, as an outline of its outer diameter, only over the
