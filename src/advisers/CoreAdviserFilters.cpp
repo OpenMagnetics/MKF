@@ -566,7 +566,7 @@ void CoreAdviser::filter_by_window_copper_capacity(std::vector<std::pair<Magneti
         }
     }
     *magneticsWithScoring = std::move(kept);
-    log_stage("Window copper capacity" + stage, magneticsWithScoring->size());
+    note_stage("Window copper capacity" + stage, magneticsWithScoring->size(), EmptyAdviceCause{EmptyAdviceReason::NO_WINDOW_ROOM_FOR_COPPER, std::nullopt});
 }
 
 } // namespace OpenMagnetics

@@ -2456,10 +2456,14 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                 }
                 else if (memberLevel && memberLevel->rowEnd) {
                     const double fromX = memberLevel->fromX;
-                    if (!(std::abs(siblingLane) <= memberPath.faceHalfStraight) || !(std::abs(fromX - memberLane) > 0)) {
-                        throw std::logic_error("The tie judge of " + label_of(routes[member]) + " (a row end from x = " + std::to_string(fromX * 1e3) +
-                                               " mm to its lane " + std::to_string(memberLane * 1e3) + " mm) meets the lead of " +
-                                               label_of(routes[sibling]) + " off the face straight");
+                    // The row end is the member's last piece on the face, from fromX (the end of the face straight) to its lane;
+                    // only a sibling whose lane lies on that piece sees the re-sloped turn. A sibling past it -- on the corner
+                    // beyond the face straight (E 26/9.5/14.1 litz: lane 3.361 mm, face half-straight 3.175 mm, ABT #2693) --
+                    // meets the member's turn at its uniform climb, which terminal_turn_height_along already gives: its along
+                    // (terminal_lead_along) counts the corner's arc. This used to throw for any sibling off the face straight.
+                    if (!(std::abs(fromX - memberLane) > 0)) {
+                        throw std::logic_error("The tie judge of " + label_of(routes[member]) + " has a row end of no length (from x = " +
+                                               std::to_string(fromX * 1e3) + " mm to its lane " + std::to_string(memberLane * 1e3) + " mm)");
                     }
                     if ((siblingLane - memberLane) * (fromX - siblingLane) >= 0) {   // the sibling stands on the row-end piece
                         const double fromY = terminal_turn_height_along(routes[member], attachAdvance[member], memberPath,

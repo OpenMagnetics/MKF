@@ -4137,3 +4137,32 @@ TEST_CASE("Test_CoilAdviser_Temperature_Gate_Rejects_A_Coil_Whose_Losses_Cannot_
     CHECK(log.find("ABT #") == std::string::npos);
     settings.reset();
 }
+
+TEST_CASE("Test_Real_Winding_Tie_Judge_Takes_A_Sibling_Lead_On_The_Corner", "[adviser][coil-adviser][real-geometry][abt-2693]") {
+    // ABT #2693: the MagneticAdviser's best E-family litz transformer for the MVB++ sweep spec (E 26/9.5/14.1, 97, two
+    // parallels per winding). With real winding geometry on, the lead planner's tie judge threw std::logic_error "meets
+    // the lead of winding 'Secondary' parallel 1 exit off the face straight": that sibling's lane is 3.361 mm out, on the
+    // corner past the face straight (3.175 mm). The member's row end lies on the face straight only, so a sibling on the
+    // corner meets the member's turn at its uniform climb; the judge now goes on, and the real winder answers this design
+    // with its own verdict (here: the section cannot hold its turns) instead of aborting the whole advise.
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt2693_e26_litz_sibling_lane_on_corner.json");
+    std::ifstream file(path);
+    REQUIRE(file.good());
+    auto stored = json::parse(file);
+    OpenMagnetics::Mas mas;
+    mas.set_inputs(OpenMagnetics::Inputs(stored.at("inputs"), false));
+    OpenMagnetics::Magnetic magnetic;
+    magnetic.set_core(OpenMagnetics::Core(stored.at("magnetic").at("core")));
+    magnetic.set_coil(OpenMagnetics::Coil(stored.at("magnetic").at("coil"), false));
+    mas.set_magnetic(magnetic);
+
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    MagneticFilterRealWinding filter;
+    std::pair<bool, double> verdict;
+    REQUIRE_NOTHROW(verdict = filter.evaluate_magnetic(&mas.get_mutable_magnetic(), &mas.get_mutable_inputs()));
+    INFO(filter.get_last_reason());
+    CHECK(!verdict.first);
+    CHECK(filter.get_last_reason().find("tie judge") == std::string::npos);
+    settings.reset();
+}

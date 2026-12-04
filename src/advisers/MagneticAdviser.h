@@ -167,6 +167,7 @@ class MagneticAdviser{
         /// with no thermal operating point that its temperature filter rejects (ABT #1942).
         /// A vector, not a map: two catalogue parts may share a reference.
         std::vector<std::pair<std::string, std::string>> _failedCandidates;
+        std::vector<EmptyAdviceCause> _emptyAdvice;
         /// @brief Requirement frequencies each ranked candidate was judged on, reference -> filter -> Hz.
         ///
         /// Filled for filters with a frequency-wise requirement (MagneticFilter::get_judged_frequencies):
@@ -345,6 +346,14 @@ class MagneticAdviser{
          *         and carries the exception's or finding's message. A listed candidate is not in the ranking.
          */
         const std::vector<std::pair<std::string, std::string>>& get_failed_candidates() const { return _failedCandidates; }
+
+        /**
+         * @brief Why the last get_advised_magnetic answered with nothing (ABT #2692), as enums: the step that left
+         *        each search branch empty (no cores of the kind in the catalogue, none eligible, the filter that
+         *        rejected the last ones, ...), or that cores were found but no coil wound on them, or that every wound
+         *        candidate failed the final checks (get_failed_candidates then says why). Empty when it returned designs.
+         */
+        const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
 
         /**
          * @brief Requirement frequencies each candidate of the last catalogue run was judged on.

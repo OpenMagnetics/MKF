@@ -317,6 +317,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic_fast(I
     // ABT #1718: the loss ranking integrates the primary voltage of every wound candidate; an
     // unbalanced voltage is rejected once, here, before any core is searched or coil wound.
     Inputs::check_adviser_inputs_volt_second_balance(inputs);
+    _emptyAdvice.clear();  // the fast path states no reason for an empty answer (ABT #2692); none is left from a previous run
     inputs = pre_process_inputs(inputs);
 
     // Caller-supplied filters (e.g. DC/EFFECTIVE_CURRENT_DENSITY) are evaluated
@@ -727,6 +728,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     clear_scoring();
     _failedScorings.clear();  // stale rejections would mis-rank the next run (ABT #801)
     _failedCandidates.clear();  // this run's wound candidates the final gates reject (ABT #1942)
+    _emptyAdvice.clear();  // why this run is empty, if it is (ABT #2692)
     load_filter_flow(filterFlow, inputs);
     std::vector<Mas> masData;
 
@@ -1166,6 +1168,20 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
 
         if (masMagneticsWithScoring.size() > maximumNumberResults) {
             masMagneticsWithScoring = std::vector<std::pair<Mas, double>>(masMagneticsWithScoring.begin(), masMagneticsWithScoring.end() - (masMagneticsWithScoring.size() - maximumNumberResults));
+        }
+    }
+
+    // ABT #2692: an empty answer says why. Wound candidates that all failed the final checks (their reasons are in
+    // _failedCandidates), cores on which no coil wound, or else the steps that left the core search empty.
+    if (masMagneticsWithScoring.empty()) {
+        if (!_failedCandidates.empty()) {
+            _emptyAdvice.push_back(EmptyAdviceCause{EmptyAdviceReason::NO_CANDIDATE_PASSED_FINAL_CHECKS, std::nullopt});
+        }
+        else if (!evaluatedCores.empty()) {
+            _emptyAdvice.push_back(EmptyAdviceCause{EmptyAdviceReason::NO_COIL_WOUND, std::nullopt});
+        }
+        else {
+            _emptyAdvice = coreAdviser.get_empty_advice();
         }
     }
 

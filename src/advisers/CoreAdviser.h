@@ -192,11 +192,20 @@ class CoreAdviser {
         // the overloads it calls (the batches of a batched advise, the stacked retry) fill it in.
         // It used to survive across calls, so a second advise reported the first one's cores too.
         size_t _adviseDepth = 0;
+        // ABT #2692: the steps that left a search branch of the last advise with nothing, and the pool size the
+        // previous step left (note_stage records a step only where the pool goes from some candidates to none).
+        std::vector<EmptyAdviceCause> _emptyAdvice;
+        size_t _stagePool = 0;
+        void note_stage(const std::string& stage, size_t count, std::optional<EmptyAdviceCause> cause = std::nullopt);
+        void note_pool(size_t count) { _stagePool = count; }
+        void note_empty(EmptyAdviceCause cause);
         class AdviseScoringScope {
             public:
                 explicit AdviseScoringScope(CoreAdviser& coreAdviser) : _coreAdviser(coreAdviser) {
                     if (_coreAdviser._adviseDepth == 0) {
                         _coreAdviser._scorings.clear();
+                        _coreAdviser._emptyAdvice.clear();
+                        _coreAdviser._stagePool = 0;
                     }
                     ++_coreAdviser._adviseDepth;
                 }
@@ -225,6 +234,11 @@ class CoreAdviser {
          * @return Map of core names to their per-filter scores.
          */
         std::map<std::string, std::map<CoreAdviserFilters, double>> get_scorings(bool weighted = false);
+        /**
+         * @brief Why the last advise answered with nothing (ABT #2692): the step that left each search branch empty.
+         *        A branch can end empty while another one finds cores, so read it when the answer is empty.
+         */
+        const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
 
         void set_unique_core_shapes(bool value);
         bool get_unique_core_shapes();

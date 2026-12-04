@@ -555,6 +555,10 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
 
 std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_application(std::vector<std::pair<Magnetic, double>>* magnetics, Inputs inputs, std::map<CoreAdviserFilters, double> weights, size_t maximumMagneticsAfterFiltering, size_t maximumNumberResults){
     inputs = pre_process_inputs(inputs);
+    note_pool(magnetics->size());
+    if (magnetics->empty()) {
+        note_empty(EmptyAdviceCause{EmptyAdviceReason::NO_CORE_ELIGIBLE, std::nullopt});
+    }
 
     MagneticCoreFilterAreaProduct filterAreaProduct(inputs);
     MagneticCoreFilterEnergyStored filterEnergyStored(inputs, _models);
@@ -590,10 +594,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
         firstFilterCull = maximumMagneticsAfterFiltering;
     }
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = filterAreaProduct.filter_magnetics_from(*magnetics, inputs, 1.0, firstFilterCull);  // Fixed weight: pre-filtering criterion, not efficiency scoring
-    log_stage("Area Product filter (+ first-filter score-cull)", magneticsWithScoring.size());
+    note_stage("Area Product filter (+ first-filter score-cull)", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::AREA_PRODUCT});
 
     magneticsWithScoring = filterEnergyStored.filter_magnetics(&magneticsWithScoring, inputs, 1.0, true);  // Fixed weight: pre-filtering criterion, not efficiency scoring
-    log_stage("Energy Stored filter", magneticsWithScoring.size());
+    note_stage("Energy Stored filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::ENERGY_STORED});
 
     add_initial_turns_by_inductance(&magneticsWithScoring, inputs);
     filter_by_window_copper_capacity(&magneticsWithScoring, inputs, "");
@@ -604,26 +608,26 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
     // after the turns are set, before saturation. Weight 0: a pure gate, so the ranking
     // of the candidates that already met their band is unchanged.
     magneticsWithScoring = filterMagneticInductance.filter_magnetics(&magneticsWithScoring, inputs, 0, true);
-    log_stage("Inductance filter", magneticsWithScoring.size());
+    note_stage("Inductance filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::MAGNETIZING_INDUCTANCE});
 
     // Add saturation filter to reject cores that exceed magnetic flux density saturation
     MagneticCoreFilterSaturation filterSaturationAvailable;
     filterSaturationAvailable.set_scorings(&_scorings);
     filterSaturationAvailable.set_filter_configuration(&_filterConfiguration);
     magneticsWithScoring = filterSaturationAvailable.filter_magnetics(&magneticsWithScoring, inputs, 1, true);
-    log_stage("Saturation filter", magneticsWithScoring.size());
+    note_stage("Saturation filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
     // The available-cores path has no fringing filter of its own; the gap is
     // finalized in add_initial_turns_by_inductance above and can be huge for a
     // small core forced to hit L without saturating. Reject those winding-killers.
     reject_winding_killing_gaps(&magneticsWithScoring, inputs);
-    log_stage("FringingFactor (post-gap)", magneticsWithScoring.size());
+    note_stage("FringingFactor (post-gap)", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::FRINGING_FACTOR});
 
     magneticsWithScoring = filterCost.filter_magnetics(&magneticsWithScoring, inputs, weights[CoreAdviserFilters::COST], true);
-    log_stage("Cost filter", magneticsWithScoring.size());
+    note_stage("Cost filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::COST});
 
     magneticsWithScoring = filterDimensions.filter_magnetics(&magneticsWithScoring, inputs, weights[CoreAdviserFilters::DIMENSIONS], true);
-    log_stage("Dimensions filter", magneticsWithScoring.size());
+    note_stage("Dimensions filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::DIMENSIONS});
 
     // Prune to top candidates by accumulated Cost+Dimensions score before the expensive
     // Loss filter (which sweeps N per core). Cores ranking poorly on cost+size are not
@@ -641,7 +645,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
     // stock core's gap is part of the catalogue part, so it is excluded on purpose (Alf's
     // decision). The losses below rank each part at its own gap.
     magneticsWithScoring = filterLosses.filter_magnetics(&magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
-    log_stage("Core Losses filter", magneticsWithScoring.size());
+    note_stage("Core Losses filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::LOSSES});
 
     if (settings.get_core_adviser_enable_temperature_filter()) {
         MagneticCoreFilterTemperature filterTemperature(
@@ -650,7 +654,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
         filterTemperature.set_filter_configuration(&_filterConfiguration);
         magneticsWithScoring = filterTemperature.filter_magnetics(
             &magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
-        log_stage("Temperature filter", magneticsWithScoring.size());
+        note_stage("Temperature filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
     }
 
     // Retry logic: zero results most often means the score-based intermediate
@@ -711,7 +715,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
         filter_by_window_copper_capacity(&magneticsWithScoring, inputs, " (retry)");
         magneticsWithScoring = filterMagneticInductance.filter_magnetics(&magneticsWithScoring, inputs, 0, true);
         magneticsWithScoring = filterSaturationAvailable.filter_magnetics(&magneticsWithScoring, inputs, 1, true);
-        log_stage("retry Saturation (size-bounded)", magneticsWithScoring.size());
+        note_stage("retry Saturation (size-bounded)", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
         // Stage 2: still nothing — relax the saturation MARGIN to 1.0 (still
         // physically non-saturating, just without the production headroom) and
@@ -735,13 +739,13 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
                 magneticsWithScoring = filterSaturationAvailable.filter_magnetics(&magneticsWithScoring, inputs, 1, true);
             }
             reducedSaturationMargin = !magneticsWithScoring.empty();
-            log_stage("retry Saturation (margin 1.0)", magneticsWithScoring.size());
+            note_stage("retry Saturation (margin 1.0)", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
         }
 
         // Same winding-killing-gap guard as the main flow (the retry re-seeds the
         // gap via add_initial_turns_by_inductance, so it must re-check fringing).
         reject_winding_killing_gaps(&magneticsWithScoring, inputs);
-        log_stage("retry FringingFactor (post-gap)", magneticsWithScoring.size());
+        note_stage("retry FringingFactor (post-gap)", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::FRINGING_FACTOR});
 
         magneticsWithScoring = filterCost.filter_magnetics(&magneticsWithScoring, inputs, weights[CoreAdviserFilters::COST], true);
         magneticsWithScoring = filterDimensions.filter_magnetics(&magneticsWithScoring, inputs, weights[CoreAdviserFilters::DIMENSIONS], true);
@@ -763,7 +767,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
             }
         }
 
-        log_stage("retry with relaxed constraints", magneticsWithScoring.size());
+        note_stage("retry with relaxed constraints", magneticsWithScoring.size());
     }
 
     if (magneticsWithScoring.size() == 0) {
@@ -996,6 +1000,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     filterSaturation.set_cache_usage(false);
 
     log_stage("Starting", magnetics->size());
+    note_pool(magnetics->size());
+    if (magnetics->size() == 0) {
+        note_empty(EmptyAdviceCause{EmptyAdviceReason::NO_CORE_ELIGIBLE, std::nullopt});
+    }
 
     bool usingPowderCores = should_include_powder(inputs);
 
@@ -1012,7 +1020,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // ========================================================================
     // ABT #1785: filtered straight out of the dataset; copying it whole first held it twice.
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = filterAreaProduct.filter_magnetics_from(*magnetics, inputs, 1);
-    log_stage("AreaProduct", magneticsWithScoring.size());
+    note_stage("AreaProduct", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::AREA_PRODUCT});
 
     // ========================================================================
     // STEP 2: Separate ferrite (gappable) and powder/toroidal cores
@@ -1050,21 +1058,22 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        note_pool(cores.size());
         // Add gaps to ferrite cores
         add_gapping_standard_cores(&cores, inputs);
-        log_stage("gapping ferrite" + stage, cores.size());
+        note_stage("gapping ferrite" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::NO_GAP_FITS, std::nullopt});
 
         // Filter by fringing factor
         cores = filterFringingFactor.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-        log_stage("FringingFactor" + stage, cores.size());
+        note_stage("FringingFactor" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::FRINGING_FACTOR});
 
         // Filter by dimensions
         cores = filterDimensions.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::DIMENSIONS), true);
-        log_stage("Dimensions (ferrite)" + stage, cores.size());
+        note_stage("Dimensions (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::DIMENSIONS});
 
         // Assign concrete ferrite materials
         cores = add_ferrite_materials_by_losses(&cores, inputs);
-        log_stage("materials (ferrite)" + stage, cores.size());
+        note_stage("materials (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::NO_MATERIAL_FOR_OPERATING_POINT, std::nullopt});
 
         // Calculate turns
         add_initial_turns_by_inductance(&cores, inputs);
@@ -1074,22 +1083,22 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         // can grow the gap (raising N + re-solving for L) to clear saturation, so
         // the gap the early fringing pass saw is stale. Reject winding-killers here.
         reject_winding_killing_gaps(&cores, inputs);
-        log_stage("FringingFactor (post-gap, ferrite)" + stage, cores.size());
+        note_stage("FringingFactor (post-gap, ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::FRINGING_FACTOR});
 
         // Filter by inductance
         cores = filterMagneticInductance.filter_magnetics(&cores, inputs, 0.1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-        log_stage("Inductance (ferrite)" + stage, cores.size());
+        note_stage("Inductance (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::MAGNETIZING_INDUCTANCE});
 
         // Filter by saturation
         cores = filterSaturation.filter_magnetics(&cores, inputs, 1, true);
-        log_stage("Saturation (ferrite)" + stage, cores.size());
+        note_stage("Saturation (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
         // ABT #1891: drop the cores whose gapped core cannot store the energy the inductor needs
         // (EnergyStored, as the powder path runs it), before the pre-loss prune ranks the pool. A cull
         // only (weight 0): it adds no score and does not re-rank. Without it, cheap cores that cannot
         // hold the energy outscored the ones that can and pushed them out of the pruned pool.
         cores = filterEnergyStoredFerrite.filter_magnetics(&cores, inputs, 0, true);
-        log_stage("EnergyStored (ferrite)" + stage, cores.size());
+        note_stage("EnergyStored (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::ENERGY_STORED});
 
         // Prune to top candidates by accumulated score before the expensive Loss filter
         // (which sweeps N per core). Cores already losing on cost+dimensions+inductance
@@ -1110,11 +1119,11 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         // is excluded on purpose: a stock core's gap is part of the catalogue part, so its
         // (N, gap) is not the adviser's to re-solve (Alf's decision).
         select_inductor_turns_and_gap_by_losses(&cores, inputs);
-        log_stage("Loss-optimal turns (ferrite)" + stage, cores.size());
+        note_stage("Loss-optimal turns (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::NO_TURNS_FOUND, std::nullopt});
 
         // Filter by losses
         cores = filterLosses.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-        log_stage("Losses (ferrite)" + stage, cores.size());
+        note_stage("Losses (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::LOSSES});
 
         if (temperatureGateActive) {
             for (const auto& [magnetic, scoring] : cores) {
@@ -1126,7 +1135,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
             filterTemperature.set_filter_configuration(&_filterConfiguration);
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-            log_stage("Temperature (ferrite)" + stage, cores.size());
+            note_stage("Temperature (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
         }
         return cores;
     };
@@ -1201,17 +1210,18 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        note_pool(cores.size());
         // Add powder materials
         cores = add_powder_materials(&cores, inputs);
-        log_stage("powder materials" + stage, cores.size());
+        note_stage("powder materials" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::NO_MATERIAL_FOR_OPERATING_POINT, std::nullopt});
 
         // Filter by energy stored
         cores = filterEnergyStored.filter_magnetics(&cores, inputs, 1, true);
-        log_stage("EnergyStored (powder)" + stage, cores.size());
+        note_stage("EnergyStored (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::ENERGY_STORED});
 
         // Filter by dimensions
         cores = filterDimensions.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::DIMENSIONS), true);
-        log_stage("Dimensions (powder)" + stage, cores.size());
+        note_stage("Dimensions (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::DIMENSIONS});
 
         // Prune to top candidates by accumulated score before the
         // expensive `add_initial_turns_by_inductance` +
@@ -1237,11 +1247,11 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
 
         // Filter by inductance
         cores = filterMagneticInductance.filter_magnetics(&cores, inputs, 0.1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-        log_stage("Inductance (powder)" + stage, cores.size());
+        note_stage("Inductance (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::MAGNETIZING_INDUCTANCE});
 
         // Filter by saturation
         cores = filterSaturation.filter_magnetics(&cores, inputs, 1, true);
-        log_stage("Saturation (powder)" + stage, cores.size());
+        note_stage("Saturation (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
         // Prune to top candidates by accumulated score before the expensive Loss filter.
         {
@@ -1254,7 +1264,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
 
         // Filter by losses
         cores = filterLosses.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-        log_stage("Losses (powder)" + stage, cores.size());
+        note_stage("Losses (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::LOSSES});
 
         if (settings.get_core_adviser_enable_temperature_filter()) {
             for (const auto& [magnetic, scoring] : cores) {
@@ -1266,7 +1276,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
             filterTemperature.set_filter_configuration(&_filterConfiguration);
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
-            log_stage("Temperature (powder)" + stage, cores.size());
+            note_stage("Temperature (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
         }
         return cores;
     };

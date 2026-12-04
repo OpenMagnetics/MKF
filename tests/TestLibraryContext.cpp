@@ -360,3 +360,40 @@ TEST_CASE("MagneticAdviser: a single wire type allowlist keeps synthesized litz 
     }
     CHECK(advisedWireTypes("ROUND") == std::set<WireType>{WireType::ROUND});
 }
+
+TEST_CASE("MagneticAdviser: an empty answer says why, as enums", "[library-context][adviser][abt-2692]") {
+    // ABT #2692: 23 core families came back empty from the MagneticAdviser with no reason at all, in under a
+    // millisecond for most. An empty answer now carries typed causes: EPQ has no shapes in the catalogue, the C shapes
+    // are never made into candidates (the standard-cores search skips C, PQI, UI and UT), EPX's cores all leave at a
+    // filter. A run that designs something states no cause, and one adviser reused does not keep the last run's.
+    OpenMagnetics::Inputs inputs(json::parse(R"({"designRequirements": {"magnetizingInductance": {"nominal": 2.2e-05}, "turnsRatios": [], "topology": "buckConverter"},
+        "operatingPoints": [{"name": "Operating Point 1", "conditions": {"ambientTemperature": 60}, "excitationsPerWinding": [{"frequency": 200000,
+        "current": {"processed": {"label": "triangular", "peakToPeak": 4.0, "offset": 20.0, "dutyCycle": 0.5}},
+        "voltage": {"processed": {"label": "rectangular", "peakToPeak": 48, "offset": 0, "dutyCycle": 0.35}}}]}]})"));
+    MagneticAdviser adviser;
+    adviser.set_application(MAS::MagneticApplication::POWER);
+    adviser.set_core_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    auto advise = [&](const std::string& family) {
+        AdviserConstraints constraints;
+        constraints.shapeFamily.allowed = {family};
+        constraints.wireType.allowed = {"ROUND"};
+        return adviser.get_advised_magnetic(inputs, size_t(1), nullptr, constraints);
+    };
+    using Causes = std::vector<EmptyAdviceCause>;
+
+    REQUIRE(advise("EPQ").empty());
+    CHECK(adviser.get_empty_advice() == Causes{{EmptyAdviceReason::NO_CORES_IN_CATALOGUE, std::nullopt}});
+
+    REQUIRE(advise("C").empty());
+    CHECK(adviser.get_empty_advice() == Causes{{EmptyAdviceReason::NO_CORE_ELIGIBLE, std::nullopt}});
+
+    REQUIRE(advise("EPX").empty());
+    REQUIRE(!adviser.get_empty_advice().empty());
+    for (const auto& cause : adviser.get_empty_advice()) {
+        CHECK(cause.reason == EmptyAdviceReason::FILTERED_OUT);
+        CHECK(cause.filter.has_value());
+    }
+
+    REQUIRE(!advise("PQ").empty());
+    CHECK(adviser.get_empty_advice().empty());
+}

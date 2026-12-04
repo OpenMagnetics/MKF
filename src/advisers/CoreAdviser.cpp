@@ -141,6 +141,20 @@ void sort_magnetics_by_scoring(std::vector<std::pair<Magnetic, double>>* magneti
 
 
 
+void CoreAdviser::note_empty(EmptyAdviceCause cause) {
+    if (std::find(_emptyAdvice.begin(), _emptyAdvice.end(), cause) == _emptyAdvice.end()) {
+        _emptyAdvice.push_back(cause);
+    }
+}
+
+void CoreAdviser::note_stage(const std::string& stage, size_t count, std::optional<EmptyAdviceCause> cause) {
+    log_stage(stage, count);
+    if (count == 0 && _stagePool > 0 && cause) {
+        note_empty(cause.value());
+    }
+    _stagePool = count;
+}
+
 std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs, size_t maximumNumberResults) {
     LossSolveMemoScope lossSolveMemoScope;  // exact repeats of a loss solve are answered from this run's memo
     CandidateMemoScope candidateMemoScope;  // and a candidate's turns seeding and loss-filter verdict (ABT #2244)
@@ -181,6 +195,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(
             load_cores();
         }
         auto filtered = filterCoresByConstraints(coreDatabase, constraints);
+        if (filtered.empty()) {
+            note_empty(EmptyAdviceCause{EmptyAdviceReason::NO_CORES_IN_CATALOGUE, std::nullopt});
+            return {};
+        }
         return get_advised_core(inputs, weights, &filtered, maximumNumberResults);
     }
 
@@ -204,6 +222,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(
         // pass the trimmed shape set in and rely on the existing material
         // selection logic. (Future refinement: thread coreMaterialType into
         // those helpers explicitly.)
+        if (shapes.empty()) {
+            note_empty(EmptyAdviceCause{EmptyAdviceReason::NO_CORES_IN_CATALOGUE, std::nullopt});
+            return {};
+        }
         _weights = weights; // the shapes overload consumes _weights
         return get_advised_core(inputs, &shapes, maximumNumberResults);
     }

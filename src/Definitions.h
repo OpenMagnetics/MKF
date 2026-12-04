@@ -710,6 +710,28 @@ enum class MagneticFilters : int {
     LOSS_MODEL_FREQUENCY_SPAN  // Gate: every operating frequency inside the material's fitted loss span, else invalid (ABT #1456)
 };
 
+// ABT #2692: why an adviser answered with nothing. Each search branch that ended empty records the step that left it
+// nothing (a family can be searched in a ferrite and a powder branch, so there may be several). Callers decide on these
+// values, never on log text.
+enum class EmptyAdviceReason : int {
+    NO_CORES_IN_CATALOGUE,             // the catalogue, or the part of it the constraints allow, holds no core of that kind
+    NO_CORE_ELIGIBLE,                  // there are such cores, but none can be used: its material is not for this application
+                                       // or not selectable by advisers, or its core type is excluded by the settings
+    FILTERED_OUT,                      // a filter rejected every remaining candidate; the cause's filter names it
+    NO_GAP_FITS,                       // no gap the cores can take stores the energy
+    NO_MATERIAL_FOR_OPERATING_POINT,   // no material could be assigned for the operating points (e.g. outside its loss data)
+    NO_TURNS_FOUND,                    // no number of turns meets the inductance on the remaining cores
+    NO_WINDOW_ROOM_FOR_COPPER,         // no remaining core's window holds the copper the currents need
+    NO_COIL_WOUND,                     // cores were found, but no coil could be wound on any of them
+    NO_CANDIDATE_PASSED_FINAL_CHECKS   // wound candidates were found and all were rejected at the end (failed candidates say why)
+};
+
+struct EmptyAdviceCause {
+    EmptyAdviceReason reason;
+    std::optional<MagneticFilters> filter;   // for FILTERED_OUT: the filter that rejected the last candidates
+    bool operator==(const EmptyAdviceCause&) const = default;
+};
+
 class MagneticFilterOperation {
     public:
     // Every construction states whether the filter rejects a part (strictlyRequired) or only ranks it
