@@ -961,6 +961,372 @@ std::pair<double, double> sheet_piece_field(const WindowWallSheet& piece, double
     const double prefactor = piece.current / (2 * std::numbers::pi);
     return {prefactor * sumIm, prefactor * sumRe};
 }
+
+// ABT #2758: the split wall field (MagneticField::WindowWallField). Distance from an axis-aligned box around the sheet
+// to the window rectangle: a lower bound on the sheet's distance, so a sheet is never counted far when it is near.
+double sheet_distance_to_window(const WindowWallSheet& sheet, double x0, double x1, double y0, double y1) {
+    const double sheetX0 = std::min(sheet.start[0], sheet.end[0]);
+    const double sheetX1 = std::max(sheet.start[0], sheet.end[0]);
+    const double sheetY0 = std::min(sheet.start[1], sheet.end[1]);
+    const double sheetY1 = std::max(sheet.start[1], sheet.end[1]);
+    const double gapX = std::max({0.0, sheetX0 - x1, x0 - sheetX1});
+    const double gapY = std::max({0.0, sheetY0 - y1, y0 - sheetY1});
+    return std::hypot(gapX, gapY);
+}
+
+// Chebyshev points of the second kind on [low, high] for a function analytic up to `distance` outside the interval:
+// the degree that brings the interpolation error below `tolerance` (Bernstein ellipse rho = t + sqrt(t^2 - 1),
+// t = 1 + distance / half-length, error ~ rho^-n).
+std::vector<double> chebyshev_nodes(double low, double high, double distance, double tolerance) {
+    const double halfLength = (high - low) / 2;
+    const double t = 1 + distance / halfLength;
+    const double rho = t + std::sqrt(t * t - 1);
+    const size_t degree = std::max<size_t>(4, static_cast<size_t>(std::ceil(std::log(1 / tolerance) / std::log(rho))));
+    std::vector<double> nodes(degree + 1);
+    for (size_t k = 0; k <= degree; ++k) {
+        nodes[k] = (low + high) / 2 + halfLength * std::cos(std::numbers::pi * static_cast<double>(k) / static_cast<double>(degree));
+    }
+    return nodes;
+}
+
+// Barycentric weights at `value` for Chebyshev points of the second kind (w_k = (-1)^k, halved at the ends); exactly
+// the node's value when `value` is a node.
+std::vector<double> chebyshev_barycentric_weights(const std::vector<double>& nodes, double value) {
+    const size_t count = nodes.size();
+    std::vector<double> weights(count, 0.0);
+    for (size_t k = 0; k < count; ++k) {
+        if (value == nodes[k]) {
+            weights[k] = 1;
+            return weights;
+        }
+    }
+    double total = 0;
+    for (size_t k = 0; k < count; ++k) {
+        double weight = (k % 2 == 0) ? 1.0 : -1.0;
+        if (k == 0 || k + 1 == count) {
+            weight /= 2;
+        }
+        weights[k] = weight / (value - nodes[k]);
+        total += weights[k];
+    }
+    for (auto& weight : weights) {
+        weight /= total;
+    }
+    return weights;
+}
+
+// The far sheets grouped in boxes for the Chebyshev nodes: a box whose sheets all lie within `radius` of its centre, at
+// least radius / farRatio from the window, is one multipole expansion about the centre (in the convention of the
+// boundary model: Hy + j Hx = 1 / (2 pi) sum_k G_k / D^(k+1), D = centre - point, G_k = sum over its sheets of
+// I <(-zeta)^k>, zeta the offset from the centre averaged over the sheet); |zeta| / |D| <= farRatio, so cutting at
+// groupMultipoleTerms leaves farRatio^(terms + 1) of the box's current. A box too close or too small is split; a
+// handful of sheets is summed directly.
+constexpr size_t groupMultipoleTerms = 24;
+constexpr double groupFarRatio = 0.4;
+constexpr size_t groupDirectSheets = 4;
+constexpr double directSheetCost = 8;  // one sheet summed exactly, against one multipole term, roughly
+struct WallSheetGroup {
+    std::complex<double> centre;
+    std::array<std::complex<double>, groupMultipoleTerms> moments{};
+    std::vector<size_t> sheets;  // summed directly when the group is not an expansion
+    bool expansion = false;
+};
+
+double distance_to_window(double pointX, double pointY, double x0, double x1, double y0, double y1) {
+    return std::hypot(std::max({0.0, pointX - x1, x0 - pointX}), std::max({0.0, pointY - y1, y0 - pointY}));
+}
+
+// Adds a sheet's multipole moments about `centre` (the convention above) to moments[0 .. groupMultipoleTerms).
+void add_sheet_moments(const WindowWallSheet& sheet, std::complex<double> centre, std::complex<double>* moments) {
+    const std::complex<double> alpha = -(std::complex<double>(sheet.start[0], sheet.start[1]) - centre);
+    const std::complex<double> beta = -(std::complex<double>(sheet.end[0], sheet.end[1]) - centre);
+    // <w^k> over the segment from alpha to beta = S_k / (k + 1), S_k = sum_j alpha^j beta^(k - j).
+    std::complex<double> sum = 1;
+    std::complex<double> alphaPower = 1;
+    for (size_t k = 0; k < groupMultipoleTerms; ++k) {
+        if (k > 0) {
+            alphaPower *= alpha;
+            sum = beta * sum + alphaPower;
+        }
+        moments[k] += sheet.current * sum / static_cast<double>(k + 1);
+    }
+}
+
+std::pair<double, double> expansion_field(std::complex<double> centre, const std::complex<double>* moments, double pointX, double pointY) {
+    const std::complex<double> inverse = 1.0 / (centre - std::complex<double>(pointX, pointY));
+    std::complex<double> power = inverse;
+    std::complex<double> sum = 0;
+    for (size_t k = 0; k < groupMultipoleTerms; ++k) {
+        sum += moments[k] * power;
+        power *= inverse;
+    }
+    const double prefactor = 1 / (2 * std::numbers::pi);
+    return {prefactor * sum.imag(), prefactor * sum.real()};
+}
+
+using NearTreeNode = MagneticField::WindowWallField::NearTreeNode;
+
+int build_near_tree(const std::vector<WindowWallSheet>& sheets, const std::vector<size_t>& indices, double boxX0, double boxX1, double boxY0, double boxY1,
+                    double scale, std::vector<NearTreeNode>& tree) {
+    NearTreeNode node;
+    node.centreX = 0.5 * (boxX0 + boxX1);
+    node.centreY = 0.5 * (boxY0 + boxY1);
+    const std::complex<double> centre(node.centreX, node.centreY);
+    node.moments.assign(groupMultipoleTerms, 0.0);
+    for (auto index : indices) {
+        node.radius = std::max({node.radius, std::abs(std::complex<double>(sheets[index].start[0], sheets[index].start[1]) - centre),
+                                std::abs(std::complex<double>(sheets[index].end[0], sheets[index].end[1]) - centre)});
+        add_sheet_moments(sheets[index], centre, node.moments.data());
+    }
+    const int nodeIndex = static_cast<int>(tree.size());
+    const bool smallBox = std::max(boxX1 - boxX0, boxY1 - boxY0) < 1e-9 * scale;
+    if (indices.size() <= groupDirectSheets || smallBox) {
+        for (auto index : indices) {
+            node.sheets.push_back(sheets[index]);
+        }
+        tree.push_back(std::move(node));
+        return nodeIndex;
+    }
+    tree.push_back(std::move(node));
+    std::vector<size_t> low;
+    std::vector<size_t> high;
+    const bool alongX = (boxX1 - boxX0) >= (boxY1 - boxY0);
+    const double cut = alongX ? 0.5 * (boxX0 + boxX1) : 0.5 * (boxY0 + boxY1);
+    for (auto index : indices) {
+        const double middle = alongX ? 0.5 * (sheets[index].start[0] + sheets[index].end[0]) : 0.5 * (sheets[index].start[1] + sheets[index].end[1]);
+        (middle < cut ? low : high).push_back(index);
+    }
+    int lowIndex = -1;
+    int highIndex = -1;
+    if (!low.empty()) {
+        lowIndex = alongX ? build_near_tree(sheets, low, boxX0, cut, boxY0, boxY1, scale, tree) : build_near_tree(sheets, low, boxX0, boxX1, boxY0, cut, scale, tree);
+    }
+    if (!high.empty()) {
+        highIndex = alongX ? build_near_tree(sheets, high, cut, boxX1, boxY0, boxY1, scale, tree) : build_near_tree(sheets, high, boxX0, boxX1, cut, boxY1, scale, tree);
+    }
+    tree[nodeIndex].low = lowIndex;
+    tree[nodeIndex].high = highIndex;
+    return nodeIndex;
+}
+
+// The near tree's field at a point, and the work it took (multipole terms, plus directSheetCost per sheet summed exactly).
+std::pair<double, double> near_tree_field(const std::vector<NearTreeNode>& tree, double pointX, double pointY, double* work = nullptr) {
+    double fieldX = 0;
+    double fieldY = 0;
+    if (tree.empty()) {
+        return {fieldX, fieldY};
+    }
+    int stack[256];
+    size_t depth = 0;
+    stack[depth++] = 0;
+    while (depth > 0) {
+        const auto& node = tree[stack[--depth]];
+        const double distance = std::hypot(node.centreX - pointX, node.centreY - pointY);
+        if (node.radius <= groupFarRatio * distance) {
+            auto [expansionX, expansionY] = expansion_field({node.centreX, node.centreY}, node.moments.data(), pointX, pointY);
+            fieldX += expansionX;
+            fieldY += expansionY;
+            if (work) *work += groupMultipoleTerms;
+        }
+        else if (node.low < 0 && node.high < 0) {
+            for (const auto& sheet : node.sheets) {
+                auto [sheetX, sheetY] = sheet_piece_field(sheet, pointX, pointY);
+                fieldX += sheetX;
+                fieldY += sheetY;
+            }
+            if (work) *work += directSheetCost * static_cast<double>(node.sheets.size());
+        }
+        else {
+            if (depth + 2 > 256) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Window wall field: the near-sheet tree is deeper than its traversal stack");
+            }
+            if (node.low >= 0) stack[depth++] = node.low;
+            if (node.high >= 0) stack[depth++] = node.high;
+        }
+    }
+    return {fieldX, fieldY};
+}
+
+void group_far_sheets(const std::vector<WindowWallSheet>& sheets, std::vector<size_t> indices, double boxX0, double boxX1, double boxY0, double boxY1,
+                      double x0, double x1, double y0, double y1, std::vector<WallSheetGroup>& groups) {
+    const std::complex<double> centre(0.5 * (boxX0 + boxX1), 0.5 * (boxY0 + boxY1));
+    double radius = 0;
+    for (auto index : indices) {
+        radius = std::max({radius, std::abs(std::complex<double>(sheets[index].start[0], sheets[index].start[1]) - centre),
+                           std::abs(std::complex<double>(sheets[index].end[0], sheets[index].end[1]) - centre)});
+    }
+    const double distance = distance_to_window(centre.real(), centre.imag(), x0, x1, y0, y1);
+    const bool smallBox = std::max(boxX1 - boxX0, boxY1 - boxY0) < 1e-9 * std::max(x1 - x0, y1 - y0);
+    if (indices.size() <= groupDirectSheets || smallBox || radius <= groupFarRatio * distance) {
+        WallSheetGroup group;
+        group.centre = centre;
+        group.expansion = indices.size() > groupDirectSheets && radius <= groupFarRatio * distance;
+        if (group.expansion) {
+            for (auto index : indices) {
+                add_sheet_moments(sheets[index], centre, group.moments.data());
+            }
+        }
+        else {
+            group.sheets = std::move(indices);
+        }
+        groups.push_back(std::move(group));
+        return;
+    }
+    // Split the box in two across its longer side; each sheet goes with its midpoint.
+    std::vector<size_t> low;
+    std::vector<size_t> high;
+    const bool alongX = (boxX1 - boxX0) >= (boxY1 - boxY0);
+    const double cut = alongX ? centre.real() : centre.imag();
+    for (auto index : indices) {
+        const double middle = alongX ? 0.5 * (sheets[index].start[0] + sheets[index].end[0]) : 0.5 * (sheets[index].start[1] + sheets[index].end[1]);
+        (middle < cut ? low : high).push_back(index);
+    }
+    if (alongX) {
+        if (!low.empty()) group_far_sheets(sheets, std::move(low), boxX0, cut, boxY0, boxY1, x0, x1, y0, y1, groups);
+        if (!high.empty()) group_far_sheets(sheets, std::move(high), cut, boxX1, boxY0, boxY1, x0, x1, y0, y1, groups);
+    }
+    else {
+        if (!low.empty()) group_far_sheets(sheets, std::move(low), boxX0, boxX1, boxY0, cut, x0, x1, y0, y1, groups);
+        if (!high.empty()) group_far_sheets(sheets, std::move(high), boxX0, boxX1, cut, boxY1, x0, x1, y0, y1, groups);
+    }
+}
+
+std::pair<double, double> group_field(const WallSheetGroup& group, const std::vector<WindowWallSheet>& sheets, double pointX, double pointY) {
+    if (!group.expansion) {
+        double fieldX = 0;
+        double fieldY = 0;
+        for (auto index : group.sheets) {
+            auto [sheetX, sheetY] = sheet_piece_field(sheets[index], pointX, pointY);
+            fieldX += sheetX;
+            fieldY += sheetY;
+        }
+        return {fieldX, fieldY};
+    }
+    return expansion_field(group.centre, group.moments.data(), pointX, pointY);
+}
+
+std::shared_ptr<const MagneticField::WindowWallField> build_window_wall_field(std::vector<WindowWallSheet> sheets, double x0, double x1, double y0, double y1,
+                                                                             size_t numberFieldPoints) {
+    auto field = std::make_shared<MagneticField::WindowWallField>();
+    field->x0 = x0;
+    field->x1 = x1;
+    field->y0 = y0;
+    field->y1 = y1;
+    double latticeX0 = x0;
+    double latticeX1 = x1;
+    double latticeY0 = y0;
+    double latticeY1 = y1;
+    for (const auto& sheet : sheets) {
+        latticeX0 = std::min({latticeX0, sheet.start[0], sheet.end[0]});
+        latticeX1 = std::max({latticeX1, sheet.start[0], sheet.end[0]});
+        latticeY0 = std::min({latticeY0, sheet.start[1], sheet.end[1]});
+        latticeY1 = std::max({latticeY1, sheet.start[1], sheet.end[1]});
+    }
+    // How near is near is a matter of cost only: the near sheets are summed at every field point, the far ones at every
+    // Chebyshev node (fewer nodes the farther they are). Pick the cheapest of a few splits for this grid.
+    constexpr double tolerance = 1e-10;
+    const double shortSide = std::min(x1 - x0, y1 - y0);
+    double bestCost = std::numeric_limits<double>::max();
+    std::vector<WallSheetGroup> bestGroups;
+    for (double fraction : {0.25, 0.5, 1.0, 2.0}) {
+        const double nearDistance = fraction * shortSide;
+        std::vector<size_t> nearIndices;
+        std::vector<size_t> farIndices;
+        for (size_t index = 0; index < sheets.size(); ++index) {
+            if (sheet_distance_to_window(sheets[index], x0, x1, y0, y1) < nearDistance) {
+                nearIndices.push_back(index);
+            }
+            else {
+                farIndices.push_back(index);
+            }
+        }
+        std::vector<NearTreeNode> nearTree;
+        if (!nearIndices.empty()) {
+            double nearX0 = x0, nearX1 = x1, nearY0 = y0, nearY1 = y1;
+            for (auto index : nearIndices) {
+                nearX0 = std::min({nearX0, sheets[index].start[0], sheets[index].end[0]});
+                nearX1 = std::max({nearX1, sheets[index].start[0], sheets[index].end[0]});
+                nearY0 = std::min({nearY0, sheets[index].start[1], sheets[index].end[1]});
+                nearY1 = std::max({nearY1, sheets[index].start[1], sheets[index].end[1]});
+            }
+            build_near_tree(sheets, nearIndices, nearX0, nearX1, nearY0, nearY1, std::max(x1 - x0, y1 - y0), nearTree);
+        }
+        // The near tree's work per point, averaged over a 5 x 5 sample of the window.
+        double nearWork = 0;
+        for (size_t i = 0; i < 5; ++i) {
+            for (size_t j = 0; j < 5; ++j) {
+                near_tree_field(nearTree, x0 + (x1 - x0) * (0.02 + 0.24 * static_cast<double>(i)), y0 + (y1 - y0) * (0.02 + 0.24 * static_cast<double>(j)), &nearWork);
+            }
+        }
+        nearWork /= 25;
+        std::vector<WallSheetGroup> groups;
+        if (!farIndices.empty()) {
+            group_far_sheets(sheets, std::move(farIndices), latticeX0, latticeX1, latticeY0, latticeY1, x0, x1, y0, y1, groups);
+        }
+        auto nodeX = chebyshev_nodes(x0, x1, nearDistance, tolerance);
+        auto nodeY = chebyshev_nodes(y0, y1, nearDistance, tolerance);
+        double costPerNode = 0;
+        for (const auto& group : groups) {
+            costPerNode += group.expansion ? static_cast<double>(groupMultipoleTerms) : directSheetCost * static_cast<double>(group.sheets.size());
+        }
+        const double cost = static_cast<double>(nodeX.size() * nodeY.size()) * costPerNode +
+                            static_cast<double>(numberFieldPoints) * (nearWork + static_cast<double>(nodeX.size() * nodeY.size()));
+        if (cost >= bestCost) {
+            continue;
+        }
+        bestCost = cost;
+        field->nearTree = std::move(nearTree);
+        field->nodeX = std::move(nodeX);
+        field->nodeY = std::move(nodeY);
+        bestGroups = std::move(groups);
+    }
+    const size_t countY = field->nodeY.size();
+    field->farFieldX.assign(field->nodeX.size() * countY, 0.0);
+    field->farFieldY.assign(field->nodeX.size() * countY, 0.0);
+    for (size_t i = 0; i < field->nodeX.size(); ++i) {
+        for (size_t j = 0; j < countY; ++j) {
+            double sumX = 0;
+            double sumY = 0;
+            for (const auto& group : bestGroups) {
+                auto [groupX, groupY] = group_field(group, sheets, field->nodeX[i], field->nodeY[j]);
+                sumX += groupX;
+                sumY += groupY;
+            }
+            field->farFieldX[i * countY + j] = sumX;
+            field->farFieldY[i * countY + j] = sumY;
+        }
+    }
+    field->sheets = std::move(sheets);
+    return field;
+}
+
+std::pair<double, double> evaluate_window_wall_field(const MagneticField::WindowWallField& field, double pointX, double pointY) {
+    const double width = field.x1 - field.x0;
+    const double height = field.y1 - field.y0;
+    if (pointX < field.x0 - 1e-9 * width || pointX > field.x1 + 1e-9 * width || pointY < field.y0 - 1e-9 * height || pointY > field.y1 + 1e-9 * height) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Window wall field: a field point lies outside the core winding window, where the far walls' interpolation does not hold");
+    }
+    double fieldX = 0;
+    double fieldY = 0;
+    std::tie(fieldX, fieldY) = near_tree_field(field.nearTree, pointX, pointY);
+    const auto weightsX = chebyshev_barycentric_weights(field.nodeX, pointX);
+    const auto weightsY = chebyshev_barycentric_weights(field.nodeY, pointY);
+    const size_t countY = field.nodeY.size();
+    for (size_t i = 0; i < weightsX.size(); ++i) {
+        if (weightsX[i] == 0) {
+            continue;
+        }
+        double rowX = 0;
+        double rowY = 0;
+        for (size_t j = 0; j < countY; ++j) {
+            rowX += weightsY[j] * field.farFieldX[i * countY + j];
+            rowY += weightsY[j] * field.farFieldY[i * countY + j];
+        }
+        fieldX += weightsX[i] * rowX;
+        fieldY += weightsX[i] * rowY;
+    }
+    return {fieldX, fieldY};
+}
 } // namespace
 
 // One wall sheet with strips in the way of (x, y): taken out whole from `field` and put back piece by piece, each piece
@@ -1419,6 +1785,8 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     auto fresh_field = [this]() {
                         MagneticField field(_magneticFieldStrengthModel, _magneticFieldStrengthFringingEffectModel);
                         field._includeRoundTurnEddyReaction = _includeRoundTurnEddyReaction;
+                        field._returnNetMmfOnWindowWalls = _returnNetMmfOnWindowWalls;
+                        field._windowWallFieldCache = _windowWallFieldCache;
                         return field;
                     };
                     std::vector<std::thread> passThreads;
@@ -1606,6 +1974,26 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
         if (!settings.get_magnetic_field_include_fringing()) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, name + " IS the core's field (gaps and ferrite): it cannot be used with fringing disabled");
+        }
+    }
+    // ABT #2758: the window's net ampere-turns returned on its walls (see _returnNetMmfOnWindowWalls). A window-boundary
+    // model already returns them; otherwise the wall sources are imaged in the conductors' own lattice, which only the
+    // CENTER mesher's complete cells provide, and only a four-walled single rectangular window has those walls.
+    const bool netMmfOnWalls = _returnNetMmfOnWindowWalls && !windowBoundaryModel;
+    if (netMmfOnWalls) {
+        if (coreShapeFamily == CoreShapeFamily::T || coreShapeFamily == CoreShapeFamily::DRUM || multiWindowCore) {
+            throw ModelNotAvailableException("Net MMF on the window walls needs a single rectangular window with four ferrite walls, not a " +
+                                             std::string(magic_enum::enum_name(coreShapeFamily)) + (multiWindowCore ? " with several windows" : ""));
+        }
+        if (_magneticFieldStrengthModel != MagneticFieldStrengthModels::BINNS_LAWRENSON &&
+            _magneticFieldStrengthModel != MagneticFieldStrengthModels::LAMMERANER) {
+            throw ModelNotAvailableException("Net MMF on the window walls needs a field model with pure 2-D images (BINNS_LAWRENSON or LAMMERANER), not " +
+                                             std::string(magic_enum::enum_name(_magneticFieldStrengthModel)));
+        }
+        if (!coilMesherModel || coilMesherModel.value() != CoilMesherModels::CENTER || !settings.get_magnetic_field_mirroring_complete_cells() ||
+            settings.get_magnetic_field_mirroring_neutral_cells()) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Net MMF on the window walls needs the conductors imaged by the CENTER mesher in complete cells, "
+                                        "the lattice the wall sources are imaged in");
         }
     }
     // One point per turn with its complete-cell lattice: a flat conductor is ONE exact rectangle in the Binns-Lawrenson
@@ -2771,6 +3159,55 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     if (windowBoundaryModel) {
         _fringingEffectModel->setup_window_boundary(magnetic, operatingPoint);
     }
+    // ABT #2758: the wall sources per unit net ampere-turn (they sum to -1), imaged in the conductors' lattice, and
+    // their field split into the exact near sheets and the interpolated far images (MagneticField::WindowWallField).
+    std::vector<WindowWallSheet> netMmfWallSheets;
+    std::shared_ptr<const WindowWallField> netMmfWallField;
+    if (netMmfOnWalls) {
+        netMmfWallSheets = CoilMesher::generate_window_wall_sheets(magnetic, operatingPoint);
+        auto sameSheet = [](const WindowWallSheet& a, const WindowWallSheet& b) {
+            return a.start == b.start && a.end == b.end && a.current == b.current && a.winding == b.winding && a.window == b.window;
+        };
+        auto build = [&]() {
+            auto windingWindow = core.get_processed_description().value().get_winding_windows()[0];
+            if (!windingWindow.get_width() || !windingWindow.get_height()) {
+                throw InvalidInputException(ErrorCode::MISSING_DATA, "Window wall field: the winding window has no width/height");
+            }
+            const double windowX0 = core.get_columns()[core.get_main_column_index()].get_width() / 2;
+            const double windowY0 = -windingWindow.get_height().value() / 2;
+            return build_window_wall_field(netMmfWallSheets, windowX0, windowX0 + windingWindow.get_width().value(), windowY0, windowY0 + windingWindow.get_height().value(),
+                                           inducedFields[0].get_data().size());
+        };
+        if (_windowWallFieldCache) {
+            std::lock_guard<std::mutex> lock(_windowWallFieldCache->mutex);
+            auto& cached = _windowWallFieldCache->field;
+            if (!cached || cached->sheets.size() != netMmfWallSheets.size() ||
+                !std::equal(cached->sheets.begin(), cached->sheets.end(), netMmfWallSheets.begin(), sameSheet)) {
+                cached = build();
+                _windowWallFieldCache->fieldPerPoint.clear();
+            }
+            netMmfWallField = cached;
+        }
+        else {
+            netMmfWallField = build();
+        }
+    }
+    // The unscreened unit wall field at a point: from the shared cache when one was handed in, else evaluated here.
+    auto netMmfWallFieldAt = [&](double pointX, double pointY) {
+        if (_windowWallFieldCache) {
+            std::lock_guard<std::mutex> lock(_windowWallFieldCache->mutex);
+            auto cached = _windowWallFieldCache->fieldPerPoint.find({pointX, pointY});
+            if (cached != _windowWallFieldCache->fieldPerPoint.end()) {
+                return cached->second;
+            }
+        }
+        auto unitField = evaluate_window_wall_field(*netMmfWallField, pointX, pointY);
+        if (_windowWallFieldCache) {
+            std::lock_guard<std::mutex> lock(_windowWallFieldCache->mutex);
+            _windowWallFieldCache->fieldPerPoint[{pointX, pointY}] = unitField;
+        }
+        return unitField;
+    };
     std::shared_ptr<const FlatCellFieldOperator> flatCellOperator;
     if (flatCellSources) {
         const auto& inducedData = inducedFields[0].get_data();
@@ -3290,7 +3727,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // carries its winding's phase).
         double netAmpereTurns = 0;
         double netQuadratureAmpereTurns = 0;
-        if (windowBoundaryModel) {
+        if (windowBoundaryModel || netMmfOnWalls) {
             // The turn points that are not images, in mesh order (build_turn_field_sums listed them).
             for (size_t pointIndex : conductorPointsPerHarmonic.at(harmonicIndex)) {
                 const auto& inducingFieldPoint = inducingData[pointIndex];
@@ -3700,7 +4137,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     totalQuadratureInducedFieldY += unitY * wallCurrentPerWinding[windingIndex].imag();
                 }
             }
-            else if (windowBoundaryModel && (netAmpereTurns != 0 || netQuadratureAmpereTurns != 0) &&
+            else if ((windowBoundaryModel || netMmfOnWalls) && (netAmpereTurns != 0 || netQuadratureAmpereTurns != 0) &&
                 !is_inside_core(inducedFieldPoint, coreColumnWidth, coreWidth, coreShapeFamily)) {
                 // The wall field is linear in the net ampere-turns: one unit evaluation, scaled per component.
                 double boundaryFieldX;
@@ -3712,8 +4149,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     }
                     auto& wallField = wallFieldPerInducedPoint[inducedIndex];
                     if (!wallField) {
-                        wallField = _fringingEffectModel->get_window_boundary_field(
-                            inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1], 1.0);
+                        if (netMmfOnWalls) {
+                            // ABT #2758: the wall sources of a unit net ampere-turn, in the conductors' lattice.
+                            wallField = netMmfWallFieldAt(inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1]);
+                        }
+                        else {
+                            wallField = _fringingEffectModel->get_window_boundary_field(
+                                inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1], 1.0);
+                        }
                     }
                     std::tie(boundaryFieldX, boundaryFieldY) = wallField.value();
                 }
@@ -3726,8 +4169,23 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     auto& wallScreening = wallScreeningPerInducedPoint[inducedIndex];
                     if (!wallScreening) {
                         std::vector<ScreenedFieldSum> screenedSums;
-                        auto unscreened = _fringingEffectModel->get_window_boundary_field_screened(
-                            inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1], screeningStrips, inducedFieldPoint.get_turn_index(), screenedSums);
+                        std::pair<double, double> unscreened;
+                        if (netMmfOnWalls) {
+                            // ABT #2758: as the single-window MMF_BOUNDARY walls are screened: every sheet whole first,
+                            // then each sheet with strips in the way taken out and put back piece by piece.
+                            const double pointX = inducedFieldPoint.get_point()[0];
+                            const double pointY = inducedFieldPoint.get_point()[1];
+                            auto [unitX, unitY] = netMmfWallFieldAt(pointX, pointY);
+                            for (const auto& sheet : netMmfWallSheets) {
+                                MagneticFieldStrengthMmfBoundaryModel::screen_sheet(sheet, pointX, pointY, screeningStrips, inducedFieldPoint.get_turn_index(), 0,
+                                                                                    unitX, unitY, screenedSums);
+                            }
+                            unscreened = std::make_pair(unitX, unitY);
+                        }
+                        else {
+                            unscreened = _fringingEffectModel->get_window_boundary_field_screened(
+                                inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1], screeningStrips, inducedFieldPoint.get_turn_index(), screenedSums);
+                        }
                         wallScreening = std::make_pair(unscreened, std::move(screenedSums));
                     }
                     std::tie(boundaryFieldX, boundaryFieldY) = wallScreening->first;

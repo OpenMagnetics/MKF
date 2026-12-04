@@ -4,6 +4,8 @@
 #include "support/Utils.h"
 #include "support/CoilMesher.h"
 #include "physical_models/MagneticShunt.h"
+#include "physical_models/MagneticField.h"
+#include <memory>
 #include <MAS.hpp>
 #include <array>
 
@@ -46,7 +48,15 @@ class LeakageInductance{
         ComplexField quadrature;
         double dA;
     };
-    PhasorField calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt);
+    // returnNetMmfOnWindowWalls: see MagneticField::set_return_net_mmf_on_window_walls (ABT #2758).
+    PhasorField calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt,
+                                                bool returnNetMmfOnWindowWalls = false);
+    // ABT #2758: whether calculate_leakage_field_energy (and so the leakage inductance matrix) returns the net MMF of an
+    // excitation on the window walls: a single rectangular window with four ferrite walls (not a toroid, not a drum, not a
+    // multi-window core). There the window field of a winding driven alone holds the gaps' fringing, so the magnetizing
+    // term that goes with it must not (Inductance::calculate_inductance_matrix_values). Elsewhere a net MMF still sits in
+    // an image lattice that cannot hold it.
+    static bool returns_net_mmf_on_window_walls(Magnetic& magnetic);
     std::pair<size_t, size_t> calculate_number_points_needed_for_leakage(Coil coil);
 
     // Leakage magnetic-field energy (Joules, peak stored energy) in the winding window for an
@@ -165,6 +175,9 @@ class LeakageInductance{
         static double harmonic_peak_current_at_field_frequency(const OperatingPointExcitation& excitation, double fieldFrequency);
         std::pair<size_t, size_t> calculate_grid_points(Magnetic& magnetic, double frequency);
         static double cached_body_of_revolution_effective_height(double innerRadius, double outerRadius, double height, size_t mode);
+        // ABT #2758: the wall field per unit net ampere-turn, shared by the field solves of one leakage matrix (set for
+        // the duration of calculate_leakage_inductance_matrix, see MagneticField::WindowWallFieldCache).
+        std::shared_ptr<MagneticField::WindowWallFieldCache> _windowWallFieldCache;
 
 };
 } // namespace OpenMagnetics

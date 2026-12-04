@@ -275,6 +275,18 @@ std::vector<std::vector<double>> Inductance::calculate_inductance_matrix_values(
     double Lm_primary = magnetizingOutput.get_magnetizing_inductance().get_nominal().value();
     double N_primary = functionalDescription[0].get_number_turns();
 
+    // ABT #2758: where the window field returns a winding's net MMF on the walls (each gap's share across its mouth),
+    // the leakage matrix's self and unbalanced terms hold the window energy of the gaps' fringing field. The magnetizing
+    // term is then the energy of the core and of the gaps' uniform field alone: the permeance without the fringing the
+    // reluctance models fold into the gap (CLASSIC: l_g / (mu0 A_g)), or the fringing is counted twice. This is the
+    // split of Neusser et al. (IEEE TPEL 2026): W = W_core + W_gap + W_window. Ampere-turn balanced combinations do not
+    // see it (the magnetizing term cancels in them). A single winding keeps the reluctance model's inductance.
+    if (numWindings > 1 && LeakageInductance::returns_net_mmf_on_window_walls(magnetic)) {
+        MagnetizingInductance withoutFringingModel(ReluctanceModels::CLASSIC);
+        magnetizingOutput = withoutFringingModel.calculate_inductance_from_number_turns_and_gapping(magnetic, operatingPoint);
+        Lm_primary = magnetizingOutput.get_magnetizing_inductance().get_nominal().value();
+    }
+
     // Full inductance matrix = rank-1 ideal-coupling magnetizing term + energy-method
     // leakage matrix, i.e. L_ij = Lm·(Ni/Np)(Nj/Np) + Λ_ij.
     //

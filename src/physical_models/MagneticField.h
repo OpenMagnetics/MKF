@@ -16,6 +16,8 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <streambuf>
 #include <vector>
@@ -398,8 +400,52 @@ class MagneticField {
         // conductors (losses, the Painter); off for a magnetostatic quantity such as the leakage inductance, defined by
         // the turns' nominal currents alone.
         bool _includeRoundTurnEddyReaction = true;
+        // ABT #2758: return the window's net ampere-turns on its walls. The conductors' image lattice (CENTER mesher,
+        // complete cells) cannot hold a net current: Ampere round the window would need H inside the mu -> inf walls, and
+        // the truncated lattice sums to a spurious field that depends on where the lattice is cut (it is centred on the
+        // window's corner, so a winding driven alone read one self-leakage at the bottom of the window and another at the
+        // top). In the real core the net MMF drops across the gaps and along the ferrite; these are the wall sources
+        // CoilMesher::generate_window_wall_sheets puts there (each gap's share across its mouth, the ferrite's along the
+        // walls), imaged in the conductors' own lattice, so every cell is neutral. Zero net ampere-turns add nothing.
+        // Single rectangular windows only, with any fringing model but a window-boundary one (which already does this).
+        bool _returnNetMmfOnWindowWalls = false;
     public:
+        // The unscreened wall field per unit net ampere-turn at each field point: geometry only, so the excitations of
+        // one leakage matrix share it (each would otherwise sum the thousands of imaged wall pieces at every point
+        // again). It is valid for the wall sheets it was built from: a solve whose sheets differ in any bit clears it.
+        // The wall field of one set of sheets, split for speed: the sheets near the window (on its walls and just
+        // across them) are evaluated at each point through a multipole tree (exact sheets wherever the point is close);
+        // the field of the far images (thousands of pieces) is smooth in the window, so it is evaluated once at a tensor
+        // grid of Chebyshev points over the window and interpolated (degree per axis set by the nearest far source, for
+        // an interpolation error below 1e-10 of a source's field). Against the exact sum of every piece the inductance
+        // matrix moves by under 1e-8.
+        struct WindowWallField {
+            std::vector<WindowWallSheet> sheets;
+            // The near sheets in a binary tree of boxes: a point far enough from a box takes the box's multipole
+            // expansion, a point close to it opens the box, down to a few sheets summed exactly. nearTree[0] is the
+            // root; empty when no sheet is near.
+            struct NearTreeNode {
+                double centreX = 0, centreY = 0, radius = 0;
+                std::vector<std::complex<double>> moments;
+                int low = -1, high = -1;
+                std::vector<WindowWallSheet> sheets;  // leaves only
+            };
+            std::vector<NearTreeNode> nearTree;
+            double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            std::vector<double> nodeX, nodeY;
+            std::vector<double> farFieldX, farFieldY;  // [i * nodeY.size() + j] at (nodeX[i], nodeY[j])
+        };
+        struct WindowWallFieldCache {
+            std::mutex mutex;
+            std::shared_ptr<const WindowWallField> field;
+            std::map<std::pair<double, double>, std::pair<double, double>> fieldPerPoint;
+        };
+    private:
+        std::shared_ptr<WindowWallFieldCache> _windowWallFieldCache;
+    public:
+        void set_window_wall_field_cache(std::shared_ptr<WindowWallFieldCache> cache) { _windowWallFieldCache = std::move(cache); }
         void set_include_round_turn_eddy_reaction(bool value) { _includeRoundTurnEddyReaction = value; }
+        void set_return_net_mmf_on_window_walls(bool value) { _returnNetMmfOnWindowWalls = value; }
         std::vector<Wire> _wirePerWinding;
         std::vector<double> _wireMaxOuterWidth;  // Precomputed for performance
         std::vector<double> _wireMaxOuterHeight; // Precomputed for performance

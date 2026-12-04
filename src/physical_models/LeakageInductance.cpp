@@ -91,7 +91,8 @@ std::pair<ComplexField, double> LeakageInductance::calculate_magnetic_field(cons
     return {phasorField.inPhase, phasorField.dA};
 }
 
-LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding) {
+LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding,
+                                                                                    bool returnNetMmfOnWindowWalls) {
 
     auto harmonics = operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value();
     auto frequency = harmonics.get_frequencies()[harmonicIndex];
@@ -145,6 +146,10 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
     MagneticField magneticField(settings.get_leakage_inductance_magnetic_field_strength_model(), MagneticFieldStrengthFringingEffectModels::ROSHEN);
     // Leakage is the magnetostatic field of the turns' nominal currents (as OMFEM's leakage solve): no eddy reaction.
     magneticField.set_include_round_turn_eddy_reaction(false);
+    magneticField.set_return_net_mmf_on_window_walls(returnNetMmfOnWindowWalls);
+    if (returnNetMmfOnWindowWalls) {
+        magneticField.set_window_wall_field_cache(_windowWallFieldCache);
+    }
 
     std::vector<int8_t> currentDirectionPerWinding;
     for (size_t windingIndex = 0; windingIndex < magnetic.get_coil().get_functional_description().size(); ++windingIndex) {
@@ -499,7 +504,9 @@ double LeakageInductance::calculate_leakage_field_energy(Magnetic magnetic, cons
         return calculate_toroidal_leakage_energy(magnetic, peakCurrents).energy;
     }
 
-    auto magneticFieldResult = calculate_magnetic_field_phasor(operatingPoint, magnetic, 0, 1, harmonicIndex, directions);
+    // ABT #2758: a winding driven alone (or any excitation whose ampere-turns do not balance) puts a net current in the
+    // window, which the conductors' image lattice cannot hold; the walls return it where the core drops it.
+    auto magneticFieldResult = calculate_magnetic_field_phasor(operatingPoint, magnetic, 0, 1, harmonicIndex, directions, returns_net_mmf_on_window_walls(magnetic));
     ComplexField field = magneticFieldResult.inPhase;
     double dA = magneticFieldResult.dA;
 
@@ -509,12 +516,31 @@ double LeakageInductance::calculate_leakage_field_energy(Magnetic magnetic, cons
     return energy;
 }
 
+bool LeakageInductance::returns_net_mmf_on_window_walls(Magnetic& magnetic) {
+    auto& core = magnetic.get_mutable_core();
+    auto family = core.get_shape_family();
+    if (family == CoreShapeFamily::T || family == CoreShapeFamily::DRUM) {
+        return false;
+    }
+    if (core.get_winding_windows().size() != 1 || ReluctanceNetwork::has_non_main_placement(magnetic)) {
+        return false;
+    }
+    return magnetic.get_mutable_coil().resolve_bobbin().get_winding_window_shape() == WindingWindowShape::RECTANGULAR;
+}
+
 std::vector<std::vector<double>> LeakageInductance::calculate_leakage_inductance_matrix(Magnetic magnetic, double frequency, size_t harmonicIndex) {
     size_t numberWindings = magnetic.get_coil().get_functional_description().size();
     if (numberWindings == 0) {
         throw InvalidInputException(ErrorCode::COIL_INVALID_TURNS,
             "Cannot calculate leakage inductance matrix: no windings defined");
     }
+
+    // The wall field of a net MMF is geometry only: every excitation below shares it (released on return).
+    _windowWallFieldCache = std::make_shared<MagneticField::WindowWallFieldCache>();
+    struct ReleaseCache {
+        std::shared_ptr<MagneticField::WindowWallFieldCache>& cache;
+        ~ReleaseCache() { cache.reset(); }
+    } releaseCache{_windowWallFieldCache};
 
     // Self-leakage energies W(e_a): excite a single winding with the unit reference current.
     std::vector<double> selfEnergy(numberWindings);

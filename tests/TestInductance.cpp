@@ -1179,3 +1179,52 @@ TEST_CASE("Test_Toroid_Sector_Winding_Self_Inductance_Is_Placement_Independent",
 
     settings.reset();
 }
+
+// ABT #2758. A winding driven alone puts a net current in the window, which the conductors' image lattice cannot hold:
+// the truncated lattice is centred on the window's corner, so the self-leakage depended on where a winding sat. On an
+// ungapped ETD 49 with two outer windings that mirror each other turn for turn about the window's mid-height (26 turns
+// each, 65 between them), main read Λ_11 = 105 uH against Λ_33 = 24.5 uH. The window's net MMF is now returned on the
+// walls, so mirror-image windings have the same self-leakage.
+TEST_CASE("Test_Leakage_Matrix_Mirrored_Windings_Have_Equal_Self_Leakage", "[physical-model][inductance][leakage-inductance]") {
+    settings.reset();
+    std::ifstream masFile(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "etd49_mirrored_outer_windings.json"));
+    REQUIRE(masFile.good());
+    json masJson = json::parse(masFile);
+    OpenMagnetics::Magnetic magnetic(masJson["magnetic"]);
+
+    auto leakage = LeakageInductance().calculate_leakage_inductance_matrix(magnetic, 10e3);
+    REQUIRE(leakage.size() == 3);
+    CHECK_THAT(leakage[0][0], WithinRel(leakage[2][2], 0.02));
+    // The mutual leakage with the middle winding sits near zero (-3.7 and -4.6 uH), so it is compared on the scale of
+    // the self-leakage: main read 92.1 against -8.9 uH.
+    CHECK_THAT(leakage[0][1], WithinAbs(leakage[2][1], 0.02 * leakage[0][0]));
+
+    auto inductance = Inductance().calculate_inductance_matrix_values(magnetic, 10e3);
+    CHECK_THAT(inductance[0][0], WithinRel(inductance[2][2], 0.005));
+    CHECK_THAT(inductance[0][1], WithinRel(inductance[2][1], 0.005));
+    settings.reset();
+}
+
+// ABT #2758. Prototype 5 of Neusser et al., "Inductance matrix of multi-winding transformers" (IEEE TPEL, accepted
+// 2026), Tables II-IV: PQ 32/20 N87, 0.58 mm centre gap, windings of 38 (two series blocks), 26 (two series blocks)
+// and 7 turns, every block at the paper's position. Measured matrix (Table IV), uH: L11 489.22, L22 232.54,
+// L33 18.20, L12 335.97, L13 90.27, L23 62.84. Main read every element 6-9 % high (the self-leakage of a winding
+// driven alone held a spurious field and the magnetizing term counted the gap's fringing on top); the paper's own
+// model is 2.5-4.3 % high. Now 0.1-1.6 %.
+TEST_CASE("Test_Inductance_Matrix_Neusser_Prototype_5_Against_Measurement", "[physical-model][inductance][leakage-inductance]") {
+    settings.reset();
+    std::ifstream masFile(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "neusser_pq32_three_windings.json"));
+    REQUIRE(masFile.good());
+    json masJson = json::parse(masFile);
+    OpenMagnetics::Magnetic magnetic(masJson["magnetic"]);
+
+    auto inductance = Inductance().calculate_inductance_matrix_values(magnetic, 10e3);
+    REQUIRE(inductance.size() == 3);
+    const double measured[3][3] = {{489.22e-6, 335.97e-6, 90.27e-6}, {335.97e-6, 232.54e-6, 62.84e-6}, {90.27e-6, 62.84e-6, 18.20e-6}};
+    for (size_t i = 0; i < 3; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+            CHECK_THAT(inductance[i][j], WithinRel(measured[i][j], 0.04));
+        }
+    }
+    settings.reset();
+}
