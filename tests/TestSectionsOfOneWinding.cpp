@@ -8,6 +8,10 @@
 #include "support/Utils.h"
 #include "TestingUtils.h"
 #include "json.hpp"
+#include "constructive_models/Bobbin.h"
+#include "constructive_models/Core.h"
+#include <functional>
+#include <optional>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -215,6 +219,88 @@ TEST_CASE("Test_Coil_Sections_Interleaved_Two_Windings_Even", "[constructive-mod
         CHECK(wound_turns_per_section(realCoil) == std::vector<size_t>{16, 16, 15, 15});
         CHECK(realCoil.are_turns_inside_winding_window());
         CHECK(realCoil.judge_copper_overlaps().empty());
+    }
+    settings.reset();
+}
+
+
+namespace {
+
+// The code of the CoilException `wind` throws, or nullopt when it returns.
+std::optional<OpenMagnetics::ErrorCode> wind_error(const std::function<void()>& wind) {
+    try {
+        wind();
+    } catch (const OpenMagnetics::CoilException& e) {
+        return e.code();
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+// ABT #2908: Henry's Shasta design -- EP 30 in TDK H5C3, ungapped, 15 turns of "Litz 105x0.08 - Grade 1 - Single
+// Served" and a one-turn "Foil 0.2" secondary -- in an interleaved P-S-P-S pattern ({0, 1} twice) gives the one-turn
+// secondary two sections, the second of which can hold no turn. That coil cannot be built, and MKF says so as it says
+// any coil does not fit: wind returns false, with the reason in get_last_fit_failure. Before, the split by wire area (the proportions Henry winds with) threw
+// COIL_NOT_PROCESSED from the whole-layer re-split ("The section shares of this split do not match winding Secondary
+// 0's 2 sections"), and other splits returned false having placed no turn at all.
+TEST_CASE("Test_Abt2908_One_Turn_Foil_In_Two_Sections_Is_A_Winding_Refusal", "[constructive-model][coil][abt2908]") {
+    settings.reset();
+    settings.set_coil_litz_deformation(true);  // as Henry winds
+    json coreJson = {{"name", "EP 30 TDK H5C3 ungapped"},
+                     {"functionalDescription",
+                      {{"type", "two-piece set"}, {"shape", "EP 30"}, {"material", "TDK H5C3"}, {"gapping", json::array()}, {"numberStacks", 1}}}};
+    OpenMagnetics::Core core(coreJson);
+    json coilJson = {{"bobbin", "Dummy"},
+                     {"functionalDescription",
+                      {{{"name", "Primary"}, {"numberTurns", 15}, {"numberParallels", 1}, {"isolationSide", "primary"},
+                        {"wire", "Litz 105x0.08 - Grade 1 - Single Served"}},
+                       {{"name", "Secondary 0"}, {"numberTurns", 1}, {"numberParallels", 1}, {"isolationSide", "secondary"},
+                        {"wire", "Foil 0.2"}}}}};
+    // The foil is cut to the window by a plain wind first (Henry winds its arrangements on the completed coil, whose
+    // foil carries that cut height).
+    OpenMagnetics::Coil sequential(coilJson, false);
+    sequential.set_bobbin(OpenMagnetics::Bobbin::create_quick_bobbin(core));
+    REQUIRE(sequential.wind());
+    REQUIRE(sequential.resolve_wire(1).get_conducting_height());
+
+    OpenMagnetics::Coil coil;
+    coil.set_bobbin(sequential.get_bobbin());
+    coil.set_functional_description(sequential.get_functional_description());
+    const auto proportions = coil.get_proportion_per_winding_based_on_wires();
+    // The split that threw COIL_NOT_PROCESSED (0.833 / 0.167 on 8ddb415a), and splits that returned false with no turn.
+    for (const auto& split : {proportions, std::vector<double>{0.5, 0.5}, std::vector<double>{0.9, 0.1}, std::vector<double>{0.8, 0.2}}) {
+        INFO("split " << split[0] << " / " << split[1]);
+        OpenMagnetics::Coil attempt = coil;
+        bool wound = true;
+        auto code = wind_error([&] { wound = attempt.wind(split, {0, 1}, 2); });
+        CHECK_FALSE(code.has_value());
+        CHECK(code != std::optional<OpenMagnetics::ErrorCode>(OpenMagnetics::ErrorCode::COIL_NOT_PROCESSED));
+        CHECK_FALSE(wound);
+        CHECK_FALSE(attempt.get_last_fit_failure().empty());
+    }
+    // The same design in sections its turns can fill still winds.
+    OpenMagnetics::Coil sandwich = coil;
+    CHECK_FALSE(wind_error([&] { sandwich.wind(proportions, {0, 1}, 1); }).has_value());
+    settings.reset();
+}
+
+// The rule is the winding's, not the foil's or the window's: a 1-turn round-wire winding in two sections on a
+// roomy ETD 34 bobbin and on a toroid (the round-window section winder) is refused the same way: wind returns false
+// with a reason. Before, both returned false with no turn placed and no reason.
+TEST_CASE("Test_Abt2908_One_Turn_In_Two_Sections_Bobbin_And_Toroid", "[constructive-model][coil][abt2908]") {
+    for (std::string shape : {"ETD 34/17/11", "T 40/24/16"}) {
+        for (auto orientation : {WindingOrientation::OVERLAPPING, WindingOrientation::CONTIGUOUS}) {
+            INFO(shape << (orientation == WindingOrientation::CONTIGUOUS ? " contiguous" : " overlapping"));
+            settings.reset();
+            auto coil = OpenMagneticsTesting::get_quick_coil({10, 1}, {1, 1}, shape, 1, orientation);
+            bool wound = true;
+            auto code = wind_error([&] { wound = coil.wind({0, 1}, 2); });
+            CHECK_FALSE(code.has_value());
+            CHECK(code != std::optional<OpenMagnetics::ErrorCode>(OpenMagnetics::ErrorCode::COIL_NOT_PROCESSED));
+            CHECK_FALSE(wound);
+            CHECK_FALSE(coil.get_last_fit_failure().empty());
+        }
     }
     settings.reset();
 }

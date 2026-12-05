@@ -18461,6 +18461,26 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
                                      slotRelativeProportion, slotAbsolutePhysicalTurns);
 }
 
+// ABT #2908: a section of a winding holds at least one of its turns. A pattern that gives a winding more
+// sections than its turns can fill (one turn of foil in P-S-P-S: its second section gets none) is not a coil
+// anyone can build, and nothing downstream can lay it out: the plain wind placed no turn at all and returned
+// false with no reason, and the whole-layer re-split (get_proportion_per_winding_for_whole_layers), which
+// skips an empty section, recorded one share for the winding's two sections and get_ordered_sections threw
+// COIL_NOT_PROCESSED on the mismatch. It is MKF's refusal to wind the coil, as real winding already says for
+// a section left without a turn (redistribute_section_turns_for_blocking, ABT #2740). Like any other coil that
+// does not fit, the winder returns false with this reason in _lastFitFailure (a caller deciding on fit reads the
+// bool, never the text).
+static std::optional<std::string> section_without_turns(const std::string& windingName, uint64_t physicalTurnsThisSection, size_t sectionOrdinal,
+                                                         size_t numberSections, uint64_t windingTurns, uint64_t windingParallels) {
+    if (physicalTurnsThisSection > 0) {
+        return std::nullopt;
+    }
+    return std::string("Winding '" + windingName + "' has " + std::to_string(windingTurns) + " turn" + (windingTurns == 1 ? "" : "s") +
+                            " of " + std::to_string(windingParallels) + " parallel" + (windingParallels == 1 ? "" : "s") +
+                            " for the " + std::to_string(numberSections) + " sections the pattern gives it, so its section " +
+                            std::to_string(sectionOrdinal) + " would hold no turn");
+}
+
 double get_area_used_in_wires(OpenMagnetics::Wire wire, uint64_t physicalTurns) {
     // The footprint each turn takes: OD x OD for a round bundle, and for a flattened litz one
     // (ABT #1531) its oval's width x height -- the getters return both.
@@ -23503,6 +23523,12 @@ bool Coil::wind_by_rectangular_sections(std::vector<double> proportionPerWinding
                 for (size_t parallelIndex = 0; parallelIndex < sectionParallelsProportion.size(); ++parallelIndex) {
                     physicalTurnsThisSection += uint64_t(std::llround(sectionParallelsProportion[parallelIndex] * double(get_number_turns(windingIndex, parallelIndex))));
                 }
+                if (auto emptySection = section_without_turns(get_name(windingIndex), physicalTurnsThisSection, currentSectionPerWinding[windingIndex],
+                                                              numberSectionsPerWinding[windingIndex], get_number_turns(windingIndex),
+                                                              get_number_parallels(windingIndex))) {
+                    _lastFitFailure = *emptySection;
+                    return false;
+                }
 
                 partialWinding.set_parallels_proportion(sectionParallelsProportion);
 
@@ -24129,6 +24155,12 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
 
                 std::vector<double> sectionParallelsProportion = parallelsProportions.second;
                 uint64_t physicalTurnsThisSection = parallelsProportions.first;
+                if (auto emptySection = section_without_turns(get_name(windingIndex), physicalTurnsThisSection, currentSectionPerWinding[windingIndex],
+                                                              numberSectionsPerWinding[windingIndex], get_number_turns(windingIndex),
+                                                              get_number_parallels(windingIndex))) {
+                    _lastFitFailure = *emptySection;
+                    return false;
+                }
 
                 double marginAngle0 = 0;
                 double marginAngle1 = 0;
