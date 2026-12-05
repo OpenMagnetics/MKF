@@ -1392,6 +1392,13 @@ class Coil : public MAS::Coil {
         std::optional<Inputs> _inputs;
         std::map<std::string, CoilAlignment> _turnsAlignmentPerSection;
         std::map<std::string, WindingOrientation> _layersOrientationPerSection;
+        // ABT #2899: the number of layers the user FORCED on a section, by section name. wind_by_sections
+        // writes it onto the section it builds as section.numberLayers and apply_custom_section_rects keeps
+        // it on a drawn rect, so every wind honours it (wind_by_layers sizes the section to hold it).
+        std::map<std::string, size_t> _numberLayersPerSection;
+        // True while wind_by_layers winds a virtualized (woundWith) description, whose sections are put back
+        // afterwards: a section resized there for its forced layers would be lost, so it is refused instead.
+        bool _windingVirtualizedLayers = false;
         // ABT #1531: per litz winding, the oval footprint {width, height} a flattened wind laid it at
         // and its k. get_wires() and resolve_wire(index) hand the footprint to the wire.
         std::map<size_t, std::pair<double, double>> _litzWoundFootprintPerWinding;
@@ -1650,6 +1657,18 @@ class Coil : public MAS::Coil {
             double availableWidth, const std::vector<Wire>& wirePerWinding);
         bool wind_by_round_sections(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions);
         bool wind_by_rectangular_layers();
+        // ABT #2899: grows a section forced to N layers (section.numberLayers) until it holds them, within its
+        // group's rect; refuses with COIL_FORCED_LAYERS_DO_NOT_FIT when even that cannot. True when it resized.
+        bool fit_section_to_forced_layers(Section& section, size_t windingIndex, uint64_t physicalTurnsInSection,
+                                          uint64_t parallelsInSection, const Wire& wire);
+        // ABT #2899: the toroid sibling of fit_section_to_forced_layers: grows a section forced to N rings (its
+        // angle within its group, its depth within the window) until the rings hold its turns, and returns whether
+        // it resized plus the turns each of the N rings takes. Refuses with COIL_FORCED_LAYERS_DO_NOT_FIT when even
+        // the window cannot hold them.
+        std::pair<bool, std::vector<int64_t>> fit_round_section_to_forced_layers(Section& section, size_t windingIndex,
+                                                                                uint64_t physicalTurnsInSection, const Wire& wire,
+                                                                                double windingWindowRadialHeight,
+                                                                                const std::vector<int64_t>* blockedSlotsPerLayer);
         bool wind_by_round_layers();
         bool wind_by_rectangular_turns();
         bool wind_by_round_turns();
@@ -2054,6 +2073,14 @@ class Coil : public MAS::Coil {
         void restore_layers_orientation_per_section(std::map<std::string, WindingOrientation> perSection) {
             _layersOrientationPerSection = std::move(perSection);
         }
+        // ABT #2899 (Alf, 2026-12-05): a STORED design keeps the layer count its sections were forced to: every
+        // conduction section that states numberLayers is wound in exactly that many layers, as if
+        // set_number_layers had been called for it. Keyed by the wound name, as the orientations above; counts
+        // already forced win. Returns the map as it was before, for the caller to restore after its wind.
+        std::map<std::string, size_t> preload_number_layers_from_stored_sections();
+        void restore_number_layers_per_section(std::map<std::string, size_t> perSection) {
+            _numberLayersPerSection = std::move(perSection);
+        }
         // ABT #1487 (R5, Alf 2026-09-29): MKF sizes sections by need when it CREATES a design, but a
         // STORED design's section heights (a customer may have corrected them) are kept when
         // magnetic_autocomplete re-winds it for real winding. Records, by section name, the stored
@@ -2161,6 +2188,15 @@ class Coil : public MAS::Coil {
         void set_layers_orientation(WindingOrientation layersOrientation, std::optional<std::string> sectionName = std::nullopt);
         void set_turns_alignment(CoilAlignment turnsAlignment, std::optional<std::string> sectionName = std::nullopt);
         void set_section_alignment(CoilAlignment sectionAlignment);
+        // ABT #2899: force the number of layers of the section named sectionName (MAS section.numberLayers).
+        // Every later wind lays that section in exactly numberLayers layers, resizing the section within its
+        // winding window when the layers do not fit it, and refusing with COIL_FORCED_LAYERS_DO_NOT_FIT when
+        // even the window cannot hold them. Zero layers is not a layer count and throws.
+        void set_number_layers(size_t numberLayers, const std::string& sectionName);
+        // Forget the forced count of one section, or of every section when no name is given.
+        void clear_number_layers(std::optional<std::string> sectionName = std::nullopt);
+        std::optional<size_t> get_forced_number_layers(const std::string& sectionName) const;
+        const std::map<std::string, size_t>& get_forced_number_layers_per_section() const { return _numberLayersPerSection; }
 
         WindingOrientation get_winding_orientation();
         WindingOrientation get_layers_orientation(std::optional<std::string> sectionName = std::nullopt) const;

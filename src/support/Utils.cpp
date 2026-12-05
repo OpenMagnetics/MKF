@@ -3297,6 +3297,13 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
     if (!configuration.contains("layersOrientation")) {
         layersOrientationGuard.before = magnetic.get_mutable_coil().preload_layers_orientation_from_stored_sections();
     }
+    // ABT #2899 (Alf, 2026-12-05): a stored design keeps the layer count its sections were forced to
+    // (sections[].numberLayers), as it keeps their orientation above; only for THIS wind, like the orientations.
+    struct NumberLayersGuard {
+        Coil& coil;
+        std::map<std::string, size_t> before;
+        ~NumberLayersGuard() { coil.restore_number_layers_per_section(before); }
+    } numberLayersGuard{magnetic.get_mutable_coil(), magnetic.get_mutable_coil().preload_number_layers_from_stored_sections()};
     if (configuration.contains("turnsAlignment")) {
         // Read FROM the configuration, as layersOrientation above: this was to_json(configuration[...],
         // value), which writes the SPREAD seed into the configuration, so every requested alignment
@@ -3461,6 +3468,14 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
                         throw CoilException(ErrorCode::COIL_WINDING_ERROR,
                             "Stated section '" + stated.get_name() + "' has no counterpart '" + woundName +
                             "' in the wound coil, so its rect was not kept");
+                    }
+                    // ABT #2899 (Alf, 2026-12-04): a stated section forced to more layers than its rect holds is
+                    // grown to hold them, never shrunk (and moved only as far as the window needs), so that one
+                    // is kept when it is no smaller than the stated rect along either axis.
+                    if (stated.get_number_layers() &&
+                        found->get_dimensions()[0] >= stated.get_dimensions()[0] - 1e-12 &&
+                        found->get_dimensions()[1] >= stated.get_dimensions()[1] - 1e-12) {
+                        continue;
                     }
                     for (size_t axis = 0; axis < 2; ++axis) {
                         if (std::abs(found->get_coordinates()[axis] - stated.get_coordinates()[axis]) > 1e-12 ||
