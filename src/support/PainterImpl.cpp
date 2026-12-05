@@ -512,9 +512,13 @@ void Painter::paint_rectangular_wire(double xCoordinate, double yCoordinate, Wir
 // too: a printed trace is a spiral on its board, and its -x crossing is not its +x one reflected;
 // MKF's turn data gives only the +x one. A section in a window of a LATERAL column wraps that
 // column, not the main one, and is left out (its turns state their second crossing themselves).
+bool Painter::draws_whole_section() {
+    return settings.get_coil_use_real_winding_geometry() || settings.get_painter_whole_section();
+}
+
 std::set<std::string> Painter::sections_wound_round_the_main_column(Magnetic& magnetic) {
     std::set<std::string> names;
-    if (!settings.get_coil_use_real_winding_geometry()) {
+    if (!draws_whole_section()) {
         return names;
     }
     auto& coil = magnetic.get_mutable_coil();
@@ -546,6 +550,50 @@ std::set<std::string> Painter::sections_wound_round_the_main_column(Magnetic& ma
         }
     }
     return names;
+}
+
+std::map<size_t, std::vector<double>> Painter::far_crossings_round_the_main_column(Coil& coil, const std::set<std::string>& mainColumnSections) {
+    std::map<size_t, std::vector<double>> farCrossingByTurn;
+    if (mainColumnSections.empty()) {
+        return farCrossingByTurn;
+    }
+    if (!coil.get_turns_description()) {
+        throw CoilNotProcessedException("Painter: the whole-section view needs the turns");
+    }
+    const auto turns = coil.get_turns_description().value();
+    // ABT #2257 (Alf, 2026-11-04): under real winding the far crossings are the conductor's REVOLUTIONS half way round,
+    // from MKF's own turn geometry, keyed by the station each revolution leaves.
+    std::map<size_t, std::vector<double>> revolutionByStation;
+    const bool realWinding = settings.get_coil_use_real_winding_geometry();
+    if (realWinding) {
+        for (const auto& revolution : coil.get_revolutions_at_half_path()) {
+            revolutionByStation[revolution.fromTurn] = revolution.coordinates;
+        }
+    }
+    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+        const auto& turn = turns[turnIndex];
+        // A turn that states its second crossing itself (additionalCoordinates) is drawn from it.
+        if (turn.get_additional_coordinates()) {
+            continue;
+        }
+        if (!turn.get_section()) {
+            throw CoilNotProcessedException("Painter: turn '" + turn.get_name() + "' names no section, so the whole-section view cannot tell which column it wraps");
+        }
+        if (!mainColumnSections.contains(turn.get_section().value())) {
+            continue;
+        }
+        if (realWinding) {
+            const auto revolution = revolutionByStation.find(turnIndex);
+            if (revolution != revolutionByStation.end()) {
+                farCrossingByTurn[turnIndex] = {-revolution->second[0], revolution->second[1]};
+            }
+        }
+        else {
+            // ABT #2747: an ideal turn is a ring about the main column (axis x = 0): it crosses -x at its own height.
+            farCrossingByTurn[turnIndex] = {-turn.get_coordinates()[0], turn.get_coordinates()[1]};
+        }
+    }
+    return farCrossingByTurn;
 }
 
 bool Painter::wraps_the_main_column(const std::set<std::string>& mainColumnSections, const std::optional<std::string>& section,
@@ -951,15 +999,8 @@ void Painter::paint_two_piece_set_coil_turns(Magnetic magnetic, bool skipMarginA
 
     auto turns = coil.get_turns_description().value();
     const auto mainColumnSections = sections_wound_round_the_main_column(magnetic);
-    // ABT #2257 (Alf, 2026-11-04): the far crossings, drawn at -x, are the conductor's REVOLUTIONS
-    // half way round, from MKF's own turn geometry (Coil::get_revolutions_at_half_path), keyed by the
-    // station each revolution leaves.
-    std::map<size_t, std::vector<double>> farCrossingByStation;
-    if (!mainColumnSections.empty()) {
-        for (const auto& revolution : coil.get_revolutions_at_half_path()) {
-            farCrossingByStation[revolution.fromTurn] = revolution.coordinates;
-        }
-    }
+    // The far crossings, drawn at -x (far_crossings_round_the_main_column).
+    const auto farCrossingByTurn = far_crossings_round_the_main_column(coil, mainColumnSections);
 
     auto shapes = _root.add_child<SVG::Group>();
 
@@ -1051,14 +1092,10 @@ void Painter::paint_two_piece_set_coil_turns(Magnetic magnetic, bool skipMarginA
         // the column (Coil::get_revolutions_at_half_path). The far crossing of a revolution round the
         // main column (axis x = 0) is that point reflected to -x. A turn that already states its second
         // crossing (additionalCoordinates) is drawn from that below instead.
-        if (!turns[i].get_additional_coordinates() && !mainColumnSections.empty()) {
-            if (!turns[i].get_section()) {
-                throw CoilNotProcessedException("Painter: turn '" + turns[i].get_name() + "' names no section, so the whole-magnetic view cannot tell which column it wraps");
-            }
-            const auto farCrossing = farCrossingByStation.find(i);
-            if (mainColumnSections.contains(turns[i].get_section().value()) && farCrossing != farCrossingByStation.end()) {
-                paintTurnAt(-farCrossing->second[0], farCrossing->second[1], turns[i].get_name() + " (far side)");
-            }
+        // ABT #2747: with ideal winding and painterWholeSection, the far crossing is the turn's own reflected about x = 0.
+        const auto farCrossing = farCrossingByTurn.find(i);
+        if (farCrossing != farCrossingByTurn.end()) {
+            paintTurnAt(farCrossing->second[0], farCrossing->second[1], turns[i].get_name() + " (far side)");
         }
 
         // Second cross-section crossing (multi-column winding): a turn intersects the
@@ -1447,8 +1484,8 @@ void Painter::paint_two_piece_set_bobbin(Magnetic magnetic) {
         if (fullMainLegDrawn) {
             addBobbinPolygon(mirrorSideOf(bobbinPoints));
         }
-        else if (settings.get_coil_use_real_winding_geometry()) {
-            // Alf, 2026-10-27: under real winding the whole magnetic is drawn. The bobbin wraps its
+        else if (draws_whole_section()) {
+            // Alf, 2026-10-27: under real winding (ABT #2747: or painterWholeSection) the whole magnetic is drawn. The bobbin wraps its
             // column all round (one column width, wall and column thickness and winding window for
             // the whole former), so its -x half is the same section across the bobbin's own axis.
             addBobbinPolygon(reflectAcross(bobbinPoints, bobbinCoordinates[0]));
@@ -1663,7 +1700,7 @@ void Painter::paint_two_piece_set_core(Core core) {
     // column's width, height and gaps. C/U/UR/UT already draw their whole core.
     const bool wholeCoreDrawn = mirrorLeftHalf || family == MAS::CoreShapeFamily::C || family == MAS::CoreShapeFamily::U ||
                                 family == MAS::CoreShapeFamily::UR || family == MAS::CoreShapeFamily::UT;
-    if (settings.get_coil_use_real_winding_geometry() && !wholeCoreDrawn) {
+    if (draws_whole_section() && !wholeCoreDrawn) {
         if (mainColumn.get_coordinates()[0] != 0) {
             throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
                 "Painter: the whole-magnetic view draws the -x half about the main column's axis, but the main column sits at x = " +
@@ -2054,7 +2091,7 @@ void Painter::paint_piece_and_plate_core(Core core) {
 
     // The -x half, as paint_two_piece_set_core does: with per-column winding windows, or under real
     // winding (the whole magnetic), from the lateral column nearest -x. A U piece is already whole.
-    bool drawLeftHalf = !uShaped && (processedDescription.get_winding_windows().size() > 1 || settings.get_coil_use_real_winding_geometry());
+    bool drawLeftHalf = !uShaped && (processedDescription.get_winding_windows().size() > 1 || draws_whole_section());
     if (drawLeftHalf) {
         if (mainColumn.get_coordinates()[0] != 0) {
             throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
@@ -2086,7 +2123,7 @@ void Painter::paint_drum_family_core(Core core) {
     auto shapes = _root.add_child<SVG::Group>();
     // Alf, 2026-10-27: under real winding the whole magnetic is drawn. These bodies are solids of
     // revolution given by radii (the shape letters), so the -x half is the same radii at -x.
-    const bool wholeBodyDrawn = settings.get_coil_use_real_winding_geometry();
+    const bool wholeBodyDrawn = draws_whole_section();
     auto addRectangle = [&](double innerRadius, double outerRadius, double bottom, double top) {
         std::vector<SVG::Point> points = {
             {innerRadius, bottom}, {outerRadius, bottom}, {outerRadius, top}, {innerRadius, top}};
@@ -2365,6 +2402,10 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
     // leakage model (calculate_toroidal_magnetic_field), which covers the bore, the ferrite and the
     // outside. An inputField is painted as given, toroid or not.
     ComplexField field = inputField ? inputField.value() : calculate_magnetic_field(operatingPoint, magnetic, harmonicIndex);
+    // ABT #2747: under painterWholeSection (or real winding) the geometry is drawn whole, but the field only where the
+    // field step computes it. On a single-window core that is the +x window: the field step's frame is that window
+    // (CoilMesherCenterModel images every turn there), so it has no H of its own for the -x window, and a reflected
+    // copy of the +x one is not drawn in its place.
 
     // |H| (peak of the harmonic), or log10 |H|. A zero field has log10 = -inf, which is the bottom
     // of the scale (get_color clamps it); it is left out of the percentiles only.
@@ -2508,13 +2549,14 @@ void Painter::paint_core_flux_density(Magnetic magnetic, OperatingPoint operatin
     };
 
     // The Painter draws a symmetric two-piece set from its main column's axis out, and its -x half too when the
-    // winding windows are per column or the real winding is drawn: the map's cells are that +x half, mirrored here.
+    // winding windows are per column or the whole section is drawn (real winding, or painterWholeSection, ABT #2747): the
+    // map's cells are that +x half, mirrored here.
     auto family = core.get_shape_family();
     bool toroid = family == CoreShapeFamily::T;
     const bool drawnWhole = family == CoreShapeFamily::U || family == CoreShapeFamily::UR || family == CoreShapeFamily::UT ||
                             family == CoreShapeFamily::C || family == CoreShapeFamily::UI || family == CoreShapeFamily::DRUM_PLATE;
     bool mirror = !toroid && !drawnWhole &&
-                  (core.get_processed_description()->get_winding_windows().size() > 1 || settings.get_coil_use_real_winding_geometry());
+                  (core.get_processed_description()->get_winding_windows().size() > 1 || draws_whole_section());
 
     auto group = _root.add_child<SVG::Group>();
     auto saturatedGroup = _root.add_child<SVG::Group>();

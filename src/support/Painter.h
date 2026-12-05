@@ -493,9 +493,16 @@ class Painter : public PainterInterface {
     // between the below-core returns and the over-core runs.
     void paint_toroidal_turn_connections(Magnetic magnetic, bool below);
     void paint_two_piece_set_margin(Magnetic magnetic);
-    // Alf, 2026-10-27: real winding draws the whole magnetic. The sections round the main column
-    // (drawn at -x as well); empty unless real winding is on.
+    // Alf, 2026-10-27: real winding draws the whole magnetic; ABT #2747: so does the painterWholeSection
+    // setting, with ideal winding too. True when the -x half is drawn.
+    static bool draws_whole_section();
+    // The sections round the main column (drawn at -x as well); empty unless draws_whole_section().
     std::set<std::string> sections_wound_round_the_main_column(Magnetic& magnetic);
+    // The -x crossing of every turn round the main column, keyed by turn index, already at -x: under real winding the
+    // revolution half way round (Coil::get_revolutions_at_half_path), with ideal winding the turn's +x crossing
+    // reflected about the main column's axis (an ideal coil is a solid of revolution about it). Empty when
+    // mainColumnSections is.
+    static std::map<size_t, std::vector<double>> far_crossings_round_the_main_column(Coil& coil, const std::set<std::string>& mainColumnSections);
     static bool wraps_the_main_column(const std::set<std::string>& mainColumnSections, const std::optional<std::string>& section,
                                       const std::string& what);
     void paint_toroidal_margin(Magnetic magnetic);

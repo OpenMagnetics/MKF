@@ -29,6 +29,7 @@
 #include <thread>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 using namespace MAS;
 using namespace OpenMagnetics;
@@ -6160,6 +6161,245 @@ namespace {
                 CHECK(turns[revolution.fromTurn].get_layer().value() == turns[revolution.toTurn].get_layer().value());
                 CHECK_THAT(revolution.coordinates[1], Catch::Matchers::WithinAbs((fromStation[1] + toStation[1]) / 2, 1e-12));
                 CHECK_THAT(revolution.coordinates[0], Catch::Matchers::WithinAbs((fromStation[0] + toStation[0]) / 2, 1e-12));
+            }
+        }
+        settings.reset();
+    }
+
+    // ABT #2747 (Design flow P8, "Painter draws whole sections"): with painterWholeSection on, the XY view shows the
+    // whole cross-section with IDEAL winding too, the -x half as well as the +x one: the ferrite and bobbin of the -x
+    // half, and every turn round the main column at its far crossing, the turn's own +x crossing reflected about the
+    // main column's axis (an ideal coil is a solid of revolution about it). Off, the +x half as before.
+    // Design (the Test_Coil_Magnetic_Field_Basic_Painter one): PQ 26/25 3C97, 1 mm ground gap, 14 and 16 turns of
+    // Round 0.80 Grade 3, interleaved twice, overlapping sections and layers.
+    namespace whole_section {
+        OpenMagnetics::Magnetic pq_26_25_two_windings() {
+            std::vector<int64_t> numberTurns = {14, 16};
+            std::vector<int64_t> numberParallels = {1, 1};
+            std::vector<OpenMagnetics::Wire> wires;
+            wires.push_back({find_wire_by_name("Round 0.80 - Grade 3")});
+            wires.push_back({find_wire_by_name("Round 0.80 - Grade 3")});
+            auto coil = OpenMagneticsTesting::get_quick_coil(numberTurns, numberParallels, "PQ 26/25", 2, WindingOrientation::OVERLAPPING,
+                                                             WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                             CoilAlignment::INNER_OR_TOP, wires);
+            coil.delimit_and_compact();
+            OpenMagnetics::Magnetic magnetic;
+            magnetic.set_core(OpenMagneticsTesting::get_quick_core("PQ 26/25", OpenMagneticsTesting::get_ground_gap(0.001), 1, "3C97"));
+            magnetic.set_coil(coil);
+            return magnetic;
+        }
+
+        OpenMagnetics::Inputs pq_26_25_two_windings_inputs() {
+            return OpenMagnetics::Inputs::create_quick_operating_point(125000, 0.001, 25, WaveformLabel::TRIANGULAR, 2000, 0.5, 0,
+                                                                       {14.0 / 16.0});
+        }
+
+        // The most negative x among the points of every element of class `cssClass` (circle cx, rect x, polygon
+        // points), in SVG user units; +infinity when there is no such element.
+        double most_negative_x(const std::string& svg, const std::string& cssClass) {
+            double minimum = std::numeric_limits<double>::infinity();
+            const std::regex element("<(circle|rect|polygon)\\b[^>]*>");
+            const std::regex number("-?[0-9]+(\\.[0-9]+)?([eE]-?[0-9]+)?");
+            for (auto it = std::sregex_iterator(svg.begin(), svg.end(), element); it != std::sregex_iterator(); ++it) {
+                const std::string tag = it->str();
+                if (tag.find("class=\"" + cssClass + "\"") == std::string::npos) {
+                    continue;
+                }
+                std::smatch m;
+                if (it->str(1) == "circle" && std::regex_search(tag, m, std::regex("cx=\"([^\"]+)\""))) {
+                    minimum = std::min(minimum, std::stod(m.str(1)));
+                }
+                else if (it->str(1) == "rect" && std::regex_search(tag, m, std::regex(" x=\"([^\"]+)\""))) {
+                    minimum = std::min(minimum, std::stod(m.str(1)));
+                }
+                else if (it->str(1) == "polygon" && std::regex_search(tag, m, std::regex("points=\"([^\"]+)\""))) {
+                    const std::string points = m.str(1);
+                    bool isX = true;
+                    for (auto n = std::sregex_iterator(points.begin(), points.end(), number); n != std::sregex_iterator(); ++n) {
+                        if (isX) {
+                            minimum = std::min(minimum, std::stod(n->str()));
+                        }
+                        isX = !isX;
+                    }
+                }
+            }
+            return minimum;
+        }
+
+        struct CopperCircle {
+            double cx;
+            double cy;
+        };
+        // Every copper circle of the drawing by its title (the turn's name, "<name> (far side)" at -x).
+        std::map<std::string, CopperCircle> copper_circles(const std::string& svg) {
+            std::map<std::string, CopperCircle> circles;
+            const std::regex element("<circle\\b([^>]*)>\\s*<title>([^<]*)</title>");
+            for (auto it = std::sregex_iterator(svg.begin(), svg.end(), element); it != std::sregex_iterator(); ++it) {
+                const std::string attributes = it->str(1);
+                if (attributes.find("class=\"copper\"") == std::string::npos) {
+                    continue;
+                }
+                std::smatch cx, cy;
+                REQUIRE(std::regex_search(attributes, cx, std::regex("cx=\"([^\"]+)\"")));
+                REQUIRE(std::regex_search(attributes, cy, std::regex("cy=\"([^\"]+)\"")));
+                circles[it->str(2)] = {std::stod(cx.str(1)), std::stod(cy.str(1))};
+            }
+            return circles;
+        }
+
+        // The drawing with what changes from run to run taken out: the <style> block and every class attribute (round
+        // wires get random class names). What is left is the elements, in order, with their geometry and titles.
+        std::string drawn_geometry(std::string svg) {
+            svg = std::regex_replace(svg, std::regex("<style>[\\s\\S]*?</style>"), "");
+            svg = std::regex_replace(svg, std::regex(" class=\"[^\"]*\""), "");
+            return svg;
+        }
+    }  // namespace whole_section
+
+    TEST_CASE("Test_Painter_Whole_Section_Ideal_Winding", "[support][painter][whole-view][abt-2747]") {
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(false);
+        settings.set_painter_whole_section(true);
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        const auto turns = magnetic.get_coil().get_turns_description().value();
+
+        auto outFile = outputFilePath;
+        outFile.append("Test_Painter_Whole_Section_Ideal_Winding.svg");
+        std::filesystem::remove(outFile);
+        Painter painter(outFile);
+        painter.paint_magnetic(magnetic, PainterProjection::XY);
+        const auto svg = painter.export_svg();
+        REQUIRE(std::filesystem::exists(outFile));
+
+        const double copperMinX = whole_section::most_negative_x(svg, "copper");
+        const double bobbinMinX = whole_section::most_negative_x(svg, "bobbin");
+        const double ferriteMinX = whole_section::most_negative_x(svg, "ferrite");
+        INFO("copper " << copperMinX << " bobbin " << bobbinMinX << " ferrite " << ferriteMinX);
+        CHECK(copperMinX < 0);
+        CHECK(bobbinMinX < 0);
+        CHECK(ferriteMinX < 0);
+
+        // Every turn is crossed once more at -x, at its own height, its +x crossing reflected about x = 0.
+        const auto circles = whole_section::copper_circles(svg);
+        const double svgResolution = 0.1 + 1e-9;
+        for (const auto& turn : turns) {
+            INFO("turn " << turn.get_name());
+            REQUIRE(circles.contains(turn.get_name()));
+            REQUIRE(circles.contains(turn.get_name() + " (far side)"));
+            const auto& near = circles.at(turn.get_name());
+            const auto& far = circles.at(turn.get_name() + " (far side)");
+            CHECK(near.cx > 0);
+            CHECK_THAT(far.cx, Catch::Matchers::WithinAbs(-near.cx, svgResolution));
+            CHECK_THAT(far.cy, Catch::Matchers::WithinAbs(near.cy, svgResolution));
+        }
+        CHECK(circles.size() == 2 * turns.size());
+        settings.reset();
+    }
+
+    TEST_CASE("Test_Painter_Whole_Section_Ideal_Winding_Magnetic_Field", "[support][painter][magnetic-field-painter][whole-view][abt-2747]") {
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(false);
+        settings.set_painter_whole_section(true);
+        settings.set_painter_number_points_x(50);
+        settings.set_painter_number_points_y(100);
+        settings.set_painter_include_fringing(true);
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        auto inputs = whole_section::pq_26_25_two_windings_inputs();
+
+        auto outFile = outputFilePath;
+        outFile.append("Test_Painter_Whole_Section_Ideal_Winding_Magnetic_Field.svg");
+        std::filesystem::remove(outFile);
+        Painter painter(outFile);
+        painter.paint_magnetic_field(inputs.get_operating_point(0), magnetic);
+        painter.paint_core(magnetic);
+        painter.paint_bobbin(magnetic);
+        painter.paint_coil_turns(magnetic);
+        const auto svg = painter.export_svg();
+        REQUIRE(std::filesystem::exists(outFile));
+
+        const double copperMinX = whole_section::most_negative_x(svg, "copper");
+        const double ferriteMinX = whole_section::most_negative_x(svg, "ferrite");
+        INFO("copper " << copperMinX << " ferrite " << ferriteMinX);
+        CHECK(copperMinX < 0);
+        CHECK(ferriteMinX < 0);
+        settings.reset();
+    }
+
+    // Off (the default), the drawing is the one MKF made before painterWholeSection existed (e438c4bf), element for
+    // element: tests/testData/abt2747_whole_section_off_{basic,field}.svg hold that drawing, as drawn_geometry gives it.
+    TEST_CASE("Test_Painter_Whole_Section_Off_Is_Unchanged", "[support][painter][whole-view][abt-2747]") {
+        auto golden = [](const std::string& name) {
+            std::ifstream file(std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("testData").append(name));
+            REQUIRE(file.good());
+            return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        };
+        // Written only when MKF_WRITE_ABT2747_GOLDEN is set, to make the golden files from the unmodified painter.
+        auto writeGolden = [](const std::string& name, const std::string& geometry) {
+            if (std::getenv("MKF_WRITE_ABT2747_GOLDEN")) {
+                std::ofstream file(std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("testData").append(name));
+                file << geometry;
+            }
+        };
+        {
+            settings.reset();
+            auto magnetic = whole_section::pq_26_25_two_windings();
+            Painter painter(outputFilePath / "Test_Painter_Whole_Section_Off_Basic.svg");
+            painter.paint_magnetic(magnetic, PainterProjection::XY);
+            const auto geometry = whole_section::drawn_geometry(painter.export_svg());
+            writeGolden("abt2747_whole_section_off_basic.svg", geometry);
+            CHECK(geometry == golden("abt2747_whole_section_off_basic.svg"));
+        }
+        {
+            settings.reset();
+            settings.set_painter_number_points_x(50);
+            settings.set_painter_number_points_y(100);
+            settings.set_painter_include_fringing(true);
+            auto magnetic = whole_section::pq_26_25_two_windings();
+            auto inputs = whole_section::pq_26_25_two_windings_inputs();
+            Painter painter(outputFilePath / "Test_Painter_Whole_Section_Off_Field.svg");
+            painter.paint_magnetic_field(inputs.get_operating_point(0), magnetic);
+            painter.paint_core(magnetic);
+            painter.paint_bobbin(magnetic);
+            painter.paint_coil_turns(magnetic);
+            const auto geometry = whole_section::drawn_geometry(painter.export_svg());
+            writeGolden("abt2747_whole_section_off_field.svg", geometry);
+            CHECK(geometry == golden("abt2747_whole_section_off_field.svg"));
+        }
+        settings.reset();
+    }
+
+    // The painting time, flag off against on, for the record (ABT #2747): printed, not asserted.
+    TEST_CASE("Test_Painter_Whole_Section_Timing", "[.][support][painter][whole-view][abt-2747-timing]") {
+        auto timeOf = [](bool wholeSection, bool field) {
+            settings.reset();
+            settings.set_painter_whole_section(wholeSection);
+            settings.set_painter_number_points_x(50);
+            settings.set_painter_number_points_y(100);
+            auto magnetic = whole_section::pq_26_25_two_windings();
+            auto inputs = whole_section::pq_26_25_two_windings_inputs();
+            const size_t repetitions = field ? 5 : 20;
+            const auto start = std::chrono::steady_clock::now();
+            for (size_t repetition = 0; repetition < repetitions; ++repetition) {
+                Painter painter(outputFilePath / "Test_Painter_Whole_Section_Timing.svg");
+                if (field) {
+                    painter.paint_magnetic_field(inputs.get_operating_point(0), magnetic);
+                    painter.paint_core(magnetic);
+                    painter.paint_bobbin(magnetic);
+                    painter.paint_coil_turns(magnetic);
+                }
+                else {
+                    painter.paint_magnetic(magnetic, PainterProjection::XY);
+                }
+                painter.export_svg();
+            }
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / repetitions;
+        };
+        for (bool field : {false, true}) {
+            for (int round = 0; round < 2; ++round) {
+                const double off = timeOf(false, field);
+                const double on = timeOf(true, field);
+                std::cout << "ABT #2747 timing (" << (field ? "magnetic field" : "basic") << " paint, round " << round << "): off "
+                          << off << " ms, on " << on << " ms" << std::endl;
             }
         }
         settings.reset();

@@ -137,6 +137,8 @@ class Settings
         bool _painterLogarithmicScale = false;
         bool _painterIncludeFringing = true;
         bool _painterDrawSpacer = true;
+        // ABT #2747: draw the whole cross-section (the -x half too) with ideal winding as well. Keep in sync with reset().
+        bool _painterWholeSection = false;
         bool _painterSimpleLitz = true;
         bool _painterAdvancedLitz = false;
         std::optional<double> _painterMaximumValueColorbar = std::nullopt;
@@ -528,6 +530,11 @@ class Settings
 
         bool get_painter_draw_spacer() const;
         void set_painter_draw_spacer(bool value);
+
+        // ABT #2747: the Painter draws the WHOLE cross-section (the -x half too), also with ideal winding.
+        // Off by default: the ideal-winding drawing is the +x half, as before.
+        bool get_painter_whole_section() const;
+        void set_painter_whole_section(bool value);
 
         bool get_painter_simple_litz() const;
         void set_painter_simple_litz(bool value);
