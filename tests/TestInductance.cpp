@@ -200,10 +200,9 @@ TEST_CASE("Test mutual inductance from turns ratio", "[physical-model][inductanc
     double frequency = 100000;
     double M = inductance.calculate_mutual_inductance(magnetic, 0, 1, frequency);
 
-    // Get magnetizing inductance for primary
-    MagnetizingInductance magnetizingModel("ZHANG");
-    auto magnetizingOutput = magnetizingModel.calculate_inductance_from_number_turns_and_gapping(magnetic);
-    double Lm_primary = magnetizingOutput.get_magnetizing_inductance().get_nominal().value();
+    // The model's own magnetizing term referred to the primary (Alf 2026-12-05, ABT #2758: it was the ZHANG model's
+    // magnetizing inductance, which the matrix no longer uses where the leakage carries the gap's fringing).
+    double Lm_primary = inductance.calculate_matrix_magnetizing_inductance_referred_to_winding(magnetic, 0);
 
     // M = Lm_primary·(N1/N1)·(N2/N1) + Λ01: the magnetizing mutual plus the mutual leakage,
     // evaluated in the same order as the model, so the two must be the same double.
@@ -814,8 +813,9 @@ TEST_CASE("Test mutual inductance relationships for three windings", "[physical-
     // The mutual carries the mutual leakage Λ_ij on top of the magnetizing term.
     auto leakageMatrix = LeakageInductance().calculate_leakage_inductance_matrix(magnetic, frequency);
 
-    // Get magnetizing inductances referred to each winding
-    double Lm0 = inductance.calculate_magnetizing_inductance_referred_to_winding(magnetic, 0);
+    // The matrix's magnetizing term referred to winding 0 (Alf 2026-12-05, ABT #2758: it was the reluctance model's
+    // magnetizing inductance, which the matrix no longer uses where the leakage carries the gap's fringing).
+    double Lm0 = inductance.calculate_matrix_magnetizing_inductance_referred_to_winding(magnetic, 0);
 
     // M_ij = Lm0·(N_i/N0)·(N_j/N0) + Λ_ij, which is sqrt(Lm_i·Lm_j) + Λ_ij with Lm_i = Lm0·(N_i/N0)².
     // Evaluated in the model's order, so each must be the same double.
@@ -1055,9 +1055,9 @@ TEST_CASE("Test_Coupling_Coefficient_Unchanged_For_Main_Column_Windings", "[phys
 
     Inductance inductance;
     double mutualInductance = inductance.calculate_mutual_inductance(magnetic, 0, 1, 100000);
-    MagnetizingInductance magnetizingModel("ZHANG");
-    double magnetizingPrimary = magnetizingModel.calculate_inductance_from_number_turns_and_gapping(magnetic)
-                                    .get_magnetizing_inductance().get_nominal().value();
+    // The model's own magnetizing term referred to the primary (Alf 2026-12-05, ABT #2758: it was the ZHANG model's
+    // magnetizing inductance, which the matrix no longer uses where the leakage carries the gap's fringing).
+    double magnetizingPrimary = inductance.calculate_matrix_magnetizing_inductance_referred_to_winding(magnetic, 0);
     double mutualLeakage = LeakageInductance().calculate_leakage_inductance_matrix(magnetic, 100000)[0][1];
     double magnetizingMutual = magnetizingPrimary * (double(numberTurns[0]) / double(numberTurns[0])) * (double(numberTurns[1]) / double(numberTurns[0]));
     CHECK(mutualInductance == magnetizingMutual + mutualLeakage);

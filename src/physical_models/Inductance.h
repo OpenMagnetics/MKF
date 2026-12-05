@@ -207,6 +207,9 @@ public:
      * 
      * The magnetizing inductance scales with the square of turns:
      *   Lₘᵢ = Lₘ_ref · (Nᵢ / N_ref)²
+     *
+     * This is the reluctance model's magnetizing inductance. The inductance matrix may use a different magnetizing
+     * term: see calculate_matrix_magnetizing_inductance_referred_to_winding.
      * 
      * @param magnetic The magnetic component.
      * @param windingIndex Index of the winding to refer to.
@@ -214,6 +217,23 @@ public:
      * @return Magnetizing inductance in Henries referred to the specified winding.
      */
     double calculate_magnetizing_inductance_referred_to_winding(
+        Magnetic magnetic,
+        size_t windingIndex,
+        OperatingPoint* operatingPoint = nullptr);
+
+    /**
+     * @brief The magnetizing term of calculate_inductance_matrix, referred to a specific winding.
+     *
+     * L_ij = Lₘ₀·(Nᵢ/N₀)(Nⱼ/N₀) + Λ_ij holds with it exactly. Where the leakage matrix returns a winding's net MMF on
+     * the window walls (ABT #2758) the leakage term carries the gaps' fringing, so this is the permeance without it
+     * (CLASSIC) and differs from calculate_magnetizing_inductance_referred_to_winding; elsewhere they are the same.
+     *
+     * @param magnetic The magnetic component.
+     * @param windingIndex Index of the winding to refer to.
+     * @param operatingPoint Optional operating point.
+     * @return Magnetizing term in Henries referred to the specified winding.
+     */
+    double calculate_matrix_magnetizing_inductance_referred_to_winding(
         Magnetic magnetic,
         size_t windingIndex,
         OperatingPoint* operatingPoint = nullptr);
@@ -265,6 +285,20 @@ private:
     MagnetizingInductanceOutput calculate_magnetizing_inductance(
         Magnetic magnetic,
         OperatingPoint* operatingPoint);
+
+    /**
+     * @brief The magnetizing term of the inductance matrix, referred to winding 0: the reluctance model's
+     * magnetizing inductance, or, where the leakage matrix carries the gaps' fringing (ABT #2758), the one
+     * without it.
+     */
+    MagnetizingInductanceOutput calculate_matrix_magnetizing_inductance(
+        Magnetic& magnetic,
+        OperatingPoint* operatingPoint);
+
+    /**
+     * @brief Lₘ₀·(Nᵢ/N₀)², the magnetizing inductance of winding 0 referred to winding i.
+     */
+    double refer_magnetizing_inductance_to_winding(Magnetic& magnetic, size_t windingIndex, double magnetizingInductancePrimary);
 
     /**
      * @brief Throw when a winding index is out of range for the magnetic.

@@ -28,14 +28,40 @@ MagnetizingInductanceOutput Inductance::calculate_magnetizing_inductance(
         magnetic, operatingPoint);
 }
 
+MagnetizingInductanceOutput Inductance::calculate_matrix_magnetizing_inductance(
+    Magnetic& magnetic,
+    OperatingPoint* operatingPoint) {
+    // ABT #2758: where the window field returns a winding's net MMF on the walls (each gap's share across its mouth),
+    // the leakage matrix's self and unbalanced terms hold the window energy of the gaps' fringing field. The magnetizing
+    // term is then the energy of the core and of the gaps' uniform field alone: the permeance without the fringing the
+    // reluctance models fold into the gap (CLASSIC: l_g / (mu0 A_g)), or the fringing is counted twice. This is the
+    // split of Neusser et al. (IEEE TPEL 2026): W = W_core + W_gap + W_window. Ampere-turn balanced combinations do not
+    // see it (the magnetizing term cancels in them). A single winding keeps the reluctance model's inductance.
+    if (magnetic.get_coil().get_functional_description().size() > 1 && LeakageInductance::returns_net_mmf_on_window_walls(magnetic)) {
+        MagnetizingInductance withoutFringingModel(ReluctanceModels::CLASSIC);
+        return withoutFringingModel.calculate_inductance_from_number_turns_and_gapping(magnetic, operatingPoint);
+    }
+    return calculate_magnetizing_inductance(magnetic, operatingPoint);
+}
+
 double Inductance::calculate_magnetizing_inductance_referred_to_winding(
     Magnetic magnetic,
     size_t windingIndex,
     OperatingPoint* operatingPoint) {
-    
-    auto magnetizingInductanceOutput = calculate_magnetizing_inductance(magnetic, operatingPoint);
-    double magnetizingInductancePrimary = magnetizingInductanceOutput.get_magnetizing_inductance().get_nominal().value();
-    
+    return refer_magnetizing_inductance_to_winding(
+        magnetic, windingIndex, calculate_magnetizing_inductance(magnetic, operatingPoint).get_magnetizing_inductance().get_nominal().value());
+}
+
+double Inductance::calculate_matrix_magnetizing_inductance_referred_to_winding(
+    Magnetic magnetic,
+    size_t windingIndex,
+    OperatingPoint* operatingPoint) {
+    return refer_magnetizing_inductance_to_winding(
+        magnetic, windingIndex, calculate_matrix_magnetizing_inductance(magnetic, operatingPoint).get_magnetizing_inductance().get_nominal().value());
+}
+
+double Inductance::refer_magnetizing_inductance_to_winding(Magnetic& magnetic, size_t windingIndex, double magnetizingInductancePrimary) {
+
     // Magnetizing inductance referred to primary (winding 0)
     // To refer to another winding: Lm_i = Lm_0 * (N_i / N_0)²
     if (windingIndex == 0) {
@@ -271,21 +297,9 @@ std::vector<std::vector<double>> Inductance::calculate_inductance_matrix_values(
     }
 
     // Calculate magnetizing inductance (referred to primary)
-    auto magnetizingOutput = calculate_magnetizing_inductance(magnetic, operatingPoint);
+    auto magnetizingOutput = calculate_matrix_magnetizing_inductance(magnetic, operatingPoint);
     double Lm_primary = magnetizingOutput.get_magnetizing_inductance().get_nominal().value();
     double N_primary = functionalDescription[0].get_number_turns();
-
-    // ABT #2758: where the window field returns a winding's net MMF on the walls (each gap's share across its mouth),
-    // the leakage matrix's self and unbalanced terms hold the window energy of the gaps' fringing field. The magnetizing
-    // term is then the energy of the core and of the gaps' uniform field alone: the permeance without the fringing the
-    // reluctance models fold into the gap (CLASSIC: l_g / (mu0 A_g)), or the fringing is counted twice. This is the
-    // split of Neusser et al. (IEEE TPEL 2026): W = W_core + W_gap + W_window. Ampere-turn balanced combinations do not
-    // see it (the magnetizing term cancels in them). A single winding keeps the reluctance model's inductance.
-    if (numWindings > 1 && LeakageInductance::returns_net_mmf_on_window_walls(magnetic)) {
-        MagnetizingInductance withoutFringingModel(ReluctanceModels::CLASSIC);
-        magnetizingOutput = withoutFringingModel.calculate_inductance_from_number_turns_and_gapping(magnetic, operatingPoint);
-        Lm_primary = magnetizingOutput.get_magnetizing_inductance().get_nominal().value();
-    }
 
     // Full inductance matrix = rank-1 ideal-coupling magnetizing term + energy-method
     // leakage matrix, i.e. L_ij = Lm·(Ni/Np)(Nj/Np) + Λ_ij.
