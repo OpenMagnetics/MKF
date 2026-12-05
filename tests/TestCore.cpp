@@ -1931,7 +1931,10 @@ TEST_CASE("Test_Core_Functional_Description_Web_9", "[constructive-model][core][
     REQUIRE_THAT(expectedMagneticFluxDensity, Catch::Matchers::WithinAbs(magneticFluxDensity, expectedMagneticFluxDensity * maximumError));
 
     magneticFluxDensity = core.get_magnetic_flux_density_saturation(125.0, false);
-    expectedMagneticFluxDensity = 0.4;
+    // Past its 100 C point 3F36's B_sat falls towards its 230 C Curie point with the mean-field law (ABT #2885, MKF
+    // bec23a44): 0.42 sqrt((230 - 125) / (230 - 100)) = 0.3775 T. It was the table's end slope, 0.40 T. Re-pinned with
+    // Alf's yes, 2026-12-05.
+    expectedMagneticFluxDensity = 0.42 * std::sqrt((230.0 - 125.0) / (230.0 - 100.0));
     REQUIRE_THAT(expectedMagneticFluxDensity, Catch::Matchers::WithinAbs(magneticFluxDensity, expectedMagneticFluxDensity * maximumError));
 }
 

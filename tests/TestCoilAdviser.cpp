@@ -1872,8 +1872,10 @@ TEST_CASE("Test_CoilAdviser_Random_9", "[adviser][coil-adviser][bug]") {
     REQUIRE(masMagneticsWithCoil.empty());
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
+    // Since ABT #2885 (MKF bec23a44/6c40ac26, B_sat falls to zero at Curie) these coils' cores saturate on the way up,
+    // at 220 C where 3C91 has 0.058 T left, before the temperature limit is judged: the same answer (no coil), now
+    // with that reason. Updated with Alf's yes, 2026-12-05.
+    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("saturates at the temperature its losses heat it to"));
 }
 
 TEST_CASE("Test_CoilAdviser_Random_10", "[adviser][coil-adviser][bug]") {
@@ -2428,8 +2430,10 @@ TEST_CASE("Test_CoilAdviser_Web_4", "[adviser][coil-adviser][bug]") {
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
     CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("held at its material's data limit"));
+    // Since ABT #2885 (MKF bec23a44/6c40ac26, B_sat falls to zero at Curie) the core saturates on the climb, at 214 C
+    // where 98 has 0.041 T left, before it is held at the Curie point: the same answer (no coil), now with that reason.
+    // Updated with Alf's yes, 2026-12-05.
+    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("saturates at the temperature its losses heat it to"));
 }
 
 TEST_CASE("Test_CoilAdviser_Web_5", "[adviser][coil-adviser][bug]") {
