@@ -2833,7 +2833,6 @@ TEST_CASE("Common-mode choke magnetizing current is the windings' mean current",
 }
 
 
-
 // ABT #2001: numbers in findings read with sensible significant figures and scaled SI units.
 TEST_CASE("Test_Finding_Numbers_Use_Significant_Figures_And_SI_Prefixes", "[processor][inputs][abt-2001]") {
     CHECK(OpenMagnetics::format_quantity(1.0 / 45000, "s") == "22.2 us");
@@ -3536,30 +3535,3 @@ TEST_CASE("Test_Steady_State_Mean_Voltage_Warning_Is_Logged_Once_Per_Excitation_
     logger.disableCollector();
 }
 
-TEST_CASE("Test_Processed_Current_Given_Without_A_Peak_Gets_The_Peak_Of_The_Waveform_It_Defines", "[processor][inputs][abt-2689]") {
-    // ABT #2689: the inputs of MAS examples/03_buck_inductor_pq3230_n95.json give the current as label + peak-to-peak
-    // + offset + duty cycle, no peak. Inputs built the waveform from them and filled the rms, but left the peak
-    // absent, and the saturation filter culled every candidate core for it: the advisers answered an empty list
-    // with no reason. The peak, as the rms, comes off the waveform the description defines: 20 + 4 / 2 = 22 A.
-    json inputsJson = json::parse(R"({"designRequirements": {"magnetizingInductance": {"nominal": 2.2e-05}, "turnsRatios": [], "topology": "buckConverter"},
-        "operatingPoints": [{"name": "Operating Point 1", "conditions": {"ambientTemperature": 60}, "excitationsPerWinding": [{"frequency": 200000,
-        "current": {"processed": {"label": "triangular", "peakToPeak": 4.0, "offset": 20.0, "dutyCycle": 0.5}},
-        "voltage": {"processed": {"label": "rectangular", "peakToPeak": 48, "offset": 0, "dutyCycle": 0.35}}}]}]})");
-    OpenMagnetics::Inputs inputs(inputsJson);
-    auto excitation = inputs.get_operating_points()[0].get_excitations_per_winding()[0];
-    auto current = excitation.get_current()->get_processed().value();
-    REQUIRE(current.get_peak());
-    CHECK_THAT(current.get_peak().value(), Catch::Matchers::WithinAbs(22.0, 1e-9));
-    REQUIRE(current.get_positive_peak());
-    CHECK_THAT(current.get_positive_peak().value(), Catch::Matchers::WithinAbs(22.0, 1e-9));
-    REQUIRE(current.get_negative_peak());
-    CHECK_THAT(current.get_negative_peak().value(), Catch::Matchers::WithinAbs(18.0, 1e-9));
-    // what the producer gave is kept
-    CHECK(current.get_peak_to_peak().value() == 4.0);
-    CHECK(current.get_offset() == 20.0);
-    auto voltage = excitation.get_voltage()->get_processed().value();
-    REQUIRE(voltage.get_peak());
-    REQUIRE(voltage.get_positive_peak());
-    REQUIRE(voltage.get_negative_peak());
-    CHECK_THAT(voltage.get_positive_peak().value() - voltage.get_negative_peak().value(), Catch::Matchers::WithinAbs(48.0, 1e-9));
-}

@@ -598,6 +598,18 @@ std::vector<std::pair<CoreMaterial, double>> CoreMaterialCrossReferencer::apply_
     auto referenceCoreMaterialApplication = Core::guess_material_application(referenceCoreMaterial);
     auto referenceCoreMaterialType = referenceCoreMaterial.get_material();
     for (const auto& [coreMaterial, scoring] : (*coreMaterials)) {
+        // ABT #2885: at or above its Curie temperature a material is not ferromagnetic, it has no saturation flux
+        // density (Core::get_magnetic_flux_density_saturation refuses it) and no loop, so it is no alternative to
+        // anything at that temperature. Decided on the material's stated Curie temperature, before any filter asks
+        // it for a property. At 100 C that drops 15 catalogue grades (Curie 80-100 C, e.g. D40, T66, K25), which
+        // otherwise made every adviser call that lists alternatives throw.
+        if (coreMaterial.get_curie_temperature() && temperature >= coreMaterial.get_curie_temperature().value()) {
+            logEntry("CoreMaterialCrossReferencer: '" + coreMaterial.get_name() + "' is past its Curie temperature (" +
+                         std::to_string(coreMaterial.get_curie_temperature().value()) + " C) at " +
+                         std::to_string(temperature) + " C; not an alternative",
+                     "CoreMaterialCrossReferencer", 2);
+            continue;
+        }
         auto coreMaterialType = coreMaterial.get_material();
         auto coreMaterialApplication = Core::guess_material_application(coreMaterial);
 

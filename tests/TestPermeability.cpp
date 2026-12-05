@@ -1957,7 +1957,12 @@ namespace {
         auto gt1 = OpenMagnetics::Core::resolve_material("TDK GT1");
         CHECK_THAT(OpenMagnetics::Core::get_magnetic_flux_density_saturation(gt1, 25, false), Catch::Matchers::WithinRel(0.33, 1e-12));
         CHECK_THAT(OpenMagnetics::Core::get_magnetic_field_strength_saturation(gt1, 25), Catch::Matchers::WithinRel(4000.0, 1e-12));
-        CHECK_THAT(OpenMagnetics::Core::get_magnetic_flux_density_saturation(gt1, 80, false), Catch::Matchers::WithinRel(0.33, 1e-12));
+        // Past its only tabulated temperature GT1's Bsat falls towards Curie with the mean-field law (ABT #2885,
+        // MKF bec23a44); it used to be held at the 25 C value. Re-pinned to the law with Alf's yes (2026-12-04).
+        REQUIRE(gt1.get_curie_temperature());
+        const double gt1Curie = gt1.get_curie_temperature().value();
+        CHECK_THAT(OpenMagnetics::Core::get_magnetic_flux_density_saturation(gt1, 80, false),
+                   Catch::Matchers::WithinRel(0.33 * std::sqrt((gt1Curie - 80) / (gt1Curie - 25)), 1e-12));
         auto gt1Value = OpenMagnetics::AmplitudePermeability::get_amplitude_permeability(gt1, std::nullopt, 100.0, 25);
         REQUIRE(gt1Value);
         CHECK(std::isfinite(gt1Value.value()));

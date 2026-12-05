@@ -178,14 +178,31 @@ std::pair<bool, double> MagneticFilterSaturation::evaluate_magnetic(Magnetic* ma
             double currentPeak;
             if (singleWinding) {
                 auto excitation = Inputs::get_primary_excitation(operatingPoint);
-                if (!excitation.get_current() || !excitation.get_current()->get_processed() ||
-                    !excitation.get_current()->get_processed()->get_peak()) {
+                // ABT #2689: a current given as label + peak-to-peak + offset + duty cycle (MAS
+                // examples/03_buck_inductor_pq3230_n95) has a waveform but no processed peak. The peak this gate needs is
+                // derived here from that waveform, as MagneticEnergy derives its own (ABT #825): processed.peak is NOT
+                // filled at the source, because half a dozen filters branch on `if (get_peak())` and giving it a value
+                // changed their branch and emptied a flyback's candidate list.
+                if (!excitation.get_current()) {
+                    throw InvalidOperatingConditionsException(ErrorCode::MISSING_DATA,
+                        "Saturation filter needs the primary current to gate by saturation current, and the operating point has none");
+                }
+                const auto current = excitation.get_current().value();
+                if (current.get_processed() && current.get_processed()->get_peak()) {
+                    currentPeak = current.get_processed()->get_peak().value();
+                }
+                else if (current.get_waveform() && !current.get_waveform()->get_data().empty()) {
+                    const auto currentWaveform = current.get_waveform().value();   // a named local: get_data() of a temporary dangles
+                    const auto& data = currentWaveform.get_data();
+                    currentPeak = std::max(*std::max_element(data.begin(), data.end()), -*std::min_element(data.begin(), data.end()));
+                }
+                else {
                     // The inputs lack it, not this candidate: an adviser must stop with this, not cull every
                     // candidate for it and answer an empty list (ABT #2689, as #2376).
                     throw InvalidOperatingConditionsException(ErrorCode::MISSING_DATA,
-                        "Saturation filter needs the processed peak of the primary current to gate by saturation current");
+                        "Saturation filter needs the peak of the primary current to gate by saturation current, and the "
+                        "current has neither a processed peak nor a waveform to derive one from");
                 }
-                currentPeak = excitation.get_current()->get_processed()->get_peak().value();
             }
             else {
                 currentPeak = stamped_magnetizing_current_peak(operatingPoint);

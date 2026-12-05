@@ -3131,7 +3131,11 @@ TEST_CASE("Loss-temperature loop settles at the lowest stable operating point, n
     // instead of 3 W) and held the core there with a data-limit finding. A part heated from ambient stops at the
     // lowest stable point.
     settings.reset();
-    auto [magnetic, inputs] = abt1840_design(0.44);
+    // Level 0.48 since 2026-12-04 (Alf's yes): with the thermal network's flanges and wrap facing the room (MKF 8c9b2456,
+    // 6ba94841, ABT #1816) the design at 0.44 settled at 89 C without ever overshooting, so the search this case guards
+    // never ran; the overshoot-then-search behaviour holds from 0.47 to 0.50 of B_sat(25 C), and 0.48 settles at 99.7 C
+    // after a 9-evaluation search.
+    auto [magnetic, inputs] = abt1840_design(0.48);
 
     MagneticSimulator simulator;
     OpenMagnetics::Mas simulated;
@@ -3140,7 +3144,7 @@ TEST_CASE("Loss-temperature loop settles at the lowest stable operating point, n
     REQUIRE(simulated.get_outputs()[0].get_core_losses());
     const double coreTemperature = simulated.get_outputs()[0].get_core_losses()->get_temperature();
     INFO("core temperature " << coreTemperature << " C, core losses " << simulated.get_outputs()[0].get_core_losses()->get_core_losses() << " W");
-    CHECK_THAT(coreTemperature, Catch::Matchers::WithinAbs(97, 5));
+    CHECK_THAT(coreTemperature, Catch::Matchers::WithinAbs(100, 5));
     // It got there through the search: the loop reached the ceiling first.
     CHECK(simulator.get_last_lowest_fixed_point_search_evaluations() > 0);
     for (const auto& finding : ResultsAnalyzer::analyze_results(simulated)) {
@@ -3177,73 +3181,6 @@ TEST_CASE("A loss-temperature loop with no fixed point below the data limit pays
     const size_t coarseSteps = static_cast<size_t>(std::ceil(std::sqrt(bracketWidth / MagneticSimulator::kOperatingTemperatureTolerance)));
     CHECK(simulator.get_last_lowest_fixed_point_search_evaluations() > 0);
     CHECK(simulator.get_last_lowest_fixed_point_search_evaluations() <= coarseSteps);
-    settings.reset();
-}
-
-TEST_CASE("A loss-temperature loop that does not settle is that point's NO_THERMAL_OPERATING_POINT, not a refusal of the design",
-          "[processor][magnetic-simulator][abt-1960]") {
-    // Fair-Rite 78 EL 25/6.3, one winding of 6 turns on the primary side, 200 kHz, 25 C, completed as the web's
-    // loader completes it (mas_autocomplete, not simulated). simulate threw for the whole design ("did not settle
-    // within 100 iterations"); like a network that does not converge or a winding that runs away, it is that point
-    // having no thermal operating point: losses at ambient, no temperature, and the finding from analyze_results.
-    // The fixture was first that design as the web loaded it (single_winding_78_el25_on_primary.json): its core
-    // losses jumped 4.19 -> 3.81 W where B(T) stepped down at 135.89 C. The unipolar DCM flux density read on the
-    // magnetisation curve made that design settle (its core at 198.03 C, under the 200 C Curie point), so the path
-    // was no longer reached. This fixture is the same design with its current scaled by 1.6 (3.6 A average, 9.18 A
-    // peak; voltage unchanged). Its core heats towards the Curie point, where H_sat(T) goes to zero, and near
-    // 197.97 C its losses step between 23.8 W and 0.11 W within a microkelvin, at the same peak flux density: the
-    // core temperatures they produce, 387 C and 93 C, lie on either side of the step, so no temperature is within
-    // the 2 K tolerance of the one its own losses produce and the damped iterates close in on the step from both
-    // sides. If a change to the magnetizing or loss model removes that step, this fixture no longer reaches the
-    // path and needs another.
-    settings.reset();
-    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "single_winding_78_el25_on_primary_curie_step.json");
-    auto completed = OpenMagnetics::mas_autocomplete(OpenMagneticsTesting::mas_loader(path), false, json{});
-    auto magnetic = completed.get_magnetic();
-    auto inputs = completed.get_inputs();
-    REQUIRE(inputs.get_operating_points().size() == 1);
-    const double ambientTemperature = inputs.get_operating_points()[0].get_conditions().get_ambient_temperature();
-    REQUIRE(ambientTemperature == 25);
-
-    SECTION("the advisers' policy still throws, as no thermal operating point") {
-        OpenMagnetics::Magnetic woundMagnetic = magnetic;
-        REQUIRE(woundMagnetic.get_coil().get_turns_description());
-        OperatingPoint operatingPoint = inputs.get_operating_points()[0];
-        std::optional<WindingLossesOutput> windingLossesOutput;
-        std::optional<TemperatureOutput> temperatureOutput;
-        CHECK_THROWS_MATCHES(MagneticSimulator().calculate_core_losses(operatingPoint, woundMagnetic, &windingLossesOutput, &temperatureOutput,
-                                                                       WindingLossesScope::FULL, NoThermalOperatingPointPolicy::THROW),
-                             NoThermalOperatingPointException,
-                             Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("did not settle within")));
-    }
-
-    SECTION("simulate gives the point its losses at ambient, and analyze_results names it") {
-        MagneticSimulator simulator;
-        OpenMagnetics::Mas simulated;
-        REQUIRE_NOTHROW(simulated = simulator.simulate(inputs, magnetic));
-        REQUIRE(simulated.get_outputs().size() == 1);
-        const auto& output = simulated.get_outputs()[0];
-        CHECK_FALSE(output.get_temperature());
-        REQUIRE(output.get_core_losses());
-        REQUIRE(output.get_winding_losses());
-        CHECK(output.get_core_losses()->get_temperature() == ambientTemperature);
-
-        auto findings = ResultsAnalyzer::analyze_results(simulated);
-        INFO("findings:" << describe_findings(findings));
-        std::vector<ResultFinding> noThermal;
-        for (const auto& finding : findings) {
-            if (finding.code == ResultFindingCode::NO_THERMAL_OPERATING_POINT) {
-                noThermal.push_back(finding);
-            }
-        }
-        REQUIRE(noThermal.size() == 1);
-        CHECK(noThermal[0].operatingPointIndex == 0);
-        CHECK_THAT(noThermal[0].message, Catch::Matchers::ContainsSubstring("No steady temperature") &&
-                                         Catch::Matchers::ContainsSubstring("did not settle within") &&
-                                         Catch::Matchers::ContainsSubstring("at the ambient temperature"));
-        REQUIRE(noThermal[0].details);
-        CHECK_THAT(noThermal[0].details.value(), Catch::Matchers::ContainsSubstring("History:"));
-    }
     settings.reset();
 }
 

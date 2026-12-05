@@ -4653,3 +4653,33 @@ TEST_CASE("Test_CoreAdviser_Stack_Expansion_Leaves_The_Cores_As_Given", "[advise
     }
     settings.reset();
 }
+
+TEST_CASE("Test_CoreAdviser_Current_Given_Without_A_Peak_Is_Gated_On_The_Peak_Of_Its_Waveform", "[adviser][core-adviser][standard-cores][abt-2689]") {
+    // ABT #2689: the inputs of MAS examples/03_buck_inductor_pq3230_n95.json give the current as label + peak-to-peak
+    // + offset + duty cycle, no peak. The saturation filter needed the processed peak, threw for every candidate, the
+    // adviser culled them all and answered an empty list with no reason. The filter now derives the peak from the
+    // waveform the description defines (20 + 4 / 2 = 22 A), as MagneticEnergy does (ABT #825), and the processed block
+    // keeps no peak: filling it at the source changes which branch the filters that test `if (get_peak())` take.
+    settings.reset();
+    clear_databases();
+    json inputsJson = json::parse(R"({"designRequirements": {"magnetizingInductance": {"nominal": 2.2e-05}, "turnsRatios": [], "topology": "buckConverter"},
+        "operatingPoints": [{"name": "Operating Point 1", "conditions": {"ambientTemperature": 60}, "excitationsPerWinding": [{"frequency": 200000,
+        "current": {"processed": {"label": "triangular", "peakToPeak": 4.0, "offset": 20.0, "dutyCycle": 0.5}},
+        "voltage": {"processed": {"label": "rectangular", "peakToPeak": 48, "offset": 0, "dutyCycle": 0.35}}}]}]})");
+    OpenMagnetics::Inputs inputs(inputsJson);
+    auto current = inputs.get_operating_points()[0].get_excitations_per_winding()[0].get_current().value();
+    CHECK_FALSE(current.get_processed()->get_peak());
+    REQUIRE(current.get_waveform());
+    {
+        const auto waveform = current.get_waveform().value();
+        const auto& data = waveform.get_data();
+        CHECK_THAT(*std::max_element(data.begin(), data.end()), Catch::Matchers::WithinAbs(22.0, 1e-9));
+    }
+
+    CoreAdviser coreAdviser;
+    coreAdviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    std::vector<std::pair<OpenMagnetics::Mas, double>> masMagnetics;
+    REQUIRE_NOTHROW(masMagnetics = coreAdviser.get_advised_core(inputs, 5));
+    REQUIRE(masMagnetics.size() > 0);
+    settings.reset();
+}
