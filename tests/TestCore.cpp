@@ -3489,6 +3489,84 @@ TEST_CASE("ABT644_Short_Gapping_List_Matches_The_Explicit_Spelling",
     CHECK_THAT(implicitInductance, Catch::Matchers::WithinRel(explicitInductance, 1e-9));
 }
 
+TEST_CASE("Gap_Given_With_Coordinates_Stays_There", "[constructive-model][core][gapping]") {
+    // ABT #2759. A gap that comes with coordinates stays where it was given, even when other gaps of the
+    // same core come without (those are placed as usual) or its x misses the column centre (it goes to
+    // the nearest column). Before, either case re-placed EVERY gap, and a 4 mm ground gap given centred
+    // on the mating plane of an ETD 49 moved to y = +2 mm.
+    auto build = [](json gapping) {
+        json coreJson;
+        coreJson["name"] = "gap given with coordinates";
+        coreJson["functionalDescription"] = json();
+        coreJson["functionalDescription"]["type"] = "two-piece set";
+        coreJson["functionalDescription"]["material"] = "N87";
+        coreJson["functionalDescription"]["shape"] = "ETD 49/25/16";
+        coreJson["functionalDescription"]["numberStacks"] = 1;
+        coreJson["functionalDescription"]["gapping"] = gapping;
+        return OpenMagnetics::Core(coreJson);
+    };
+    const double gapLength = 0.004;
+    const double residualGap = Constants().residualGap;
+
+    SECTION("Some gaps without coordinates") {
+        auto core = build(json::array({
+            json{{"type", "subtractive"}, {"length", gapLength}, {"coordinates", {0, 0, 0}}},
+            json{{"type", "residual"}, {"length", residualGap}},
+            json{{"type", "residual"}, {"length", residualGap}}}));
+        auto gapping = core.get_functional_description().get_gapping();
+        REQUIRE(gapping.size() == 3);
+        CHECK(gapping[0].get_type() == GapType::SUBTRACTIVE);
+        CHECK_THAT(gapping[0].get_coordinates().value()[0], Catch::Matchers::WithinAbs(0, 1e-12));
+        CHECK_THAT(gapping[0].get_coordinates().value()[1], Catch::Matchers::WithinAbs(0, 1e-12));
+
+        // The same gapping spelled out in full, residual gaps in their lateral columns, processes the same.
+        auto columns = core.get_columns();
+        json full = json::array({json{{"type", "subtractive"}, {"length", gapLength}, {"coordinates", {0, 0, 0}}}});
+        for (auto& column : columns) {
+            if (column.get_type() == ColumnType::LATERAL) {
+                full.push_back(json{{"type", "residual"}, {"length", residualGap}, {"coordinates", column.get_coordinates()}});
+            }
+        }
+        auto fullGapping = build(full).get_functional_description().get_gapping();
+        REQUIRE(fullGapping.size() == gapping.size());
+        for (size_t i = 0; i < gapping.size(); ++i) {
+            UNSCOPED_INFO("gap index: " << i);
+            CHECK(gapping[i].get_type() == fullGapping[i].get_type());
+            CHECK_THAT(gapping[i].get_distance_closest_normal_surface().value(),
+                       Catch::Matchers::WithinAbs(fullGapping[i].get_distance_closest_normal_surface().value(), 1e-12));
+            for (size_t axis : {0, 1, 2}) {
+                CHECK_THAT(gapping[i].get_coordinates().value()[axis],
+                           Catch::Matchers::WithinAbs(fullGapping[i].get_coordinates().value()[axis], 1e-12));
+            }
+        }
+    }
+
+    SECTION("A gap whose x misses its column centre goes to the nearest column") {
+        auto probe = build(json::array({json{{"type", "subtractive"}, {"length", gapLength}}}));
+        json gappingJson = json::array({json{{"type", "subtractive"}, {"length", gapLength}, {"coordinates", {0.0005, 0, 0}}}});
+        for (auto& column : probe.get_columns()) {
+            if (column.get_type() == ColumnType::LATERAL) {
+                gappingJson.push_back(json{{"type", "residual"}, {"length", residualGap}, {"coordinates", column.get_coordinates()}});
+            }
+        }
+        auto gapping = build(gappingJson).get_functional_description().get_gapping();
+        REQUIRE(gapping.size() == 3);
+        CHECK(gapping[0].get_type() == GapType::SUBTRACTIVE);
+        CHECK_THAT(gapping[0].get_coordinates().value()[0], Catch::Matchers::WithinAbs(0, 1e-12));
+        CHECK_THAT(gapping[0].get_coordinates().value()[1], Catch::Matchers::WithinAbs(0, 1e-12));
+    }
+
+    SECTION("A given gap the layout has no place for is refused") {
+        // A residual gap given in the central column, whose ground gap comes without coordinates: the layout
+        // puts the ground gap there and residual gaps only in the laterals.
+        CHECK_THROWS_AS(build(json::array({
+                            json{{"type", "subtractive"}, {"length", gapLength}},
+                            json{{"type", "residual"}, {"length", residualGap}, {"coordinates", {0, 0, 0}}},
+                            json{{"type", "residual"}, {"length", residualGap}}})),
+                        GapException);
+    }
+}
+
 TEST_CASE("ABT644_Gap_Type_Decides_Where_The_Gap_Goes", "[constructive-model][core][gapping]") {
     // The gapping array is a vocabulary, and TYPE -- not position, not count -- decides which
     // column a gap lands on. The factory helpers define it:

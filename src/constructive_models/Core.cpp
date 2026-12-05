@@ -1525,26 +1525,37 @@ bool Core::process_gap() {
     }
 
     if (family != CoreShapeFamily::T) {
-        if (gapping.size() == 0 || !gapping[0].get_coordinates() || is_gapping_misaligned()) {
+        // WHICH GAPS KEEP THEIR COORDINATES (ABT #2759). A gap that comes with coordinates stays where it was
+        // given, in the column nearest to them; a gap without coordinates is placed by
+        // distribute_and_process_gap(). Before, one gap without coordinates (or one whose x/z missed its column
+        // centre by over 1 %) sent EVERY gap to the distributor, which moved a ground gap given centred on the
+        // mating plane to y = +length/2: the Neusser ETD 49 prototypes (4 mm gap, centred) then came out with
+        // their self-inductances up to 20 % off the measurement instead of 12 %.
+        size_t numberGapsWithCoordinates = 0;
+        for (auto& gap : gapping) {
+            if (gap.get_coordinates()) {
+                ++numberGapsWithCoordinates;
+            }
+        }
+        if (numberGapsWithCoordinates == 0) {
             return distribute_and_process_gap();
         }
 
-        for (size_t i = 0; i < gapping.size(); ++i) {
-            CoreGap gap;
-            auto columnIndex = find_closest_column_index_by_coordinates(*gapping[i].get_coordinates());
-
-            gap.set_type(gapping[i].get_type());
-            gap.set_length(gapping[i].get_length());
-            gap.set_coordinates(gapping[i].get_coordinates());
+        // Processes a gap given with coordinates into column `columnIndex`: x and z are the column's (the
+        // coordinates only name the column), y is the one given.
+        auto processGivenGap = [&](const CoreGap& givenGap, int columnIndex, CoreGap& gap) {
+            auto coordinates = columns[columnIndex].get_coordinates();
+            coordinates[1] = (*givenGap.get_coordinates())[1];
+            gap.set_type(givenGap.get_type());
+            gap.set_length(givenGap.get_length());
+            gap.set_coordinates(coordinates);
             gap.set_shape(columns[columnIndex].get_shape());
-            if (roundFloat(columns[columnIndex].get_height() / 2 - fabs((*gapping[i].get_coordinates())[1]) - gapping[i].get_length() / 2) < 0) {
+            if (roundFloat(columns[columnIndex].get_height() / 2 - fabs(coordinates[1]) - givenGap.get_length() / 2) < 0) {
                 return fail_gap_processing(
-                    "gap of length " + std::to_string(gapping[i].get_length()) +
+                    "gap of length " + std::to_string(givenGap.get_length()) +
                     " m at its supplied coordinates does not fit column of index " +
                     std::to_string(columnIndex) + " (column height " +
                     std::to_string(columns[columnIndex].get_height()) + " m)");
-                // throw std::runtime_error("distance_closest_normal_surface cannot be negative in shape: " + std::get<CoreShape>(get_functional_description().get_shape()).get_name().value() + ", gap of index: " + std::to_string(i));
-
             }
             // A gap that touches the mating plane (|y| <= length/2: ground into one half, as distribute_and_process_gap
             // places a single ground gap at y = +length/2, or straddling the joint) keeps the clearance that placement
@@ -1552,13 +1563,76 @@ bool Core::process_gap() {
             // of distribute_and_process_gap). Measuring it from its centre instead made processing not idempotent: a
             // processed gapping read back from its own JSON lost length/2 of clearance (a 45 mm gap in an E 100/60/21:
             // 24.2 mm -> 1.6 mm), and the inductance of a gap MKF had just solved for came out 2x off (ABT #1527).
-            const double offset = fabs((*gapping[i].get_coordinates())[1]);
-            const bool touchesMatingPlane = roundFloat(offset - gapping[i].get_length() / 2) <= 0;
+            const double offset = fabs(coordinates[1]);
+            const bool touchesMatingPlane = roundFloat(offset - givenGap.get_length() / 2) <= 0;
             gap.set_distance_closest_normal_surface(roundFloat(columns[columnIndex].get_height() / 2 - (touchesMatingPlane ? 0 : offset) -
-                                                               gapping[i].get_length() / 2));
+                                                               givenGap.get_length() / 2));
             gap.set_distance_closest_parallel_surface(processedDescription.get_winding_windows()[0].get_width());
             gap.set_area(columns[columnIndex].get_area());
             gap.set_section_dimensions(std::vector<double>({columns[columnIndex].get_width(), columns[columnIndex].get_depth()}));
+            return true;
+        };
+
+        if (numberGapsWithCoordinates < gapping.size()) {
+            // Some gaps given, some not: the distributor lays out the whole gapping, then each given gap takes the
+            // place of a distributed gap of its own type and length in its own column.
+            const auto givenGapping = gapping;
+            if (!distribute_and_process_gap()) {
+                return false;
+            }
+            auto distributedGapping = get_functional_description().get_gapping();
+            std::vector<bool> taken(distributedGapping.size(), false);
+            for (size_t i = 0; i < givenGapping.size(); ++i) {
+                if (!givenGapping[i].get_coordinates()) {
+                    continue;
+                }
+                auto columnIndex = find_closest_column_index_by_coordinates(columns, *givenGapping[i].get_coordinates());
+                std::optional<size_t> match;
+                for (size_t j = 0; j < distributedGapping.size() && !match; ++j) {
+                    if (!taken[j] && distributedGapping[j].get_type() == givenGapping[i].get_type() &&
+                        distributedGapping[j].get_length() == givenGapping[i].get_length() &&
+                        find_closest_column_index_by_coordinates(columns, *distributedGapping[j].get_coordinates()) == columnIndex) {
+                        match = j;
+                    }
+                }
+                if (!match) {
+                    throw GapException("gap " + std::to_string(i + 1) + " (" + json(givenGapping[i].get_type()).get<std::string>() +
+                                       ", " + std::to_string(givenGapping[i].get_length()) + " m) is given in column " +
+                                       std::to_string(columnIndex) + ", but laying out the gaps without coordinates puts no gap "
+                                       "of that type and length there; give every gap its coordinates, or none");
+                }
+                taken[*match] = true;
+                if (!processGivenGap(givenGapping[i], columnIndex, distributedGapping[*match])) {
+                    return false;
+                }
+            }
+            // A given gap must not overlap another gap of its column.
+            for (size_t a = 0; a < distributedGapping.size(); ++a) {
+                for (size_t b = a + 1; b < distributedGapping.size(); ++b) {
+                    auto& first = distributedGapping[a];
+                    auto& second = distributedGapping[b];
+                    if (find_closest_column_index_by_coordinates(columns, *first.get_coordinates()) !=
+                        find_closest_column_index_by_coordinates(columns, *second.get_coordinates())) {
+                        continue;
+                    }
+                    if (roundFloat(fabs((*first.get_coordinates())[1] - (*second.get_coordinates())[1]) -
+                                   (first.get_length() + second.get_length()) / 2) < 0) {
+                        throw GapException("gaps " + std::to_string(a + 1) + " and " + std::to_string(b + 1) +
+                                           " overlap in their column once the gaps given with coordinates are kept there; "
+                                           "give every gap its coordinates, or none");
+                    }
+                }
+            }
+            get_mutable_functional_description().set_gapping(distributedGapping);
+            return true;
+        }
+
+        for (size_t i = 0; i < gapping.size(); ++i) {
+            CoreGap gap;
+            auto columnIndex = find_closest_column_index_by_coordinates(columns, *gapping[i].get_coordinates());
+            if (!processGivenGap(gapping[i], columnIndex, gap)) {
+                return false;
+            }
             newGapping.push_back(gap);
         }
     }
