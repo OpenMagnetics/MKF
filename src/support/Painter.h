@@ -496,6 +496,7 @@ class Painter : public PainterInterface {
     // Alf, 2026-10-27: real winding draws the whole magnetic; ABT #2747: so does the painterWholeSection
     // setting, with ideal winding too. True when the -x half is drawn.
     static bool draws_whole_section();
+    static bool mirrorIdealWholeSection(Coil coil);
     // The sections round the main column (drawn at -x as well); empty unless draws_whole_section().
     std::set<std::string> sections_wound_round_the_main_column(Magnetic& magnetic);
     // The -x crossing of every turn round the main column, keyed by turn index, already at -x: under real winding the

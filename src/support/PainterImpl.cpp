@@ -512,6 +512,13 @@ void Painter::paint_rectangular_wire(double xCoordinate, double yCoordinate, Wir
 // too: a printed trace is a spiral on its board, and its -x crossing is not its +x one reflected;
 // MKF's turn data gives only the +x one. A section in a window of a LATERAL column wraps that
 // column, not the main one, and is left out (its turns state their second crossing themselves).
+// ABT #2747: painterWholeSection with ideal winding (real winding already draws what it draws): what the +x half shows
+// beyond the turns, circles and layers (connection bands, copper outside the window) is reflected to -x too. Not for a
+// planar coil, whose -x crossing is not its +x one reflected.
+bool Painter::mirrorIdealWholeSection(Coil coil) {
+    return settings.get_painter_whole_section() && !settings.get_coil_use_real_winding_geometry() && !coil.is_planar();
+}
+
 bool Painter::draws_whole_section() {
     return settings.get_coil_use_real_winding_geometry() || settings.get_painter_whole_section();
 }
@@ -721,6 +728,11 @@ void Painter::paint_coil_connections(Magnetic magnetic) {
         // paint_rectangle rotates around center*_scale while scale_points flips y (y -> -y*_scale), so
         // the rotation pivot's y must be negated to match the drawn polygon's centre.
         paint_rectangle(space.coordinates[0], space.coordinates[1], space.dimensions[0], space.dimensions[1], cssClassName, shapes, space.rotation, {space.coordinates[0], -space.coordinates[1]}, label);
+        // ABT #2747: ideal winding drawn whole: the band is a ring round the main column too, so its -x half is the +x one
+        // reflected about x = 0 (same class, so the same colour; rotation and pivot mirror with it).
+        if (mirrorIdealWholeSection(coil)) {
+            paint_rectangle(-space.coordinates[0], space.coordinates[1], space.dimensions[0], space.dimensions[1], cssClassName, shapes, -space.rotation, {-space.coordinates[0], -space.coordinates[1]}, label);
+        }
     }
     // ABT #2879: a toroid's Z return, seen from +Z: the riser's step out to its lane and the arc at the lane radius, as a
     // stroke one wire OD wide over the turns, then the wrap's bottom-face path to the next ring's first turn, dashed (it
@@ -6144,6 +6156,16 @@ void Painter::paint_copper_outside_window(Magnetic magnetic) {
             std::ostringstream label;
             label << "'" << turn.turn << "' lies outside the winding window by " << std::setprecision(3) << turn.overrun * 1000 << " mm";
             polygon->add_child<SVG::Title>(escape_xml(label.str()));
+            // ABT #2747: ideal winding drawn whole: the turn's far crossing is its +x one reflected, so it lies outside by the same.
+            if (mirrorIdealWholeSection(coil)) {
+                std::vector<SVG::Point> mirrored;
+                for (auto it = points.rbegin(); it != points.rend(); ++it) {
+                    mirrored.push_back(SVG::Point(-it->first, it->second));
+                }
+                auto farPolygon = shapes->add_child<SVG::Polygon>(scale_points(mirrored, 0, _scale));
+                farPolygon->set_attr("class", "copper_outside_window");
+                farPolygon->add_child<SVG::Title>(escape_xml(label.str() + " (far side)"));
+            }
         }
     }
 }

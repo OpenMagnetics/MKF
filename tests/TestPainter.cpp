@@ -6247,6 +6247,61 @@ namespace {
             return circles;
         }
 
+        using Polygon = std::pair<std::string, std::vector<std::pair<double, double>>>;
+
+        // Every polygon whose class starts with `classPrefix`: its title ("" when it has none) and its points.
+        std::vector<Polygon> polygons_of_class(const std::string& svg, const std::string& classPrefix) {
+            std::vector<Polygon> found;
+            const std::regex element("<polygon\\b([^>]*)>(\\s*<title>([^<]*)</title>)?");
+            const std::regex number("-?[0-9]+(\\.[0-9]+)?([eE]-?[0-9]+)?");
+            for (auto it = std::sregex_iterator(svg.begin(), svg.end(), element); it != std::sregex_iterator(); ++it) {
+                const std::string attributes = it->str(1);
+                std::smatch cls, pts;
+                if (!std::regex_search(attributes, cls, std::regex("class=\"([^\"]*)\"")) || cls.str(1).rfind(classPrefix, 0) != 0) {
+                    continue;
+                }
+                REQUIRE(std::regex_search(attributes, pts, std::regex("points=\"([^\"]+)\"")));
+                const std::string points = pts.str(1);
+                std::vector<double> numbers;
+                for (auto n = std::sregex_iterator(points.begin(), points.end(), number); n != std::sregex_iterator(); ++n) {
+                    numbers.push_back(std::stod(n->str()));
+                }
+                std::vector<std::pair<double, double>> xy;
+                for (size_t i = 0; i + 1 < numbers.size(); i += 2) {
+                    xy.push_back({numbers[i], numbers[i + 1]});
+                }
+                found.push_back({it->str(3), xy});
+            }
+            return found;
+        }
+
+        // True when `shape` has, among `all`, its reflection about x = 0 (same points, x negated, within the SVG resolution).
+        bool has_reflection(const std::vector<std::pair<double, double>>& shape, const std::vector<Polygon>& all) {
+            auto sorted = [](std::vector<std::pair<double, double>> v) {
+                std::sort(v.begin(), v.end());
+                return v;
+            };
+            std::vector<std::pair<double, double>> mirrored;
+            for (const auto& point : shape) {
+                mirrored.push_back({-point.first, point.second});
+            }
+            mirrored = sorted(mirrored);
+            for (const auto& candidate : all) {
+                const auto other = sorted(candidate.second);
+                if (other.size() != mirrored.size()) {
+                    continue;
+                }
+                bool same = true;
+                for (size_t i = 0; i < other.size() && same; ++i) {
+                    same = std::abs(other[i].first - mirrored[i].first) < 0.11 && std::abs(other[i].second - mirrored[i].second) < 0.11;
+                }
+                if (same) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // The drawing with what changes from run to run taken out: the <style> block and every class attribute (round
         // wires get random class names). What is left is the elements, in order, with their geometry and titles.
         std::string drawn_geometry(std::string svg) {
@@ -6300,6 +6355,26 @@ namespace {
             CHECK_THAT(far.cy, Catch::Matchers::WithinAbs(near.cy, svgResolution));
         }
         CHECK(circles.size() == 2 * turns.size());
+
+        // The -x half is a mirror of +x (ABT #2747): (1) what marks a turn at +x (here the copper outside the winding
+        // window) marks its far-side crossing too, the same class, so the same colour; (2) the connection bands of the
+        // sections and layers (the translucent blue and magenta ones) are drawn at -x as well.
+        const auto outside = whole_section::polygons_of_class(svg, "copper_outside_window");
+        REQUIRE(!outside.empty());
+        for (const auto& polygon : outside) {
+            INFO("outside-window mark " << polygon.first);
+            CHECK(whole_section::has_reflection(polygon.second, outside));
+        }
+        CHECK(outside.size() % 2 == 0);
+        for (const char* connectionClass : {"connection_transition", "connection_terminal"}) {
+            const auto bands = whole_section::polygons_of_class(svg, connectionClass);
+            INFO("band class " << connectionClass);
+            REQUIRE(!bands.empty());
+            for (const auto& band : bands) {
+                CHECK(whole_section::has_reflection(band.second, bands));
+            }
+            CHECK(bands.size() % 2 == 0);
+        }
         settings.reset();
     }
 
