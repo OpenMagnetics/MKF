@@ -890,6 +890,21 @@ TEST_CASE("Real winding: re-winds start from the split that fit (ABT #1496)",
         settings.reset();
         settings.set_coil_use_real_winding_geometry(true);
         INFO(name);
+        if (name == "catalogue_missing_turns.json") {
+            // ABT #2899: expected outcome changed with Alf's approval (2026-12-05); the design is unchanged. A
+            // stored sections[].numberLayers is a forced layer count, and a forced count that does not fit is
+            // refused with COIL_FORCED_LAYERS_DO_NOT_FIT. This design stores 1 layer for a section of 11 turns,
+            // which needs 12.58 mm in a 12.446 mm window, so it is refused instead of re-split.
+            try {
+                autocomplete_stored_design(name);
+                FAIL("a stored layer count that does not fit its window was wound");
+            }
+            catch (const OpenMagnetics::OpenMagneticsException& e) {
+                INFO(e.what());
+                CHECK(e.code() == OpenMagnetics::ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT);
+            }
+            continue;
+        }
         auto magnetic = autocomplete_stored_design(name);
         auto& coil = magnetic.get_mutable_coil();
         REQUIRE(coil.get_turns_description());

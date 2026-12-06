@@ -17560,33 +17560,18 @@ TEST_CASE("Test_Wind_Reproportioned_Interleaved_Sections_Do_Not_Overclaim_The_Wi
     REQUIRE(magnetic.get_coil().get_sections_description());
     REQUIRE(!magnetic.get_coil().get_turns_description());
 
-    OpenMagnetics::Magnetic autocompleted;
-    REQUIRE_NOTHROW(autocompleted = OpenMagnetics::magnetic_autocomplete(magnetic));
-    REQUIRE(autocompleted.get_coil().get_turns_description());
-    // The case #1060's tests never covered: the interfaces do NOT all carry the same insulation.
-    // PRI|PRI and SEC|SEC have none, PRI|SEC and the closing SEC|PRI carry tape, so the old
-    // "whole insulation after each section, 3/2 of the closing one" bookkeeping stopped matching
-    // what add_insulation_to_sections carves.
-    auto coil = autocompleted.get_coil();
-    auto sections = coil.get_sections_description().value();
-    std::vector<std::string> kinds;
-    for (auto& section : sections) {
-        kinds.push_back(section.get_type() == ElectricalType::CONDUCTION ? section.get_partial_windings()[0].get_winding() : "INS");
+    // ABT #2899: expected outcome changed with Alf's approval (2026-12-05); the design is unchanged. The stored
+    // sections state numberLayers 2/2/3/3, and a stored count is a forced count. The four forced sections alone need
+    // 4.71 mm across a 2.59 mm window (2.54 mm after the insulation), so the re-wind refuses with
+    // COIL_FORCED_LAYERS_DO_NOT_FIT (it used to build a 4.76 mm stack, overclaiming the window this test guards).
+    try {
+        OpenMagnetics::magnetic_autocomplete(magnetic);
+        FAIL("stored layer counts whose forced sections alone overclaim the window were wound");
     }
-    REQUIRE(kinds == std::vector<std::string>{"PRI", "PRI", "INS", "SEC", "SEC", "INS"});
-    CHECK(sections[2].get_dimensions()[0] > 0);
-    CHECK(sections[5].get_dimensions()[0] > 0);
-
-    // Whatever the proportions, the re-wound stack has to fit the window width it was given: the
-    // sections and insulations stacked across it may not add up to more than the window.
-    auto bobbin = coil.resolve_bobbin();
-    double windowWidth = bobbin.get_processed_description()->get_winding_windows()[0].get_width().value();
-    double stackedWidth = 0;
-    for (auto& section : sections) {
-        stackedWidth += section.get_dimensions()[0];
+    catch (const OpenMagnetics::OpenMagneticsException& e) {
+        INFO(e.what());
+        CHECK(e.code() == OpenMagnetics::ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT);
     }
-    UNSCOPED_INFO("stacked " << stackedWidth << " m in a " << windowWidth << " m window");
-    CHECK(stackedWidth <= windowWidth);
     settings.reset();
 }
 

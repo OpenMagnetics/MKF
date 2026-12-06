@@ -455,3 +455,185 @@ TEST_CASE("Test_Coil_Forced_Layers_Overlap_Refused", "[constructive-model][coil]
     CHECK(coil.get_turns_description().value().size() == turnsBefore.size());
     settings.reset();
 }
+
+namespace {
+
+OpenMagnetics::Coil etd34_three_windings() {
+    return OpenMagneticsTesting::get_quick_coil({10, 10, 10}, {1, 1, 1}, "ETD 34/17/11", 1, WindingOrientation::OVERLAPPING,
+                                                WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                CoilAlignment::CENTERED);
+}
+
+// No two conduction sections of the coil overlap: their rects (radial x angular for a toroid) are disjoint.
+void check_sections_do_not_overlap(OpenMagnetics::Coil& coil) {
+    const auto sections = conduction_sections(coil);
+    REQUIRE(sections.size() >= 2);
+    for (size_t first = 0; first < sections.size(); ++first) {
+        for (size_t second = first + 1; second < sections.size(); ++second) {
+            const bool polar = sections[first].get_coordinate_system() &&
+                               sections[first].get_coordinate_system().value() == MAS::CoordinateSystem::POLAR;
+            bool apart = false;
+            for (size_t axis = 0; axis < 2; ++axis) {
+                double distance = std::abs(sections[first].get_coordinates()[axis] - sections[second].get_coordinates()[axis]);
+                if (polar && axis == 1) {
+                    distance = std::fmod(distance, 360.0);
+                    distance = std::min(distance, 360.0 - distance);
+                }
+                const double reach = (sections[first].get_dimensions()[axis] + sections[second].get_dimensions()[axis]) / 2;
+                if (distance >= reach - 1e-9 * std::max(1.0, reach)) {
+                    apart = true;
+                }
+            }
+            INFO(sections[first].get_name() << " and " << sections[second].get_name());
+            CHECK(apart);
+        }
+    }
+}
+
+}  // namespace
+
+// Alf, 2026-12-05: on a full wind, forced sections that grow take their room from the UNFORCED sections. Three
+// windings side by side across the ETD 34 window; the first two are forced to one layer more than their share holds.
+// They get the width their layers need, the third (unforced) one is narrowed, and nothing overlaps or leaves the
+// window.
+// What this test does NOT guard (Alf, 2026-12-06, ABT #2899): it shows the full-wind result is correct, but not that
+// the rectangular sharing (share_rectangular_window_with_forced_sections) ran. With that sharing switched off it
+// passes identically, because in an OVERLAPPING group an unforced section's width is spare room (its layer count comes
+// from the height) and the wind's compaction ends at the same geometry. The design is kept as it is by Alf's choice.
+TEST_CASE("Test_Coil_Forced_Layers_Full_Wind_Take_Room_From_Unforced", "[constructive-model][coil][abt-2899]") {
+    settings.reset();
+    auto coil = etd34_three_windings();
+    REQUIRE(coil.wind());
+    REQUIRE(conduction_sections(coil).size() == 3);   // premise: one section per winding
+    const double wireWidth = coil.get_wires()[0].get_maximum_outer_width();
+    const double windowWidth = coil.get_groups_description().value()[0].get_dimensions()[0];
+    // The wind shares the window's width between the three equal windings: at most a third each.
+    const double evenShare = windowWidth / 3;
+    const size_t forcedLayers = size_t(std::floor(evenShare / wireWidth + 1e-9)) + 1;   // one more than a third holds
+    INFO("window " << windowWidth * 1e3 << " mm, wire " << wireWidth * 1e3 << " mm, forced to " << forcedLayers << " layers");
+    // Premises: the two forced sections need more than their shares, and leave the third room for one layer.
+    REQUIRE(forcedLayers * wireWidth > evenShare);
+    REQUIRE(2 * forcedLayers * wireWidth + wireWidth < windowWidth);
+    REQUIRE(forcedLayers <= 10);
+
+    const auto names = conduction_sections(coil);
+    const std::string first = names[0].get_name();
+    const std::string second = names[1].get_name();
+    const std::string third = names[2].get_name();
+    coil.set_number_layers(forcedLayers, first);
+    coil.set_number_layers(forcedLayers, second);
+    const bool wound = coil.wind();
+    INFO(coil.get_last_fit_failure());
+    REQUIRE(wound);
+    CHECK(conduction_layers_of(coil, first) == forcedLayers);
+    CHECK(conduction_layers_of(coil, second) == forcedLayers);
+    CHECK(section_named(coil, first).get_number_layers().value() == forcedLayers);
+    CHECK(section_named(coil, second).get_number_layers().value() == forcedLayers);
+    // The unforced section has what the forced ones leave, no more.
+    CHECK(section_named(coil, third).get_dimensions()[0] <= windowWidth - 2 * forcedLayers * wireWidth + 1e-9);
+    CHECK(conduction_layers_of(coil, third) >= 1);
+    check_sections_do_not_overlap(coil);
+    double stacked = 0;
+    const auto boundSections1 = coil.get_sections_description().value();   // bound: never range over a temporary
+    for (const auto& section : boundSections1) {
+        stacked += section.get_dimensions()[0];
+    }
+    CHECK(stacked <= windowWidth * (1 + 1e-9));
+    for (const auto& name : {first, second, third}) {
+        check_turns_inside_section(coil, name);
+    }
+    CHECK(coil.are_turns_inside_winding_window());
+    CHECK(coil.are_sections_and_layers_fitting());
+    settings.reset();
+}
+
+// Alf, 2026-12-05: when the forced sections alone need more than the window, the full wind refuses with
+// COIL_FORCED_LAYERS_DO_NOT_FIT, even though each of them on its own would fit the window.
+TEST_CASE("Test_Coil_Forced_Layers_Full_Wind_Forced_Sections_Exceed_The_Window", "[constructive-model][coil][abt-2899]") {
+    settings.reset();
+    auto coil = etd34_three_windings();
+    REQUIRE(coil.wind());
+    const auto sections = conduction_sections(coil);
+    REQUIRE(sections.size() == 3);
+    const double wireWidth = coil.get_wires()[0].get_maximum_outer_width();
+    const double windowWidth = coil.get_groups_description().value()[0].get_dimensions()[0];
+    const size_t forcedLayers = size_t(std::ceil(0.55 * windowWidth / wireWidth));
+    INFO("forced to " << forcedLayers << " layers of " << wireWidth * 1e3 << " mm, window " << windowWidth * 1e3 << " mm");
+    REQUIRE(2 * forcedLayers * wireWidth > windowWidth);   // premise: together they exceed the window...
+    REQUIRE(forcedLayers * wireWidth <= windowWidth);      // ...each on its own fits it
+    REQUIRE(forcedLayers <= 10);
+
+    coil.set_number_layers(forcedLayers, sections[0].get_name());
+    coil.set_number_layers(forcedLayers, sections[1].get_name());
+    try {
+        coil.wind();
+        FAIL("forced sections that together exceed the window were wound");
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& exception) {
+        INFO(exception.what());
+        CHECK(exception.code() == ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT);
+    }
+    settings.reset();
+}
+
+// Alf, 2026-12-05: a toroid whose two equal windings sit side by side (CONTIGUOUS): the section forced to one ring,
+// which its half of the bore cannot hold, takes the angle its ring needs from the unforced one, and the two sectors
+// do not overlap.
+TEST_CASE("Test_Coil_Forced_Layers_Toroid_Contiguous_Takes_Angle_From_Unforced", "[constructive-model][coil][abt-2899]") {
+    settings.reset();
+    auto make = []() {
+        return OpenMagneticsTesting::get_quick_coil({100, 100}, {1, 1}, "T 40/24/16", 1, WindingOrientation::CONTIGUOUS,
+                                                    WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                    CoilAlignment::CENTERED);
+    };
+    auto coil = make();
+    REQUIRE(coil.wind());
+    REQUIRE(conduction_layers_of(coil, kSection) >= 2);   // premise: its half of the bore does not hold 100 turns in one ring
+    const auto shares = conduction_sections(coil);
+    REQUIRE(shares.size() == 2);
+    const double secondShare = 180;   // the two equal windings share the bore: at most half each
+
+    auto forced = make();
+    forced.set_number_layers(1, kSection);
+    const bool wound = forced.wind();
+    INFO(forced.get_last_fit_failure());
+    REQUIRE(wound);
+    CHECK(conduction_layers_of(forced, kSection) == 1);
+    const auto sections = conduction_sections(forced);
+    REQUIRE(sections.size() == 2);
+    INFO("first " << sections[0].get_dimensions()[1] << " deg, second " << sections[1].get_dimensions()[1] << " deg");
+    CHECK(sections[0].get_dimensions()[1] > shares[0].get_dimensions()[1]);
+    CHECK(sections[1].get_dimensions()[1] < secondShare);
+    CHECK(conduction_layers_of(forced, sections[1].get_name()) >= 1);
+    check_sections_do_not_overlap(forced);
+    CHECK(forced.are_turns_inside_winding_window());
+    settings.reset();
+}
+
+// Alf, 2026-12-05: a toroid whose windings are stacked radially (OVERLAPPING): the section forced to more rings
+// than its turns need is as deep as those rings, and the section below it starts deeper instead of overlapping it.
+TEST_CASE("Test_Coil_Forced_Layers_Toroid_Overlapping_Pushes_The_Next_Section", "[constructive-model][coil][abt-2899]") {
+    settings.reset();
+    auto make = []() {
+        return OpenMagneticsTesting::get_quick_coil({20, 20}, {1, 1}, "T 40/24/16", 1, WindingOrientation::OVERLAPPING,
+                                                    WindingOrientation::OVERLAPPING, CoilAlignment::CENTERED,
+                                                    CoilAlignment::CENTERED);
+    };
+    auto coil = make();
+    REQUIRE(coil.wind());
+    REQUIRE(conduction_layers_of(coil, kSection) == 1);   // premise: 20 turns take one ring
+
+    auto forced = make();
+    forced.set_number_layers(2, kSection);
+    const bool wound = forced.wind();
+    INFO(forced.get_last_fit_failure());
+    REQUIRE(wound);
+    CHECK(conduction_layers_of(forced, kSection) == 2);
+    const auto sections = conduction_sections(forced);
+    REQUIRE(sections.size() == 2);
+    INFO(sections[0].get_name() << " " << sections[0].get_coordinates()[0] << " +- " << sections[0].get_dimensions()[0] / 2 << ", "
+         << sections[1].get_name() << " " << sections[1].get_coordinates()[0] << " +- " << sections[1].get_dimensions()[0] / 2);
+    check_sections_do_not_overlap(forced);
+    CHECK(forced.are_turns_inside_winding_window());
+    settings.reset();
+}

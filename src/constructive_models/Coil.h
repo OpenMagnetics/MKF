@@ -1661,6 +1661,51 @@ class Coil : public MAS::Coil {
         // group's rect; refuses with COIL_FORCED_LAYERS_DO_NOT_FIT when even that cannot. True when it resized.
         bool fit_section_to_forced_layers(Section& section, size_t windingIndex, uint64_t physicalTurnsInSection,
                                           uint64_t parallelsInSection, const Wire& wire);
+        // ABT #2899: what laying a section's turns in exactly `layers` layers takes, as
+        // wind_by_rectangular_layers lays them: the depth across the layers (wire plus interlayer insulation) and the
+        // turn slots along a layer (whole rows of every parallel, plus the real-winding corridors of the previous pass).
+        struct ForcedLayersNeed {
+            uint64_t layers = 0;
+            size_t acrossAxis = 0;
+            size_t alongAxis = 1;
+            double wireAcross = 0;
+            double wireAlong = 0;
+            double insulationThickness = 0;
+            double neededAcross = 0;
+            bool oneTurnPerLayer = false;
+            uint64_t turnsPerLayer = 0;
+            uint64_t corridorSlots = 0;
+            uint64_t slotsNeeded = 0;
+            double neededAlong = 0;
+        };
+        ForcedLayersNeed forced_layers_need(const Section& section, size_t windingIndex, uint64_t layers,
+                                            uint64_t physicalTurnsInSection, uint64_t parallelsInSection, const Wire& wire);
+        // ABT #2899 (Alf, 2026-12-05): on a full wind, the stacking space of a rectangular group's sections when some
+        // are forced to a layer count their share cannot hold. Forced sections get the size their count needs; the
+        // unforced ones share what is left, shrunk as needed. Refuses with COIL_FORCED_LAYERS_DO_NOT_FIT when the
+        // forced sections alone exceed the window, or when a shrunk unforced section cannot hold its turns. Empty
+        // (nothing changes) when no forced section needs more than its share. Keyed by position in
+        // orderedSectionsWithInsulation, like keep_stored_section_heights.
+        std::map<size_t, double> share_rectangular_window_with_forced_sections(
+            const Group& group,
+            const std::vector<std::pair<ElectricalType, std::pair<size_t, double>>>& orderedSectionsWithInsulation,
+            const std::map<size_t, double>& keptSectionHeights, const std::vector<size_t>& numberSectionsPerWinding,
+            const std::vector<WindingStyle>& windByConsecutiveTurns,
+            const std::vector<std::vector<double>>& remainingParallelsProportion, size_t conductionSectionOffset,
+            const std::vector<Wire>& wirePerWinding);
+        // ABT #2899: the toroid sibling for a CONTIGUOUS arrangement: shares the window's angle the same way.
+        // sectionAngles (one per conduction section, in order) is rewritten in place; true when it changed.
+        bool share_round_window_with_forced_sections(
+            const Group& group,
+            const std::vector<std::pair<ElectricalType, std::pair<size_t, double>>>& orderedSectionsWithInsulation,
+            std::vector<double>& sectionAngles, const std::vector<size_t>& numberSectionsPerWinding,
+            const std::vector<WindingStyle>& windByConsecutiveTurns,
+            const std::vector<std::vector<double>>& remainingParallelsProportion, size_t conductionSectionOffset,
+            const std::vector<Wire>& wirePerWinding);
+        // ABT #2899: the turn slots real winding keeps free in each ring of a toroid section (the input corridor of
+        // every ring after the first, plus the connection corridors of the previous pass), as wind_by_round_sections
+        // and wind_by_round_layers count them. Empty when real winding is off.
+        std::vector<int64_t> round_section_blocked_slots(size_t windingIndex, const std::string& sectionName);
         // ABT #2899: the toroid sibling of fit_section_to_forced_layers: grows a section forced to N rings (its
         // angle within its group, its depth within the window) until the rings hold its turns, and returns whether
         // it resized plus the turns each of the N rings takes. Refuses with COIL_FORCED_LAYERS_DO_NOT_FIT when even

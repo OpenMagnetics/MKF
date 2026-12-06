@@ -23389,6 +23389,386 @@ void Coil::preload_stored_section_heights_from_sections() {
     }
 }
 
+// ABT #2899 (Alf, 2026-12-05): forced sections that grow take room from the UNFORCED sections first. Given each
+// conduction section's share of the stack, its need (forced sections only) and whether it is forced, returns the
+// sizes: forced sections get their need (never less than their share unless the unforced ones cannot give it all,
+// then the forced sections' surplus over their need is taken too), unforced sections share what is left in
+// proportion to their shares. The caller has checked that the needs fit the budget.
+static std::vector<double> share_stack_with_forced_sections(const std::vector<double>& shares, const std::vector<double>& needs,
+                                                            const std::vector<bool>& forced) {
+    double budget = 0;
+    double unforcedShares = 0;
+    std::vector<double> sizes(shares.size(), 0);
+    double forcedTargets = 0;
+    for (size_t index = 0; index < shares.size(); ++index) {
+        budget += shares[index];
+        if (forced[index]) {
+            sizes[index] = std::max(shares[index], needs[index]);
+            forcedTargets += sizes[index];
+        }
+        else {
+            unforcedShares += shares[index];
+        }
+    }
+    double left = budget - forcedTargets;
+    if (left < 0) {
+        // The unforced sections cannot give it all: the forced ones that did not grow give back their surplus.
+        double surplus = 0;
+        for (size_t index = 0; index < shares.size(); ++index) {
+            if (forced[index]) {
+                surplus += sizes[index] - needs[index];
+            }
+        }
+        const double taken = -left;
+        for (size_t index = 0; index < shares.size(); ++index) {
+            if (forced[index] && surplus > 0) {
+                sizes[index] -= (sizes[index] - needs[index]) * taken / surplus;
+            }
+        }
+        left = 0;
+    }
+    for (size_t index = 0; index < shares.size(); ++index) {
+        if (!forced[index] && unforcedShares > 0) {
+            sizes[index] = shares[index] * left / unforcedShares;
+        }
+    }
+    return sizes;
+}
+
+std::map<size_t, double> Coil::share_rectangular_window_with_forced_sections(
+    const Group& group, const std::vector<std::pair<ElectricalType, std::pair<size_t, double>>>& orderedSectionsWithInsulation,
+    const std::map<size_t, double>& keptSectionHeights, const std::vector<size_t>& numberSectionsPerWinding,
+    const std::vector<WindingStyle>& windByConsecutiveTurns, const std::vector<std::vector<double>>& remainingParallelsProportion,
+    size_t conductionSectionOffset, const std::vector<Wire>& wirePerWinding) {
+    std::map<size_t, double> sizesByPosition;
+    if (_numberLayersPerSection.empty()) {
+        return sizesByPosition;   // nothing forced: the shares stand, bit for bit
+    }
+    // Sections stack across the group's width when it is OVERLAPPING, along its height when CONTIGUOUS; their
+    // margins take the other axis (see wind_by_rectangular_sections).
+    const size_t stackAxis = group.get_sections_orientation() == WindingOrientation::OVERLAPPING ? 0 : 1;
+    const size_t otherAxis = 1 - stackAxis;
+    struct Entry {
+        size_t position;
+        Section section;
+        size_t windingIndex;
+        uint64_t turns;
+        uint64_t parallels;
+        double share;
+        bool forced;
+        double need;
+    };
+    std::vector<Entry> entries;
+    // The conduction sections in stacking order, named, split and counted exactly as the wind does.
+    auto remaining = remainingParallelsProportion;
+    std::vector<size_t> currentSection(get_functional_description().size(), 0);
+    size_t conductionOrdinal = conductionSectionOffset;
+    bool anyGrows = false;
+    for (size_t position = 0; position < orderedSectionsWithInsulation.size(); ++position) {
+        if (orderedSectionsWithInsulation[position].first != ElectricalType::CONDUCTION) {
+            continue;
+        }
+        const size_t marginIndex = conductionOrdinal++;
+        const size_t windingIndex = orderedSectionsWithInsulation[position].second.first;
+        const std::string name = get_name(windingIndex) + " section " + std::to_string(currentSection[windingIndex]);
+        const auto proportions = get_parallels_proportions(currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
+                                                           get_number_turns(windingIndex), get_number_parallels(windingIndex),
+                                                           remaining[windingIndex], windByConsecutiveTurns[windingIndex],
+                                                           std::vector<double>(get_number_parallels(windingIndex), 1));
+        uint64_t turns = 0;
+        uint64_t parallels = 0;
+        for (size_t parallel = 0; parallel < proportions.second.size(); ++parallel) {
+            remaining[windingIndex][parallel] -= proportions.second[parallel];
+            turns += uint64_t(std::llround(proportions.second[parallel] * double(get_number_turns(windingIndex, parallel))));
+            if (proportions.second[parallel] > 0) {
+                ++parallels;
+            }
+        }
+        currentSection[windingIndex]++;
+
+        Entry entry{position, Section(), windingIndex, turns, parallels, orderedSectionsWithInsulation[position].second.second, false, 0};
+        if (keptSectionHeights.contains(position)) {
+            entry.share = keptSectionHeights.at(position);
+        }
+        const auto& margins = _marginsPerSection.at(marginIndex);
+        std::vector<double> dimensions(2, 0);
+        dimensions[stackAxis] = entry.share;
+        dimensions[otherAxis] = group.get_dimensions()[otherAxis] - margins[0] - margins[1];
+        entry.section.set_name(name);
+        entry.section.set_layers_orientation(get_layers_orientation(name));
+        entry.section.set_winding_style(windByConsecutiveTurns[windingIndex]);
+        entry.section.set_dimensions(dimensions);
+        if (auto forcedLayers = get_forced_number_layers(name); forcedLayers && turns > 0) {
+            entry.forced = true;
+            entry.section.set_number_layers(forcedLayers.value());
+            const auto need = forced_layers_need(entry.section, windingIndex, std::min<uint64_t>(forcedLayers.value(), turns), turns,
+                                                 parallels, wirePerWinding[windingIndex]);
+            entry.need = need.acrossAxis == stackAxis ? need.neededAcross : need.neededAlong;
+            if (entry.need > entry.share * (1 + fitTolerance)) {
+                anyGrows = true;
+            }
+        }
+        entries.push_back(entry);
+    }
+    if (!anyGrows) {
+        return sizesByPosition;   // every forced section holds its layers in its share: nothing moves
+    }
+
+    std::vector<double> shares, needs;
+    std::vector<bool> forced;
+    double budget = 0;
+    double forcedNeeds = 0;
+    for (const auto& entry : entries) {
+        shares.push_back(entry.share);
+        needs.push_back(entry.need);
+        forced.push_back(entry.forced);
+        budget += entry.share;
+        if (entry.forced) {
+            forcedNeeds += entry.need;
+        }
+    }
+    const double window = group.get_dimensions()[stackAxis];
+    const char* stackWord = stackAxis == 0 ? " wide" : " tall";
+    if (forcedNeeds > budget * (1 + fitTolerance)) {
+        std::ostringstream reason;
+        reason << std::fixed << std::setprecision(3) << "The sections forced to a layer count need " << forcedNeeds * 1e3
+               << " mm across the stack (";
+        bool first = true;
+        for (const auto& entry : entries) {
+            if (!entry.forced) {
+                continue;
+            }
+            reason << (first ? "" : ", ") << "'" << entry.section.get_name() << "' " << entry.section.get_number_layers().value()
+                   << (entry.section.get_number_layers().value() == 1 ? " layer " : " layers ") << entry.need * 1e3 << " mm";
+            first = false;
+        }
+        reason << "), the winding window is " << window * 1e3 << " mm" << stackWord << " and leaves its sections "
+               << budget * 1e3 << " mm after the insulation between them";
+        throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+    }
+    const auto sizes = share_stack_with_forced_sections(shares, needs, forced);
+
+    // A shrunk unforced section must still hold its turns: as many layers as its depth takes, each holding the
+    // turn slots its length takes.
+    for (size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        if (entry.forced || entry.turns == 0 || sizes[index] >= entry.share) {
+            continue;
+        }
+        auto section = entry.section;
+        auto dimensions = section.get_dimensions();
+        dimensions[stackAxis] = sizes[index];
+        section.set_dimensions(dimensions);
+        const auto& wire = wirePerWinding[entry.windingIndex];
+        const auto oneLayer = forced_layers_need(section, entry.windingIndex, 1, entry.turns, entry.parallels, wire);
+        const uint64_t layersFitting = uint64_t(std::max(0.0, whole_fits(dimensions[oneLayer.acrossAxis] + oneLayer.insulationThickness,
+                                                                          oneLayer.wireAcross + oneLayer.insulationThickness)));
+        bool holds = layersFitting > 0;
+        if (holds) {
+            const auto layout = forced_layers_need(section, entry.windingIndex, std::min<uint64_t>(layersFitting, entry.turns),
+                                                   entry.turns, entry.parallels, wire);
+            if (layout.oneTurnPerLayer || wire.get_type() == WireType::FOIL || wire.get_type() == WireType::PLANAR) {
+                // A sheet is cut to its section's length: only the layers count.
+                holds = layout.oneTurnPerLayer ? layout.turnsPerLayer <= 1 : true;
+            }
+            else {
+                holds = uint64_t(whole_fits(dimensions[layout.alongAxis], layout.wireAlong)) >= layout.slotsNeeded;
+            }
+        }
+        if (!holds) {
+            std::ostringstream reason;
+            reason << std::fixed << std::setprecision(3) << "The sections forced to a layer count need " << forcedNeeds * 1e3
+                   << " mm of the " << budget * 1e3 << " mm the winding window (" << window * 1e3 << " mm" << stackWord
+                   << ") leaves its sections, so section '" << entry.section.get_name() << "' is left " << sizes[index] * 1e3
+                   << " mm of its " << entry.share * 1e3 << " mm share, which cannot hold its " << entry.turns << " turns";
+            throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+        }
+    }
+    for (size_t index = 0; index < entries.size(); ++index) {
+        sizesByPosition[entries[index].position] = sizes[index];
+    }
+    return sizesByPosition;
+}
+
+bool Coil::share_round_window_with_forced_sections(
+    const Group& group, const std::vector<std::pair<ElectricalType, std::pair<size_t, double>>>& orderedSectionsWithInsulation,
+    std::vector<double>& sectionAngles, const std::vector<size_t>& numberSectionsPerWinding,
+    const std::vector<WindingStyle>& windByConsecutiveTurns, const std::vector<std::vector<double>>& remainingParallelsProportion,
+    size_t conductionSectionOffset, const std::vector<Wire>& wirePerWinding) {
+    if (_numberLayersPerSection.empty()) {
+        return false;   // nothing forced: the shares stand, bit for bit
+    }
+    const double windingWindowRadialHeight = group.get_dimensions()[0];
+    const double windowAngle = group.get_dimensions()[1];
+    struct Entry {
+        std::string name;
+        size_t windingIndex;
+        uint64_t turns;
+        size_t rings;   // forced rings, 0 when not forced
+        bool barMargins;
+        std::vector<int64_t> blocked;
+    };
+    std::vector<Entry> entries;
+    auto remaining = remainingParallelsProportion;
+    std::vector<size_t> currentSection(get_functional_description().size(), 0);
+    size_t conductionOrdinal = conductionSectionOffset;
+    for (size_t position = 0; position < orderedSectionsWithInsulation.size(); ++position) {
+        if (orderedSectionsWithInsulation[position].first != ElectricalType::CONDUCTION) {
+            continue;
+        }
+        const size_t marginIndex = conductionOrdinal++;
+        const size_t windingIndex = orderedSectionsWithInsulation[position].second.first;
+        const std::string name = get_name(windingIndex) + " section " + std::to_string(currentSection[windingIndex]);
+        // As wind_by_round_sections splits a CONTIGUOUS toroid: every section's physical-turns proportion is 1.
+        const auto proportions = get_parallels_proportions(currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
+                                                           get_number_turns(windingIndex), get_number_parallels(windingIndex),
+                                                           remaining[windingIndex], windByConsecutiveTurns[windingIndex],
+                                                           std::vector<double>(get_number_parallels(windingIndex), 1), 1);
+        for (size_t parallel = 0; parallel < proportions.second.size(); ++parallel) {
+            remaining[windingIndex][parallel] -= proportions.second[parallel];
+        }
+        currentSection[windingIndex]++;
+        const auto& margins = _marginsPerSection.at(marginIndex);
+        Entry entry{name, windingIndex, proportions.first, 0, margins[0] > 0 || margins[1] > 0,
+                    round_section_blocked_slots(windingIndex, name)};
+        if (auto forcedLayers = get_forced_number_layers(name); forcedLayers && entry.turns > 0) {
+            entry.rings = size_t(std::min<uint64_t>(forcedLayers.value(), entry.turns));
+        }
+        entries.push_back(entry);
+    }
+    if (entries.size() != sectionAngles.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+            "Sharing a toroid's window with its forced sections counted " + std::to_string(entries.size()) +
+            " conduction sections, the wind laid out " + std::to_string(sectionAngles.size()));
+    }
+    auto held = [&](const Entry& entry, double angle) {
+        const std::vector<int64_t>* blocked = entry.blocked.empty() ? nullptr : &entry.blocked;
+        int64_t total = 0;
+        for (auto turns : get_number_layers_needed_and_number_physical_turns(0, angle, wirePerWinding[entry.windingIndex], 0,
+                                                                             windingWindowRadialHeight, blocked, entry.rings).second) {
+            total += turns;
+        }
+        return total;
+    };
+    bool anyGrows = false;
+    for (size_t index = 0; index < entries.size(); ++index) {
+        if (entries[index].rings > 0 && held(entries[index], sectionAngles[index]) < int64_t(entries[index].turns)) {
+            if (entries[index].barMargins) {
+                throw NotImplementedException("Section '" + entries[index].name + "' is forced to " +
+                                              std::to_string(entries[index].rings) + " rings that its sector does not hold, and "
+                                              "resizing a toroid section between flat-bar margins is not supported");
+            }
+            anyGrows = true;
+        }
+    }
+    if (!anyGrows) {
+        return false;   // every forced section holds its rings in its share: nothing moves
+    }
+
+    std::vector<double> needs(entries.size(), 0);
+    std::vector<bool> forced(entries.size(), false);
+    double budget = 0;
+    double forcedNeeds = 0;
+    for (size_t index = 0; index < entries.size(); ++index) {
+        budget += sectionAngles[index];
+        const auto& entry = entries[index];
+        if (entry.rings == 0) {
+            continue;
+        }
+        forced[index] = true;
+        if (entry.barMargins) {
+            needs[index] = sectionAngles[index];   // holds its rings in its share (checked above): it keeps it
+        }
+        else {
+            const int64_t heldByWindow = held(entry, windowAngle);
+            if (heldByWindow < int64_t(entry.turns)) {
+                std::ostringstream reason;
+                reason << std::fixed << std::setprecision(2) << "Section '" << entry.name << "' is forced to " << entry.rings
+                       << (entry.rings == 1 ? " ring" : " rings") << ": its " << entry.turns << " turns need more, and "
+                       << entry.rings << (entry.rings == 1 ? " ring" : " rings") << " round the whole " << windowAngle
+                       << " deg winding window hold " << heldByWindow;
+                throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+            }
+            // The smallest angle that holds them: a ring's capacity only grows with its angle.
+            double low = 0;
+            double high = windowAngle;
+            for (size_t iteration = 0; iteration < 60 && high - low > 1e-9; ++iteration) {
+                const double middle = (low + high) / 2;
+                if (held(entry, middle) >= int64_t(entry.turns)) {
+                    high = middle;
+                }
+                else {
+                    low = middle;
+                }
+            }
+            needs[index] = high;
+        }
+        forcedNeeds += needs[index];
+    }
+    if (forcedNeeds > budget * (1 + fitTolerance)) {
+        std::ostringstream reason;
+        reason << std::fixed << std::setprecision(2) << "The sections forced to a ring count need " << forcedNeeds << " deg (";
+        bool first = true;
+        for (size_t index = 0; index < entries.size(); ++index) {
+            if (!forced[index]) {
+                continue;
+            }
+            reason << (first ? "" : ", ") << "'" << entries[index].name << "' " << entries[index].rings
+                   << (entries[index].rings == 1 ? " ring " : " rings ") << needs[index] << " deg";
+            first = false;
+        }
+        reason << "), the winding window is " << windowAngle << " deg and leaves its sections " << budget
+               << " deg after the insulation between them";
+        throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+    }
+    const auto sizes = share_stack_with_forced_sections(sectionAngles, needs, forced);
+
+    // A narrowed unforced section must still hold its turns in the rings the window's depth takes.
+    for (size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        if (forced[index] || entry.turns == 0 || sizes[index] >= sectionAngles[index]) {
+            continue;
+        }
+        bool holds = sizes[index] > 0;
+        if (holds) {
+            const std::vector<int64_t>* blocked = entry.blocked.empty() ? nullptr : &entry.blocked;
+            const auto& wire = wirePerWinding[entry.windingIndex];
+            const auto rings = get_number_layers_needed_and_number_physical_turns(0, sizes[index], wire, int64_t(entry.turns),
+                                                                                  windingWindowRadialHeight, blocked).first;
+            const double depth = toroidal_rings_depth(wire, windingWindowRadialHeight, rings);
+            holds = std::isfinite(depth) && depth <= windingWindowRadialHeight * (1 + fitTolerance);
+        }
+        if (!holds) {
+            std::ostringstream reason;
+            reason << std::fixed << std::setprecision(2) << "The sections forced to a ring count need " << forcedNeeds << " deg of the "
+                   << budget << " deg the winding window (" << windowAngle << " deg) leaves its sections, so section '"
+                   << entry.name << "' is left " << sizes[index] << " deg of its " << sectionAngles[index]
+                   << " deg share, which cannot hold its " << entry.turns << " turns";
+            throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+        }
+    }
+    sectionAngles = sizes;
+    return true;
+}
+
+std::vector<int64_t> Coil::round_section_blocked_slots(size_t windingIndex, const std::string& sectionName) {
+    std::vector<int64_t> blockedSlotsPerLayerIndex;
+    if (settings.get_coil_use_real_winding_geometry()) {
+        int64_t inputCorridorSlots = int64_t(get_number_parallels(windingIndex)) + 1;
+        for (size_t k = 0; k < 64; ++k) {
+            int64_t slots = (k >= 1) ? inputCorridorSlots : 0;
+            if (_applyConnectionBlocking) {
+                auto found = _connectionBlockedSlotsPerLayer.find(sectionName + " layer " + std::to_string(k));
+                if (found != _connectionBlockedSlotsPerLayer.end()) {
+                    slots += int64_t(found->second.first);
+                }
+            }
+            blockedSlotsPerLayerIndex.push_back(slots);
+        }
+    }
+    return blockedSlotsPerLayerIndex;
+}
+
 std::map<size_t, double> Coil::keep_stored_section_heights(
     const std::vector<std::pair<ElectricalType, std::pair<size_t, double>>>& orderedSectionsWithInsulation,
     const std::vector<size_t>& numberSectionsPerWinding, const std::vector<WindingStyle>& windByConsecutiveTurns,
@@ -23616,6 +23996,11 @@ bool Coil::wind_by_rectangular_sections(std::vector<double> proportionPerWinding
                                                              windByConsecutiveTurns, remainingParallelsProportion,
                                                              conductionSectionOffset, availableWidth, wirePerWinding);
         }
+        // ABT #2899 (Alf, 2026-12-05): sections forced to a layer count their share cannot hold get the room their
+        // count needs, from the unforced sections first; empty when nothing is forced or every forced share holds.
+        const auto forcedSectionSizes = share_rectangular_window_with_forced_sections(
+            group, orderedSectionsWithInsulation, keptSectionHeights, numberSectionsPerWinding, windByConsecutiveTurns,
+            remainingParallelsProportion, conductionSectionOffset, wirePerWinding);
 
         // Margins are keyed by conduction ordinal, flat across ALL groups in wound order.
         size_t conductionOrdinal = conductionSectionOffset;
@@ -23627,6 +24012,9 @@ bool Coil::wind_by_rectangular_sections(std::vector<double> proportionPerWinding
                 auto spaceForSection = sectionInfo.second;
                 if (keptSectionHeights.contains(sectionIndex)) {
                     spaceForSection = keptSectionHeights.at(sectionIndex);
+                }
+                if (forcedSectionSizes.contains(sectionIndex)) {
+                    spaceForSection = forcedSectionSizes.at(sectionIndex);
                 }
 
                 double currentSectionHeight = 0;
@@ -24265,6 +24653,18 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
             }
         }
         
+        // ABT #2899 (Alf, 2026-12-05): side by side round the bore, a section forced to a ring count its sector cannot
+        // hold gets the angle its rings need, from the unforced sections first.
+        if (windingOrientation == WindingOrientation::CONTIGUOUS) {
+            share_round_window_with_forced_sections(group, orderedSectionsWithInsulation, currentSectionAngles, numberSectionsPerWinding,
+                                                    windByConsecutiveTurns, remainingParallelsProportion, conductionSectionOffset,
+                                                    wirePerWinding);
+        }
+        // ABT #2899: stacked radially, a section forced to more rings than its turns need is as deep as those rings;
+        // the sections below it start deeper, and when one of them no longer fits the window the wind refuses with
+        // COIL_FORCED_LAYERS_DO_NOT_FIT instead of returning a plain no-fit.
+        std::string ringsForcedDeeper;
+
         // std::vector<double> sectionLengths = get_section_lengths(currentSectionRadialHeights, currentSectionAngles, availableRadialHeight);
 
         std::vector<double> sectionPhysicalTurnsProportions;
@@ -24328,21 +24728,8 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                 // shift — all three must agree or the section is sized for fewer rings than the
                 // layer split later produces and the wind fails with no turns (the escalated-spill
                 // U-order re-wind hit exactly that).
-                std::vector<int64_t> blockedSlotsPerLayerIndex;
-                if (settings.get_coil_use_real_winding_geometry()) {
-                    std::string futureSectionName = get_name(windingIndex) + " section " + std::to_string(currentSectionPerWinding[windingIndex]);
-                    int64_t inputCorridorSlots = int64_t(get_number_parallels(windingIndex)) + 1;
-                    for (size_t k = 0; k < 64; ++k) {
-                        int64_t slots = (k >= 1) ? inputCorridorSlots : 0;
-                        if (_applyConnectionBlocking) {
-                            auto found = _connectionBlockedSlotsPerLayer.find(futureSectionName + " layer " + std::to_string(k));
-                            if (found != _connectionBlockedSlotsPerLayer.end()) {
-                                slots += int64_t(found->second.first);
-                            }
-                        }
-                        blockedSlotsPerLayerIndex.push_back(slots);
-                    }
-                }
+                std::vector<int64_t> blockedSlotsPerLayerIndex = round_section_blocked_slots(
+                    windingIndex, get_name(windingIndex) + " section " + std::to_string(currentSectionPerWinding[windingIndex]));
                 const std::vector<int64_t>* blockedSlotsPointer = blockedSlotsPerLayerIndex.empty() ? nullptr : &blockedSlotsPerLayerIndex;
                 // ABT #2596: the turns each counted ring takes, for the no-fit reason below.
                 std::vector<int64_t> turnsPerRing;
@@ -24352,6 +24739,13 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                     auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight + _marginsPerSection[marginIndex][0], currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer);
                     numberLayers = aux.first;
                     turnsPerRing = aux.second;
+                    const std::string futureSectionName = get_name(windingIndex) + " section " + std::to_string(currentSectionPerWinding[windingIndex]);
+                    if (auto forcedRings = get_forced_number_layers(futureSectionName); forcedRings && physicalTurnsThisSection > 0 &&
+                                                                                       std::min<uint64_t>(forcedRings.value(), physicalTurnsThisSection) > numberLayers) {
+                        numberLayers = size_t(std::min<uint64_t>(forcedRings.value(), physicalTurnsThisSection));
+                        ringsForcedDeeper = futureSectionName + " (forced to " + std::to_string(numberLayers) + " rings, " +
+                                            std::to_string(aux.first) + " would hold its turns)";
+                    }
                     currentSectionRadialHeight = toroidal_rings_depth(wirePerWinding[windingIndex],   // ABT #2546
                         availableRadialHeight - currentSectionCenterRadialHeight - _marginsPerSection[marginIndex][0], numberLayers);
 
@@ -24438,6 +24832,10 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                                << numberLayers << " rings, but ring " << ringsWithRoom + 1
                                << " has no room left for the flattened litz in a window of "
                                << availableRadialHeight * 1e3 << " mm radial height";
+                        if (!ringsForcedDeeper.empty()) {
+                            throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT,
+                                                reason.str() + ", the stack deepened by section " + ringsForcedDeeper);
+                        }
                         _lastFitFailure = reason.str();
                         return false;
                     }
@@ -24471,6 +24869,10 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                                << " of them (" << physicalTurnsThisSection - turnsHeld << " short)";
                         if (corridorSlots > 0) {
                             reason << ", after " << corridorSlots << " turn slot(s) kept free for the connection leads";
+                        }
+                        if (!ringsForcedDeeper.empty()) {
+                            throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT,
+                                                reason.str() + ", the stack deepened by section " + ringsForcedDeeper);
                         }
                         _lastFitFailure = reason.str();
                         return false;
@@ -25930,55 +26332,40 @@ bool Coil::wind_by_rectangular_layers() {
     return true;
 }
 
-bool Coil::fit_section_to_forced_layers(Section& section, size_t windingIndex, uint64_t physicalTurnsInSection,
-                                        uint64_t parallelsInSection, const Wire& wire) {
-    const uint64_t forcedLayers = section.get_number_layers().value();
-    // As the wind lays them: never more layers than physical turns.
-    const uint64_t layers = std::min<uint64_t>(forcedLayers, physicalTurnsInSection);
-    if (layers == 0) {
-        return false;   // a section with no turn has nothing to lay
-    }
+Coil::ForcedLayersNeed Coil::forced_layers_need(const Section& section, size_t windingIndex, uint64_t layers,
+                                              uint64_t physicalTurnsInSection, uint64_t parallelsInSection, const Wire& wire) {
+    ForcedLayersNeed need;
+    need.layers = layers;
     const bool overlapping = section.get_layers_orientation() == WindingOrientation::OVERLAPPING;
     // Layers stack across the section; the turns of a layer run along it.
-    const size_t acrossAxis = overlapping ? 0 : 1;
-    const size_t alongAxis = overlapping ? 1 : 0;
+    need.acrossAxis = overlapping ? 0 : 1;
+    need.alongAxis = overlapping ? 1 : 0;
     const bool roundOrLitz = wire.get_type() == WireType::ROUND || wire.get_type() == WireType::LITZ;
     const double wireWidth = wire.get_maximum_outer_width();
     const double wireHeight = roundOrLitz ? wire.get_maximum_outer_height()
                                           : resolve_dimensional_values(wire.get_outer_height().value());
-    const double wireAcross = overlapping ? wireWidth : wireHeight;
-    const double wireAlong = overlapping ? wireHeight : wireWidth;
+    need.wireAcross = overlapping ? wireWidth : wireHeight;
+    need.wireAlong = overlapping ? wireHeight : wireWidth;
 
     // The interlayer insulation wind_by_rectangular_layers lays between two layers of this winding.
-    double insulationThickness = 0;
     if (_insulationInterLayers.contains(windingIndex)) {
         const auto& insulationLayer = _insulationInterLayers.at(windingIndex);
-        insulationThickness = insulationLayer.get_orientation() == WindingOrientation::CONTIGUOUS
-                                  ? insulationLayer.get_dimensions()[1]
-                                  : insulationLayer.get_dimensions()[0];
+        need.insulationThickness = insulationLayer.get_orientation() == WindingOrientation::CONTIGUOUS
+                                       ? insulationLayer.get_dimensions()[1]
+                                       : insulationLayer.get_dimensions()[0];
     }
-    const double neededAcross = double(layers) * wireAcross + double(layers - 1) * insulationThickness;
-
-    std::ostringstream forcedTo;
-    forcedTo << std::fixed << std::setprecision(2) << "Section '" << section.get_name() << "' is forced to "
-             << forcedLayers << (forcedLayers == 1 ? " layer" : " layers");
+    need.neededAcross = double(layers) * need.wireAcross + double(layers - 1) * need.insulationThickness;
 
     // A layer that holds one turn whatever its size (a foil sheet, an edgewise rectangular turn) cannot take
     // more by growing: N such layers hold N turns.
-    const bool oneTurnPerLayer = (overlapping && wire.get_type() == WireType::FOIL) ||
-                                 (!overlapping && wire.get_type() == WireType::RECTANGULAR &&
-                                  settings.get_coil_only_one_turn_per_layer_in_contiguous_rectangular());
-    const uint64_t turnsPerLayer = (physicalTurnsInSection + layers - 1) / layers;
-    if (oneTurnPerLayer && turnsPerLayer > 1) {
-        std::ostringstream reason;
-        reason << forcedTo.str() << ": a layer of its wire holds one turn, so its " << physicalTurnsInSection
-               << " turns need " << physicalTurnsInSection << " layers";
-        throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
-    }
+    need.oneTurnPerLayer = (overlapping && wire.get_type() == WireType::FOIL) ||
+                           (!overlapping && wire.get_type() == WireType::RECTANGULAR &&
+                            settings.get_coil_only_one_turn_per_layer_in_contiguous_rectangular());
+    need.turnsPerLayer = (physicalTurnsInSection + layers - 1) / layers;
 
     // The turn slots a layer needs: its even share, in whole rows of every parallel when the parallels are laid
     // side by side (as wind_by_rectangular_layers lays them, and real winding always does)...
-    uint64_t slotsPerLayer = turnsPerLayer;
+    uint64_t slotsPerLayer = need.turnsPerLayer;
     if (parallelsInSection > 1) {
         WindingStyle style = section.get_winding_style()
             ? section.get_winding_style().value()
@@ -25990,17 +26377,50 @@ bool Coil::fit_section_to_forced_layers(Section& section, size_t windingIndex, u
         }
     }
     // ...plus, under real winding, the slots the connection corridors of the previous pass take from its layers.
-    uint64_t corridorSlots = 0;
     if (settings.get_coil_use_real_winding_geometry() && _applyConnectionBlocking) {
         for (uint64_t layerIndex = 0; layerIndex < layers; ++layerIndex) {
             auto found = _connectionBlockedSlotsPerLayer.find(section.get_name() + " layer " + std::to_string(layerIndex));
             if (found != _connectionBlockedSlotsPerLayer.end()) {
-                corridorSlots = std::max<uint64_t>(corridorSlots, found->second.first + found->second.second);
+                need.corridorSlots = std::max<uint64_t>(need.corridorSlots, found->second.first + found->second.second);
             }
         }
     }
-    const uint64_t slotsNeeded = slotsPerLayer + corridorSlots;
-    const double neededAlong = double(slotsNeeded) * wireAlong;
+    need.slotsNeeded = slotsPerLayer + need.corridorSlots;
+    need.neededAlong = double(need.slotsNeeded) * need.wireAlong;
+    return need;
+}
+
+bool Coil::fit_section_to_forced_layers(Section& section, size_t windingIndex, uint64_t physicalTurnsInSection,
+                                        uint64_t parallelsInSection, const Wire& wire) {
+    const uint64_t forcedLayers = section.get_number_layers().value();
+    // As the wind lays them: never more layers than physical turns.
+    const uint64_t layers = std::min<uint64_t>(forcedLayers, physicalTurnsInSection);
+    if (layers == 0) {
+        return false;   // a section with no turn has nothing to lay
+    }
+    const auto need = forced_layers_need(section, windingIndex, layers, physicalTurnsInSection, parallelsInSection, wire);
+    const size_t acrossAxis = need.acrossAxis;
+    const size_t alongAxis = need.alongAxis;
+    const double wireAcross = need.wireAcross;
+    const double wireAlong = need.wireAlong;
+    const double insulationThickness = need.insulationThickness;
+    const double neededAcross = need.neededAcross;
+    const bool oneTurnPerLayer = need.oneTurnPerLayer;
+    const uint64_t turnsPerLayer = need.turnsPerLayer;
+    const uint64_t corridorSlots = need.corridorSlots;
+    const uint64_t slotsNeeded = need.slotsNeeded;
+    const double neededAlong = need.neededAlong;
+
+    std::ostringstream forcedTo;
+    forcedTo << std::fixed << std::setprecision(2) << "Section '" << section.get_name() << "' is forced to "
+             << forcedLayers << (forcedLayers == 1 ? " layer" : " layers");
+
+    if (oneTurnPerLayer && turnsPerLayer > 1) {
+        std::ostringstream reason;
+        reason << forcedTo.str() << ": a layer of its wire holds one turn, so its " << physicalTurnsInSection
+               << " turns need " << physicalTurnsInSection << " layers";
+        throw CoilException(ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT, reason.str());
+    }
 
     auto dimensions = section.get_dimensions();
     auto coordinates = section.get_coordinates();
