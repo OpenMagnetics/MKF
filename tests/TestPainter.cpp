@@ -6250,7 +6250,14 @@ namespace {
         // The drawing with what changes from run to run taken out: the <style> block and every class attribute (round
         // wires get random class names). What is left is the elements, in order, with their geometry and titles.
         std::string drawn_geometry(std::string svg) {
-            svg = std::regex_replace(svg, std::regex("<style>[\\s\\S]*?</style>"), "");
+            // Not a regex: a lazy [\\s\\S]*? over the 600 kB field drawing overflows std::regex's recursion (SIGSEGV).
+            for (auto begin = svg.find("<style"); begin != std::string::npos; begin = svg.find("<style")) {
+                const auto closing = svg.find("</style>", begin);
+                if (closing == std::string::npos) {
+                    break;
+                }
+                svg.erase(begin, closing + std::string("</style>").size() - begin);
+            }
             svg = std::regex_replace(svg, std::regex(" class=\"[^\"]*\""), "");
             return svg;
         }
