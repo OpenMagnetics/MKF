@@ -1283,7 +1283,13 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][co
     // Re-pinned 2026-11-23, 12 -> 11 (Alf approved, ABT #2433 continuous turn-face exposure; fixture unchanged):
     // EQ 30 - 3C96 - Gapped 0.52 mm drops out. Its winding, read hotter by the new thermal network, fails the 130 C
     // temperature gate; the other 11 are the same cores.
-    REQUIRE(masMagnetics.size() == 11);
+    // Re-pinned 2026-12-06, 11 -> 14 (Alf approved; fixture unchanged): 8c9b2456 (ABT #1816, checked against
+    // OMFEM 3D) lets the flanges' overhang and a wrap's corners beyond the core face the room, so the windings
+    // run cooler. The 11 above stay; three more come under the 130 C limit (max temperature at 3e92addb -> at
+    // e438c4bf): E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (149.5 -> 127.7 C) and E 35/18/10 - 3C95 - Gapped
+    // 0.2 mm and 0.5 mm (144.1 -> 125.8 C). EQ 30 - 3C96, EQ 30 - 3F3 and PQ 32/20 - 3F4 also passed at 8c9b2456
+    // but stay above the limit on main (131.4, 144.7, 136.9 C).
+    REQUIRE(masMagnetics.size() == 14);
 
     // Verify all results are non-toroidal (by name pattern) and have valid scores
     for (auto& [mas, scoring] : masMagnetics) {
