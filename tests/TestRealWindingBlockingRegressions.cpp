@@ -918,6 +918,101 @@ TEST_CASE("Real winding: an interior section takes its own whole layers when the
     settings.reset();
 }
 
+// ABT #2910: a level terminal lead passes the return run (Z dragback) of another winding's layer where the layer's
+// last turn arrives into that return. The lead's row must clear that last wrap AS IT STANDS at the lead's lane: on a
+// flat face the wrap is its turn's advance x lane / (its OWN path) off the return's start, and its own path is the
+// wrap as it is wound and drawn: the turn's stored length plus the rides that lengthen its two lateral faces
+// (ConnectionLayout::ride_at on either side, the model of Coil::terminal_turn_path). The level-row judge took the LEAD's
+// turn path for that climb, so on abt1194_interleaved_nfilar_e16 (the Primary's exit lead at lane 0.622 mm, its turn's
+// path 63.97 mm; the Secondary's turn 16, 62.92 mm stored + 3.33 mm of rides = 66.26 mm, 0.792 mm of advance) it read
+// 190 nm of room where the lead's row stood 75 nm inside the wrap, and MVB++'s enamel gate refused the drawing by
+// 99.5 nm. Every exit lead that runs past a return's source layer on its own side of the crossing is measured here.
+TEST_CASE("Real winding: a level exit lead clears the last wrap of the turn a return run leaves, at that turn's own climb (ABT #2910)",
+          "[constructive-model][coil][real-winding][abt2910]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto magnetic = autocomplete_stored_design("abt1194_interleaved_nfilar_e16.json");
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_turns_description());
+    const auto turns = coil.get_turns_description().value();
+    const auto layout = coil.get_connection_layout();
+    const double contact = 2e-9;   // MKF's 1 nm grid: a pair at exact touch may overlap by one cell per box
+    size_t measured = 0;
+    bool ridden = false;
+    for (const auto& lead : layout.routes) {
+        if (lead.kind != OpenMagnetics::ConnectionKind::TERMINAL_EXIT || !lead.exitSlot || lead.waypoints.size() < 2) {
+            continue;
+        }
+        for (const auto& finding : lead.findings) {
+            INFO(finding.witness);
+            CHECK(finding.kind != OpenMagnetics::LeadFindingKind::LEVEL_ROW_CLASH);
+        }
+        const double lane = lead.exitSlot.value();
+        const double row = lead.waypoints.back().at(1);
+        const double runFrom = std::min(lead.waypoints.at(lead.waypoints.size() - 2).at(0), lead.waypoints.back().at(0));
+        const double runTo = std::max(lead.waypoints.at(lead.waypoints.size() - 2).at(0), lead.waypoints.back().at(0));
+        std::optional<double> leadSize;
+        for (const auto& turn : turns) {
+            if (turn.get_winding() == lead.winding && turn.get_parallel() == lead.parallel) {
+                leadSize = turn.get_dimensions().value().at(0);
+            }
+        }
+        REQUIRE(leadSize);
+        for (const auto& dragback : layout.routes) {
+            if (dragback.kind != OpenMagnetics::ConnectionKind::Z_DRAGBACK || dragback.side != lead.side || !dragback.dragbackAlongFace ||
+                (dragback.winding == lead.winding && dragback.parallel == lead.parallel)) {
+                continue;
+            }
+            // the lead's run passes the source layer's radius, at or beyond the return's lane on the side its last wrap arrives from
+            const double sourceRadius = dragback.waypoints.front().at(0);
+            const auto [dragFrom, dragTo] = dragback.dragbackAlongFace.value();
+            if (!(lane > 0) || !(dragFrom > 0) || lane + leadSize.value() / 2 <= dragFrom + contact) {
+                continue;
+            }
+            std::string sourceName = dragback.fromTurn;
+            REQUIRE(sourceName.size() > 7);
+            REQUIRE(sourceName.compare(sourceName.size() - 7, 7, "_ending") == 0);
+            sourceName.resize(sourceName.size() - 7);
+            std::optional<size_t> source;
+            for (size_t t = 0; t < turns.size(); ++t) {
+                if (turns[t].get_name() == sourceName) {
+                    source = t;
+                }
+            }
+            REQUIRE(source);
+            const auto& sourceTurn = turns[source.value()];
+            const double sourceSize = sourceTurn.get_dimensions().value().at(0);
+            if (runTo + leadSize.value() / 2 <= sourceRadius - sourceSize / 2 || runFrom - leadSize.value() / 2 >= sourceRadius + sourceSize / 2) {
+                continue;
+            }
+            std::optional<double> advance;
+            for (size_t n = source.value(); n-- > 0 && !advance;) {
+                if (turns[n].get_winding() == sourceTurn.get_winding() && turns[n].get_parallel() == sourceTurn.get_parallel()) {
+                    advance = sourceTurn.get_coordinates().at(1) - turns[n].get_coordinates().at(1);
+                }
+            }
+            REQUIRE(advance);
+            REQUIRE(sourceTurn.get_length() > 0);
+            // the wrap's own path: its stored length and the rides its two lateral faces take at its radius
+            const double rides = 2 * layout.ride_at(sourceRadius, dragback.side) + 2 * layout.ride_at(sourceRadius, 1 - dragback.side);
+            const double wrapPath = sourceTurn.get_length() + rides;
+            // where the source turn's last wrap stands at the lead's lane: the return's start, less its advance over the lane
+            const double wrapAtLane = dragback.waypoints.front().at(1) - advance.value() * lane / wrapPath;
+            INFO("exit lead of " << lead.winding << " parallel " << lead.parallel << " (lane " << lane * 1e3 << " mm, row " << row * 1e3
+                 << " mm) past the last wrap of '" << sourceName << "' (" << wrapAtLane * 1e3 << " mm at that lane; its path "
+                 << wrapPath * 1e3 << " mm, of which rides " << rides * 1e3 << " mm)");
+            ridden = ridden || rides > 0;
+            CHECK(std::abs(wrapAtLane - row) >= (leadSize.value() + sourceSize) / 2 - contact);
+            ++measured;
+        }
+    }
+    CHECK(measured > 0);   // the fixture holds such a pair: the Primary's exit past the Secondary's outer-section return
+    CHECK(ridden);         // and that return's source turn rides: its path is longer than its stored length
+    settings.reset();
+}
+
 // ABT #1496 (Alf, 2026-10-10: a layout MKF plans that does not fit THROWS, real winding on and off,
 // with the fit-failure reason). bug_capacitance_error: 12 turns of a 0.935 mm wire, 2 per layer in
 // a 2.8 mm tall window, need 6 layers (5.61 mm) in a 4.505 mm wide one -- no split can fit it. It

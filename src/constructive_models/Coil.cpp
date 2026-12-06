@@ -5608,7 +5608,33 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 advance = sourceTurn.get_coordinates().at(1) - turnsForSlots[n].get_coordinates().at(1);
                             }
                         }
-                        const double drift = -advance.value_or(0.0) * along / path.length;
+                        // ABT #2910: on a flat face the source turn climbs over ITS OWN path, not the lead's: the lane is
+                        // the same distance from the crossing for every layer, of the wrap as it is wound and drawn
+                        // (terminal_turn_path: its frame length at the corner radius it was charged, plus the rides that
+                        // lengthen its lateral faces). With the lead's ratio a source turn on an outer layer, whose path is
+                        // longer than the lead's, was put higher at the lane than it stands (E 16/6/5, interleaved 22 + 22
+                        // turns in two parallels: the Primary's exit lead at lane 0.622 mm, its turn's path 63.97 mm,
+                        // passing the Secondary's return from a turn whose path is 66.26 mm (62.92 mm stored + 3.33 mm of
+                        // rides) and that descends 0.792 mm per turn: 7.701 um of climb read where the turn has 7.436 um,
+                        // so 75 nm of the lead inside that turn's last wrap read as 190 nm of room, and the consumer's
+                        // enamel gate refused the drawing). A round column keeps the lead's ratio here.
+                        double climbed = along / path.length;
+                        if (advance && path.shape != ColumnShape::ROUND) {
+                            const auto sourceCoordinates = sourceTurn.get_coordinates();
+                            if (!sourceTurn.get_dimensions()) {
+                                throw InvalidInputException(ErrorCode::INVALID_INPUT, "Turn '" + sourceTurn.get_name() +
+                                    "' has no dimensions, so its own path past the level lead row of " + label.str() + " cannot be laid");
+                            }
+                            ConnectionRoute probe = route;   // this face and side; the source turn's own winding, as the row-end judge probes a turn
+                            probe.winding = sourceTurn.get_winding();
+                            probe.parallel = sourceTurn.get_parallel();
+                            probe.kind = ConnectionKind::TERMINAL_EXIT;
+                            probe.wrapDirection = std::nullopt;
+                            probe.waypoints = {{sourceCoordinates.at(0), sourceCoordinates.at(1)},
+                                               {sourceCoordinates.at(0) + sourceTurn.get_dimensions().value().at(0), sourceCoordinates.at(1)}};
+                            climbed = along / terminal_turn_path(probe, sourceTurn, routes).length;
+                        }
+                        const double drift = -advance.value_or(0.0) * climbed;
                         double added = 0;
                         for (auto box : boxes_of(other, 0.0)) {
                             const auto atStation = box;
