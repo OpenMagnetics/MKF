@@ -1627,10 +1627,38 @@ bool Core::process_gap() {
             return true;
         }
 
+        // Every gap given. Two gaps given at different x/z that land in the same column (the web sends an EP/UR's
+        // residuals E-style, at +x and -x, while MKF models one lateral column), or two gaps that overlap once
+        // kept, are not a placement of this core's columns: the gapping is laid out again by the distributor, as
+        // before ABT #2759. Gaps given at one position (a distributed gap's pieces in its column) stay.
+        std::vector<int> givenColumnIndexes;
+        for (auto& givenGap : gapping) {
+            givenColumnIndexes.push_back(find_closest_column_index_by_coordinates(columns, *givenGap.get_coordinates()));
+        }
+        for (size_t a = 0; a < gapping.size(); ++a) {
+            for (size_t b = a + 1; b < gapping.size(); ++b) {
+                if (givenColumnIndexes[a] != givenColumnIndexes[b]) {
+                    continue;
+                }
+                const auto& first = *gapping[a].get_coordinates();
+                const auto& second = *gapping[b].get_coordinates();
+                // Same position: x/z (y is the height in the column) within 1 % of the column's width, the tolerance
+                // find_exact_column_index_by_coordinates allows a gap against its column.
+                double planeDistance = fabs(first[0] - second[0]);
+                if (first.size() > 2 && second.size() > 2) {
+                    planeDistance += fabs(first[2] - second[2]);
+                }
+                const bool givenAtDifferentPositions = planeDistance > 0.01 * columns[givenColumnIndexes[a]].get_width();
+                const bool overlap = roundFloat(fabs(first[1] - second[1]) - (gapping[a].get_length() + gapping[b].get_length()) / 2) < 0;
+                if (givenAtDifferentPositions || overlap) {
+                    return distribute_and_process_gap();
+                }
+            }
+        }
+
         for (size_t i = 0; i < gapping.size(); ++i) {
             CoreGap gap;
-            auto columnIndex = find_closest_column_index_by_coordinates(columns, *gapping[i].get_coordinates());
-            if (!processGivenGap(gapping[i], columnIndex, gap)) {
+            if (!processGivenGap(gapping[i], givenColumnIndexes[i], gap)) {
                 return false;
             }
             newGapping.push_back(gap);
