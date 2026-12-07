@@ -3545,17 +3545,24 @@ double Temperature::inWindowFractionAtRadius(double radius) const {
         }
         // The footprint's back edge is the column reaching furthest back (an E core's columns are all as deep as the
         // core, centred on z = 0; an EP's back wall is its lateral column); the footprint is the core's depth deep.
+        // ABT #3036: the footprint is centred between the columns' outer edges, not on the wound column: a U or C
+        // core's second leg lies on one side only (U 41/12/12: wound leg at x = 0, footprint -4.2 mm to 36.4 mm), so
+        // the run of a wrap on the leg's open side faces the room. Symmetric cores (E, EP, PQ, ...) centre on 0.
         double back = std::numeric_limits<double>::max();
+        double left = std::numeric_limits<double>::max();
+        double right = std::numeric_limits<double>::lowest();
         for (const auto& c : processed->get_columns()) {
-            if (c.get_coordinates().size() < 3 || !(c.get_depth() > 0)) {
-                throw std::runtime_error("Temperature::inWindowFractionAtRadius: a core column has no z coordinate or "
-                                         "no depth; the core's footprint is undefined.");
+            if (c.get_coordinates().size() < 3 || !(c.get_depth() > 0) || !(c.get_width() > 0)) {
+                throw std::runtime_error("Temperature::inWindowFractionAtRadius: a core column has no z coordinate, "
+                                         "width or depth; the core's footprint is undefined.");
             }
             back = std::min(back, c.get_coordinates()[2] - c.get_depth() / 2.0);
+            left = std::min(left, c.get_coordinates()[0] - c.get_width() / 2.0);
+            right = std::max(right, c.get_coordinates()[0] + c.get_width() / 2.0);
         }
         _wrapGeometry = WrapGeometry{description.get_column_shape(), description.get_column_width().value(),
-                                     description.get_column_depth(), processed->get_width() / 2.0, back,
-                                     back + processed->get_depth()};
+                                     description.get_column_depth(), (left + right) / 2.0, processed->get_width() / 2.0,
+                                     back, back + processed->get_depth()};
     }
     const auto& g = *_wrapGeometry;
     const double wrap = ThermalNetworkNode::computeTurnLengthAtRadius(radius, g.shape, g.halfWidth, g.halfDepth);
@@ -3563,16 +3570,16 @@ double Temperature::inWindowFractionAtRadius(double radius) const {
         throw std::runtime_error("Temperature::inWindowFractionAtRadius: the wrap at this radius has no length.");
     }
     auto inside = [&](double x, double z) {
-        return std::abs(x) <= g.footprintHalfWidth && z >= g.footprintBack && z <= g.footprintFront;
+        return std::abs(x - g.footprintCenterX) <= g.footprintHalfWidth && z >= g.footprintBack && z <= g.footprintFront;
     };
     // an axis-aligned straight run: its length inside the footprint
     auto runAlongZ = [&](double x, double z0, double z1) {
-        if (std::abs(x) > g.footprintHalfWidth) return 0.0;
+        if (std::abs(x - g.footprintCenterX) > g.footprintHalfWidth) return 0.0;
         return std::max(0.0, std::min(z1, g.footprintFront) - std::max(z0, g.footprintBack));
     };
     auto runAlongX = [&](double z, double x0, double x1) {
         if (z < g.footprintBack || z > g.footprintFront) return 0.0;
-        return std::max(0.0, std::min(x1, g.footprintHalfWidth) - std::max(x0, -g.footprintHalfWidth));
+        return std::max(0.0, std::min(x1, g.footprintCenterX + g.footprintHalfWidth) - std::max(x0, g.footprintCenterX - g.footprintHalfWidth));
     };
     // an arc about (cx, cz) of radius R from a0 to a1: exactly, split at its crossings of the footprint's four edges
     // and each piece judged by its midpoint
@@ -3590,7 +3597,7 @@ double Temperature::inWindowFractionAtRadius(double radius) const {
                 if (a > a0 && a < a1) cuts[n++] = a;
             }
         };
-        crossings(g.footprintHalfWidth, true); crossings(-g.footprintHalfWidth, true);
+        crossings(g.footprintCenterX + g.footprintHalfWidth, true); crossings(g.footprintCenterX - g.footprintHalfWidth, true);
         crossings(g.footprintBack, false); crossings(g.footprintFront, false);
         cuts[n++] = a1;
         std::sort(cuts, cuts + n);
