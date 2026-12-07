@@ -12686,7 +12686,8 @@ static std::map<std::pair<std::string, int64_t>, double> expected_connection_len
     // [connecting turn, border] -- Alf 2026-08-09: it blocks nothing inward of its turn).
     struct ReplayRow { double height; double depthBefore; std::vector<std::pair<double,double>> spans; };
     std::map<int, std::vector<ReplayRow>> replayRows;
-    auto allocateEdgeRow = [&](bool atTop, double wireHeight, double spanLo, double spanHi) {
+    auto allocateEdgeRow = [&](bool atTop, double wireHeight, double spanLo, double spanHi,
+                               double attachTurnY = std::numeric_limits<double>::quiet_NaN()) {
         auto& rows = replayRows[atTop ? 0 : 1];
         ReplayRow* target = nullptr;
         for (auto& row : rows) {
@@ -12705,14 +12706,30 @@ static std::map<std::pair<std::string, int64_t>, double> expected_connection_len
                 break;
             }
         }
+        bool created = false;
         if (target == nullptr) {
             double depthBefore = rows.empty() ? 0.0 : rows.back().depthBefore + rows.back().height;
             rows.push_back({wireHeight, depthBefore, {}});
             target = &rows.back();
+            created = true;
         }
         target->spans.push_back({spanLo, spanHi});
-        return atTop ? windowTopY - target->depthBefore - wireHeight / 2
-                     : windowBottomY + target->depthBefore + wireHeight / 2;
+        double rowY = atTop ? windowTopY - target->depthBefore - wireHeight / 2
+                            : windowBottomY + target->depthBefore + wireHeight / 2;
+        // Row snap (ABT #844), as the coil applies it to a terminal lead's row: the FIRST row of an edge, newly made,
+        // whose lead's turn sits inward of it by no more than half a wire, moves onto that turn's height, and the rows
+        // stacked after it start below its new depth.
+        if (created && target->depthBefore == 0.0 && !std::isnan(attachTurnY)) {
+            const double inward = atTop ? rowY - attachTurnY : attachTurnY - rowY;
+            if (inward > 0.0 && inward <= wireHeight / 2) {
+                const double snappedDepth = (atTop ? windowTopY - attachTurnY : attachTurnY - windowBottomY) - wireHeight / 2;
+                if (snappedDepth > target->depthBefore) {
+                    target->depthBefore = snappedDepth;
+                }
+                rowY = attachTurnY;
+            }
+        }
+        return rowY;
     };
     // ABT #615: ALL inter-section continuations of an edge share ONE band (tangential chords
     // separate in azimuth in 3D); the band claims only its runs' spans, registered on its row.
@@ -12834,7 +12851,7 @@ static std::map<std::pair<std::string, int64_t>, double> expected_connection_len
                 continue;
             }
             double edgeY = allocateEdgeRow(lead.turnY >= windowCenterTurnAxis, lead.wireH,
-                                           lead.turnX - lead.wireW / 2, windowOuterX);
+                                           lead.turnX - lead.wireW / 2, windowOuterX, lead.turnY);
             double stub = (std::abs(edgeY - lead.turnY) > lead.wireH / 2)
                               ? std::abs(edgeY - lead.turnY) + lead.wireH / 2 : 0.0;
             expected[{lead.winding, lead.parallel}] += piece("lead-stub", lead.winding, stub)
