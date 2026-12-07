@@ -1,6 +1,7 @@
 #include <source_location>
 #include "processors/CircuitSimulatorInterface.h"
 #include "processors/ResultsAnalyzer.h"
+#include "processors/WaveformProcessor.h"
 #include "processors/MagneticSimulator.h"
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/CoreLosses.h"
@@ -2392,7 +2393,8 @@ TEST_CASE("Test_Dc_Bias_Is_The_Time_Average_Not_The_Midpoint", "[physical-model]
 
     auto fluxData = deadTimeFluxDensity.get_waveform().value().get_data();
     double swing = *std::max_element(fluxData.begin(), fluxData.end()) - *std::min_element(fluxData.begin(), fluxData.end());
-    double midpoint = deadTimeFluxDensity.get_processed().value().get_offset();
+    // ABT #2718: the processed offset is now the mean; the midpoint between the peaks is the swing centre.
+    double midpoint = OpenMagnetics::WaveformProcessor::calculate_swing_centre(deadTimeFluxDensity);
     double average = OpenMagnetics::Inputs::calculate_waveform_average(deadTimeFluxDensity.get_waveform().value());
     INFO("dead-time flux: swing " << swing << " T, midpoint " << midpoint << " T, average " << average << " T; L " << deadTimeInductance * 1e6 << " uH vs " << symmetricInductance * 1e6 << " uH");
     // The case is meaningful only if the midpoint is far from the average: a quarter of the swing.
