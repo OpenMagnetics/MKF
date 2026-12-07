@@ -1421,8 +1421,6 @@ namespace OpenMagnetics {
         }
 
         _wireAdviser.set_common_wire_standard(_commonWireStandard);  // TODO, rethink this
-        // ABT #2883: the built-in NEMA preference filters catalogue wires but does not choose litz strands.
-        _wireAdviser.set_litz_strand_standard(_commonWireStandardIsBuiltInDefault ? std::nullopt : _commonWireStandard);
 
         // ABT #5/#8: synthesize fine-strand litz for HF AC windings, where they
         // collapse the winding proximity loss (solid round ~15W -> litz ~1W).

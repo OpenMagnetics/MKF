@@ -445,6 +445,29 @@ std::vector<std::pair<Mas, double>> CoreAdviser::post_process_and_cut(std::vecto
     return masWithScoring;
 }
 
+// ABT #3036: whether the coil adviser winds at least one coil on the core of this post-processed
+// candidate, from scratch (no wire, no layout: the stand-in is not a design). Logs why when it does not.
+static bool coil_stage_winds_a_coil(const Mas& postProcessed) {
+    Mas mas = postProcessed;
+    auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
+    for (auto& winding : coil.get_mutable_functional_description()) {
+        winding.set_wire("Dummy");
+    }
+    coil.set_turns_description(std::nullopt);
+    coil.set_layers_description(std::nullopt);
+    coil.set_sections_description(std::nullopt);
+    coil.set_groups_description(std::nullopt);
+    mas.set_outputs({});
+    CoilAdviser coilAdviser;
+    if (!coilAdviser.get_advised_coil(mas, 1).empty()) {
+        return true;
+    }
+    logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil (backfilling): " +
+                 postProcessed.get_magnetic().get_core().get_name().value_or("unnamed") + ": " +
+                 coilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason"), "CoreAdviser", 2);
+    return false;
+}
+
 void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
                                           Inputs& inputs,
                                           size_t maximumNumberResults,
@@ -523,6 +546,15 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                     ++candidatesDropped;
                     logEntry("CoreAdviser: dropping core without a wire within the coil stage's limits (backfilling): " +
                                  wireWithinLimits->get_last_reason(), "CoreAdviser", 2);
+                    continue;
+                }
+                // ABT #3036: the gates above judge the stand-in coil, whose winding losses are ohmic only,
+                // a lower bound. The coil stage judges every real coil with its full losses and rejects one
+                // whose core saturates or overheats at the temperature those losses heat it to (CLLC: a
+                // U 41/12/12 at 102 C here, 218 C and saturated there, so no wire was advised). A core on
+                // which the coil adviser winds nothing is not returned; the next-scored core backfills.
+                if (!coil_stage_winds_a_coil(mas)) {
+                    ++candidatesDropped;
                     continue;
                 }
             }
