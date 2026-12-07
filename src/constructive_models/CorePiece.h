@@ -41,6 +41,17 @@ struct CoreLossFractions {
     double bottomYoke     = 0.0;
 };
 
+/// ABT #3062: where a core's return legs lie around its wound column (the column at x = 0), read from the processed
+/// columns. An E, ETD, EP, P, PQ, RM, ... core is mirrored about the wound column: its legs close the circuit on both
+/// sides (returnSides 2) and its plan footprint is centred on the column (footprintCenterX 0). A U or C core's second
+/// leg lies on ONE side (returnSides 1), and its footprint is centred between the outer edges of its legs (U 25/20/13:
+/// wound leg at x = 0, footprint -4.2 mm to 20.6 mm, centre 8.2 mm). A lateral column deeper than the core is a
+/// ring-equivalent wrapped round the post (a moulded body's shell, a pot's skirt): it closes every side.
+struct CoreReturnLayout {
+    size_t returnSides = 2;
+    double footprintCenterX = 0.0;
+};
+
 class CorePiece {
   private:
     std::vector<ColumnElement> columns;
@@ -271,6 +282,10 @@ class CorePiece {
      * @return CoreLossFractions (all fields in [0, 1], sum ≈ 1.0)
      */
     CoreLossFractions calculate_core_loss_fractions();
+
+    /// ABT #3062: the return layout of a core with these processed columns and this depth (see CoreReturnLayout).
+    /// Throws when a column has no x coordinate or no positive width or depth.
+    static CoreReturnLayout calculate_return_layout(const std::vector<ColumnElement>& columns, double coreDepth);
 };
 
 /**

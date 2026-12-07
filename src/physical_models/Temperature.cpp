@@ -571,9 +571,10 @@ void Temperature::createThermalNodes() {
 }
 
 void Temperature::resolveLateralPlacement() {
-    // ABT #1735 (Alf 2026-10-11: model it, do not refuse it). The concentric network is the
-    // main column's window with its mirror image: every main-wound turn stands for both of its
-    // crossings, every core node for both symmetric halves. A winding on a lateral leg breaks
+    // ABT #1735 (Alf 2026-10-11: model it, do not refuse it). On a core mirrored about the main
+    // column the concentric network is the main column's window with its mirror image: every
+    // main-wound turn stands for both of its crossings, every core node for both symmetric halves
+    // (a U or C core has one window and no such image: ABT #3062). A winding on a lateral leg breaks
     // the left/right symmetry, so the two legs become separate nodes and the lateral winding
     // gets its own enclosure. Supported: a three-column shell whose two outer legs are mirror
     // images, wound on either outer leg or on both. Cores without outer legs never get here.
@@ -906,11 +907,14 @@ void Temperature::createConcentricCoreNodes() {
     // =========================================================================
     // IMP-NEW-12: HALF-CORE SYMMETRY MODEL
     // =========================================================================
-    // This model uses HALF the core depth for concentric cores (left-right symmetry).
+    // This model uses HALF the core depth for concentric cores (front-back symmetry about z = 0).
     // - Node volumes are halved -> power dissipation per node is correct (same W/m3)
     // - Surface areas are halved -> convection area represents one half only
     // - The symmetry correction is applied by doubling all convection surface areas
     //   to account for the other symmetric half
+    // In x, the nodes model the section concentricCoreSection() gives (ABT #3062): the +x half of a core mirrored
+    // about the wound column (E, ETD, PQ, ...), standing for both halves; the whole of a U or C core, whose second
+    // leg lies on one side only.
     // =========================================================================
     // Create central column node(s) - using HALF depth for symmetry (left half only)
     double halfDepth = mainColumn.get_depth() / 2.0;  // Model half the core
@@ -926,26 +930,29 @@ void Temperature::createConcentricCoreNodes() {
                                             mainColumn.get_height(), halfDepth, coreK);
     _nodes.push_back(node);
     
+    // ABT #3062: the yokes span the modelled section: from the wound column (x = 0) to the outer edge (coreWidth / 2)
+    // on a mirrored core, as thick as half the wound column (its flux splits between two legs); the whole width of a
+    // U or C core, centred between its legs, as thick as the wound column (one return leg carries all the flux).
+    const auto section = concentricCoreSection();
+
     // Create top yoke node - using HALF depth for symmetry
-    // Position between center (x=0) and right lateral column (x=coreWidth/2)
     ThermalNetworkNode topYoke;
     topYoke.part = ThermalNodePartType::CORE_TOP_YOKE;
     topYoke.name = "Core_Top_Yoke";
     topYoke.temperature = _config.ambientTemperature;
     topYoke.powerDissipation = topYokeLosses; // Volume-proportional
-    topYoke.physicalCoordinates = {coreWidth / 4, coreHeight / 2 - mainColumn.get_width()/4, 0};
-    topYoke.initializeConcentricCoreQuadrants(coreWidth / 2, mainColumn.get_width()/2, coreDepth / 2, coreK);
+    topYoke.physicalCoordinates = {section.yokeCenterX, coreHeight / 2 - section.yokeThickness / 2, 0};
+    topYoke.initializeConcentricCoreQuadrants(section.yokeWidth, section.yokeThickness, coreDepth / 2, coreK);
     _nodes.push_back(topYoke);
     
     // Create bottom yoke node - using HALF depth for symmetry
-    // Position between center (x=0) and right lateral column (x=coreWidth/2)
     ThermalNetworkNode bottomYoke;
     bottomYoke.part = ThermalNodePartType::CORE_BOTTOM_YOKE;
     bottomYoke.name = "Core_Bottom_Yoke";
     bottomYoke.temperature = _config.ambientTemperature;
     bottomYoke.powerDissipation = bottomYokeLosses; // Volume-proportional
-    bottomYoke.physicalCoordinates = {coreWidth / 4, -coreHeight / 2 + mainColumn.get_width()/4, 0};
-    bottomYoke.initializeConcentricCoreQuadrants(coreWidth / 2, mainColumn.get_width()/2, coreDepth / 2, coreK);
+    bottomYoke.physicalCoordinates = {section.yokeCenterX, -coreHeight / 2 + section.yokeThickness / 2, 0};
+    bottomYoke.initializeConcentricCoreQuadrants(section.yokeWidth, section.yokeThickness, coreDepth / 2, coreK);
     _nodes.push_back(bottomYoke);
     
     // ABT #1735: a winding on an outer leg breaks the left/right symmetry: each outer leg is its
@@ -968,11 +975,13 @@ void Temperature::createConcentricCoreNodes() {
         return;
     }
 
-    // Create lateral column node (RIGHT side only for symmetry - half core model)
+    // Create lateral column node: on a mirrored core the RIGHT leg, standing for both; on a U or C core its one
+    // outer leg, at its real position (ABT #3062: U 41/12/12 32.3 mm from the wound leg, not 16.1 mm). It sets the
+    // leg-yoke conduction distance and is the turns' radiation target.
     if (columns.size() > 1) {
         double latHalfDepth = rightColumn.get_depth() / 2.0; // Model half the core
         
-        double offset = coreWidth / 2 - rightColumn.get_width() / 2;
+        double offset = section.outerEdgeX - rightColumn.get_width() / 2;
         
         // Always create a single lateral column node with standard name for painter compatibility
         ThermalNetworkNode rightNode;
@@ -1019,7 +1028,6 @@ void Temperature::createBobbinNodes() {
                                  "Cannot build thermal model without core dimensions.");
     }
     
-    double coreWidth = processedCore->get_width();
     double coreDepth = processedCore->get_depth();
     
     // Get winding window for proper bobbin positioning
@@ -1057,9 +1065,9 @@ void Temperature::createBobbinNodes() {
     double bobbinColumnOuterX = processedDesc->get_column_width().value();
     double bobbinColumnX = bobbinColumnOuterX - columnThickness / 2;
     
-    // Bobbin yokes are aligned with core yokes (same X coordinate)
-    // Core yokes are at coreWidth/4, so bobbin yokes should be at the same X
-    double bobbinYokeX = coreWidth / 4;
+    // Bobbin yokes are aligned with core yokes (same X coordinate): coreWidth / 4 on a mirrored core, the window's
+    // centre on a U or C core (ABT #3062: its yoke is centred between its legs, U 41/12/12 16.7 mm, not 10.2 mm).
+    double bobbinYokeX = concentricCoreSection().yokeCenterX;
     
     // 1. Bobbin Central Column Wall
     // Positioned at the inner surface of the central column winding window
@@ -3518,7 +3526,38 @@ double Temperature::inWindowFraction() const {
     if (columnWidth <= 0 || columnDepth <= 0) {
         throw std::runtime_error("Temperature::inWindowFraction: main column has non-positive width or depth.");
     }
-    return columnDepth / (columnWidth + columnDepth);
+    // ABT #3062: of the wrap's four runs (perimeter 2 (width + depth)) the runs along the depth pass through a window
+    // on each side the core returns its flux on: both on a mirrored core, one on a U or C core.
+    if (!core.get_processed_description()) {
+        throw std::runtime_error("Temperature::inWindowFraction: core is not processed.");
+    }
+    const double windows = static_cast<double>(CorePiece::calculate_return_layout(
+        core.get_processed_description()->get_columns(), core.get_processed_description()->get_depth()).returnSides);
+    return columnDepth * windows / (2.0 * (columnWidth + columnDepth));
+}
+
+Temperature::ConcentricCoreSection Temperature::concentricCoreSection() const {
+    auto core = _magnetic.get_core();
+    auto processed = core.get_processed_description();
+    if (!processed || processed->get_columns().empty() || !(processed->get_width() > 0)) {
+        throw std::runtime_error("Temperature::concentricCoreSection: the core has no processed columns or width; the "
+                                 "section the core nodes model is undefined.");
+    }
+    auto layout = CorePiece::calculate_return_layout(processed->get_columns(), processed->get_depth());
+    auto mainColumn = core.find_closest_column_by_coordinates(std::vector<double>({0, 0, 0}));
+    if (!(mainColumn.get_width() > 0)) {
+        throw std::runtime_error("Temperature::concentricCoreSection: the wound column has no positive width; the yoke "
+                                 "thickness is undefined.");
+    }
+    const double coreWidth = processed->get_width();
+    const double sides = static_cast<double>(layout.returnSides);
+    ConcentricCoreSection section;
+    section.returnSides = layout.returnSides;
+    section.outerEdgeX = layout.footprintCenterX + coreWidth / 2;
+    section.yokeWidth = coreWidth / sides;
+    section.yokeCenterX = section.outerEdgeX - section.yokeWidth / 2;
+    section.yokeThickness = mainColumn.get_width() / sides;
+    return section;
 }
 
 double Temperature::inWindowFractionAtRadius(double radius) const {
@@ -3547,21 +3586,20 @@ double Temperature::inWindowFractionAtRadius(double radius) const {
         // core, centred on z = 0; an EP's back wall is its lateral column); the footprint is the core's depth deep.
         // ABT #3036: the footprint is centred between the columns' outer edges, not on the wound column: a U or C
         // core's second leg lies on one side only (U 41/12/12: wound leg at x = 0, footprint -4.2 mm to 36.4 mm), so
-        // the run of a wrap on the leg's open side faces the room. Symmetric cores (E, EP, PQ, ...) centre on 0.
+        // the run of a wrap on the leg's open side faces the room. Symmetric cores (E, EP, PQ, ...) centre on 0
+        // (CorePiece::calculate_return_layout, ABT #3062).
         double back = std::numeric_limits<double>::max();
-        double left = std::numeric_limits<double>::max();
-        double right = std::numeric_limits<double>::lowest();
         for (const auto& c : processed->get_columns()) {
             if (c.get_coordinates().size() < 3 || !(c.get_depth() > 0) || !(c.get_width() > 0)) {
                 throw std::runtime_error("Temperature::inWindowFractionAtRadius: a core column has no z coordinate, "
                                          "width or depth; the core's footprint is undefined.");
             }
             back = std::min(back, c.get_coordinates()[2] - c.get_depth() / 2.0);
-            left = std::min(left, c.get_coordinates()[0] - c.get_width() / 2.0);
-            right = std::max(right, c.get_coordinates()[0] + c.get_width() / 2.0);
         }
+        const double footprintCenterX =
+            CorePiece::calculate_return_layout(processed->get_columns(), processed->get_depth()).footprintCenterX;
         _wrapGeometry = WrapGeometry{description.get_column_shape(), description.get_column_width().value(),
-                                     description.get_column_depth(), (left + right) / 2.0, processed->get_width() / 2.0,
+                                     description.get_column_depth(), footprintCenterX, processed->get_width() / 2.0,
                                      back, back + processed->get_depth()};
     }
     const auto& g = *_wrapGeometry;
