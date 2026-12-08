@@ -568,7 +568,13 @@ TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_Two_Chosen_Ones", "[adviser]
     // RM 10 - 3C97 - Gapped 0.3 mm (135.45 C).
     // Re-pinned 2026-11-01, 14 -> 17 (ABT #1582, approved by Alf): pinned with the own-former rule in place. The count is
     // 17 without the rule too, so the rule did not cause the move.
-    REQUIRE(masMagnetics.size() == 17);
+    // Re-pinned 2026-12-08, 17 -> 16 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when
+    // the coil adviser winds no coil on it. The stand-in coil the gates judge has ohmic winding losses only; the coil
+    // stage judges every real coil with its full losses. PQ 20/20 - 3C97 - Gapped 0.477 mm passed with its stand-in
+    // (129.4 C, 3.13 W core + 0.45 W winding), but each real coil the coil adviser winds on it exceeds 130 C (hot spot
+    // 148 C with 4.18 W) or saturates at the temperature its losses heat it to, so it is no longer returned. The
+    // other 16 are the same cores.
+    REQUIRE(masMagnetics.size() == 16);
     
     // Verify results have valid scores and contain suitable cores
     bool hasToroidal = false;
@@ -1057,11 +1063,18 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Redo_Culling", "[adviser][c
     // the saturation filter, so E 22/6/16 (Ae ≈ 25 mm²) is gone by this stage.
     // The surviving picks are the small E 25 and PQ 20 families, which have
     // enough Ae and still score well under the DIMENSIONS-dominated weights.
+    // Re-pinned 2026-12-08 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when the coil
+    // adviser winds no coil on it. The match used to come from PQ 20/20 - 3C97 - Gapped 0.477 mm alone (no returned
+    // name contains "E 25"): it passed with its stand-in coil (110 C; ohmic winding losses only), but every real coil
+    // the coil adviser winds on it, 206 turns, reaches 164 C with 4.3 W, above the 130 C limit, so it is gone, and
+    // EQ 25 - 3C95 - Gapped 0.45 mm (real coil 131 C, 3.59 W) with it. The five returned now are EP 20 in 3C91 / 3F3 /
+    // 3C96 (Gapped 0.6 mm), EQ 25 - 3C95 - Gapped 0.489 mm and PQ 26/20 - 3C97 - Gapped 0.365 mm, so the test now
+    // expects the EP 20 and EQ 25 families: small cores with enough Ae whose real coils stay under the limit.
     bool foundExpectedCore = false;
     for (auto [mas, scoring] : masMagnetics) {
         auto coreName = mas.get_magnetic().get_core().get_name().value_or("");
-        if (coreName.find("E 25") != std::string::npos ||
-            coreName.find("PQ 20") != std::string::npos) {
+        if (coreName.find("EP 20") != std::string::npos ||
+            coreName.find("EQ 25") != std::string::npos) {
             foundExpectedCore = true;
         }
     }
@@ -1289,7 +1302,14 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][co
     // e438c4bf): E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (149.5 -> 127.7 C) and E 35/18/10 - 3C95 - Gapped
     // 0.2 mm and 0.5 mm (144.1 -> 125.8 C). EQ 30 - 3C96, EQ 30 - 3F3 and PQ 32/20 - 3F4 also passed at 8c9b2456
     // but stay above the limit on main (131.4, 144.7, 136.9 C).
-    REQUIRE(masMagnetics.size() == 14);
+    // Re-pinned 2026-12-08, 14 -> 5 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when
+    // the coil adviser winds no coil on it. The stand-in coil the gates judge has ohmic winding losses only (all 14
+    // under 106 C with it); the coil stage judges every real coil with its full losses, and every coil it winds on
+    // nine of them runs above 130 C: PQ 32/20 in 3C97 / 3C95 / 3C94 / 3C96 / 3C90 (0.507 and 0.583 mm) / 3F3
+    // (hot spots 144-152 C with 5.0-5.9 W; stand-in 67-77 C with 2.4-3.4 W), EQ 30 - 3C95 - Gapped 0.528 mm
+    // (140 C, 4.99 W) and E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (134 C, 5.26 W). The 5 left: ETD 34 - 3C97 -
+    // Gapped 0.2 and 0.5 mm, P 30/19 - 3C90 - Gapped 1.06 mm, E 35/18/10 - 3C95 - Gapped 0.2 and 0.5 mm.
+    REQUIRE(masMagnetics.size() == 5);
 
     // Verify all results are non-toroidal (by name pattern) and have valid scores
     for (auto& [mas, scoring] : masMagnetics) {
