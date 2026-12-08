@@ -489,7 +489,11 @@ std::vector<std::pair<Winding, double>> WireAdviser::filter_by_proximity_factor(
 
     std::list<size_t> listOfIndexesToErase;
     for (size_t coilIndex = 0; coilIndex < (*unfilteredCoils).size(); ++coilIndex){
-        auto [valid, scoring] = filter.evaluate_magnetic((*unfilteredCoils)[coilIndex].first, currentEffectiveFrequency, temperature);
+        // ABT #3476: the filter reads a skin depth, the conductor's own at the current's effective frequency (it was
+        // handed the frequency itself).
+        const auto& winding = (*unfilteredCoils)[coilIndex].first;
+        double effectiveSkinDepth = WindingSkinEffectLosses::calculate_skin_depth(Coil::resolve_wire(winding), currentEffectiveFrequency, temperature);
+        auto [valid, scoring] = filter.evaluate_magnetic(winding, effectiveSkinDepth, temperature);
 
         if (valid) {
             newScoring.push_back(scoring);

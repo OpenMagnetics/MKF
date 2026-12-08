@@ -6,6 +6,7 @@
 #include "advisers/WireAdviser.h"
 #include "processors/Inputs.h"
 #include "support/Utils.h"
+#include "physical_models/WindingSkinEffectLosses.h"
 #include "TestingUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -635,6 +636,58 @@ namespace {
         std::cout << "[HANG_REPRO] results.size = " << results.size() << std::endl;
         REQUIRE(results.size() > 0);
 
+        settings.reset();
+    }
+
+    TEST_CASE("Test_WireAdviser_Proximity_Factor_Reads_The_Skin_Depth_Of_The_Wire_Material", "[constructive-model][wire-adviser][abt-3476]") {
+        // ABT #3476: WireAdviser::filter_by_proximity_factor handed the current's effective frequency to
+        // MagneticFilterProximityFactor, whose argument is the conductor's skin depth. Every candidate got the same
+        // wrong length scale, so a copper and an aluminium wire of the same size scored alike. The filter scores
+        // d / delta * (conductors * parallels * turns)^2, lower is better, normalised over the candidates; here the skin
+        // depth is each wire's own, at 100 kHz and 22 C: aluminium's is sqrt(rho_Al / rho_Cu) ~ 1.28 times copper's.
+        settings.reset();
+        clear_databases();
+        numberTurns = 10;
+        currentRms = 2;
+        currentEffectiveFrequency = 100000;
+        setup();
+
+        auto copperWire = find_wire_by_name("Round 0.5 - Grade 1");
+        auto thinCopperWire = find_wire_by_name("Round 0.4 - Grade 1");
+        auto aluminiumWire = copperWire;
+        aluminiumWire.set_name("Round 0.5 - Grade 1, aluminium");
+        aluminiumWire.set_material(std::string("aluminium"));
+
+        std::vector<std::pair<OpenMagnetics::Winding, double>> coils;
+        for (auto wire : {copperWire, aluminiumWire, thinCopperWire}) {
+            auto winding = coilFunctionalDescription;
+            winding.set_wire(wire);
+            coils.push_back({winding, 0});
+        }
+
+        WireAdviser wireAdviser;
+        auto scored = wireAdviser.filter_by_proximity_factor(&coils, current, temperature);
+        REQUIRE(scored.size() == 3);
+        std::map<std::string, double> scoreByWire;
+        for (auto& [winding, score] : scored) {
+            scoreByWire[OpenMagnetics::Coil::resolve_wire(winding).get_name().value()] = score;
+        }
+        REQUIRE(scoreByWire.size() == 3);
+
+        double copperSkinDepth = WindingSkinEffectLosses::calculate_skin_depth("copper", currentEffectiveFrequency, temperature);
+        double aluminiumSkinDepth = WindingSkinEffectLosses::calculate_skin_depth("aluminium", currentEffectiveFrequency, temperature);
+        REQUIRE(aluminiumSkinDepth > 1.2 * copperSkinDepth);
+        double copperFactor = copperWire.get_minimum_conducting_dimension() / copperSkinDepth;
+        double aluminiumFactor = aluminiumWire.get_minimum_conducting_dimension() / aluminiumSkinDepth;
+        double thinCopperFactor = thinCopperWire.get_minimum_conducting_dimension() / copperSkinDepth;
+        // The aluminium wire is the least susceptible of the three (0.5 / 1.28 < 0.4), the 0.5 mm copper one the most.
+        REQUIRE(aluminiumFactor < thinCopperFactor);
+        REQUIRE(thinCopperFactor < copperFactor);
+
+        CHECK_THAT(scoreByWire.at("Round 0.5 - Grade 1, aluminium"), Catch::Matchers::WithinAbs(1, 1e-9));
+        CHECK_THAT(scoreByWire.at("Round 0.5 - Grade 1"), Catch::Matchers::WithinAbs(0, 1e-9));
+        CHECK_THAT(scoreByWire.at("Round 0.4 - Grade 1"),
+                   Catch::Matchers::WithinAbs(1 - (thinCopperFactor - aluminiumFactor) / (copperFactor - aluminiumFactor), 1e-9));
         settings.reset();
     }
 
