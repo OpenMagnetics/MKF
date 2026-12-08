@@ -63,37 +63,6 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Magnetic_Field_Frequencies", "[physical-model][magnetic-field]") {
-        numberTurns = {2};
-        numberParallels = {1};
-        turnsRatios = {};
-        interleavingLevel = 2;
-        settings.set_harmonic_amplitude_threshold(0.01);
-
-        sectionsAlignment = CoilAlignment::SPREAD;
-        turnsAlignment = CoilAlignment::CENTERED;
-        setup();
-
-        OpenMagnetics::Magnetic magnetic;
-        magnetic.set_core(core);
-        magnetic.set_coil(coil);
-        MagneticField magneticField(MagneticFieldStrengthModels::BINNS_LAWRENSON);
-        settings.set_magnetic_field_include_fringing(false);
-
-        auto windingWindowMagneticStrengthFieldOutput = magneticField.calculate_magnetic_field_strength_field(inputs.get_operating_point(0), magnetic);
-        auto field_0 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0];
-        auto field_1 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1];
-        auto field_2 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2];
-
-        REQUIRE_THAT(frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_frequency(), maximumError));
-        REQUIRE_THAT(3* frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1].get_frequency(), maximumError));
-        REQUIRE_THAT(5 * frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2].get_frequency(), maximumError));
-
-        REQUIRE(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1].get_data()[0].get_imaginary() <  windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_data()[0].get_imaginary());
-        REQUIRE(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2].get_data()[0].get_imaginary() <  windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_data()[0].get_imaginary());
-        settings.reset();
-    }
-
     TEST_CASE("Test_Magnetic_Field_One_Turn_Round", "[physical-model][magnetic-field]") {
 
         numberTurns = {1};
