@@ -1396,6 +1396,177 @@ TEST_CASE("A bifilar drum-ring's Z dragbacks are laid side by side along their l
     settings.reset();
 }
 
+// ABT #2645 (Alf, 2026-12-08, "Rise only as forced"). A return leaves its layer at its closing station, on the connection
+// plane or, for a sibling parallel, a few degrees further round (its lane). On the way there the wire has what is wound
+// next along its layer rising under it, and the bend of the sibling that left nearer the plane over it. Travelling level
+// it was met from below on a tightly packed layer (an EER 28/14/11 with two litz parallels: 4.0 um of enamel overlap);
+// keeping the layer's whole climb it stayed in contact with the sibling's bend above (flyback_transformer_complete,
+// 1.1 mm wire: 1 to 9 nm inside it). So it rises only as far as what lies under it forces it, keeping half of the room
+// under it on each side, and travels in a straight line to that height at its lane (ConnectionRoute::laneClimb).
+//
+// Every expected value is derived here from the stations of the layer, not read from the rule; only the rise of a
+// sibling that itself travels to a lane is taken from that sibling's own route, which this same check covers.
+struct LaneApproachCounts {
+    size_t returns = 0, onPlane = 0, rising = 0, level = 0;
+};
+LaneApproachCounts check_lane_approach(OpenMagnetics::Coil& coil) {
+    const auto turns = coil.get_turns_description().value();
+    const auto layout = coil.get_connection_layout();
+    const double twoPi = 2 * std::numbers::pi;
+    LaneApproachCounts counts;
+    std::map<std::string, const ConnectionRoute*> returnFrom;   // closing station -> its return
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::Z_DRAGBACK) {
+            CHECK(!route.laneApproach.has_value());
+            CHECK(!route.laneClimb.has_value());
+            continue;
+        }
+        ++counts.returns;
+        CAPTURE(route.fromTurn, route.toTurn);
+        REQUIRE(route.laneAzimuth.has_value());
+        REQUIRE(route.laneApproach.has_value());
+        REQUIRE(route.laneClimb.has_value());
+        returnFrom[route.fromTurn] = &route;
+    }
+    auto index_of = [&](const std::string& name) {
+        const auto it = std::find_if(turns.begin(), turns.end(), [&](const Turn& turn) { return turn.get_name() == name; });
+        REQUIRE(it != turns.end());
+        return static_cast<size_t>(it - turns.begin());
+    };
+    // The advance of the wrap that arrives at (before = true) or leaves (before = false) a station, on its own layer; 0 if none.
+    auto advance_at = [&](size_t t, bool before) {
+        for (size_t k = t; before ? k-- > 0 : ++k < turns.size();) {
+            if (turns[k].get_winding() != turns[t].get_winding() || turns[k].get_parallel() != turns[t].get_parallel()) continue;
+            if (turns[k].get_layer() != turns[t].get_layer()) return 0.0;
+            return before ? turns[t].get_coordinates()[1] - turns[k].get_coordinates()[1] : turns[k].get_coordinates()[1] - turns[t].get_coordinates()[1];
+        }
+        return 0.0;
+    };
+    for (const auto& [closingName, route] : returnFrom) {
+        const size_t t = index_of(closingName);
+        const double azimuth = route->laneAzimuth.value();
+        const double climb = route->laneClimb.value();
+        const double advance = advance_at(t, /*before=*/true);
+        CAPTURE(closingName, azimuth, advance, climb);
+        if (azimuth == 0) {
+            ++counts.onPlane;
+            CHECK(route->laneApproach.value() == LaneApproach::CLIMBING);
+            CHECK(climb == 0);
+            continue;
+        }
+        REQUIRE(advance != 0);
+        const double sign = advance > 0 ? 1.0 : -1.0;
+        const double station = turns[t].get_coordinates()[1];
+        const double half = turns[t].get_dimensions().value()[1] / 2;
+        // What lies under the wire past the plane: the nearest station of its layer before it along the climb, skipping
+        // the wires that left at the plane.
+        std::optional<size_t> under;
+        for (size_t k = 0; k < turns.size(); ++k) {
+            if (k == t || turns[k].get_layer() != turns[t].get_layer()) continue;
+            if (!(sign * turns[k].get_coordinates()[1] < sign * station - 1e-9)) continue;
+            if (const auto gone = returnFrom.find(turns[k].get_name()); gone != returnFrom.end() && gone->second->laneAzimuth.value() == 0) continue;
+            if (!under || sign * turns[k].get_coordinates()[1] > sign * turns[under.value()].get_coordinates()[1]) under = k;
+        }
+        double expected = 0, room = 0, rise = 0;
+        if (under) {
+            const auto& below = turns[under.value()];
+            room = sign * (station - below.get_coordinates()[1]) - half - below.get_dimensions().value()[1] / 2;
+            if (const auto leaves = returnFrom.find(below.get_name()); leaves != returnFrom.end()) {
+                rise = sign * leaves->second->laneClimb.value() * std::min(azimuth, leaves->second->laneAzimuth.value()) / leaves->second->laneAzimuth.value();
+            }
+            else {
+                rise = sign * advance_at(under.value(), /*before=*/false) * azimuth / twoPi;
+            }
+            REQUIRE(room > -1e-9);
+            expected = sign * std::max(0.0, rise - std::max(0.0, room) / 2);
+        }
+        CAPTURE(room, rise, expected);
+        CHECK_THAT(climb, WithinAbs(expected, 1e-12));
+        // What the rule is for: at the lane the wire keeps at least half of that room over what is under it, and it never
+        // rises more than the layer does over that angle.
+        CHECK(room - rise + sign * climb >= room / 2 - 1e-12);
+        CHECK(sign * climb >= 0);
+        CHECK(sign * climb <= std::abs(advance) * azimuth / twoPi + 1e-12);
+        if (climb == 0) {
+            ++counts.level;
+            CHECK(route->laneApproach.value() == LaneApproach::LEVEL);
+        }
+        else {
+            ++counts.rising;
+            CHECK(route->laneApproach.value() == LaneApproach::CLIMBING);
+        }
+    }
+    return counts;
+}
+
+// The bifilar drum-ring of the ABT #1424 test: one return per parallel, one on the plane, the other asin(od / r) further
+// round.
+TEST_CASE("A return's wire rises to its lane only as far as what is wound under it forces it (bifilar drum-ring)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("lead_exit_drumring_7332.json");
+    fixture["magnetic"]["coil"]["functionalDescription"][0]["numberTurns"] = 4;
+    fixture["magnetic"]["coil"]["functionalDescription"][0]["numberParallels"] = 2;
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] drum-ring: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns == 2);
+    CHECK(counts.onPlane == 1);
+    CHECK(counts.rising + counts.level == 1);
+    settings.reset();
+}
+
+// The MAS example 06_llc (EQ 41/28, three parallels per winding, layers packed to the flange: the design ABT #1366's
+// level rule was made for). MKF lays the sibling that lands highest on the plane, so the wire against the flange never
+// travels past its station; the ten returns off the plane are the siblings wound under it.
+TEST_CASE("The siblings wound under a layer's last wire rise to their lanes only as far as they are forced (06_llc)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto example = std::filesystem::path{__FILE__}.parent_path().append("..").append("MAS").append("examples").append("06_llc_xfmr_eq4128_3c97.json");
+    auto mas = OpenMagneticsTesting::mas_loader(example.string());
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] 06_llc: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns == 15);
+    CHECK(counts.onPlane == 5);
+    CHECK(counts.rising + counts.level == 10);
+    settings.reset();
+}
+
+// An EER 28/14/11 transformer from the adviser sweep, two litz parallels per winding, its layers packed tightly: the
+// design the rule was found on (4.0 um of enamel overlap with the wire travelling level). Here a wire past the plane IS
+// forced up by the turn that goes on winding under it, which neither design above has: with the rule taken out (every
+// climb zero) this case fails and those two still pass. The fixture is the adviser's design, unchanged (approved as an
+// MKF fixture by Alf, 2026-12-08); MVB++ draws the same file in its own test of this rule.
+TEST_CASE("A wire with a turn winding on under it is forced up on its way to its lane (EER 28/14/11, two litz parallels)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_transformer_eer_litz_climb_to_lane.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] EER: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns > 0);
+    CHECK(counts.rising >= 1);
+    CHECK(counts.onPlane + counts.rising + counts.level == counts.returns);
+    settings.reset();
+}
+
 // The dragback rule refuses a lane that cannot hold its siblings. The same wound bifilar layout,
 // moved radially inward (every station by the same amount, so the layout's kinds -- decided by
 // the winding order and the layers -- are unchanged) until the source layer sits at 0.99 OD from

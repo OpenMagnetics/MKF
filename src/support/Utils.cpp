@@ -3678,6 +3678,7 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
                 case LeadFindingKind::PIN_RUN_COLLIDES: kind = "its run to the pin collides"; break;
                 case LeadFindingKind::LIFT_TOO_SHORT: kind = "its lift off the face has no room for its bend"; break;
                 case LeadFindingKind::NO_CONSISTENT_RAMP: kind = "no ramp is consistent with its lane and no standoff moves it"; break;
+                case LeadFindingKind::LANE_TRAVEL_NO_ROOM: kind = "its wire has no room on its way to its return's lane"; break;
             }
             return "real winding: the terminal lead of winding '" + route.winding + "' parallel " + std::to_string(route.parallel) +
                    " does not fit (" + kind + "): " + finding.witness;

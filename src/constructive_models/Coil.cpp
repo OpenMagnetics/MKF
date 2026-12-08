@@ -5659,7 +5659,14 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                                {sourceCoordinates.at(0) + sourceTurn.get_dimensions().value().at(0), sourceCoordinates.at(1)}};
                             climbed = along / terminal_turn_path(probe, sourceTurn, routes).length;
                         }
-                        const double drift = -advance.value_or(0.0) * climbed;
+                        // ABT #2645: past the crossing (climbed < 0) the return's wire travels in a straight line to its
+                        // lane, gaining ConnectionRoute::laneClimb on the way (nothing where it travels level).
+                        double drift = -advance.value_or(0.0) * climbed;
+                        if (climbed < 0 && ridePlacement.laneClimb[other] && ridePlacement.laneAzimuth[other] &&
+                            ridePlacement.laneAzimuth[other].value() > 0) {
+                            drift = ridePlacement.laneClimb[other].value() *
+                                    std::min(1.0, -climbed * 2 * std::numbers::pi / ridePlacement.laneAzimuth[other].value());
+                        }
                         double added = 0;
                         for (auto box : boxes_of(other, 0.0)) {
                             const auto atStation = box;
@@ -6114,13 +6121,16 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 const auto& o = routes[drag.value()];
                                 const double phi = dragback_phi(drag.value());
                                 const double oHalf = routeDiameters[drag.value()] / 2;
-                                auto point = [&](const std::vector<double>& w) {
+                                // ABT #2645: it leaves its layer where its wire reaches the lane, its closing station's height plus
+                                // the climb it keeps on the way (ConnectionRoute::laneClimb; 0 where it travels level).
+                                const double climbToLane = ridePlacement.laneClimb[drag.value()].value_or(0.0);
+                                auto point = [&](const std::vector<double>& w, double climb) {
                                     const double radius = w.at(0);
-                                    return P3{radius * std::sin(phi), w.at(1), radius * std::cos(phi) + ride_of(w.at(0))};
+                                    return P3{radius * std::sin(phi), w.at(1) + climb, radius * std::cos(phi) + ride_of(w.at(0))};
                                 };
                                 for (size_t w = 0; w + 1 < o.waypoints.size(); ++w) {
-                                    pieces.push_back({"the dragback '" + o.fromTurn + "' -> '" + o.toTurn + "'", std::nullopt, point(o.waypoints[w]),
-                                                      point(o.waypoints[w + 1]), oHalf});
+                                    pieces.push_back({"the dragback '" + o.fromTurn + "' -> '" + o.toTurn + "'", std::nullopt,
+                                                      point(o.waypoints[w], w == 0 ? climbToLane : 0.0), point(o.waypoints[w + 1], 0.0), oHalf});
                                 }
                                 const auto& tail = o.waypoints.back();
                                 if (std::abs(phi) > 0) {
@@ -6176,8 +6186,14 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 }
                             }
                             else if (const auto drag = dragback_from(to.get_name())) {
-                                phiEnd = dragback_phi(drag.value());
-                                yEnd = yTo + slope * phiEnd;
+                                // ABT #2645: the wrap ends its climb at the crossing; from there the wire travels in a straight
+                                // line to its return's lane, gaining ConnectionRoute::laneClimb (nothing where it travels level).
+                                const double phiLane = dragback_phi(drag.value());
+                                if (phiLane < 0) {
+                                    add_ridden(name + " (to its lane)",
+                                               row_end_helix(rToCircle, phiLane, yTo + ridePlacement.laneClimb[drag.value()].value_or(0.0), 0.0, yTo),
+                                               ride_of(rToCircle), half);
+                                }
                             }
                             if (!(phiStart > phiEnd)) {
                                 throw std::logic_error("The " + name + " has no length between its lanes on the round column");
@@ -7902,6 +7918,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                     const double yTo = to.get_coordinates().at(1);
                     const double slope = (yFrom - yTo) / twoPi;
                     double phiStart = twoPi, yStart = yFrom, phiEnd = 0.0, yEnd = yTo;
+                    std::optional<double> laneTo;   // a wrap feeding a return: from the crossing the wire travels to this angle (its lane) ...
+                    double laneClimbTo = 0;         // ... gaining this height on the way (ConnectionRoute::laneClimb)
                     const std::string who = label_of(own);
                     auto sibling_phi = [&](size_t k) -> std::optional<double> {
                         const auto phi = lane_phi(k, rTo);
@@ -7945,8 +7963,12 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                     throw InvalidInputException(ErrorCode::INVALID_INPUT, "The dragback '" + routes[k].fromTurn + "' -> '" + routes[k].toTurn +
                                         "' on a round column has no lane azimuth, so the crossing check of " + who + " cannot judge the lead against its wrap");
                                 }
-                                phiEnd = -ridePlacement.laneAzimuth[k].value();
-                                yEnd = yTo + slope * phiEnd;
+                                // ABT #2645: the wrap ends its climb at the crossing; from there the wire travels in a straight
+                                // line to its return's lane, gaining ConnectionRoute::laneClimb (nothing where it travels level).
+                                if (ridePlacement.laneAzimuth[k].value() > 0) {
+                                    laneTo = -ridePlacement.laneAzimuth[k].value();
+                                    laneClimbTo = ridePlacement.laneClimb[k].value_or(0.0);
+                                }
                             }
                         }
                     }
@@ -7956,6 +7978,12 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                     const double k = (yStart - yEnd) / ((phiStart - phiEnd) * rTo);   // its climb per length along it
                     const double phiLane = std::asin(c.lane / rTo);
                     for (double phi : {phiLane, phiLane + twoPi}) {
+                        if (laneTo && phi >= laneTo.value() && phi < phiEnd) {
+                            // From (phiEnd, yEnd) to (laneTo, yEnd + laneClimbTo): the height there and the climb per length along it.
+                            const double share = (phiEnd - phi) / (phiEnd - laneTo.value());
+                            found.push_back({"the wrap '" + from.get_name() + "' -> '" + to.get_name() + "' (to its lane)", depthTo,
+                                             yEnd + laneClimbTo * share, half, -laneClimbTo / ((phiEnd - laneTo.value()) * rTo)});
+                        }
                         if (phi >= phiEnd && phi <= phiStart) {
                             const double y = yEnd + (yStart - yEnd) * (phi - phiEnd) / (phiStart - phiEnd);
                             found.push_back({"the wrap '" + from.get_name() + "' -> '" + to.get_name() + "'", depthTo, y, half, k});
@@ -8901,6 +8929,14 @@ ConnectionLayout Coil::get_connection_layout() {
     auto placement = compute_ride_placement(layout.routes);
     for (size_t routeIndex = 0; routeIndex < layout.routes.size(); ++routeIndex) {
         layout.routes[routeIndex].laneAzimuth = placement.laneAzimuth[routeIndex];
+        layout.routes[routeIndex].laneApproach = placement.laneApproach[routeIndex];
+        layout.routes[routeIndex].laneClimb = placement.laneClimb[routeIndex];
+        if (placement.laneTravelWitness[routeIndex]) {
+            LeadFinding finding;   // the consumer refuses the part with this witness (ABT #2274: never findings-only)
+            finding.kind = LeadFindingKind::LANE_TRAVEL_NO_ROOM;
+            finding.witness = placement.laneTravelWitness[routeIndex].value();
+            layout.routes[routeIndex].findings.push_back(std::move(finding));
+        }
         layout.routes[routeIndex].laneOffset = placement.laneOffset[routeIndex];
         layout.routes[routeIndex].dragbackAlongFace = placement.alongFace[routeIndex];
     }
@@ -8967,6 +9003,9 @@ std::vector<ConnectionRideLevel> Coil::compute_ride_levels(const std::vector<Con
 Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRoute>& routes) {
     RidePlacement placement;
     placement.laneAzimuth.assign(routes.size(), std::nullopt);
+    placement.laneApproach.assign(routes.size(), std::nullopt);
+    placement.laneClimb.assign(routes.size(), std::nullopt);
+    placement.laneTravelWitness.assign(routes.size(), std::nullopt);
     placement.laneOffset.assign(routes.size(), std::nullopt);
     placement.alongFace.assign(routes.size(), std::nullopt);
     auto wires = get_wires();
@@ -9315,6 +9354,172 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
             placed.push_back({conductor, chosen.value()});
             for (const auto& member : members) {
                 placement.laneAzimuth[member.routeIndex] = roundFloat(chosen.value(), 12);
+            }
+        }
+
+        // HOW EACH WIRE REACHES ITS LANE (ABT #2645; Alf, 2026-12-08: "Rise only as forced", after 2026-12-07's "Keep
+        // climbing" was measured on the corpus). A return leaves its layer at that layer's closing station, where the
+        // last wrap ends on the connection plane, and its lane may lie a few degrees further round. On the way there
+        // the wire has two neighbours. UNDER it, whatever is wound next along the layer goes on rising: a turn that
+        // starts its revolution there climbs the layer's advance per revolution; a sibling that itself travels to a
+        // lane further round rises as that sibling does. OVER it, the sibling that left nearer the plane bends off the
+        // layer and lingers above for about one bend radius of arc. Siblings are packed touching, so:
+        //   * travelling LEVEL the wire is met from below after (room under it) / (rise per degree): the sweep design
+        //     transformer_EER_LITZ, two litz parallels on an EER 28/14/11, 2.46 um of room, 2.61 um of rise per degree,
+        //     the lower parallel's lane 3.8 degrees round: 4.0 um of enamel overlap;
+        //   * keeping the layer's whole climb it stays in contact with the sibling's bend above it: the corpus design
+        //     flyback_transformer_complete, four parallels of 1.1 mm wire, 1 to 9 nm inside those bends.
+        // So the wire rises only as far as what lies under it forces it, and keeps half of the room MKF left under it on
+        // each side: climb = max(0, rise of what lies under it at this wire's lane - room / 2). Read from the wire
+        // nearest the start of the climb upwards, because a sibling's rise is the floor of the sibling over it. The wire
+        // travels in a straight line (uniform in azimuth) from its closing station to that height at its lane.
+        // A wire that left at the plane is no floor past the plane. What lies under a wire that is the first of its
+        // layer is the layer's start: nothing forces it.
+        // The end of its section (the bobbin's flange, a margin, the next section) is a hard ceiling: MKF packs the
+        // outermost station tangent to it (ABT #1366, 06_llc: 13.3 um of a climbing wire's enamel inside the flange).
+        // A wire forced up into it has no place to travel in: that layout does not fit. It is stated as far as the section
+        // lets it travel and reported (LeadFindingKind::LANE_TRAVEL_NO_ROOM): a tightly wound single wire whose lane lies
+        // past the plane is such a wire at the end of its section, its own last turn rising under it.
+        struct Leaving {
+            size_t routeIndex;
+            size_t turnIndex;   // of the closing station in `turns`
+            double azimuth;
+            double station;   // the closing station along the turn axis
+            double advance;   // from the turn that station closes to it
+            double half;      // of the wire's section along the turn axis
+            double sectionLow, sectionHigh;
+        };
+        std::map<std::string, std::vector<Leaving>> leavingByLayer;
+        const std::vector<Section> layoutSections = get_sections_description() ? get_sections_description().value() : std::vector<Section>{};
+        for (const auto& [conductor, members] : returnsByConductor) {
+            for (const auto& member : members) {
+                const auto& route = routes[member.routeIndex];
+                const std::string who = "the return '" + route.fromTurn + "' -> '" + route.toTurn + "' of winding '" + route.winding + "'";
+                const auto stationIt = turnIndexByName.find(route.fromTurn);
+                if (stationIt == turnIndexByName.end()) {
+                    throw std::runtime_error("Coil::get_connection_layout: " + who + " leaves a station the coil does not describe, so how "
+                                             "its wire reaches its lane cannot be decided");
+                }
+                const auto& station = turns[stationIt->second];
+                if (!station.get_layer() || !station.get_section()) {
+                    throw std::runtime_error("Coil::get_connection_layout: " + who + " leaves a station with no layer or no section, so how "
+                                             "its wire reaches its lane cannot be decided");
+                }
+                const auto sectionIt = std::find_if(layoutSections.begin(), layoutSections.end(), [&](const Section& section) {
+                    return section.get_name() == station.get_section().value();
+                });
+                if (sectionIt == layoutSections.end()) {
+                    throw std::runtime_error("Coil::get_connection_layout: " + who + " leaves section '" + station.get_section().value() +
+                                             "', which the coil does not describe, so how its wire reaches its lane cannot be decided");
+                }
+                // The turn the station closes: the same conductor's entry before it, on the same layer. A station that
+                // closes nothing (a lone station on its layer) has no wrap arriving at it and no climb to keep.
+                double advance = 0;
+                for (size_t previous = stationIt->second; previous-- > 0;) {
+                    if (turns[previous].get_winding() != station.get_winding() || turns[previous].get_parallel() != station.get_parallel()) {
+                        continue;
+                    }
+                    if (turns[previous].get_layer() && turns[previous].get_layer().value() == station.get_layer().value()) {
+                        advance = station.get_coordinates()[1] - turns[previous].get_coordinates()[1];
+                    }
+                    break;
+                }
+                const double half = 0.5 * (station.get_dimensions() ? station.get_dimensions().value()[1] : outerHeightOfWinding(route.winding));
+                leavingByLayer[station.get_layer().value()].push_back(
+                    {member.routeIndex, stationIt->second, placement.laneAzimuth[member.routeIndex].value(), station.get_coordinates()[1], advance, half,
+                     sectionIt->get_coordinates()[1] - 0.5 * sectionIt->get_dimensions()[1],
+                     sectionIt->get_coordinates()[1] + 0.5 * sectionIt->get_dimensions()[1]});
+            }
+        }
+        // Stations and section edges are on MKF's nanometre grid: within a nanometre is touching, not past.
+        const double kOnGrid = 1e-9;
+        for (auto& [layerName, leaving] : leavingByLayer) {
+            double direction = 0;
+            for (const auto& wire : leaving) {
+                if (std::abs(wire.advance) > std::abs(direction)) {
+                    direction = wire.advance;
+                }
+            }
+            const double sign = direction < 0 ? -1.0 : 1.0;
+            std::sort(leaving.begin(), leaving.end(), [&](const Leaving& a, const Leaving& b) { return sign * a.station < sign * b.station; });
+            // Every station of this layer, from the start of the climb upwards.
+            struct Station {
+                size_t turnIndex;
+                double position, half;
+            };
+            std::vector<Station> stations;
+            for (size_t t = 0; t < turns.size(); ++t) {
+                if (!turns[t].get_layer() || turns[t].get_layer().value() != layerName) {
+                    continue;
+                }
+                stations.push_back({t, turns[t].get_coordinates()[1],
+                                    0.5 * (turns[t].get_dimensions() ? turns[t].get_dimensions().value()[1] : outerHeightOfWinding(turns[t].get_winding()))});
+            }
+            std::sort(stations.begin(), stations.end(), [&](const Station& a, const Station& b) { return sign * a.position < sign * b.position; });
+            std::map<size_t, const Leaving*> leavingOfTurn;
+            std::map<size_t, double> climbOfTurn;
+            for (const auto& wire : leaving) {
+                leavingOfTurn[wire.turnIndex] = &wire;
+            }
+            for (const auto& wire : leaving) {
+                double climb = 0;
+                if (wire.azimuth > 0 && wire.advance != 0) {
+                    // What lies under this wire past the plane: the nearest station before it along the climb that is still
+                    // on the layer there.
+                    for (size_t k = stations.size(); k-- > 0;) {
+                        const auto& under = stations[k];
+                        if (!(sign * under.position < sign * wire.station - kOnGrid)) {
+                            continue;
+                        }
+                        double rise = 0;   // of the wire under this one, at this wire's lane, along the climb
+                        if (const auto left = leavingOfTurn.find(under.turnIndex); left != leavingOfTurn.end()) {
+                            if (!(left->second->azimuth > 0)) {
+                                continue;   // it left at the plane: look under it
+                            }
+                            rise = sign * climbOfTurn.at(under.turnIndex) * std::min(wire.azimuth, left->second->azimuth) / left->second->azimuth;
+                        }
+                        else {
+                            // A turn that goes on winding: the layer's advance over this wire's angle, if it has a next
+                            // station on this layer (one that closes its layer some other way does not rise here).
+                            const auto& underTurn = turns[under.turnIndex];
+                            for (size_t next = under.turnIndex + 1; next < turns.size(); ++next) {
+                                if (turns[next].get_winding() != underTurn.get_winding() || turns[next].get_parallel() != underTurn.get_parallel()) {
+                                    continue;
+                                }
+                                if (turns[next].get_layer() && turns[next].get_layer().value() == layerName) {
+                                    rise = sign * (turns[next].get_coordinates()[1] - underTurn.get_coordinates()[1]) * wire.azimuth / (2 * std::numbers::pi);
+                                }
+                                break;
+                            }
+                        }
+                        const double room = sign * (wire.station - under.position) - wire.half - under.half;
+                        if (room < -kOnGrid) {
+                            throw std::runtime_error("Coil::get_connection_layout: on layer '" + layerName + "' the closing station '" +
+                                                     turns[wire.turnIndex].get_name() + "' and the station '" + turns[under.turnIndex].get_name() +
+                                                     "' under it overlap by " + std::to_string(-room) + " m, so how its wire reaches its lane cannot be decided");
+                        }
+                        climb = sign * std::max(0.0, rise - std::max(0.0, room) / 2);
+                        break;
+                    }
+                    // The end of its section is a hard ceiling. A wire forced past it has no place to travel in: the layout
+                    // does not fit there. It is stated as far as the section lets it travel and reported with its numbers
+                    // (LeadFindingKind::LANE_TRAVEL_NO_ROOM), as every other clash of a planned route is.
+                    const double sectionEnd = sign > 0 ? wire.sectionHigh : wire.sectionLow;
+                    const double roomOver = std::max(0.0, sign * (sectionEnd - (wire.station + sign * wire.half)));
+                    if (sign * climb > roomOver + kOnGrid) {
+                        std::ostringstream out;
+                        out << std::setprecision(6) << "Real winding: on layer '" << layerName << "' the wire leaving the closing station '"
+                            << turns[wire.turnIndex].get_name() << "' is forced " << std::abs(climb) * 1e3
+                            << " mm along the layer on its way to its return's lane ("
+                            << wire.azimuth * 180 / std::numbers::pi << " deg past the connection plane) by what is wound under it, and the end "
+                            << "of its section leaves it " << roomOver * 1e3 << " mm: the layout leaves it no place to travel in";
+                        placement.laneTravelWitness[wire.routeIndex] = out.str();
+                        climb = sign * roomOver;
+                    }
+                }
+                climbOfTurn[wire.turnIndex] = climb;
+                placement.laneApproach[wire.routeIndex] = (wire.azimuth > 0 && climb == 0) ? LaneApproach::LEVEL : LaneApproach::CLIMBING;
+                placement.laneClimb[wire.routeIndex] = roundFloat(climb, 12);
             }
         }
     }
@@ -11130,8 +11335,10 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
                           << std::endl;
             }
             if (side * lane < -1e-12) {
-                // The lane lies past the crossing: the wrap climbs to its station at the crossing and goes on LEVEL to
-                // the lane, where the step leaves it in the wrap's own plane. Its helix runs whole to the crossing.
+                // The lane lies past the crossing: the wrap reaches its closing station at the crossing and goes on to the
+                // lane -- climbing, or level where it has no room to climb (ConnectionRoute::laneApproach, ABT #2645) --
+                // where the step leaves it in the wrap's own plane. Up to the crossing its helix runs whole; the stretch
+                // past it, and the bend at the lane, are not measured here.
                 Bend level;
                 level.turn = turn;
                 level.exit = true;
@@ -11467,6 +11674,8 @@ void Coil::fund_terminal_bends_against_sibling_wraps() {
                 const auto placement = compute_ride_placement(routes);
                 for (size_t routeIndex = 0; routeIndex < routes.size(); ++routeIndex) {
                     routes[routeIndex].laneAzimuth = placement.laneAzimuth[routeIndex];
+                    routes[routeIndex].laneApproach = placement.laneApproach[routeIndex];
+                    routes[routeIndex].laneClimb = placement.laneClimb[routeIndex];
                 }
             }
             const auto measured = measure_terminal_bend_clearances(turns, layers, routes);

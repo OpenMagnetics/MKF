@@ -474,6 +474,9 @@ enum class LeadFindingKind {
                           // consumer refuses the part (throws with this witness) and may draw it only as a diagnostic
     NO_CONSISTENT_RAMP,   // ABT #2274 (Alf, 2026-11-09, G2): the ramp a lead needs moves its slot to where it needs another,
                           // and no standoff up to the face end moves its slot to where it needs none; drawn as planned, refused
+    LANE_TRAVEL_NO_ROOM,  // ABT #2645: on its way from its closing station to its return's lane a wire is forced along its
+                          // layer by what is wound under it, into the end of its section; stated as far as the section
+                          // lets it travel, the consumer refuses the part
 };
 
 struct LeadFinding {
@@ -750,6 +753,18 @@ struct TerminalTangentialLead {
     std::string farSideWitness;
 };
 
+// ABT #2645 (Alf, 2026-12-08, "Rise only as forced"): how the wire of a return travels from the closing station of the
+// layer it leaves -- where that layer's last wrap ends, on the connection plane -- to its lane, on a round column
+// where that lane lies off the plane (ConnectionRoute::laneAzimuth > 0). It travels in a straight line (uniform in
+// azimuth) and gains ConnectionRoute::laneClimb on the way: only as much as what is wound under it on its layer rises
+// over that angle, less half of the room MKF left under it (Coil::compute_ride_placement states the rule).
+enum class LaneApproach {
+    // The wire rises on its way to its lane (laneClimb is not 0), or its lane is on the plane and there is no way to go.
+    CLIMBING,
+    // Nothing under the wire forces it up: it travels to its lane at its closing station's height (laneClimb is 0).
+    LEVEL
+};
+
 // ABT #685: one connection of one conductor, as MKF drew it — the record MVB++ realises in 3D and
 // the painters draw. `waypoints` is the route in the winding-window half-plane, (layer axis, turn
 // axis), in path order from `fromTurn` to `toTurn`; a consumer follows it, it never invents one.
@@ -769,6 +784,13 @@ struct ConnectionRoute {
     // envelope apart. Empty on every other route, and on every route of a non-round column, where
     // the face is flat and the ride does not depend on where along it the lane lies.
     std::optional<double> laneAzimuth;
+    // ABT #2645 (Alf, 2026-12-08, "Rise only as forced"): set with laneAzimuth. How the wire reaches that lane from its
+    // closing station (LaneApproach), and the height it gains on the way along the turn axis, metres, signed like its
+    // layer's advance; 0 where it travels level and on the plane. A consumer draws the layer's last wrap climbing to
+    // the closing station at the connection plane, and from there a straight travel (uniform in azimuth) to the
+    // closing station's height plus laneClimb at the lane.
+    std::optional<LaneApproach> laneApproach;
+    std::optional<double> laneClimb;
     // ABT #2274 (Alf, 2026-11-06: "MKF owns each return lane's x along the face"): on a FLAT-faced
     // column (rectangular, or a stadium's straight), the position along the connection face at which a
     // route that lays a lane (Coil::compute_ride_placement) runs, metres. Frame: the face of `side` in
@@ -2324,6 +2346,10 @@ class Coil : public MAS::Coil {
         struct RidePlacement {
             std::vector<ConnectionRideLevel> levels;
             std::vector<std::optional<double>> laneAzimuth;
+            std::vector<std::optional<LaneApproach>> laneApproach;   // ConnectionRoute::laneApproach, set with laneAzimuth
+            std::vector<std::optional<double>> laneClimb;            // ConnectionRoute::laneClimb, set with laneAzimuth
+            // ABT #2645: where the wire's travel to its lane has no room (LeadFindingKind::LANE_TRAVEL_NO_ROOM), its witness.
+            std::vector<std::optional<std::string>> laneTravelWitness;
             std::vector<std::optional<double>> laneOffset;   // ConnectionRoute::laneOffset, flat-faced columns
             std::vector<std::optional<std::pair<double, double>>> alongFace;   // ConnectionRoute::dragbackAlongFace
         };
