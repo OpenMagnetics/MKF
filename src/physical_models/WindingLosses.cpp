@@ -405,15 +405,16 @@ WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnet
     // The screened width-cell model (FlatTurnCells): the flat turns MARTINEZ charges are resolved across their width in
     // the neutral window frame (MMF_BOUNDARY with the pure 2-D kernel), the only frame that images cells and walls alike.
     const auto resolveFlatTurnsPerWinding = resolve_flat_cell_windings(magnetic, modelToUse, fringingModelToUse, modelSet, modelSet ? std::nullopt : _models.proximityEffectModel);
-    // Solved before the quick-mode harmonic threshold below: the skin model reads the split at the full threshold.
-    const auto parallelCurrentSplit = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, temperature, std::nullopt, resolveFlatTurnsPerWinding);
-
-    // ARCH-002: RAII guard for harmonic threshold quick mode
+    // ARCH-002: RAII guard for harmonic threshold quick mode. ABT #3279: one harmonic threshold for the whole calculation:
+    // the split (and the bands its width cells are cut in), the field step, and in calculate_losses the skin and proximity
+    // models all evaluate the harmonics get_winding_loss_harmonic_indexes keeps at it. The split used to be solved at the
+    // full threshold and the field at the quick one, so a band could hold only harmonics the field step dropped.
     bool useQuickMode = use_quick_harmonic_threshold(magnetic);
     double thresholdToUse = useQuickMode ? settings.get_harmonic_amplitude_threshold() * 2 : settings.get_harmonic_amplitude_threshold();
     SettingsGuard<double> harmonicGuard(settings,
         &Settings::get_harmonic_amplitude_threshold,
         &Settings::set_harmonic_amplitude_threshold, thresholdToUse);
+    const auto parallelCurrentSplit = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, temperature, std::nullopt, resolveFlatTurnsPerWinding);
     // ABT #1304: the Wang mesher puts a flat turn's FULL current on each of its two inducing points; only the WANG field
     // kernel (retired 2026-11-09) halved them, so under every field model the turn's current is counted twice. When every
     // flat winding is charged by MARTINEZ (which reads the field of complete turns), mesh the inducing turns with the CENTER mesher:
@@ -458,6 +459,13 @@ WindingLossesOutput WindingLosses::calculate_losses(Magnetic magnetic, const Win
     const OperatingPoint& operatingPoint = field.operatingPoint;
     const WindingLossesModelSet* modelSet = field.modelSet;
     const ParallelCurrentSplit* parallelCurrentSplitPointer = field.parallelCurrentSplit ? &field.parallelCurrentSplit.value() : nullptr;
+    // The harmonic threshold the field step and the split used (calculate_magnetic_field), for the skin and proximity models
+    // alike (ABT #3279).
+    bool useQuickMode = use_quick_harmonic_threshold(magnetic);
+    double thresholdToUse = useQuickMode ? settings.get_harmonic_amplitude_threshold() * 2 : settings.get_harmonic_amplitude_threshold();
+    SettingsGuard<double> harmonicGuard(settings,
+        &Settings::get_harmonic_amplitude_threshold,
+        &Settings::set_harmonic_amplitude_threshold, thresholdToUse);
     auto windingLossesOutput = WindingOhmicLosses::calculate_ohmic_losses(magnetic.get_coil(), operatingPoint, temperature);
     windingLossesOutput = modelSet ?
         WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_harmonic_amplitude_threshold(), std::nullopt, modelSet->skinModelPerWireType, parallelCurrentSplitPointer) :
@@ -467,12 +475,6 @@ WindingLossesOutput WindingLosses::calculate_losses(Magnetic magnetic, const Win
         windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, field.parallelCurrentSplit.value(), temperature);
     }
 
-    // The proximity kernel runs under the same harmonic threshold the field step used.
-    bool useQuickMode = use_quick_harmonic_threshold(magnetic);
-    double thresholdToUse = useQuickMode ? settings.get_harmonic_amplitude_threshold() * 2 : settings.get_harmonic_amplitude_threshold();
-    SettingsGuard<double> harmonicGuard(settings,
-        &Settings::get_harmonic_amplitude_threshold,
-        &Settings::set_harmonic_amplitude_threshold, thresholdToUse);
     windingLossesOutput = modelSet ?
         WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, std::nullopt, modelSet->proximityModelPerWireType, parallelCurrentSplitPointer) :
         WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, _models.proximityEffectModel, std::nullopt, parallelCurrentSplitPointer);

@@ -301,6 +301,12 @@ size_t round_up_size_to_power_of_2(size_t size);
 std::vector<size_t> get_main_harmonic_indexes(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::string signal="current", std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_main_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::string signal="current", std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_main_harmonic_indexes(Harmonics harmonics, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
+// ABT #3279: THE harmonics a winding-loss calculation evaluates, as indexes in the windings' current harmonics lists: those
+// get_main_harmonic_indexes keeps in any winding's current. Every step of one calculation takes its harmonics from here:
+// the parallel-current split and the bands its flat turns' cells are cut in, the field step's inducing and induced meshes
+// (CoilMesher::get_common_harmonic_indexes), the skin model's pruning (Inputs::prune_harmonics) and so the proximity
+// model. A harmonic one step keeps and another drops left a band of width cells with no harmonic to evaluate.
+std::vector<size_t> get_winding_loss_harmonic_indexes(const OperatingPoint& operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_operating_point_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_excitation_harmonic_indexes(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
 

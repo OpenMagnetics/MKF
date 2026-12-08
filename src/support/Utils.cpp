@@ -2780,6 +2780,10 @@ std::vector<size_t> get_main_harmonic_indexes(OperatingPoint operatingPoint, dou
 }
 
 
+std::vector<size_t> get_winding_loss_harmonic_indexes(const OperatingPoint& operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex) {
+    return get_main_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold, "current", mainHarmonicIndex);
+}
+
 std::vector<size_t> get_operating_point_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex) {
     std::vector<size_t> commonHarmonicIndexes;
     auto currentCommonHarmonicIndexes = get_main_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold, "current", mainHarmonicIndex);

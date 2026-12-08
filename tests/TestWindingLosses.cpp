@@ -6958,3 +6958,46 @@ TEST_CASE("Width cells: a strip in end pieces at one band and in full cells at a
     CHECK_THAT(harmonicInBoth, Catch::Matchers::WithinRel(harmonicAlone, 1e-6));
     settings.reset();
 }
+
+// ABT #3279: an LLC transformer (E 65/32/27 FS 40; primary 32 turns of Rectangular 2.12x0.80, two secondary halves of 2
+// turns of Rectangular 11.80x1.60 in two parallels; one operating point, a design Henry evaluated). The primary lists only
+// its fundamental, the secondaries 1, 2, 3, 4, 6 and 8 times it. The field step's harmonic selection
+// (CoilMesher::get_common_harmonic_indexes) tripled its threshold, twice, whenever the windings together kept more
+// harmonics than the first winding lists, while the parallel-current split and the skin model kept them all: the split cut
+// the flat turns in three bands of harmonics, the field step evaluated only the first two harmonics, and the pass over the
+// third band had no harmonic at all (it read the first of none: SIGSEGV, abort or NaN). Every winding-loss step now takes
+// its harmonics from one selection (get_winding_loss_harmonic_indexes).
+TEST_CASE("Harmonic selection: the split, the field step and the skin model evaluate the same harmonics", "[physical-model][winding-losses][martinez-flat][abt-3279]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3279_llc600_E65_FS40.json");
+    std::ifstream file(path);
+    auto data = json::parse(file);
+    OpenMagnetics::Inputs inputs(data.at("inputs"), false);
+    OpenMagnetics::Magnetic magnetic(data.at("magnetic"));
+
+    auto mas = OpenMagnetics::MagneticSimulator().simulate(inputs, magnetic);
+    REQUIRE(mas.get_outputs().size() == 1);
+    const auto windingLosses = mas.get_outputs()[0].get_winding_losses().value();
+    CHECK(std::isfinite(windingLosses.get_winding_losses()));
+    CHECK(windingLosses.get_winding_losses() > 0);
+
+    // Every turn books its proximity loss at exactly the harmonics its skin loss is booked at: one selection.
+    const auto perTurn = windingLosses.get_winding_losses_per_turn().value();  // a copy: never bind into a temporary
+    REQUIRE(!perTurn.empty());
+    size_t turnsChecked = 0;
+    for (const auto& turn : perTurn) {
+        REQUIRE(turn.get_skin_effect_losses());
+        REQUIRE(turn.get_proximity_effect_losses());
+        auto skinFrequencies = turn.get_skin_effect_losses()->get_harmonic_frequencies();
+        auto proximityFrequencies = turn.get_proximity_effect_losses()->get_harmonic_frequencies();
+        std::sort(skinFrequencies.begin(), skinFrequencies.end());
+        std::sort(proximityFrequencies.begin(), proximityFrequencies.end());
+        skinFrequencies.erase(std::remove(skinFrequencies.begin(), skinFrequencies.end(), 0.0), skinFrequencies.end());
+        proximityFrequencies.erase(std::remove(proximityFrequencies.begin(), proximityFrequencies.end(), 0.0), proximityFrequencies.end());
+        CHECK(proximityFrequencies == skinFrequencies);
+        ++turnsChecked;
+    }
+    CHECK(turnsChecked == perTurn.size());
+    settings.reset();
+}

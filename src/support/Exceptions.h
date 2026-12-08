@@ -149,6 +149,7 @@ enum class ErrorCode : int {
     CALCULATION_TIMEOUT = 1301,
     INVALID_LOSS_DATA = 1302,
     CALCULATION_CORE_SATURATES = 1303,
+    HARMONIC_SELECTION_MISMATCH = 1304,  // two winding-loss steps evaluated different harmonics (ABT #3279)
 
     // Converter design errors (1400-1499)
     CONVERTER_DESIGN_REFUSED = 1400  // Kirchhoff refused the converter design; its own code travels with it (ABT #2733)
@@ -213,6 +214,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::CALCULATION_TIMEOUT: return "CALCULATION_TIMEOUT";
         case ErrorCode::INVALID_LOSS_DATA: return "INVALID_LOSS_DATA";
         case ErrorCode::CALCULATION_CORE_SATURATES: return "CALCULATION_CORE_SATURATES";
+        case ErrorCode::HARMONIC_SELECTION_MISMATCH: return "HARMONIC_SELECTION_MISMATCH";
         case ErrorCode::CONVERTER_DESIGN_REFUSED: return "CONVERTER_DESIGN_REFUSED";
         default: return "UNKNOWN";
     }
@@ -633,6 +635,16 @@ public:
         : CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, message), _permeability(permeability) {}
 
     double permeability() const noexcept { return _permeability; }
+};
+
+// Two steps of one winding-loss calculation evaluated different harmonics (ABT #3279): every step (the parallel-current
+// split and its bands of width cells, the field step's inducing and induced meshes, the skin and proximity models) takes
+// its harmonics from get_winding_loss_harmonic_indexes, so this is an internal invariant broken, never a property of the
+// design. Thrown where a step would otherwise read a harmonic that is not there.
+class HarmonicSelectionMismatchException : public CalculationException {
+public:
+    explicit HarmonicSelectionMismatchException(const std::string& message)
+        : CalculationException(ErrorCode::HARMONIC_SELECTION_MISMATCH, message) {}
 };
 
 class NaNResultException : public CalculationException {

@@ -2229,8 +2229,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         if (_bandedSplit) {
             std::erase_if(inducedFields, [&](const Field& inducedField) { return !in_banded_pass(inducedField.get_frequency()); });
             if (inducedFields.size() != inducingFields.size()) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
-                                           std::to_string(inducingFields.size()) + " inducing harmonics in a pass over one cut of the flat turns");
+                throw HarmonicSelectionMismatchException("Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
+                                                         std::to_string(inducingFields.size()) + " inducing harmonics in a pass over one cut of the flat turns");
+            }
+            // ABT #3279: every cut holds a harmonic the field step evaluates, since the split's bands are cut from the field
+            // step's own harmonics. A pass with none is that invariant broken.
+            if (inducingFields.empty()) {
+                throw HarmonicSelectionMismatchException("Magnetic field: the pass over cut " + std::to_string(_bandedGeometry) +
+                                                         " of the flat turns has no harmonic the field step evaluates");
             }
             for (size_t harmonicIndex = 0; harmonicIndex < inducedFields.size(); ++harmonicIndex) {
                 if (inducedFields[harmonicIndex].get_frequency() != inducingFields[harmonicIndex].get_frequency()) {
@@ -3210,6 +3216,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     };
     std::shared_ptr<const FlatCellFieldOperator> flatCellOperator;
     if (flatCellSources) {
+        if (inducedFields.empty()) {
+            throw HarmonicSelectionMismatchException("Magnetic field: the flat turns' width cells have no induced harmonic to be evaluated at");
+        }
         const auto& inducedData = inducedFields[0].get_data();
         std::vector<bool> skipPoint(inducedData.size(), false);
         for (size_t pointIndex = 0; pointIndex < inducedData.size(); ++pointIndex) {
@@ -7082,9 +7091,10 @@ ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magn
 }
 
 namespace {
-// The harmonic frequencies (> 0) the parallel current split resolves, as the windings list them: the field's common
-// harmonics (an index there is read in every winding that lists it) and the skin model's pruned ones, both at the
-// harmonic threshold they prune with.
+// The harmonic frequencies (> 0) the parallel current split resolves, as the windings list them: the harmonics the field
+// step meshes (CoilMesher::get_common_harmonic_indexes), an index read in every winding that lists it. They are the
+// skin model's too: both come from get_winding_loss_harmonic_indexes (ABT #3279), so every band of width cells cut from
+// them holds a harmonic the field step evaluates.
 std::vector<double> split_resolved_harmonic_frequencies(const OperatingPoint& operatingPoint, const std::vector<Harmonics>& harmonicsPerWinding, double threshold) {
     std::vector<double> resolved;
     for (auto harmonicIndex : CoilMesher().get_common_harmonic_indexes(operatingPoint, threshold)) {
@@ -7092,18 +7102,6 @@ std::vector<double> split_resolved_harmonic_frequencies(const OperatingPoint& op
             const auto& frequencies = harmonics.get_frequencies();
             if (harmonicIndex < frequencies.size() && frequencies[harmonicIndex] > 0) {
                 resolved.push_back(frequencies[harmonicIndex]);
-            }
-        }
-    }
-    auto pruned = Inputs::prune_harmonics(operatingPoint, threshold);
-    for (const auto& excitation : pruned.get_excitations_per_winding()) {
-        auto prunedCurrent = excitation.get_current();
-        if (prunedCurrent && prunedCurrent->get_harmonics()) {
-            const auto prunedFrequencies = prunedCurrent->get_harmonics()->get_frequencies();  // a copy: the optional is a temporary
-            for (double prunedFrequency : prunedFrequencies) {
-                if (prunedFrequency > 0) {
-                    resolved.push_back(prunedFrequency);
-                }
             }
         }
     }

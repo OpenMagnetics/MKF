@@ -111,9 +111,6 @@ struct InducingCoilMesh {
 };
 
 class CoilMesher {
-  private:
-  protected:
-    double _quickModeForManyHarmonicsThreshold = 1;
   public:
     // MAS excitation convention (2026-09-24). The reference winding r is the FIRST winding
     // whose isolationSide is "primary"; throws if the coil has none.

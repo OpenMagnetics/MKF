@@ -2281,19 +2281,28 @@ OperatingPoint Inputs::prune_harmonics(OperatingPoint operatingPoint, double win
     std::vector<size_t> voltageHarmonicIndexesToMaintain;
     std::vector<double> voltageHarmonicFrequenciesToMaintain;
 
-    for (auto excitation : operatingPoint.get_excitations_per_winding()) {
-        // Current
-        if (allExcitationsHaveCurrent) {
-            auto unprunedHarmonics = excitation.get_current()->get_harmonics().value();
-            auto harmonicsIndexesToMaintain = get_main_harmonic_indexes(unprunedHarmonics, windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex);
-            for (auto harmonicIndex : harmonicsIndexesToMaintain) {
-                if (std::find(currentHarmonicIndexesToMaintain.begin(), currentHarmonicIndexesToMaintain.end(), harmonicIndex) == currentHarmonicIndexesToMaintain.end()) {
-                    currentHarmonicIndexesToMaintain.push_back(harmonicIndex);
-                    currentHarmonicFrequenciesToMaintain.push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
+    // Current: the one selection of every winding-loss step (get_winding_loss_harmonic_indexes, ABT #3279), each index at the
+    // frequency the first winding listing it gives. A winding carrying no current keeps none (each winding's list used to be
+    // pruned on its own, where a zero current kept every harmonic, for every winding, that the field step never evaluated).
+    if (allExcitationsHaveCurrent) {
+        currentHarmonicIndexesToMaintain = get_winding_loss_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex);
+        for (auto harmonicIndex : currentHarmonicIndexesToMaintain) {
+            std::optional<double> frequency;
+            for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
+                const auto& frequencies = mas_access::harmonics_ref(*mas_access::current_ref(excitation)).value().get_frequencies();
+                if (harmonicIndex < frequencies.size()) {
+                    frequency = frequencies[harmonicIndex];
+                    break;
                 }
             }
+            if (!frequency) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Pruning harmonics: kept harmonic " + std::to_string(harmonicIndex) + " is listed by no winding");
+            }
+            currentHarmonicFrequenciesToMaintain.push_back(frequency.value());
         }
+    }
 
+    for (auto excitation : operatingPoint.get_excitations_per_winding()) {
         // Magnetizing current
         if (allExcitationsHaveMagnetizingCurrent) {
             auto unprunedHarmonics = excitation.get_magnetizing_current()->get_harmonics().value();

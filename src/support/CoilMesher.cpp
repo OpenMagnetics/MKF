@@ -41,7 +41,8 @@ std::shared_ptr<CoilMesherModel> CoilMesherModel::factory(CoilMesherModels model
 
 
 std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold) {
-    auto commonHarmonicIndexes = get_main_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    // The one selection of every winding-loss step (ABT #3279).
+    auto commonHarmonicIndexes = get_winding_loss_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
     if (commonHarmonicIndexes.empty()) {
         // An empty selection means every winding's current has zero AC content
         // (a DC-only excitation, e.g. a choke bias point). That is a valid
@@ -67,12 +68,11 @@ std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint opera
         !operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics()) {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Primary excitation current is missing harmonics in Coil Mesher");
     }
-    if (commonHarmonicIndexes.size() > operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value().get_amplitudes().size() * _quickModeForManyHarmonicsThreshold) {
-        return get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold * 3);
-    }
-    else {
-        return commonHarmonicIndexes;
-    }
+    // ABT #3279: the threshold used to be tripled, again and again, while the windings together kept more harmonics than
+    // the first winding lists. That says nothing about a harmonic's weight (a sinusoidal primary listing only its
+    // fundamental beside a rectified secondary dropped the secondary's 4th, 6th and 8th harmonics), and only the field step
+    // applied it: the split and the skin model kept those harmonics, and a band of width cells could be left with none.
+    return commonHarmonicIndexes;
 }
 
 bool is_point_inside_turn(const Turn& turn, double pointX, double pointY, double factor = 1.0) {
