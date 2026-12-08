@@ -96,6 +96,9 @@ class WireAdviser {
         double _maximumEffectiveCurrentDensity;
         std::optional<WireSolidInsulationRequirements> _wireSolidInsulationRequirements;
         std::optional<WireStandard> _commonWireStandard;
+        // ABT #2883: the standard synthesized litz takes its strands from. Follows set_common_wire_standard and
+        // Settings; the CoilAdviser clears it when its standard is only its built-in preference.
+        std::optional<WireStandard> _litzStrandStandard;
         int _maximumNumberParallels;
         // Initialized and reset per advise call: it is read through std::max while
         // filtering, and exposed via get_maximum_area_proportion(); without the
@@ -132,6 +135,7 @@ class WireAdviser {
             _maximumNumberParallels = defaults.maximumNumberParallels;
             // ABT #1110: the preferred standard from Settings; empty keeps every standard.
             _commonWireStandard = Settings::GetInstance().get_preferred_wire_standard();
+            _litzStrandStandard = _commonWireStandard;
         }
         virtual ~WireAdviser() = default;
 
@@ -176,6 +180,10 @@ class WireAdviser {
         }
         void set_common_wire_standard(std::optional<WireStandard> commonWireStandard) {
             _commonWireStandard = commonWireStandard;
+            _litzStrandStandard = commonWireStandard;
+        }
+        void set_litz_strand_standard(std::optional<WireStandard> litzStrandStandard) {
+            _litzStrandStandard = litzStrandStandard;
         }
         std::optional<WireStandard> get_common_wire_standard() {
             return _commonWireStandard;

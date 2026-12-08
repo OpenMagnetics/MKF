@@ -687,7 +687,8 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_planar_dataset(Windi
 // so DC/LF designs are unaffected. The exact Sullivan closed-form optimum is not
 // hard-coded; the strand grid spans delta/2..delta/4 and the loss-aware scoring
 // (and #4's core re-rank simulate) select the empirical optimum.
-// With a preferred wire standard (ABT #2883), the strand is the catalogue's enamelled round wire of that standard
+// With a chosen wire standard (ABT #2883; Settings or set_common_wire_standard, not the CoilAdviser's built-in
+// NEMA preference), the strand is the catalogue's enamelled round wire of that standard
 // nearest the target diameter, and the bundle is sized from that strand's own diameter and carries the standard.
 // Before, the strand was the nearest wire of any standard (IEC in practice) and the bundle had no standard, so the
 // adviser's standard filter let it through: under NEMA MW 1000 C (the web's imperial units) it offered IEC litz.
@@ -747,8 +748,9 @@ static std::vector<Wire> synthesize_litz_candidates(const SignalDescriptor& curr
             litz.set_name(name.str());
             out.push_back(litz);
         }
-        catch (const std::exception&) {
-            // create_quick_litz_wire may reject a non-standard strand size; skip it.
+        catch (const WireNotFoundException&) {
+            // ABT #2883: the catalogue has no enamelled round wire (of the strand standard, if one is set) to
+            // make this strand from, so this strand size is not offered. Any other failure propagates.
         }
     }
     return out;
@@ -910,7 +912,7 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
     // Extend the candidate pool with synthesized fine-strand litz (ABT #5), after the catalogue as
     // before; the caller's wire list is not mutated.
     if (_synthesizeLitz) {
-        auto synthesizedLitz = synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity, _commonWireStandard);
+        auto synthesizedLitz = synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity, _litzStrandStandard);
         for (auto& wire : synthesizedLitz) {
             add_candidates(wire);
         }

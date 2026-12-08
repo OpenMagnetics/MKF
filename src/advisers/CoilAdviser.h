@@ -121,6 +121,9 @@ class CoilAdviser : public WireAdviser {
         std::optional<WireStandard> _commonWireStandard = Settings::GetInstance().get_preferred_wire_standard().has_value()
             ? Settings::GetInstance().get_preferred_wire_standard()
             : std::optional<WireStandard>(defaults.commonWireStandard);
+        // ABT #2883: true while _commonWireStandard is that built-in preference, not a standard the user chose
+        // (Settings or set_common_wire_standard). Only a chosen standard sizes synthesized litz strands.
+        bool _commonWireStandardIsBuiltInDefault = !Settings::GetInstance().get_preferred_wire_standard().has_value();
         std::vector<MagneticFilterOperation> _defaultCustomMagneticFilterFlow{
             MagneticFilterOperation(MagneticFilters::EFFECTIVE_RESISTANCE, true, true, false, 1.0),
             MagneticFilterOperation(MagneticFilters::EFFECTIVE_CURRENT_DENSITY, true, true, true, 1.0),  // Strictly required - designs exceeding current density are invalid
@@ -232,6 +235,7 @@ class CoilAdviser : public WireAdviser {
         }
         void set_common_wire_standard(std::optional<WireStandard> commonWireStandard) {
             _commonWireStandard = commonWireStandard;
+            _commonWireStandardIsBuiltInDefault = false;
         }
         std::optional<WireStandard> get_common_wire_standard() {
             return _commonWireStandard;
