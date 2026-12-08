@@ -286,10 +286,9 @@ WindingLossesOutput WindingLossesPeec2D::calculate_losses(Magnetic magnetic, Ope
     }
 
     // ---- Harmonic selection: the SAME pruning the analytical pipeline uses. ----
-    auto commonHarmonicIndexes =
-        CoilMesher().get_common_harmonic_indexes(operatingPoint, settings.get_harmonic_amplitude_threshold());
-    auto primaryHarmonics =
-        operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value();
+    // By frequency (ABT #3279): every winding's current at each selected frequency is read from its own list.
+    const auto commonHarmonicFrequencies =
+        CoilMesher::get_common_harmonic_frequencies(coil, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
 
     // MAS excitation convention (2026-09-24), the same as CoilMesher::generate_mesh_inducing_coil:
     // primary-side windings +1 (passive), every other winding -1 (source), by isolation side.
@@ -302,13 +301,12 @@ WindingLossesOutput WindingLossesPeec2D::calculate_losses(Magnetic magnetic, Ope
     // currentAmplitudePerCommonHarmonic: each winding's MAS amplitude there, 0 where it carries none (a harmonic zero both
     // in the list and in the waveform, ABT #1880), so such a harmonic contributes nothing and needs no phase.
     std::vector<std::vector<double>> currentAmplitudePerCommonHarmonic;
-    auto currentPhasePerCommonHarmonic = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicIndexes, nullptr, &currentAmplitudePerCommonHarmonic);
+    auto currentPhasePerCommonHarmonic = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicFrequencies, nullptr, &currentAmplitudePerCommonHarmonic);
 
     // ---- Resistivity and skin depth bounds. ----
     auto resistivityModel = ResistivityModel::factory(ResistivityModels::WIRE_MATERIAL);
     double highestFrequency = 0;
-    for (auto harmonicIndex : commonHarmonicIndexes) {
-        double frequency = primaryHarmonics.get_frequencies()[harmonicIndex];
+    for (double frequency : commonHarmonicFrequencies) {
         if (frequency > 0) {
             highestFrequency = std::max(highestFrequency, frequency);
         }
@@ -679,11 +677,10 @@ WindingLossesOutput WindingLossesPeec2D::calculate_losses(Magnetic magnetic, Ope
     }
     double totalExtraLosses = 0;
 
-    for (size_t commonPosition = 0; commonPosition < commonHarmonicIndexes.size(); ++commonPosition) {
-        size_t harmonicIndex = commonHarmonicIndexes[commonPosition];
+    for (size_t commonPosition = 0; commonPosition < commonHarmonicFrequencies.size(); ++commonPosition) {
         const auto& currentPhasePerWinding = currentPhasePerCommonHarmonic[commonPosition];
         const auto& currentAmplitudePerWinding = currentAmplitudePerCommonHarmonic[commonPosition];
-        double frequency = primaryHarmonics.get_frequencies()[harmonicIndex];
+        double frequency = commonHarmonicFrequencies[commonPosition];
         if (frequency <= 0) {
             continue;  // DC is the ohmic stage's job
         }

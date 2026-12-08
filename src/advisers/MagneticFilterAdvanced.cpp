@@ -472,7 +472,7 @@ std::pair<bool, double> MagneticFilterTemperature::evaluate_magnetic(
             const double windingTemperature = saturation_derating_temperature(ambientTemperature);
             auto windingLosses = _windingOhmicLosses.calculate_ohmic_losses(lossesMagnetic.get_coil(), op, windingTemperature);
             windingLosses = _windingSkinEffectLosses.calculate_skin_effect_losses(lossesMagnetic.get_coil(), windingTemperature, windingLosses,
-                                                                                  settings.get_harmonic_amplitude_threshold());
+                                                                                  settings.get_winding_losses_harmonic_tolerance());
             if (!(windingLosses.get_winding_losses() >= 0) || !std::isfinite(windingLosses.get_winding_losses())) {
                 throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
                     "Temperature filter: invalid winding losses for " + magnetic->get_reference());

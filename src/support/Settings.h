@@ -312,6 +312,7 @@ class Settings
 
         bool _harmonicAmplitudeThresholdQuickMode = true;
         double _harmonicAmplitudeThreshold;
+        double _windingLossesHarmonicTolerance;
 
         // Memory the magnetic field may keep for the turn-field sums of recently evaluated
         // meshes, so re-evaluating a part (a catalogue search, an operating-point sweep) skips
@@ -763,8 +764,17 @@ class Settings
         size_t get_magnetic_field_turn_sums_cache_bytes() const;
         void set_magnetic_field_turn_sums_cache_bytes(size_t value);
 
+        // ABT #3279: the "main harmonics" share for spectrum readers outside the winding losses (a harmonic is main when
+        // amplitude x sqrt(f) reaches this share of the largest), e.g. ripple detection by MKF's consumers. No winding-loss
+        // step reads it any more: those use the winding-loss harmonic tolerance below.
         double get_harmonic_amplitude_threshold() const;
         void set_harmonic_amplitude_threshold(double value);
+        // ABT #3279: the loss share the harmonics a winding-loss calculation drops may carry, per winding (see
+        // Defaults::windingLossesHarmonicTolerance). Every winding-loss step (the parallel-current split, the field step,
+        // the skin and proximity models, the adviser filters) selects its harmonics with it; the input waveform trimming
+        // drops at most a tenth of it. Doubled in the quick mode (more than 1000 physical turns).
+        double get_winding_losses_harmonic_tolerance() const;
+        void set_winding_losses_harmonic_tolerance(double value);
 
         std::vector<CoreLossesModels> get_core_losses_model_names() const;
         // The default preference: `value` heads the PROPRIETARY/LOSS_FACTOR/LOSS_FACTOR_HYSTERESIS/STEINMETZ/ROSHEN cascade,

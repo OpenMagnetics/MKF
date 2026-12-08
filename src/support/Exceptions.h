@@ -639,7 +639,7 @@ public:
 
 // Two steps of one winding-loss calculation evaluated different harmonics (ABT #3279): every step (the parallel-current
 // split and its bands of width cells, the field step's inducing and induced meshes, the skin and proximity models) takes
-// its harmonics from get_winding_loss_harmonic_indexes, so this is an internal invariant broken, never a property of the
+// its harmonic frequencies from get_winding_loss_harmonic_frequencies, so this is an internal invariant broken, never a property of the
 // design. Thrown where a step would otherwise read a harmonic that is not there.
 class HarmonicSelectionMismatchException : public CalculationException {
 public:

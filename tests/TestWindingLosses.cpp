@@ -3891,7 +3891,7 @@ TEST_CASE("Debug_Abt1409_Kernel_On_Field", "[debug][abt1409-kernels][.]") {
             json row;
             try {
                 auto base = WindingOhmicLosses::calculate_ohmic_losses(coil, operatingPoint, 25);
-                base = WindingSkinEffectLosses::calculate_skin_effect_losses(coil, 25, base, settings.get_harmonic_amplitude_threshold());
+                base = WindingSkinEffectLosses::calculate_skin_effect_losses(coil, 25, base, settings.get_winding_losses_harmonic_tolerance());
                 auto result = WindingProximityEffectLosses::calculate_proximity_effect_losses(coil, 25, base, field, kernel);
                 const auto perTurn = result.get_winding_losses_per_turn().value();
                 json ratios = json::array();
@@ -6966,7 +6966,7 @@ TEST_CASE("Width cells: a strip in end pieces at one band and in full cells at a
 // harmonics than the first winding lists, while the parallel-current split and the skin model kept them all: the split cut
 // the flat turns in three bands of harmonics, the field step evaluated only the first two harmonics, and the pass over the
 // third band had no harmonic at all (it read the first of none: SIGSEGV, abort or NaN). Every winding-loss step now takes
-// its harmonics from one selection (get_winding_loss_harmonic_indexes).
+// its harmonics from one selection (get_winding_loss_harmonic_frequencies, by frequency and loss share).
 TEST_CASE("Harmonic selection: the split, the field step and the skin model evaluate the same harmonics", "[physical-model][winding-losses][martinez-flat][abt-3279]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
@@ -6999,5 +6999,131 @@ TEST_CASE("Harmonic selection: the split, the field step and the skin model eval
         ++turnsChecked;
     }
     CHECK(turnsChecked == perTurn.size());
+    settings.reset();
+}
+
+// ABT #3279 (and #1895, #1712 (1), #2233 (2)): windings' harmonics are matched BY FREQUENCY. The web's ER 25/6/15 test
+// coil (MagneticBuilder test_wound_coil.json) stores trimmed lists: winding 0 lists 0, f and 3f, winding 1 lists 0 to 63f
+// (its even harmonics zero). The field step used to pair them by position, so winding 0's 3f current (0.451 A, at
+// position 2) was meshed at 2f and its 3f slot read nothing. Read straight from JSON, as the WASM does, so the stored
+// lists are what the steps see.
+TEST_CASE("Harmonic selection: windings' currents are matched by frequency, not by list position", "[physical-model][winding-losses][abt-3279]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "Test_Winding_Losses_Planar_ER25_Web_Test_Coil.json");
+    std::ifstream file(path);
+    auto masJson = json::parse(file);
+    OpenMagnetics::Magnetic magnetic(masJson["magnetic"]);
+    OperatingPoint operatingPoint(masJson["inputs"]["operatingPoints"][0]);
+    const auto coil = magnetic.get_coil();
+    const double frequency = operatingPoint.get_excitations_per_winding()[0].get_frequency();
+    const auto harmonics0 = operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value();
+    const auto harmonics1 = operatingPoint.get_excitations_per_winding()[1].get_current()->get_harmonics().value();
+    // The premise: the lists differ, and position 2 is 3f in winding 0 but 2f in winding 1.
+    REQUIRE(harmonics0.get_frequencies().size() == 3);
+    REQUIRE(harmonics0.get_frequencies()[2] == 3 * frequency);
+    REQUIRE(harmonics1.get_frequencies()[2] == 2 * frequency);
+    REQUIRE(harmonics0.get_amplitudes()[2] > 0.1);
+
+    const std::vector<double> frequencies = {frequency, 2 * frequency, 3 * frequency};
+    std::vector<std::optional<double>> gauge;
+    std::vector<std::vector<double>> currentAmplitudes;
+    CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, frequencies, &gauge, &currentAmplitudes);
+    REQUIRE(currentAmplitudes.size() == 3);
+    CHECK(currentAmplitudes[0][0] == harmonics0.get_amplitudes()[1]);
+    CHECK(currentAmplitudes[0][1] == harmonics1.get_amplitudes()[1]);
+    // 2f: winding 0 lists none of it, so it carries none (position-pairing read its 3f, 0.451 A, here). Winding 1's 2f is
+    // zero in its waveform too (7e-15 A in its list), so it carries none either.
+    CHECK(currentAmplitudes[1][0] == 0);
+    CHECK(currentAmplitudes[1][1] == 0);
+    // 3f: each winding's own 3f entry (positions 2 and 3).
+    CHECK(currentAmplitudes[2][0] == harmonics0.get_amplitudes()[2]);
+    CHECK(currentAmplitudes[2][1] == harmonics1.get_amplitudes()[3]);
+
+    // The field step meshes exactly the selection, at those frequencies.
+    const double tolerance = settings.get_winding_losses_harmonic_tolerance();
+    const auto selection = get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance);
+    REQUIRE(selection.size() >= 2);
+    CHECK(CoilMesher::get_common_harmonic_frequencies(coil, operatingPoint, tolerance) == selection);
+    const auto inducingFields = CoilMesher().generate_mesh_inducing_coil(magnetic, operatingPoint, tolerance);
+    REQUIRE(inducingFields.size() == selection.size());
+    for (size_t position = 0; position < selection.size(); ++position) {
+        CHECK(inducingFields[position].get_frequency() == selection[position]);
+    }
+    settings.reset();
+}
+
+// ABT #3279, Alf's rule: each winding's harmonics are weighted by the AC loss they cause, w_h = I_h^2 F_R(f_h) (Dowell's
+// F_R for its conductor from MKF's own skin and proximity models), and a winding drops only harmonics that together weigh at
+// most the tolerance times its total; the kept ones are the fewest heaviest that achieve it. The selection is the union over
+// the windings. Checked on the 600 W LLC transformer of ABT #3279 (sinusoidal primary listing only f, rectified secondaries).
+TEST_CASE("Harmonic selection: the dropped harmonics carry at most the tolerance of each winding's AC loss weight", "[physical-model][winding-losses][abt-3279]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3279_llc600_E65_FS40.json");
+    std::ifstream file(path);
+    auto data = json::parse(file);
+    OpenMagnetics::Inputs inputs(data.at("inputs"), false);
+    OpenMagnetics::Magnetic magnetic(data.at("magnetic"));
+    const auto coil = magnetic.get_coil();
+    const auto operatingPoint = inputs.get_operating_point(0);
+
+    for (double tolerance : {1e-3, 1e-2, 1e-1}) {
+        INFO("tolerance " << tolerance);
+        const auto selection = get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance);
+        REQUIRE(!selection.empty());
+        REQUIRE(std::is_sorted(selection.begin(), selection.end()));
+        auto isSelected = [&](double f) {
+            return std::any_of(selection.begin(), selection.end(), [&](double s) { return is_same_harmonic_frequency(s, f); });
+        };
+        std::vector<bool> neededBySomeWinding(selection.size(), false);
+        for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
+            INFO("winding " << windingIndex);
+            const auto wire = OpenMagnetics::Coil::resolve_wire(coil.get_functional_description()[windingIndex]);
+            const double layers = calculate_winding_loss_harmonic_effective_number_layers(coil, windingIndex, wire);
+            const auto harmonics = operatingPoint.get_excitations_per_winding()[windingIndex].get_current()->get_harmonics().value();
+            std::vector<std::pair<double, double>> weights;  // weight, frequency
+            double total = 0;
+            for (size_t index = 0; index < harmonics.get_frequencies().size(); ++index) {
+                double f = harmonics.get_frequencies()[index];
+                if (f <= 0 || harmonics.get_amplitudes()[index] == 0) {
+                    continue;
+                }
+                double factor = calculate_winding_loss_harmonic_weight_factor(wire, layers, f);
+                REQUIRE(factor >= 1);  // F_R: never below the DC resistance
+                double weight = harmonics.get_amplitudes()[index] * harmonics.get_amplitudes()[index] * factor;
+                weights.push_back({weight, f});
+                total += weight;
+            }
+            REQUIRE(total > 0);
+            double dropped = 0;
+            for (const auto& [weight, f] : weights) {
+                if (!isSelected(f)) {
+                    dropped += weight;
+                }
+            }
+            CHECK(dropped <= tolerance * total);
+            // A harmonic this winding needs: dropping it together with every lighter one would exceed the tolerance.
+            std::sort(weights.begin(), weights.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+            double tail = 0;
+            for (auto it = weights.rbegin(); it != weights.rend(); ++it) {
+                tail += it->first;
+                if (tail > tolerance * total) {
+                    for (size_t position = 0; position < selection.size(); ++position) {
+                        if (is_same_harmonic_frequency(selection[position], it->second)) {
+                            neededBySomeWinding[position] = true;
+                        }
+                    }
+                }
+            }
+        }
+        // The fewest: every selected harmonic is needed by at least one winding.
+        for (size_t position = 0; position < selection.size(); ++position) {
+            INFO("selected " << selection[position] << " Hz");
+            CHECK(neededBySomeWinding[position]);
+        }
+    }
+    CHECK_THROWS_AS(get_winding_loss_harmonic_frequencies(coil, operatingPoint, 1.0), InvalidInputException);
+    CHECK_THROWS_AS(get_winding_loss_harmonic_frequencies(coil, operatingPoint, -1e-3), InvalidInputException);
     settings.reset();
 }

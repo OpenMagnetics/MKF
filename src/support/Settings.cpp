@@ -39,6 +39,7 @@ namespace OpenMagnetics {
         _painterMirroringDimension = defaults.magneticFieldMirroringDimension;
         _magneticFieldMirroringDimension = defaults.magneticFieldMirroringDimension;
         _harmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold;
+        _windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance;
         _coreLossesModelNames = {defaults.coreLossesModelDefault, CoreLossesModels::PROPRIETARY, CoreLossesModels::LOSS_FACTOR, CoreLossesModels::LOSS_FACTOR_HYSTERESIS, CoreLossesModels::STEINMETZ, CoreLossesModels::ROSHEN};
 
         // Initialize centralized model configuration from defaults
@@ -212,6 +213,7 @@ namespace {
         add_to_fingerprint(text, _preferredWireStandard);
         add_to_fingerprint(text, _harmonicAmplitudeThresholdQuickMode);
         add_to_fingerprint(text, _harmonicAmplitudeThreshold);
+        add_to_fingerprint(text, _windingLossesHarmonicTolerance);
         add_to_fingerprint(text, _magneticFieldTurnSumsCacheBytes);
         add_to_fingerprint(text, _coreLossesModelNames);
         add_to_fingerprint(text, _coreLossesRequestedModel);
@@ -385,6 +387,7 @@ namespace {
 
         _harmonicAmplitudeThresholdQuickMode = true;
         _harmonicAmplitudeThreshold = Defaults().harmonicAmplitudeThreshold;
+        _windingLossesHarmonicTolerance = Defaults().windingLossesHarmonicTolerance;
         _magneticFieldTurnSumsCacheBytes = 64 * 1024 * 1024;
 
         _verbose = false;
@@ -1394,6 +1397,15 @@ namespace {
     }
     void Settings::set_harmonic_amplitude_threshold(double value) {
         _harmonicAmplitudeThreshold = value;
+    }
+    double Settings::get_winding_losses_harmonic_tolerance() const {
+        return _windingLossesHarmonicTolerance;
+    }
+    void Settings::set_winding_losses_harmonic_tolerance(double value) {
+        if (!std::isfinite(value) || value < 0 || value >= 1) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "The winding-loss harmonic tolerance is a loss share in [0, 1), got " + std::to_string(value));
+        }
+        _windingLossesHarmonicTolerance = value;
     }
 
     std::vector<CoreLossesModels> Settings::get_core_losses_model_names() const {

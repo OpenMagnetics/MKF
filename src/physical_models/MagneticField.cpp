@@ -2049,7 +2049,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     std::vector<std::vector<double>> meshAmplitudePerHarmonicPerWinding;
     std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
     if (externalInducedField){
-        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold(), currentDirectionPerWinding, mesherToUse,
+        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
         // We only process the harmonic that comes from the external field
         for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
@@ -2064,7 +2064,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
     }
     else {
-        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold(), currentDirectionPerWinding, mesherToUse,
+        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
         for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
             if (_bandedSplit && !in_banded_pass(aux.fieldPerHarmonic[auxIndex].get_frequency())) {
@@ -2225,7 +2225,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         inducedFields.push_back(externalInducedField.value());
     }
     else {
-        inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold());
+        inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
         if (_bandedSplit) {
             std::erase_if(inducedFields, [&](const Field& inducedField) { return !in_banded_pass(inducedField.get_frequency()); });
             if (inducedFields.size() != inducingFields.size()) {
@@ -7091,18 +7091,15 @@ ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magn
 }
 
 namespace {
-// The harmonic frequencies (> 0) the parallel current split resolves, as the windings list them: the harmonics the field
-// step meshes (CoilMesher::get_common_harmonic_indexes), an index read in every winding that lists it. They are the
-// skin model's too: both come from get_winding_loss_harmonic_indexes (ABT #3279), so every band of width cells cut from
-// them holds a harmonic the field step evaluates.
-std::vector<double> split_resolved_harmonic_frequencies(const OperatingPoint& operatingPoint, const std::vector<Harmonics>& harmonicsPerWinding, double threshold) {
+// The harmonic frequencies (> 0) the parallel current split resolves: the harmonics the field step meshes
+// (CoilMesher::get_common_harmonic_frequencies), which are the skin model's too: all come from
+// get_winding_loss_harmonic_frequencies (ABT #3279), so every band of width cells cut from them holds a harmonic the field
+// step evaluates.
+std::vector<double> split_resolved_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double tolerance) {
     std::vector<double> resolved;
-    for (auto harmonicIndex : CoilMesher().get_common_harmonic_indexes(operatingPoint, threshold)) {
-        for (const auto& harmonics : harmonicsPerWinding) {
-            const auto& frequencies = harmonics.get_frequencies();
-            if (harmonicIndex < frequencies.size() && frequencies[harmonicIndex] > 0) {
-                resolved.push_back(frequencies[harmonicIndex]);
-            }
+    for (double frequency : CoilMesher::get_common_harmonic_frequencies(coil, operatingPoint, tolerance)) {
+        if (frequency > 0) {
+            resolved.push_back(frequency);
         }
     }
     return resolved;
@@ -7131,7 +7128,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         }
         harmonicsPerWinding.push_back(current->get_harmonics().value());
     }
-    const auto resolved = split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, Settings::GetInstance().get_harmonic_amplitude_threshold());
+    const auto resolved = split_resolved_harmonic_frequencies(magnetic.get_coil(), operatingPoint, Settings::GetInstance().get_winding_losses_harmonic_tolerance());
     std::vector<double> carrying;
     for (double frequency : resolved) {
         for (const auto& harmonics : harmonicsPerWinding) {
@@ -9074,7 +9071,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // The harmonics the loss and field models resolve, with the threshold they prune with: the field's common harmonics
     // (an index there is read in every winding that has it) and the skin model's pruned ones.
     std::set<int64_t> resolvedOrders;
-    for (double frequency : split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, settings.get_harmonic_amplitude_threshold())) {
+    for (double frequency : split_resolved_harmonic_frequencies(magnetic.get_coil(), operatingPoint, settings.get_winding_losses_harmonic_tolerance())) {
         resolvedOrders.insert(order_of(frequency));
     }
 

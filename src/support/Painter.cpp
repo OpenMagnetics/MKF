@@ -184,7 +184,7 @@ ComplexField PainterInterface::calculate_toroidal_magnetic_field(OperatingPoint 
     auto directions = CoilMesher::calculate_current_direction_per_winding(coil);
     // A winding without this harmonic, or with it zero both in its list and its waveform, carries none of it (ABT #1880).
     std::vector<std::vector<double>> currentAmplitudes;
-    auto phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, {harmonicIndex}, nullptr, &currentAmplitudes)[0];
+    auto phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, {frequency}, nullptr, &currentAmplitudes)[0];
     std::vector<double> realCurrents(numberWindings);
     for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
         realCurrents[windingIndex] = currentAmplitudes[0][windingIndex] * std::cos(phases[windingIndex]) * static_cast<double>(directions[windingIndex]);

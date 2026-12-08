@@ -251,7 +251,7 @@ static std::vector<double> split_current_divider_per_harmonic(const ParallelCurr
     return divider;
 }
 
-WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicAmplitudeThreshold, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicTolerance, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
     }
@@ -269,7 +269,7 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Input has no waveform. TODO: get waveform from processed data");
     }
-    operatingPoint = Inputs::prune_harmonics(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    operatingPoint = Inputs::prune_harmonics(coil, operatingPoint, windingLossesHarmonicTolerance);
 
     // calculate_skin_effect_losses_per_meter and split_current_divider_per_harmonic read only the current's
     // harmonics: each winding's current is handed to them as its harmonics alone, built once, instead of a copy of the
@@ -1126,6 +1126,12 @@ double WindingSkinEffectLossesDowellModel::calculate_skin_factor(const Wire& wir
     if (zeta < 1e-10) return 1.0;
 
     // Dowell Eq. (10), m=1: M' = ζ·(sinh 2ζ + sin 2ζ)/(cosh 2ζ − cos 2ζ)
+    if (zeta > 300) {
+        // ABT #3279: the same expression divided through by cosh 2ζ. The plain one overflows from ζ ~ 354 (ζ·sinh 2ζ is
+        // inf) and returned inf; this one is finite for every ζ. Used only above ζ = 300, so every value below it
+        // stays bit-identical.
+        return zeta * (tanh(2 * zeta) + sin(2 * zeta) / cosh(2 * zeta)) / (1 - cos(2 * zeta) / cosh(2 * zeta));
+    }
     return zeta * (sinh(2 * zeta) + sin(2 * zeta)) / (cosh(2 * zeta) - cos(2 * zeta));
 }
 

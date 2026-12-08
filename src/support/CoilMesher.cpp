@@ -1,3 +1,4 @@
+#include <numeric>
 #include "support/CoilMesher.h"
 #include "physical_models/AxisymmetricWindow.h"
 #include "support/MasAccess.h"
@@ -40,10 +41,10 @@ std::shared_ptr<CoilMesherModel> CoilMesherModel::factory(CoilMesherModels model
 }
 
 
-std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold) {
+std::vector<double> CoilMesher::get_common_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double windingLossesHarmonicTolerance) {
     // The one selection of every winding-loss step (ABT #3279).
-    auto commonHarmonicIndexes = get_winding_loss_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
-    if (commonHarmonicIndexes.empty()) {
+    auto commonHarmonicFrequencies = get_winding_loss_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    if (commonHarmonicFrequencies.empty()) {
         // An empty selection means every winding's current has zero AC content
         // (a DC-only excitation, e.g. a choke bias point). That is a valid
         // operating point whose AC inducing field — and thus proximity losses —
@@ -53,26 +54,17 @@ std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint opera
         // Only degrade this way when a fundamental with a real frequency exists;
         // otherwise the excitation is genuinely malformed and the mesher throws.
         for (auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            auto current = excitation.get_current();
-            if (!current || !current->get_harmonics()) {
+            const auto& current = mas_access::current_ref(excitation);
+            if (!current || !mas_access::harmonics_ref(*current)) {
                 continue;
             }
-            auto frequencies = current->get_harmonics().value().get_frequencies();
+            const auto& frequencies = mas_access::harmonics_ref(*current)->get_frequencies();
             if (frequencies.size() > 1 && frequencies[1] > 0) {
-                return {1};
+                return {frequencies[1]};
             }
         }
-        return commonHarmonicIndexes;
     }
-    if (!operatingPoint.get_excitations_per_winding()[0].get_current() ||
-        !operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics()) {
-        throw InvalidInputException(ErrorCode::MISSING_DATA, "Primary excitation current is missing harmonics in Coil Mesher");
-    }
-    // ABT #3279: the threshold used to be tripled, again and again, while the windings together kept more harmonics than
-    // the first winding lists. That says nothing about a harmonic's weight (a sinusoidal primary listing only its
-    // fundamental beside a rectified secondary dropped the secondary's 4th, 6th and 8th harmonics), and only the field step
-    // applied it: the split and the skin model kept those harmonics, and a band of width cells could be left with none.
-    return commonHarmonicIndexes;
+    return commonHarmonicFrequencies;
 }
 
 bool is_point_inside_turn(const Turn& turn, double pointX, double pointY, double factor = 1.0) {
@@ -378,7 +370,7 @@ std::complex<double> CoilMesher::calculate_harmonic_phasor(const Waveform& wavef
     return WaveformProcessor::calculate_harmonic_phasor(waveform, excitationFrequency, harmonicFrequency, settings.get_inputs_number_points_sampled_waveforms());
 }
 
-std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<size_t>& harmonicIndexes, std::vector<std::optional<double>>* gaugePhasePerHarmonic, std::vector<std::vector<double>>* currentAmplitudePerHarmonic) {
+std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<double>& harmonicFrequencies, std::vector<std::optional<double>>* gaugePhasePerHarmonic, std::vector<std::vector<double>>* currentAmplitudePerHarmonic) {
     size_t numberWindings = coil.get_functional_description().size();
     const auto& excitations = operatingPoint.get_excitations_per_winding();
     if (excitations.size() < numberWindings) {
@@ -392,7 +384,7 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
     std::vector<double> largestHarmonicAmplitudePerWinding(numberWindings, 0.0);
 
     std::vector<std::vector<double>> phasePerHarmonicPerWinding;
-    for (auto harmonicIndex : harmonicIndexes) {
+    for (double frequency : harmonicFrequencies) {
         std::vector<double> phasePerWinding(numberWindings, 0.0);
         std::vector<double> amplitudePerWinding(numberWindings, 0.0);
         std::vector<bool> excitedPerWinding(numberWindings, false);
@@ -403,9 +395,12 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
                 throw InvalidInputException(ErrorCode::MISSING_DATA, "Current for winding " + std::to_string(windingIndex) + " is missing harmonics in Coil Mesher");
             }
             const auto& harmonics = mas_access::harmonics_ref(*current).value();
-            if (harmonicIndex >= harmonics.get_amplitudes().size() || harmonics.get_amplitudes()[harmonicIndex] == 0) {
+            // By frequency (ABT #3279): a winding that does not list this harmonic carries none of it.
+            auto foundIndex = find_harmonic_index(harmonics, frequency);
+            if (!foundIndex || harmonics.get_amplitudes().at(foundIndex.value()) == 0) {
                 continue;  // no current at this harmonic: its phase is irrelevant
             }
+            size_t harmonicIndex = foundIndex.value();
             double amplitude = harmonics.get_amplitudes()[harmonicIndex];
             double harmonicFrequency = harmonics.get_frequencies()[harmonicIndex];
             if (!mas_access::waveform_ref(*current)) {
@@ -474,11 +469,11 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
     return phasePerHarmonicPerWinding;
 }
 
-std::vector<Field> CoilMesher::generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel) {
-    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicAmplitudeThreshold, customCurrentDirectionPerWinding, coilMesherModel).fieldPerHarmonic;
+std::vector<Field> CoilMesher::generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel) {
+    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicTolerance, customCurrentDirectionPerWinding, coilMesherModel).fieldPerHarmonic;
 }
 
-InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, bool unitCurrentForSilentParallels) {
+InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, bool unitCurrentForSilentParallels) {
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
@@ -542,20 +537,18 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
         breakdownModelPerWinding.push_back(model);
     }
 
-    auto commonHarmonicIndexes = get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    // By frequency (ABT #3279): each common harmonic is one frequency, every winding's current there read from its own
+    // list at that frequency (none where it does not list it). Keyed by position in the ascending frequencies.
+    const auto commonHarmonicFrequencies = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    std::vector<size_t> commonHarmonicIndexes(commonHarmonicFrequencies.size());
+    std::iota(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), 0);
 
     std::map<size_t, Field> tempFieldPerHarmonic;
     std::map<size_t, std::vector<double>> amplitudePerWindingPerHarmonic;
     for (auto harmonicIndex : commonHarmonicIndexes) {
         amplitudePerWindingPerHarmonic[harmonicIndex].assign(coil.get_functional_description().size(), 0.0);
         Field field;
-        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            const auto& frequencies = mas_access::harmonics_ref(*(mas_access::current_ref(excitation))).value().get_frequencies();
-            if (harmonicIndex < frequencies.size()) {
-                field.set_frequency(frequencies[harmonicIndex]);
-                break;
-            }
-        }
+        field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
         if (field.get_frequency() == 0) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, "0 frequency found in Coil Mesher");
         }
@@ -568,7 +561,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
     // (ABT #1880: a harmonic zero both in the list and in the waveform contributes nothing, whatever its phase).
     std::vector<std::optional<double>> gaugePhasePerCommonHarmonic;
     std::vector<std::vector<double>> currentAmplitudePerCommonHarmonic;
-    auto phasePerCommonHarmonic = calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicIndexes, &gaugePhasePerCommonHarmonic, &currentAmplitudePerCommonHarmonic);
+    auto phasePerCommonHarmonic = calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicFrequencies, &gaugePhasePerCommonHarmonic, &currentAmplitudePerCommonHarmonic);
 
     // Hoisted: the MAS getter copies the whole Core (cached material datasets included);
     // fetching it per turn dominated this loop's cost.
@@ -668,7 +661,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
             std::move(currentAmplitudePerHarmonicPerWinding)};
 }
 
-std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold) {
+std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
@@ -711,19 +704,15 @@ std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, Ope
         breakdownModelPerWinding.push_back(model);
     }
 
-    auto commonHarmonicIndexes = get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    // The inducing mesh's harmonics, by frequency (ABT #3279), keyed by position in the ascending frequencies.
+    const auto commonHarmonicFrequencies = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    std::vector<size_t> commonHarmonicIndexes(commonHarmonicFrequencies.size());
+    std::iota(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), 0);
 
     std::map<size_t, Field> tempFieldPerHarmonic;
     for (auto harmonicIndex : commonHarmonicIndexes) {
         Field field;
-        // Read in place: each excitation (its waveforms included) was copied per harmonic.
-        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            const auto& frequencies = mas_access::harmonics_ref(*mas_access::current_ref(excitation)).value().get_frequencies();
-            if (harmonicIndex < frequencies.size()) {
-                field.set_frequency(frequencies[harmonicIndex]);
-                break;
-            }
-        }
+        field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
         tempFieldPerHarmonic[harmonicIndex] = field;
     }
 

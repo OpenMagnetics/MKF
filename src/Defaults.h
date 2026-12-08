@@ -73,7 +73,13 @@ struct Defaults {
     const double ferriteSaturationFluxDensity = 0.35;  // Typical ferrite Bsat ~350 mT (e.g., 3C95, N95)
     const double magnetizingInductanceThresholdValidity = 0.25;
     const double selfResonantFrequencyMargin = 0.25;  // Maximum operating frequency as fraction of SRF (e.g., 0.25 = f_op < 0.25 * SRF)
+    // The "main harmonics" of a signal for spectrum readers (amplitude x sqrt(f) at least this share of the largest). No
+    // winding-loss step reads it: those take windingLossesHarmonicTolerance (ABT #3279).
     const double harmonicAmplitudeThreshold = 0.05;
+    // ABT #3279: the share of a winding's AC copper loss its dropped harmonics may carry. Each winding's harmonics are
+    // weighted by their loss, I_h^2 x F_R(f_h) (get_winding_loss_harmonic_frequencies), and kept in descending weight
+    // until the dropped ones weigh at most this share of the winding's total.
+    const double windingLossesHarmonicTolerance = 1e-3;
     const double ambientTemperature = 25;
     const double measurementFrequency = 10000;
     const double maximumFrequency = 100e6;

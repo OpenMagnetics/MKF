@@ -96,7 +96,9 @@ class Inputs : public MAS::Inputs {
                                           std::optional<double> harmonicAmplitudeThreshold = std::nullopt);
     static OperatingPointExcitation prune_harmonics(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
     static SignalDescriptor prune_harmonics(SignalDescriptor signalDescriptor, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
-    static OperatingPoint prune_harmonics(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
+    // ABT #3279: the operating point whose currents list only the harmonics a winding-loss calculation of `coil` evaluates
+    // (get_winding_loss_harmonic_frequencies at `windingLossesHarmonicTolerance`), each winding's read by frequency.
+    static OperatingPoint prune_harmonics(const Coil& coil, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance);
 
     // static OperatingPointExcitation reflect_waveforms(OperatingPointExcitation excitation, double ratio);
     static SignalDescriptor reflect_waveform(SignalDescriptor excitation, double ratio);

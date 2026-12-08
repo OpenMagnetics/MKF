@@ -129,7 +129,7 @@ TEST_CASE("Test_Phase_Aware_Phase_From_Waveform", "[physical-model][phase-aware]
     for (double shiftDegrees : {0.0, 25.0, 90.0, 135.0, -60.0}) {
         double shift = shiftDegrees * std::numbers::pi / 180;
         auto operatingPoint = make_operating_point({sinusoid(1.0, 0.7), sinusoid(3.0, 0.7 + shift)});
-        auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {1});
+        auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {frequency});
         REQUIRE(phases.size() == 1);
         INFO("shift " << shiftDegrees);
         // The reference winding is the gauge: exactly zero.
@@ -140,7 +140,7 @@ TEST_CASE("Test_Phase_Aware_Phase_From_Waveform", "[physical-model][phase-aware]
     // The reference winding carries none of a harmonic: the gauge moves to the first winding
     // that does, and a zero-amplitude winding keeps phase 0.
     auto operatingPoint = make_operating_point({sinusoid(0.0, 0.0), sinusoid(3.0, 1.1)});
-    auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {1});
+    auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {frequency});
     CHECK(phases[0][0] == 0.0);
     CHECK(phases[0][1] == 0.0);
 
@@ -149,7 +149,7 @@ TEST_CASE("Test_Phase_Aware_Phase_From_Waveform", "[physical-model][phase-aware]
     auto current = noWaveform.get_excitations_per_winding()[1].get_current().value();
     current.set_waveform(std::nullopt);
     noWaveform.get_mutable_excitations_per_winding()[1].set_current(current);
-    CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), noWaveform, {1}));
+    CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), noWaveform, {frequency}));
 }
 
 TEST_CASE("Test_Phase_Aware_Quadrature_Field", "[physical-model][magnetic-field][phase-aware]") {
@@ -595,10 +595,11 @@ TEST_CASE("Test_Harmonic_Phase_Is_Arg_Of_Harmonics_Coefficient", "[physical-mode
         for (size_t index = 0; index < harmonics0.get_frequencies().size(); ++index) {
             indexes.push_back(index);
         }
+        const auto& indexFrequencies = harmonics0.get_frequencies();
         REQUIRE(indexes.size() == 65);
         std::vector<std::optional<double>> gauge;
         std::vector<std::vector<double>> currentAmplitudes;
-        auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, indexes, &gauge, &currentAmplitudes);
+        auto phases = CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, indexFrequencies, &gauge, &currentAmplitudes);
         REQUIRE(phases.size() == indexes.size());
         REQUIRE(currentAmplitudes.size() == indexes.size());
         size_t zeroHarmonics = 0;
@@ -660,9 +661,9 @@ TEST_CASE("Test_Harmonic_Phase_Inconsistent_Harmonics_Throw", "[physical-model][
         harmonics.get_mutable_amplitudes()[3] = 0.5;
         current.set_harmonics(harmonics);
         operatingPoint.get_mutable_excitations_per_winding()[1].set_current(current);
-        CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {3}));
+        CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {3 * frequency}));
         // The consistent list goes through.
-        CHECK_NOTHROW(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {1}));
+        CHECK_NOTHROW(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {frequency}));
     }
     // A listed frequency that is not a harmonic of the excitation (1.5 f) has no coefficient.
     {
@@ -672,7 +673,8 @@ TEST_CASE("Test_Harmonic_Phase_Inconsistent_Harmonics_Throw", "[physical-model][
         harmonics.get_mutable_frequencies()[1] = 1.5 * frequency;
         current.set_harmonics(harmonics);
         operatingPoint.get_mutable_excitations_per_winding()[1].set_current(current);
-        CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {1}));
+        // By frequency (ABT #3279): the entry the list labels 1.5 f is read at 1.5 f.
+        CHECK_THROWS(CoilMesher::calculate_current_phase_per_winding(magnetic.get_coil(), operatingPoint, {1.5 * frequency}));
     }
     // Beyond the series (k = 65 on a 128-point waveform) and off-grid frequencies throw.
     CHECK_THROWS(CoilMesher::calculate_harmonic_phasor(sineWaveform, frequency, 65 * frequency));
@@ -712,10 +714,11 @@ TEST_CASE("Test_Harmonic_Phase_Zero_Harmonics_Contribute_Nothing", "[physical-mo
     for (size_t index = 0; index < harmonics.get_frequencies().size(); ++index) {
         indexes.push_back(index);
     }
+    const auto& indexFrequencies = harmonics.get_frequencies();
     std::vector<std::optional<double>> gauge;
     std::vector<std::vector<double>> currentAmplitudes;
     std::vector<std::vector<double>> phases;
-    REQUIRE_NOTHROW(phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, indexes, &gauge, &currentAmplitudes));
+    REQUIRE_NOTHROW(phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, indexFrequencies, &gauge, &currentAmplitudes));
     std::vector<size_t> zeroIndexes;
     for (size_t position = 0; position < indexes.size(); ++position) {
         size_t index = indexes[position];
@@ -755,8 +758,8 @@ TEST_CASE("Test_Harmonic_Phase_Zero_Harmonics_Contribute_Nothing", "[physical-mo
         exactZeroCurrent.set_harmonics(exactZeroHarmonics);
         exactZeroOperatingPoint.get_mutable_excitations_per_winding()[1].set_current(exactZeroCurrent);
     }
-    auto mesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold());
-    auto exactZeroMesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, exactZeroOperatingPoint, settings.get_harmonic_amplitude_threshold());
+    auto mesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
+    auto exactZeroMesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, exactZeroOperatingPoint, settings.get_winding_losses_harmonic_tolerance());
     REQUIRE(mesh.fieldPerHarmonic.size() == exactZeroMesh.fieldPerHarmonic.size());
     CHECK(mesh.currentPhasePerHarmonicPerWinding == exactZeroMesh.currentPhasePerHarmonicPerWinding);
     CHECK(mesh.gaugePhasePerHarmonic == exactZeroMesh.gaugePhasePerHarmonic);

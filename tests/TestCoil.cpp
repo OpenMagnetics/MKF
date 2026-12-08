@@ -13227,7 +13227,7 @@ TEST_CASE("Test_Real_Geometry_Connection_Skin_Losses", "[constructive-model][coi
         auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(
             frequency, 100e-6, temperature, WaveformLabel::TRIANGULAR, 2, 0.5, 0, {1});
         auto prunedOperatingPoint = OpenMagnetics::Inputs::prune_harmonics(
-            inputs.get_operating_point(0), Defaults().harmonicAmplitudeThreshold);
+            coil, inputs.get_operating_point(0), Defaults().windingLossesHarmonicTolerance);
         auto expectedLengths = expected_connection_length_rectangular(coil);
         double expected = 0;
         for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
@@ -13305,7 +13305,7 @@ TEST_CASE("Test_Real_Geometry_Connection_Skin_Losses", "[constructive-model][coi
         auto ohmicOutput = OpenMagnetics::WindingOhmicLosses::calculate_ohmic_losses(coil, inputs.get_operating_point(0), temperature);
         std::map<WireType, WindingSkinEffectLossesModels> modelPerWireType = {{WireType::ROUND, chosenModel}};
         auto skinOutput = OpenMagnetics::WindingSkinEffectLosses::calculate_skin_effect_losses(
-            coil, temperature, ohmicOutput, Defaults().harmonicAmplitudeThreshold, std::nullopt, modelPerWireType);
+            coil, temperature, ohmicOutput, Defaults().windingLossesHarmonicTolerance, std::nullopt, modelPerWireType);
         double connectionSkin = 0;
         const auto connectionLossesPerWinding = skinOutput.get_winding_losses_per_winding().value();
         for (const auto& element : connectionLossesPerWinding) {
@@ -13315,7 +13315,7 @@ TEST_CASE("Test_Real_Geometry_Connection_Skin_Losses", "[constructive-model][coi
                 connectionSkin += loss;
             }
         }
-        auto prunedOperatingPoint = OpenMagnetics::Inputs::prune_harmonics(inputs.get_operating_point(0), Defaults().harmonicAmplitudeThreshold);
+        auto prunedOperatingPoint = OpenMagnetics::Inputs::prune_harmonics(coil, inputs.get_operating_point(0), Defaults().windingLossesHarmonicTolerance);
         auto expectedLengths = expected_connection_length_rectangular(coil);
         double expectedChosen = 0;
         double expectedDefault = 0;

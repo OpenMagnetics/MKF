@@ -376,7 +376,7 @@ std::pair<bool, double> MagneticFilterCoreDcAndSkinLosses::evaluate_stand_in_wit
             // PQI / UI shapes: the same explicit per-shape policy as the one-winding path
             // (core losses only, their integrated windings are not laid out by fast_wind()).
             windingLossesOutput = _windingOhmicLosses.calculate_ohmic_losses(coil, operatingPoint, temperature);
-            windingLossesOutput = _windingSkinEffectLosses.calculate_skin_effect_losses(coil, temperature, windingLossesOutput, settings.get_harmonic_amplitude_threshold());
+            windingLossesOutput = _windingSkinEffectLosses.calculate_skin_effect_losses(coil, temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance());
             if (windingLossesOutput.get_winding_losses() < 0) {
                 throw CalculationException(ErrorCode::CALCULATION_ERROR, "Negative winding losses for magnetic: " + magnetic->get_reference());
             }
@@ -587,7 +587,7 @@ std::pair<bool, double> MagneticFilterCoreDcAndSkinLosses::evaluate_magnetic(Mag
 
             if (!is_pqi_or_ui_shape(shapeName)) {
                 windingLossesOutput = _windingOhmicLosses.calculate_ohmic_losses(coil, operatingPoint, temperature);
-                windingLossesOutput = _windingSkinEffectLosses.calculate_skin_effect_losses(coil, temperature, windingLossesOutput, settings.get_harmonic_amplitude_threshold());
+                windingLossesOutput = _windingSkinEffectLosses.calculate_skin_effect_losses(coil, temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance());
 
                 ohmicAndSkinEffectLosses = windingLossesOutput.get_winding_losses();
                 newTotalLosses = coreLosses + ohmicAndSkinEffectLosses;
@@ -922,8 +922,13 @@ MagneticFilterInductorTurnsAndGapByLosses::MagneticFilterInductorTurnsAndGapByLo
 
         // Harmonics of the window's ampere-turns for the proximity estimate: the primary
         // current's spectrum, scaled to the primary-referred total above (for one winding
-        // the scale is 1). DC carries no proximity loss; harmonics below the settings'
-        // amplitude threshold are dropped as every winding-loss path in MKF drops them.
+        // the scale is 1). DC carries no proximity loss. ABT #3279: every harmonic that carries
+        // current is kept. The winding-loss rule keeps a winding's harmonics by their loss share,
+        // I_h^2 F_R(f_h), which needs the conductor; here the conductor (a stand-in litz strand
+        // sized per candidate core) is known only in the estimate below, where each harmonic costs
+        // one closed-form model call, so the estimate sums them all (dropped share 0). The plain
+        // amplitude threshold it used dropped a rectified current's high harmonics, whose
+        // strand-proximity loss grows as f^2.
         auto primaryCurrent = excitations[0].get_current().value();
         if (!primaryCurrent.get_harmonics() || !primaryCurrent.get_processed()->get_effective_frequency()) {
             throw InvalidInputException(ErrorCode::MISSING_DATA,
@@ -935,16 +940,12 @@ MagneticFilterInductorTurnsAndGapByLosses::MagneticFilterInductorTurnsAndGapByLo
         auto harmonics = primaryCurrent.get_harmonics().value();
         const auto& amplitudes = harmonics.get_amplitudes();
         const auto& frequencies = harmonics.get_frequencies();
-        double maximumAmplitude = 0;
-        for (size_t harmonicIndex = 1; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
-            maximumAmplitude = std::max(maximumAmplitude, amplitudes[harmonicIndex]);
-        }
         std::vector<double> keptAmplitudes;
         std::vector<double> keptFrequencies;
         if (primaryCurrentRms > 0) {
             double scale = primaryReferredCurrentRms / primaryCurrentRms;
             for (size_t harmonicIndex = 1; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
-                if (amplitudes[harmonicIndex] < maximumAmplitude * settings.get_harmonic_amplitude_threshold()) {
+                if (amplitudes[harmonicIndex] == 0 || frequencies[harmonicIndex] <= 0) {
                     continue;
                 }
                 keptAmplitudes.push_back(amplitudes[harmonicIndex] * scale);

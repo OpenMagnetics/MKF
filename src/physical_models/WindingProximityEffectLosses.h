@@ -326,6 +326,9 @@ class WindingProximityEffectLossesDowellModel : public WindingProximityEffectLos
     // results read through the base pointer, so every result reported "Default" (ABT #956).
     WindingProximityEffectLossesDowellModel() { methodName = "Dowell"; }
     static double calculate_proximity_factor(const Wire& wire, double frequency, double temperature);
+    // Dowell's proximity function D' = Re[2 alpha h tanh(alpha h / 2)] of the wire (of a strand for litz): the layer term
+    // of his F_R = M' + (m^2 - 1) / 3 D' (Eq. 10). Dimensionless.
+    static double calculate_proximity_function(const Wire& wire, double frequency, double temperature);
     double calculate_turn_losses(const Wire& wire, double frequency, std::vector<ComplexFieldPoint> data, double temperature);
 };
 

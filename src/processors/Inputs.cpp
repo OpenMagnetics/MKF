@@ -2194,7 +2194,7 @@ ProcessedWaveform Inputs::calculate_processed_data(Waveform waveform,
                                             std::optional<ProcessedWaveform> processed) {
     return WaveformProcessor::calculate_processed_data(waveform, frequency, includeAdvancedData, processed,
                                                        settings.get_inputs_trim_harmonics(),
-                                                       settings.get_harmonic_amplitude_threshold(),
+                                                       settings.get_winding_losses_harmonic_tolerance() * WaveformProcessor::harmonicTrimShareOfWindingLossTolerance,
                                                        settings.get_inputs_number_points_sampled_waveforms());
 }
 
@@ -2209,7 +2209,7 @@ ProcessedWaveform Inputs::calculate_processed_data(Harmonics harmonics,
 Harmonics Inputs::calculate_harmonics_data(const Waveform& waveform, double frequency) {
     return WaveformProcessor::calculate_harmonics_data(waveform, frequency,
                                                        settings.get_inputs_trim_harmonics(),
-                                                       settings.get_harmonic_amplitude_threshold(),
+                                                       settings.get_winding_losses_harmonic_tolerance() * WaveformProcessor::harmonicTrimShareOfWindingLossTolerance,
                                                        settings.get_inputs_number_points_sampled_waveforms());
 }
 
@@ -2255,212 +2255,37 @@ SignalDescriptor Inputs::prune_harmonics(SignalDescriptor signalDescriptor, doub
     return signalDescriptor;    
 }
 
-OperatingPoint Inputs::prune_harmonics(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex) {
-    bool allExcitationsHaveCurrent = true;
-    bool allExcitationsHaveMagnetizingCurrent = true;
-    bool allExcitationsHaveVoltage = true;
-
-    for (auto excitation : operatingPoint.get_excitations_per_winding()) {
-        // A signal only takes part in pruning if it actually carries harmonics;
-        // the branches below dereference get_harmonics().value() (ABT #599: a
-        // SignalDescriptor present without harmonics threw bad_optional_access).
-        if (!excitation.get_current() || !excitation.get_current()->get_harmonics()) {
-            allExcitationsHaveCurrent = false;
-        }
-        if (!excitation.get_magnetizing_current() || !excitation.get_magnetizing_current()->get_harmonics()) {
-            allExcitationsHaveMagnetizingCurrent = false;
-        }
-        if (!excitation.get_voltage() || !excitation.get_voltage()->get_harmonics()) {
-            allExcitationsHaveVoltage = false;
+OperatingPoint Inputs::prune_harmonics(const Coil& coil, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {
+    // ABT #3279: each winding's current lists exactly the one selection of every winding-loss step
+    // (get_winding_loss_harmonic_frequencies), matched BY FREQUENCY: a winding that does not list a selected frequency
+    // carries none of it (amplitude 0 at that frequency), and is never given another frequency's entry. Its DC entry stays. Voltages and
+    // magnetizing currents are not winding-loss inputs and are left as they are.
+    for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
+        if (!mas_access::current_ref(excitation) || !mas_access::harmonics_ref(*mas_access::current_ref(excitation))) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Pruning harmonics: a winding's current has no harmonics");
         }
     }
-    std::vector<size_t> currentHarmonicIndexesToMaintain;
-    std::vector<double> currentHarmonicFrequenciesToMaintain;
-    std::vector<size_t> magnetizingCurrentHarmonicIndexesToMaintain;
-    std::vector<double> magnetizingCurrentHarmonicFrequenciesToMaintain;
-    std::vector<size_t> voltageHarmonicIndexesToMaintain;
-    std::vector<double> voltageHarmonicFrequenciesToMaintain;
-
-    // Current: the one selection of every winding-loss step (get_winding_loss_harmonic_indexes, ABT #3279), each index at the
-    // frequency the first winding listing it gives. A winding carrying no current keeps none (each winding's list used to be
-    // pruned on its own, where a zero current kept every harmonic, for every winding, that the field step never evaluated).
-    if (allExcitationsHaveCurrent) {
-        currentHarmonicIndexesToMaintain = get_winding_loss_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex);
-        for (auto harmonicIndex : currentHarmonicIndexesToMaintain) {
-            std::optional<double> frequency;
-            for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-                const auto& frequencies = mas_access::harmonics_ref(*mas_access::current_ref(excitation)).value().get_frequencies();
-                if (harmonicIndex < frequencies.size()) {
-                    frequency = frequencies[harmonicIndex];
-                    break;
-                }
-            }
-            if (!frequency) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Pruning harmonics: kept harmonic " + std::to_string(harmonicIndex) + " is listed by no winding");
-            }
-            currentHarmonicFrequenciesToMaintain.push_back(frequency.value());
+    const auto keptFrequencies = get_winding_loss_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    auto excitations = operatingPoint.get_excitations_per_winding();
+    for (auto& excitation : excitations) {
+        auto current = excitation.get_current().value();
+        const auto& unprunedHarmonics = mas_access::harmonics_ref(current).value();
+        Harmonics prunedHarmonics;
+        auto dcIndex = find_harmonic_index(unprunedHarmonics, 0);
+        prunedHarmonics.get_mutable_amplitudes().push_back(dcIndex ? unprunedHarmonics.get_amplitudes()[dcIndex.value()] : 0.0);
+        prunedHarmonics.get_mutable_frequencies().push_back(0);
+        for (double frequency : keptFrequencies) {
+            // A selected frequency the winding does not list carries none of its current: listed with amplitude 0 at that
+            // frequency, so every winding's skin step evaluates the same harmonics as the field step and the proximity model.
+            auto harmonicIndex = find_harmonic_index(unprunedHarmonics, frequency);
+            prunedHarmonics.get_mutable_amplitudes().push_back(harmonicIndex ? unprunedHarmonics.get_amplitudes()[harmonicIndex.value()] : 0.0);
+            prunedHarmonics.get_mutable_frequencies().push_back(harmonicIndex ? unprunedHarmonics.get_frequencies()[harmonicIndex.value()] : frequency);
         }
+        current.set_harmonics(prunedHarmonics);
+        excitation.set_current(current);
     }
-
-    for (auto excitation : operatingPoint.get_excitations_per_winding()) {
-        // Magnetizing current
-        if (allExcitationsHaveMagnetizingCurrent) {
-            auto unprunedHarmonics = excitation.get_magnetizing_current()->get_harmonics().value();
-            auto harmonicsIndexesToMaintain = get_main_harmonic_indexes(unprunedHarmonics, windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex);
-            for (auto harmonicIndex : harmonicsIndexesToMaintain) {
-                if (std::find(magnetizingCurrentHarmonicIndexesToMaintain.begin(), magnetizingCurrentHarmonicIndexesToMaintain.end(), harmonicIndex) == magnetizingCurrentHarmonicIndexesToMaintain.end()) {
-                    magnetizingCurrentHarmonicIndexesToMaintain.push_back(harmonicIndex);
-                    magnetizingCurrentHarmonicFrequenciesToMaintain.push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
-                }
-            }
-        }
-
-        // Voltage
-        if (allExcitationsHaveVoltage) {
-            auto unprunedHarmonics = excitation.get_voltage()->get_harmonics().value();
-            auto harmonicsIndexesToMaintain = get_main_harmonic_indexes(unprunedHarmonics, windingLossesHarmonicAmplitudeThreshold, mainHarmonicIndex);
-            for (auto harmonicIndex : harmonicsIndexesToMaintain) {
-                if (std::find(voltageHarmonicIndexesToMaintain.begin(), voltageHarmonicIndexesToMaintain.end(), harmonicIndex) == voltageHarmonicIndexesToMaintain.end()) {
-                    voltageHarmonicIndexesToMaintain.push_back(harmonicIndex);
-                    voltageHarmonicFrequenciesToMaintain.push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
-                }
-            }
-        }
-    }
-
-    std::vector<OperatingPointExcitation> newExcitationsPerWinding;
-    for (auto excitation : operatingPoint.get_excitations_per_winding()) {
-        // Start from a full copy of the original excitation so every field that
-        // pruning does not touch (frequency, magneticFluxDensity,
-        // magneticFieldStrength, ...) survives. Rebuilding field-by-field
-        // silently dropped `frequency` (left at its default of 0), which zeroed
-        // the frequency of every analytical operating point produced by
-        // Topology::process() and broke all downstream frequency-derived math.
-        OperatingPointExcitation newExcitation = excitation;
-        // Current
-        if (allExcitationsHaveCurrent) {
-            auto current = excitation.get_current().value();
-            auto unprunedHarmonics = current.get_harmonics().value();
-            Harmonics prunedHarmonics;
-            prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[0]);
-            prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[0]);
-            // Sort indexes and frequencies together to maintain alignment
-            {
-                std::vector<std::pair<size_t, double>> indexFreqPairs;
-                for (size_t i = 0; i < currentHarmonicIndexesToMaintain.size(); ++i) {
-                    indexFreqPairs.push_back({currentHarmonicIndexesToMaintain[i], currentHarmonicFrequenciesToMaintain[i]});
-                }
-                std::sort(indexFreqPairs.begin(), indexFreqPairs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-                currentHarmonicIndexesToMaintain.clear();
-                currentHarmonicFrequenciesToMaintain.clear();
-                for (const auto& pair : indexFreqPairs) {
-                    currentHarmonicIndexesToMaintain.push_back(pair.first);
-                    currentHarmonicFrequenciesToMaintain.push_back(pair.second);
-                }
-            }
-            for (size_t i = 0; i < currentHarmonicIndexesToMaintain.size(); ++i) {
-                auto harmonicIndex = currentHarmonicIndexesToMaintain[i];
-                if (harmonicIndex < unprunedHarmonics.get_amplitudes().size()) {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[harmonicIndex]);
-                    prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
-                }
-                else {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(0);
-                    prunedHarmonics.get_mutable_frequencies().push_back(currentHarmonicFrequenciesToMaintain[i]);
-                }
-            }
-            current.set_harmonics(prunedHarmonics);
-            newExcitation.set_current(current);
-        }
-        else {
-            newExcitation.set_current(excitation.get_current());
-        }
-
-        // Magnetizing current
-        if (allExcitationsHaveMagnetizingCurrent) {
-            auto magnetizingCurrent = excitation.get_magnetizing_current().value();
-            auto unprunedHarmonics = magnetizingCurrent.get_harmonics().value();
-            Harmonics prunedHarmonics;
-            prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[0]);
-            prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[0]);
-            // Sort indexes and frequencies together to maintain alignment
-            {
-                std::vector<std::pair<size_t, double>> indexFreqPairs;
-                for (size_t i = 0; i < magnetizingCurrentHarmonicIndexesToMaintain.size(); ++i) {
-                    indexFreqPairs.push_back({magnetizingCurrentHarmonicIndexesToMaintain[i], magnetizingCurrentHarmonicFrequenciesToMaintain[i]});
-                }
-                std::sort(indexFreqPairs.begin(), indexFreqPairs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-                magnetizingCurrentHarmonicIndexesToMaintain.clear();
-                magnetizingCurrentHarmonicFrequenciesToMaintain.clear();
-                for (const auto& pair : indexFreqPairs) {
-                    magnetizingCurrentHarmonicIndexesToMaintain.push_back(pair.first);
-                    magnetizingCurrentHarmonicFrequenciesToMaintain.push_back(pair.second);
-                }
-            }
-            for (size_t i = 0; i < magnetizingCurrentHarmonicIndexesToMaintain.size(); ++i) {
-                auto harmonicIndex = magnetizingCurrentHarmonicIndexesToMaintain[i];
-                if (harmonicIndex < unprunedHarmonics.get_amplitudes().size()) {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[harmonicIndex]);
-                    prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
-                }
-                else {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(0);
-                    prunedHarmonics.get_mutable_frequencies().push_back(magnetizingCurrentHarmonicFrequenciesToMaintain[i]);
-                }
-            }
-            magnetizingCurrent.set_harmonics(prunedHarmonics);
-            newExcitation.set_magnetizing_current(magnetizingCurrent);
-        }
-        else {
-            newExcitation.set_magnetizing_current(excitation.get_magnetizing_current());
-        }
-
-
-        // Voltage
-        if (allExcitationsHaveVoltage) {
-            auto voltage = excitation.get_voltage().value();
-            auto unprunedHarmonics = voltage.get_harmonics().value();
-            Harmonics prunedHarmonics;
-            prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[0]);
-            prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[0]);
-            // Sort indexes and frequencies together to maintain alignment
-            {
-                std::vector<std::pair<size_t, double>> indexFreqPairs;
-                for (size_t i = 0; i < voltageHarmonicIndexesToMaintain.size(); ++i) {
-                    indexFreqPairs.push_back({voltageHarmonicIndexesToMaintain[i], voltageHarmonicFrequenciesToMaintain[i]});
-                }
-                std::sort(indexFreqPairs.begin(), indexFreqPairs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-                voltageHarmonicIndexesToMaintain.clear();
-                voltageHarmonicFrequenciesToMaintain.clear();
-                for (const auto& pair : indexFreqPairs) {
-                    voltageHarmonicIndexesToMaintain.push_back(pair.first);
-                    voltageHarmonicFrequenciesToMaintain.push_back(pair.second);
-                }
-            }
-            for (size_t i = 0; i < voltageHarmonicIndexesToMaintain.size(); ++i) {
-                auto harmonicIndex = voltageHarmonicIndexesToMaintain[i];
-                if (harmonicIndex < unprunedHarmonics.get_amplitudes().size()) {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(unprunedHarmonics.get_amplitudes()[harmonicIndex]);
-                    prunedHarmonics.get_mutable_frequencies().push_back(unprunedHarmonics.get_frequencies()[harmonicIndex]);
-                }
-                else {
-                    prunedHarmonics.get_mutable_amplitudes().push_back(0);
-                    prunedHarmonics.get_mutable_frequencies().push_back(voltageHarmonicFrequenciesToMaintain[i]);
-                }
-            }
-            voltage.set_harmonics(prunedHarmonics);
-            newExcitation.set_voltage(voltage);
-        }
-        else {
-            newExcitation.set_voltage(excitation.get_voltage());
-        }
-
-        // FIXED: BUG-03 — Push pruned newExcitation, not original excitation
-        newExcitationsPerWinding.push_back(newExcitation);
-    }
-    operatingPoint.set_excitations_per_winding(newExcitationsPerWinding);
-
-    return operatingPoint;    
+    operatingPoint.set_excitations_per_winding(excitations);
+    return operatingPoint;
 }
 
 

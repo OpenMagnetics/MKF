@@ -301,12 +301,23 @@ size_t round_up_size_to_power_of_2(size_t size);
 std::vector<size_t> get_main_harmonic_indexes(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::string signal="current", std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_main_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::string signal="current", std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_main_harmonic_indexes(Harmonics harmonics, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
-// ABT #3279: THE harmonics a winding-loss calculation evaluates, as indexes in the windings' current harmonics lists: those
-// get_main_harmonic_indexes keeps in any winding's current. Every step of one calculation takes its harmonics from here:
-// the parallel-current split and the bands its flat turns' cells are cut in, the field step's inducing and induced meshes
-// (CoilMesher::get_common_harmonic_indexes), the skin model's pruning (Inputs::prune_harmonics) and so the proximity
-// model. A harmonic one step keeps and another drops left a band of width cells with no harmonic to evaluate.
-std::vector<size_t> get_winding_loss_harmonic_indexes(const OperatingPoint& operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
+// ABT #3279: harmonics are matched across windings, and between the steps of a winding-loss calculation, BY FREQUENCY,
+// never by their position in a list (windings list different harmonics). Two frequencies are the same harmonic when they
+// agree to this relative tolerance (rounding noise of k x f).
+constexpr double harmonicFrequencyMatchRelativeTolerance = 1e-9;
+bool is_same_harmonic_frequency(double frequency, double otherFrequency);
+// The position of `frequency` in the list, or nullopt when the signal has no harmonic there (it carries none of it).
+std::optional<size_t> find_harmonic_index(const Harmonics& harmonics, double frequency);
+// ABT #3279: THE harmonic frequencies (> 0, ascending) a winding-loss calculation evaluates. Each winding's harmonics are
+// weighted by the AC loss they cause, w_h = I_h^2 x F_R(f_h), with F_R Dowell's M' + (m^2 - 1) / 3 D' for that winding's
+// conductor (MKF's Dowell skin and proximity models; m its conduction layers, times sqrt(strands) for litz), and kept in
+// descending weight until the dropped ones weigh at most `tolerance` x the winding's total. The union over the windings is
+// the selection. Every step of one calculation takes its harmonics from here: the parallel-current split and its bands,
+// the field step's inducing and induced meshes, the skin model's pruning and so the proximity model.
+std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double tolerance);
+// The weight factor F_R(f) above, and its m (exposed for the tests).
+double calculate_winding_loss_harmonic_weight_factor(const Wire& wire, double effectiveNumberLayers, double frequency);
+double calculate_winding_loss_harmonic_effective_number_layers(const Coil& coil, size_t windingIndex, const Wire& wire);
 std::vector<size_t> get_operating_point_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
 std::vector<size_t> get_excitation_harmonic_indexes(OperatingPointExcitation excitation, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex=std::nullopt);
 

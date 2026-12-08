@@ -2237,15 +2237,10 @@ double WindingProximityEffectLossesLammeranerModel::calculate_turn_losses(const 
  * @param temperature Operating temperature [K]
  * @return Proximity factor for loss calculation [Ω·m per (A/m)²]
  */
-double WindingProximityEffectLossesDowellModel::calculate_proximity_factor(const Wire& wire, double frequency, double temperature) {
-    auto& resistivityModel = get_cached_resistivity_model(); // PERF-003: cached
-    auto resistivity = (*resistivityModel).get_resistivity(wire.resolve_material(), temperature);
-    double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
-    double factor;
-
-    double h = 0; // conductor height (dimension in direction of field penetration)
-    double a = 0; // conductor width (dimension perpendicular to field penetration)
-
+namespace {
+// Dowell's conductor: width a and height h (the dimension the field penetrates); a round conductor or a litz strand is
+// the square of the same area (Section 3, Fig. 3 of the paper), h = d sqrt(pi/4).
+std::pair<double, double> dowell_conductor_width_and_height(const Wire& wire) {
     if (wire.get_type() == WireType::PLANAR || wire.get_type() == WireType::RECTANGULAR || wire.get_type() == WireType::FOIL) {
         if (!wire.get_conducting_width()) {
             throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Missing conducting width in wire");
@@ -2253,36 +2248,45 @@ double WindingProximityEffectLossesDowellModel::calculate_proximity_factor(const
         if (!wire.get_conducting_height()) {
             throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Missing conducting height in wire");
         }
-        a = resolve_dimensional_values(wire.get_conducting_width().value());
-        h = resolve_dimensional_values(wire.get_conducting_height().value());
+        return {resolve_dimensional_values(wire.get_conducting_width().value()), resolve_dimensional_values(wire.get_conducting_height().value())};
     }
     else if (wire.get_type() == WireType::ROUND) {
-        // Dowell's approach: replace round conductor with equivalent square of same area
-        // (Section 3, Fig. 3 of the paper)
         double d = resolve_dimensional_values(wire.get_conducting_diameter().value());
-        a = d * sqrt(std::numbers::pi / 4.0);
-        h = a;
+        return {d * sqrt(std::numbers::pi / 4.0), d * sqrt(std::numbers::pi / 4.0)};
     }
     else if (wire.get_type() == WireType::LITZ) {
-        // Apply Dowell's round-to-square equivalence to each strand
         auto strand = wire.resolve_strand();
         double d = resolve_dimensional_values(strand.get_conducting_diameter());
-        a = d * sqrt(std::numbers::pi / 4.0);
-        h = a;
+        return {d * sqrt(std::numbers::pi / 4.0), d * sqrt(std::numbers::pi / 4.0)};
     }
-    else {
-        throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Unknown type of wire");
-    }
+    throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Unknown type of wire");
+}
 
-    // Dowell's complex propagation constant: α = (1+j)/δ  (derived from Eq. 27)
+// D' = Re[2 alpha h tanh(alpha h / 2)], alpha = (1 + j) / delta (Dowell's Eq. 33).
+double dowell_proximity_function(double h, double skinDepth) {
     std::complex<double> alpha(1.0, 1.0);
     alpha /= skinDepth;
-
-    // Compute D = 2αh·tanh(αh/2) from Dowell's Eq. 33
-    // D' = Re(D) is the proximity effect factor
     std::complex<double> ah = alpha * h;
     std::complex<double> D = 2.0 * ah * std::tanh(ah / 2.0);
-    double D_prime = D.real();
+    return D.real();
+}
+}  // namespace
+
+double WindingProximityEffectLossesDowellModel::calculate_proximity_function(const Wire& wire, double frequency, double temperature) {
+    double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
+    double D_prime = dowell_proximity_function(dowell_conductor_width_and_height(wire).second, skinDepth);
+    if (std::isnan(D_prime)) {
+        throw NaNResultException("NaN found in Dowell's proximity function");
+    }
+    return D_prime;
+}
+
+double WindingProximityEffectLossesDowellModel::calculate_proximity_factor(const Wire& wire, double frequency, double temperature) {
+    auto& resistivityModel = get_cached_resistivity_model(); // PERF-003: cached
+    auto resistivity = (*resistivityModel).get_resistivity(wire.resolve_material(), temperature);
+    double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
+    auto [a, h] = dowell_conductor_width_and_height(wire);
+    double D_prime = dowell_proximity_function(h, skinDepth);
 
     // Proximity factor: P_prox/l = factor · He²
     // Derived from Dowell's leakage impedance (Eq. 8) for a single conductor
@@ -2291,7 +2295,7 @@ double WindingProximityEffectLossesDowellModel::calculate_proximity_factor(const
     //
     // Dimensional analysis: [m] · [Ω·m] · [1] / [m] = [Ω·m]
     // Then: [Ω·m] · [A²/m²] = [W/m] ✓
-    factor = a * resistivity * D_prime / h;
+    double factor = a * resistivity * D_prime / h;
 
     if (std::isnan(factor)) {
         throw NaNResultException("NaN found in Dowell's proximity factor");

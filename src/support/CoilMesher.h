@@ -120,8 +120,9 @@ class CoilMesher {
     // winding k is c_k * i_k with c_k = +1 for isolationSide "primary" and -1 otherwise.
     static std::vector<int8_t> calculate_current_direction_per_winding(Coil coil);
     // Phase (rad, e^{+j w t} convention) of each winding's current at each of the given
-    // harmonic indexes: arg of the waveform's Fourier coefficient at the frequency MAS lists for
-    // that harmonic, the same coefficient its MAS amplitude comes from (ABT #1880). Referred to a gauge: the reference winding's phase at that
+    // harmonic frequencies: arg of the waveform's Fourier coefficient at that frequency, the same
+    // coefficient its MAS amplitude comes from (ABT #1880). Each winding's harmonic is found in its
+    // own list BY FREQUENCY (ABT #3279): a winding that does not list a frequency carries none of it. Referred to a gauge: the reference winding's phase at that
     // harmonic, or — when the reference winding carries none of that harmonic — the first
     // winding (by index) that does. A global rotation leaves every |H|^2 unchanged; the gauge
     // only fixes WHICH component is reported as in-phase, and makes a single winding and
@@ -132,22 +133,24 @@ class CoilMesher {
     // its current is 0 (currentAmplitudePerHarmonic), so it contributes nothing.
     // Throws when an excited winding has no waveform or its waveform does not contain the
     // harmonic MAS lists.
-    // Result: [position in harmonicIndexes][winding index].
+    // Result: [position in harmonicFrequencies][winding index].
     // gaugePhasePerHarmonic, when given, receives the gauge's absolute phase per harmonic.
     // currentAmplitudePerHarmonic, when given, receives [position][winding] the peak current each
     // winding carries there: its MAS amplitude, 0 where it carries none.
-    static std::vector<std::vector<double>> calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<size_t>& harmonicIndexes, std::vector<std::optional<double>>* gaugePhasePerHarmonic = nullptr, std::vector<std::vector<double>>* currentAmplitudePerHarmonic = nullptr);
+    static std::vector<std::vector<double>> calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<double>& harmonicFrequencies, std::vector<std::optional<double>>* gaugePhasePerHarmonic = nullptr, std::vector<std::vector<double>>* currentAmplitudePerHarmonic = nullptr);
     // Peak phasor X of a waveform at harmonicFrequency, x(t) = Re(X exp(+j w t)): 2 c_k from the
     // same Fourier coefficients its MAS amplitude comes from (WaveformProcessor::calculate_harmonic_phasor,
     // ABT #1880), so |X| is that amplitude and the phase is consistent with it by construction.
     static std::complex<double> calculate_harmonic_phasor(const Waveform& waveform, double excitationFrequency, double harmonicFrequency);
-    InducingCoilMesh generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, bool unitCurrentForSilentParallels = false);
+    InducingCoilMesh generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, bool unitCurrentForSilentParallels = false);
     // Amplitude-and-direction part only (generate_mesh_inducing_coil_phasors().fieldPerHarmonic).
     // The phases are NOT in these fields: a caller that sums them treats every winding as in
     // phase with the reference. Field computations must use the phasor variant.
-    std::vector<Field> generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt);
-    std::vector<Field> generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold);
-    std::vector<size_t> get_common_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold);
+    std::vector<Field> generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt);
+    std::vector<Field> generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance);
+    // The harmonic frequencies the field step meshes: get_winding_loss_harmonic_frequencies (ABT #3279), or the
+    // fundamental alone, with no current, when no winding carries AC current.
+    static std::vector<double> get_common_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double windingLossesHarmonicTolerance);
     // ABT #1304: the magnetic circuit's MMF drops as sheets on the boundary of a single rectangular winding window,
     // with their complete-cell image lattice. Each gap's share is its reluctance over the total (MKF's own
     // composition: main-column gaps in series, lateral branches in parallel); the ferrite's share is spread along
