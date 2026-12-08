@@ -2459,8 +2459,13 @@ ProcessedWaveform WaveformProcessor::calculate_basic_processed_data(const Wavefo
         // Where the offset is the mean (ABT #2718), it is the mean of the waveform as its producer gave it, over its own
         // time axis. The compressed copy of a 128-point sample has its edges quantised to one sample, and its mean was
         // off by up to peak-to-peak / 128 (a balanced 0.25-duty rectangle gave -1/128 of its swing).
+        // A waveform that is itself a uniform periodic sample (the sampler's 2^n points over [0, T), its time axis stopping
+        // one step short of T) averages as its samples do: the trapezoid over that axis leaves out the closing interval
+        // (a sampled 1.2-1.8 A triangle came out at 1.5023 A instead of 1.5 A).
         if (offset_is_mean(label)) {
-            offset = waveform_mean(given);
+            offset = WaveformProcessor::is_waveform_sampled(given, numberPointsSampledWaveforms)
+                         ? std::accumulate(given.get_data().begin(), given.get_data().end(), 0.0) / given.get_data().size()
+                         : waveform_mean(given);
         }
         processed.set_offset(offset);
 
