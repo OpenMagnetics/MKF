@@ -1,0 +1,3547 @@
+{
+ "inputs": {
+  "designRequirements": {
+   "allowedTechnologies": null,
+   "application": null,
+   "insulation": null,
+   "isolationSides": [
+    "primary"
+   ],
+   "leakageInductance": null,
+   "magnetizingInductance": {
+    "excludeMaximum": null,
+    "excludeMinimum": null,
+    "maximum": null,
+    "minimum": null,
+    "nominal": 0.0001,
+    "unit": null
+   },
+   "market": null,
+   "maximumDimensions": null,
+   "maximumWeight": null,
+   "minimumImpedance": null,
+   "name": null,
+   "operatingTemperature": null,
+   "role": null,
+   "strayCapacitance": null,
+   "subApplication": null,
+   "terminalType": null,
+   "topology": null,
+   "turnsRatios": [],
+   "wiringTechnology": null
+  },
+  "operatingPoints": [
+   {
+    "conditions": {
+     "ambientRelativeHumidity": null,
+     "ambientTemperature": 25.0,
+     "cooling": null,
+     "name": null
+    },
+    "excitationsPerWinding": [
+     {
+      "current": {
+       "harmonics": {
+        "amplitudes": [
+         0.0,
+         2.026423672846756,
+         7.597871817923732e-33,
+         0.22515818587186173,
+         7.597871817923732e-33,
+         0.08105694691387022,
+         7.597871817923732e-33,
+         0.04135558516013787,
+         7.59787181792373e-33,
+         0.025017576207984643,
+         7.597871817923732e-33,
+         0.016747303081378152,
+         7.597871817923735e-33,
+         0.011990672620395002,
+         7.597871817923735e-33,
+         0.00900632743487447,
+         7.597871817923736e-33,
+         0.007011846618846904,
+         7.597871817923736e-33,
+         0.005613361974644754,
+         7.597871817923736e-33,
+         0.004595065017793096,
+         7.597871817923736e-33,
+         0.0038306685687084234,
+         7.597871817923732e-33,
+         0.0032422778765548088,
+         7.597871817923729e-33,
+         0.002779730689776071,
+         7.597871817923729e-33,
+         0.002409540633587105,
+         7.59787181792373e-33,
+         0.002108661470183929,
+         7.597871817923729e-33,
+         0.0018608114534864606,
+         7.597871817923725e-33,
+         0.001654223406405515,
+         7.597871817923726e-33,
+         0.0014802218209253144,
+         7.597871817923726e-33,
+         0.0013322969578216672,
+         7.597871817923724e-33,
+         0.0012054870153758216,
+         7.597871817923724e-33,
+         0.0010959565564341567,
+         7.597871817923725e-33,
+         0.0010007030483193853,
+         7.597871817923724e-33,
+         0.0009173488786087618,
+         7.597871817923724e-33,
+         0.0008439915338803647,
+         7.597871817923721e-33,
+         0.0007790940687607673,
+         7.59787181792372e-33,
+         0.0007214039419176772,
+         7.597871817923722e-33,
+         0.0006698921232551258,
+         7.597871817923721e-33,
+         0.0006237068860716394,
+         7.597871817923721e-33,
+         0.0005821383719755116,
+         7.597871817923722e-33,
+         0.0005445911509934845,
+         7.597871817923721e-33,
+         0.0005105627797547885,
+         7.597871817923721e-33
+        ],
+        "frequencies": [
+         0.0,
+         50000.0,
+         100000.0,
+         150000.0,
+         200000.0,
+         250000.0,
+         300000.0,
+         350000.0,
+         400000.0,
+         450000.0,
+         500000.0,
+         550000.0,
+         600000.0,
+         650000.0,
+         700000.0,
+         750000.0,
+         800000.0,
+         850000.0,
+         900000.0,
+         950000.0,
+         1000000.0,
+         1050000.0,
+         1100000.0,
+         1150000.0,
+         1200000.0,
+         1250000.0,
+         1300000.0,
+         1350000.0,
+         1400000.0,
+         1450000.0,
+         1500000.0,
+         1550000.0,
+         1600000.0,
+         1650000.0,
+         1700000.0,
+         1750000.0,
+         1800000.0,
+         1850000.0,
+         1900000.0,
+         1950000.0,
+         2000000.0,
+         2050000.0,
+         2100000.0,
+         2150000.0,
+         2200000.0,
+         2250000.0,
+         2300000.0,
+         2350000.0,
+         2400000.0,
+         2450000.0,
+         2500000.0,
+         2550000.0,
+         2600000.0,
+         2650000.0,
+         2700000.0,
+         2750000.0,
+         2800000.0,
+         2850000.0,
+         2900000.0,
+         2950000.0,
+         3000000.0,
+         3050000.0,
+         3100000.0,
+         3150000.0,
+         3200000.0
+        ]
+       },
+       "processed": {
+        "acEffectiveFrequency": 54958.077205108006,
+        "average": -6.127043317150083e-15,
+        "deadTime": null,
+        "dutyCycle": 0.4999999999999997,
+        "effectiveFrequency": 54958.077205108006,
+        "label": "triangular",
+        "negativePeak": -2.5,
+        "offset": -3.774758283725532e-15,
+        "peak": 2.5,
+        "peakToPeak": 4.999999999999993,
+        "phase": null,
+        "positivePeak": 2.4999999999999925,
+        "rms": 1.4437280166075288,
+        "thd": 0.12115030388525823
+       },
+       "waveform": {
+        "ancillaryLabel": null,
+        "data": [
+         -2.5,
+         2.5,
+         -2.5
+        ],
+        "numberPeriods": null,
+        "time": [
+         0.0,
+         1e-05,
+         2e-05
+        ]
+       }
+      },
+      "frequency": 50000.0,
+      "magneticFieldStrength": null,
+      "magneticFluxDensity": null,
+      "magnetizingCurrent": {
+       "harmonics": {
+        "amplitudes": [
+         0.0,
+         2.026423672846756,
+         7.597871817923732e-33,
+         0.22515818587186173,
+         7.597871817923732e-33,
+         0.08105694691387022,
+         7.597871817923732e-33,
+         0.04135558516013787,
+         7.59787181792373e-33,
+         0.025017576207984643,
+         7.597871817923732e-33,
+         0.016747303081378152,
+         7.597871817923735e-33,
+         0.011990672620395002,
+         7.597871817923735e-33,
+         0.00900632743487447,
+         7.597871817923736e-33,
+         0.007011846618846904,
+         7.597871817923736e-33,
+         0.005613361974644754,
+         7.597871817923736e-33,
+         0.004595065017793096,
+         7.597871817923736e-33,
+         0.0038306685687084234,
+         7.597871817923732e-33,
+         0.0032422778765548088,
+         7.597871817923729e-33,
+         0.002779730689776071,
+         7.597871817923729e-33,
+         0.002409540633587105,
+         7.59787181792373e-33,
+         0.002108661470183929,
+         7.597871817923729e-33,
+         0.0018608114534864606,
+         7.597871817923725e-33,
+         0.001654223406405515,
+         7.597871817923726e-33,
+         0.0014802218209253144,
+         7.597871817923726e-33,
+         0.0013322969578216672,
+         7.597871817923724e-33,
+         0.0012054870153758216,
+         7.597871817923724e-33,
+         0.0010959565564341567,
+         7.597871817923725e-33,
+         0.0010007030483193853,
+         7.597871817923724e-33,
+         0.0009173488786087618,
+         7.597871817923724e-33,
+         0.0008439915338803647,
+         7.597871817923721e-33,
+         0.0007790940687607673,
+         7.59787181792372e-33,
+         0.0007214039419176772,
+         7.597871817923722e-33,
+         0.0006698921232551258,
+         7.597871817923721e-33,
+         0.0006237068860716394,
+         7.597871817923721e-33,
+         0.0005821383719755116,
+         7.597871817923722e-33,
+         0.0005445911509934845,
+         7.597871817923721e-33,
+         0.0005105627797547885,
+         7.597871817923721e-33
+        ],
+        "frequencies": [
+         0.0,
+         50000.0,
+         100000.0,
+         150000.0,
+         200000.0,
+         250000.0,
+         300000.0,
+         350000.0,
+         400000.0,
+         450000.0,
+         500000.0,
+         550000.0,
+         600000.0,
+         650000.0,
+         700000.0,
+         750000.0,
+         800000.0,
+         850000.0,
+         900000.0,
+         950000.0,
+         1000000.0,
+         1050000.0,
+         1100000.0,
+         1150000.0,
+         1200000.0,
+         1250000.0,
+         1300000.0,
+         1350000.0,
+         1400000.0,
+         1450000.0,
+         1500000.0,
+         1550000.0,
+         1600000.0,
+         1650000.0,
+         1700000.0,
+         1750000.0,
+         1800000.0,
+         1850000.0,
+         1900000.0,
+         1950000.0,
+         2000000.0,
+         2050000.0,
+         2100000.0,
+         2150000.0,
+         2200000.0,
+         2250000.0,
+         2300000.0,
+         2350000.0,
+         2400000.0,
+         2450000.0,
+         2500000.0,
+         2550000.0,
+         2600000.0,
+         2650000.0,
+         2700000.0,
+         2750000.0,
+         2800000.0,
+         2850000.0,
+         2900000.0,
+         2950000.0,
+         3000000.0,
+         3050000.0,
+         3100000.0,
+         3150000.0,
+         3200000.0
+        ]
+       },
+       "processed": {
+        "acEffectiveFrequency": 54958.077205108006,
+        "average": -6.127043317150083e-15,
+        "deadTime": null,
+        "dutyCycle": 0.4999999999999997,
+        "effectiveFrequency": 54958.077205108006,
+        "label": "triangular",
+        "negativePeak": -2.5,
+        "offset": -3.774758283725532e-15,
+        "peak": 2.5,
+        "peakToPeak": 4.999999999999993,
+        "phase": null,
+        "positivePeak": 2.4999999999999925,
+        "rms": 1.4437280166075288,
+        "thd": 0.12115030388525823
+       },
+       "waveform": {
+        "ancillaryLabel": null,
+        "data": [
+         -2.5,
+         -2.421875,
+         -2.34375,
+         -2.265625,
+         -2.1875,
+         -2.109375,
+         -2.03125,
+         -1.953125,
+         -1.875,
+         -1.796875,
+         -1.71875,
+         -1.640625,
+         -1.5625,
+         -1.484375,
+         -1.40625,
+         -1.328125,
+         -1.25,
+         -1.171875,
+         -1.09375,
+         -1.015625,
+         -0.9375,
+         -0.859375,
+         -0.78125,
+         -0.703125,
+         -0.625,
+         -0.546875,
+         -0.46875,
+         -0.3906249999999997,
+         -0.31249999999999944,
+         -0.23437499999999944,
+         -0.15624999999999917,
+         -0.07812499999999889,
+         1.1102230246251565e-15,
+         0.07812500000000167,
+         0.15625000000000167,
+         0.23437500000000167,
+         0.3125000000000022,
+         0.3906250000000022,
+         0.4687500000000022,
+         0.5468750000000028,
+         0.6250000000000028,
+         0.7031250000000033,
+         0.7812500000000033,
+         0.8593750000000033,
+         0.9375000000000039,
+         1.015625000000004,
+         1.093750000000004,
+         1.1718750000000044,
+         1.2500000000000044,
+         1.3281250000000044,
+         1.4062500000000049,
+         1.4843750000000049,
+         1.5625000000000049,
+         1.6406250000000056,
+         1.7187500000000056,
+         1.7968750000000062,
+         1.8750000000000062,
+         1.9531250000000062,
+         2.0312500000000067,
+         2.1093750000000067,
+         2.1875000000000067,
+         2.265625000000007,
+         2.343750000000007,
+         2.421875000000007,
+         2.4999999999999925,
+         2.421874999999992,
+         2.343749999999992,
+         2.2656249999999916,
+         2.1874999999999916,
+         2.1093749999999916,
+         2.031249999999991,
+         1.953124999999991,
+         1.874999999999991,
+         1.7968749999999907,
+         1.7187499999999905,
+         1.6406249999999902,
+         1.56249999999999,
+         1.4843749999999898,
+         1.4062499999999896,
+         1.3281249999999893,
+         1.2499999999999891,
+         1.171874999999989,
+         1.093749999999989,
+         1.0156249999999887,
+         0.9374999999999883,
+         0.8593749999999883,
+         0.781249999999988,
+         0.7031249999999878,
+         0.6249999999999876,
+         0.5468749999999876,
+         0.46874999999998723,
+         0.39062499999998695,
+         0.31249999999998695,
+         0.23437499999998668,
+         0.1562499999999864,
+         0.07812499999998612,
+         -1.3877787807814457e-14,
+         -0.07812500000001443,
+         -0.15625000000001443,
+         -0.23437500000001443,
+         -0.312500000000015,
+         -0.390625000000015,
+         -0.468750000000015,
+         -0.5468750000000155,
+         -0.6250000000000155,
+         -0.7031250000000155,
+         -0.7812500000000161,
+         -0.8593750000000161,
+         -0.9375000000000161,
+         -1.0156250000000167,
+         -1.0937500000000167,
+         -1.1718750000000173,
+         -1.2500000000000173,
+         -1.3281250000000173,
+         -1.4062500000000178,
+         -1.4843750000000178,
+         -1.5625000000000178,
+         -1.6406250000000182,
+         -1.7187500000000182,
+         -1.7968750000000182,
+         -1.8750000000000189,
+         -1.9531250000000189,
+         -2.0312500000000187,
+         -2.1093750000000195,
+         -2.1875000000000195,
+         -2.26562500000002,
+         -2.34375000000002,
+         -2.42187500000002
+        ],
+        "numberPeriods": null,
+        "time": [
+         0.0,
+         1.5625e-07,
+         3.125e-07,
+         4.6875000000000006e-07,
+         6.25e-07,
+         7.8125e-07,
+         9.375e-07,
+         1.0937500000000001e-06,
+         1.25e-06,
+         1.40625e-06,
+         1.5625e-06,
+         1.71875e-06,
+         1.875e-06,
+         2.0312500000000002e-06,
+         2.1875000000000002e-06,
+         2.3437500000000002e-06,
+         2.5e-06,
+         2.65625e-06,
+         2.8125e-06,
+         2.96875e-06,
+         3.125e-06,
+         3.28125e-06,
+         3.4375e-06,
+         3.59375e-06,
+         3.75e-06,
+         3.90625e-06,
+         4.0625000000000005e-06,
+         4.218750000000001e-06,
+         4.375000000000001e-06,
+         4.531250000000002e-06,
+         4.687500000000002e-06,
+         4.8437500000000025e-06,
+         5.000000000000003e-06,
+         5.156250000000003e-06,
+         5.312500000000004e-06,
+         5.468750000000004e-06,
+         5.625000000000005e-06,
+         5.781250000000005e-06,
+         5.937500000000005e-06,
+         6.093750000000006e-06,
+         6.250000000000006e-06,
+         6.406250000000007e-06,
+         6.562500000000007e-06,
+         6.7187500000000075e-06,
+         6.875000000000008e-06,
+         7.031250000000008e-06,
+         7.187500000000009e-06,
+         7.343750000000009e-06,
+         7.5000000000000095e-06,
+         7.65625000000001e-06,
+         7.81250000000001e-06,
+         7.96875000000001e-06,
+         8.125000000000011e-06,
+         8.281250000000012e-06,
+         8.437500000000012e-06,
+         8.593750000000012e-06,
+         8.750000000000013e-06,
+         8.906250000000013e-06,
+         9.062500000000014e-06,
+         9.218750000000014e-06,
+         9.375000000000014e-06,
+         9.531250000000015e-06,
+         9.687500000000015e-06,
+         9.843750000000016e-06,
+         1.0000000000000016e-05,
+         1.0156250000000016e-05,
+         1.0312500000000017e-05,
+         1.0468750000000017e-05,
+         1.0625000000000018e-05,
+         1.0781250000000018e-05,
+         1.0937500000000019e-05,
+         1.1093750000000019e-05,
+         1.125000000000002e-05,
+         1.140625000000002e-05,
+         1.156250000000002e-05,
+         1.171875000000002e-05,
+         1.1875000000000021e-05,
+         1.2031250000000021e-05,
+         1.2187500000000022e-05,
+         1.2343750000000022e-05,
+         1.2500000000000023e-05,
+         1.2656250000000023e-05,
+         1.2812500000000023e-05,
+         1.2968750000000024e-05,
+         1.3125000000000024e-05,
+         1.3281250000000025e-05,
+         1.3437500000000025e-05,
+         1.3593750000000025e-05,
+         1.3750000000000026e-05,
+         1.3906250000000026e-05,
+         1.4062500000000027e-05,
+         1.4218750000000027e-05,
+         1.4375000000000028e-05,
+         1.4531250000000028e-05,
+         1.4687500000000028e-05,
+         1.4843750000000029e-05,
+         1.500000000000003e-05,
+         1.515625000000003e-05,
+         1.531250000000003e-05,
+         1.546875000000003e-05,
+         1.562500000000003e-05,
+         1.578125000000003e-05,
+         1.593750000000003e-05,
+         1.6093750000000032e-05,
+         1.6250000000000032e-05,
+         1.6406250000000033e-05,
+         1.6562500000000033e-05,
+         1.6718750000000034e-05,
+         1.6875000000000034e-05,
+         1.7031250000000035e-05,
+         1.7187500000000035e-05,
+         1.7343750000000035e-05,
+         1.7500000000000036e-05,
+         1.7656250000000036e-05,
+         1.7812500000000037e-05,
+         1.7968750000000037e-05,
+         1.8125000000000037e-05,
+         1.8281250000000038e-05,
+         1.8437500000000038e-05,
+         1.859375000000004e-05,
+         1.875000000000004e-05,
+         1.890625000000004e-05,
+         1.906250000000004e-05,
+         1.921875000000004e-05,
+         1.937500000000004e-05,
+         1.953125000000004e-05,
+         1.968750000000004e-05,
+         1.9843750000000042e-05
+        ]
+       }
+      },
+      "name": "Primary",
+      "voltage": {
+       "harmonics": {
+        "amplitudes": [
+         0.0,
+         63.66197723675814,
+         3.898171832519376e-15,
+         21.22065907891938,
+         3.898171832519376e-15,
+         12.732395447351626,
+         3.898171832519375e-15,
+         9.094568176679733,
+         3.898171832519376e-15,
+         7.0735530263064605,
+         3.898171832519376e-15,
+         5.787452476068922,
+         3.898171832519375e-15,
+         4.897075172058318,
+         3.898171832519376e-15,
+         4.244131815783876,
+         3.898171832519376e-15,
+         3.744822190397537,
+         3.898171832519375e-15,
+         3.3506303808820075,
+         3.898171832519375e-15,
+         3.031522725559911,
+         3.898171832519375e-15,
+         2.7679120537720934,
+         3.8981718325193745e-15,
+         2.5464790894703255,
+         3.898171832519374e-15,
+         2.35785100876882,
+         3.898171832519374e-15,
+         2.1952405943709703,
+         3.898171832519374e-15,
+         2.053612168927682,
+         3.898171832519374e-15,
+         1.9291508253563072,
+         3.898171832519373e-15,
+         1.8189136353359467,
+         3.898171832519373e-15,
+         1.7205939793718414,
+         3.898171832519373e-15,
+         1.632358390686106,
+         3.898171832519373e-15,
+         1.5527311521160523,
+         3.898171832519372e-15,
+         1.480511098529259,
+         3.898171832519373e-15,
+         1.4147106052612919,
+         3.898171832519373e-15,
+         1.354510153973577,
+         3.898171832519372e-15,
+         1.299224025239962,
+         3.898171832519372e-15,
+         1.2482740634658458,
+         3.898171832519371e-15,
+         1.201169381825625,
+         3.898171832519372e-15,
+         1.1574904952137843,
+         3.898171832519372e-15,
+         1.1168767936273358,
+         3.898171832519372e-15,
+         1.0790165633348838,
+         3.898171832519372e-15,
+         1.0436389710943956,
+         3.898171832519372e-15,
+         1.010507575186637,
+         3.898171832519372e-15
+        ],
+        "frequencies": [
+         0.0,
+         50000.0,
+         100000.0,
+         150000.0,
+         200000.0,
+         250000.0,
+         300000.0,
+         350000.0,
+         400000.0,
+         450000.0,
+         500000.0,
+         550000.0,
+         600000.0,
+         650000.0,
+         700000.0,
+         750000.0,
+         800000.0,
+         850000.0,
+         900000.0,
+         950000.0,
+         1000000.0,
+         1050000.0,
+         1100000.0,
+         1150000.0,
+         1200000.0,
+         1250000.0,
+         1300000.0,
+         1350000.0,
+         1400000.0,
+         1450000.0,
+         1500000.0,
+         1550000.0,
+         1600000.0,
+         1650000.0,
+         1700000.0,
+         1750000.0,
+         1800000.0,
+         1850000.0,
+         1900000.0,
+         1950000.0,
+         2000000.0,
+         2050000.0,
+         2100000.0,
+         2150000.0,
+         2200000.0,
+         2250000.0,
+         2300000.0,
+         2350000.0,
+         2400000.0,
+         2450000.0,
+         2500000.0,
+         2550000.0,
+         2600000.0,
+         2650000.0,
+         2700000.0,
+         2750000.0,
+         2800000.0,
+         2850000.0,
+         2900000.0,
+         2950000.0,
+         3000000.0,
+         3050000.0,
+         3100000.0,
+         3150000.0,
+         3200000.0
+        ]
+       },
+       "processed": {
+        "acEffectiveFrequency": 255457.98081784142,
+        "average": 0.0,
+        "deadTime": null,
+        "dutyCycle": 0.4999999999999997,
+        "effectiveFrequency": 255457.98081784142,
+        "label": "rectangular",
+        "negativePeak": -50.0,
+        "offset": -2.7105054312137554e-14,
+        "peak": 50.0,
+        "peakToPeak": 100.0,
+        "phase": null,
+        "positivePeak": 50.0,
+        "rms": 50.0,
+        "thd": 0.47527748284755345
+       },
+       "waveform": {
+        "ancillaryLabel": null,
+        "data": [
+         50.0,
+         50.0,
+         -50.0,
+         -50.0,
+         0.0
+        ],
+        "numberPeriods": null,
+        "time": [
+         0.0,
+         1e-05,
+         1e-05,
+         2e-05,
+         2e-05
+        ]
+       }
+      }
+     }
+    ],
+    "name": "op"
+   }
+  ]
+ },
+ "magnetic": {
+  "coil": {
+   "bobbin": {
+    "distributorsInfo": null,
+    "functionalDescription": null,
+    "manufacturerInfo": null,
+    "name": null,
+    "processedDescription": {
+     "columnCornerRadius": 0.0012878648233486953,
+     "columnDepth": 0.007637864823348695,
+     "columnShape": "rectangular",
+     "columnThickness": 0.0012878648233486953,
+     "columnWidth": 0.005487864823348695,
+     "coordinates": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "dividers": null,
+     "pins": null,
+     "wallThickness": 0.0015076286650031207,
+     "windingWindows": [
+      {
+       "angle": null,
+       "area": 0.00013279786723625916,
+       "column": null,
+       "coordinates": [
+        0.008843932411674348,
+        0.0,
+        0.0
+       ],
+       "height": 0.01978474266999376,
+       "radialHeight": null,
+       "sectionsAlignment": "centered",
+       "sectionsOrientation": "overlapping",
+       "shape": "rectangular",
+       "width": 0.006712135176651305,
+       "windingOrder": null
+      }
+     ]
+    }
+   },
+   "functionalDescription": [
+    {
+     "connections": null,
+     "isolationSide": "primary",
+     "name": "Primary",
+     "numberParallels": 1,
+     "numberTurns": 40,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": 2600.0,
+       "grade": 1,
+       "material": {
+        "aliases": [],
+        "composition": "Polyurethane",
+        "cti": null,
+        "density": null,
+        "dielectricStrength": [
+         {
+          "humidity": null,
+          "temperature": null,
+          "thickness": 0.0001,
+          "value": 25000000.0
+         }
+        ],
+        "form": null,
+        "manufacturerInfo": {
+         "datasheetUrl": null,
+         "description": null,
+         "family": null,
+         "name": "MWS Wire",
+         "orderCode": null,
+         "provenance": null,
+         "reference": null,
+         "series": null,
+         "spiceModel": null,
+         "status": null
+        },
+        "meltingPoint": null,
+        "minimumBendRadius": null,
+        "name": "Polyurethane 155",
+        "provenance": null,
+        "relativePermittivity": 3.7,
+        "resistivity": [
+         {
+          "temperature": null,
+          "value": 1e+16
+         }
+        ],
+        "specificHeat": null,
+        "surfaceResistivity": null,
+        "temperatureClass": 155.0,
+        "thermalConductivity": null
+       },
+       "numberLayers": null,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "enamelled"
+      },
+      "conductingArea": null,
+      "conductingDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.0008,
+       "unit": null
+      },
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": null,
+      "material": "copper",
+      "name": "Round 0.80 - Grade 1",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.000855,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "IEC 60317",
+      "standardName": "0.80 mm",
+      "strand": null,
+      "twistPitch": null,
+      "type": "round"
+     },
+     "woundWith": null
+    }
+   ],
+   "groupsDescription": [
+    {
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.008843932411674348,
+      0.0
+     ],
+     "dimensions": [
+      0.006712135176651305,
+      0.01978474266999376
+     ],
+     "name": "Default group",
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "pcb": null,
+     "sectionsOrientation": "overlapping",
+     "type": "wound",
+     "windingWindow": null
+    }
+   ],
+   "layersDescription": [
+    {
+     "additionalCoordinates": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.0
+     ],
+     "dimensions": [
+      0.000855,
+      0.01978474266999376
+     ],
+     "fillingFactor": 0.864302,
+     "insulationMaterial": {
+      "aliases": [],
+      "composition": "Polyimide",
+      "cti": null,
+      "density": 1420.0,
+      "dielectricStrength": [
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 2.5e-05,
+        "value": 303000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 5e-05,
+        "value": 240000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 7.5e-05,
+        "value": 201000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 0.000125,
+        "value": 154000000.0
+       }
+      ],
+      "form": null,
+      "manufacturerInfo": {
+       "datasheetUrl": null,
+       "description": null,
+       "family": null,
+       "name": "DuPont",
+       "orderCode": null,
+       "provenance": null,
+       "reference": null,
+       "series": null,
+       "spiceModel": null,
+       "status": null
+      },
+      "meltingPoint": 520.0,
+      "minimumBendRadius": null,
+      "name": "Kapton HN",
+      "provenance": [
+       {
+        "derivation": null,
+        "fields": [
+         "density"
+        ],
+        "retracted": null,
+        "retractionReason": null,
+        "retrievedDate": "2026-10-03",
+        "source": "manufacturerDatasheet",
+        "sourceName": "DuPont Kapton HN Polyimide Film technical data sheet (copy hosted by Epec)",
+        "sourceUrl": "https://www.epectec.com/downloads/DuPont-Kapton-HN-Polyimide-Film.pdf",
+        "verification": "valuesReadFromSource",
+        "verificationDate": "2026-10-03",
+        "verificationMethod": "Table 1 Physical Properties at 23 C: Density 1.42 g/cc, ASTM D-1505-90, identical for all four listed gauges (25/50/75/125 um); 1.42 g/cm3 x 1000 = 1420 kg/m3."
+       }
+      ],
+      "relativePermittivity": 3.4,
+      "resistivity": [
+       {
+        "temperature": null,
+        "value": 1500000000000000.0
+       }
+      ],
+      "specificHeat": 1090.0,
+      "surfaceResistivity": null,
+      "temperatureClass": 180.0,
+      "thermalConductivity": 0.2
+     },
+     "name": "Primary section 0 layer 0",
+     "orientation": "overlapping",
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        0.5
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "section": "Primary section 0",
+     "turnsAlignment": "spread",
+     "type": "conduction",
+     "windingStyle": "windByConsecutiveTurns"
+    },
+    {
+     "additionalCoordinates": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.0
+     ],
+     "dimensions": [
+      0.000855,
+      0.01978474266999376
+     ],
+     "fillingFactor": 0.864302,
+     "insulationMaterial": {
+      "aliases": [],
+      "composition": "Polyimide",
+      "cti": null,
+      "density": 1420.0,
+      "dielectricStrength": [
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 2.5e-05,
+        "value": 303000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 5e-05,
+        "value": 240000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 7.5e-05,
+        "value": 201000000.0
+       },
+       {
+        "humidity": null,
+        "temperature": 23.0,
+        "thickness": 0.000125,
+        "value": 154000000.0
+       }
+      ],
+      "form": null,
+      "manufacturerInfo": {
+       "datasheetUrl": null,
+       "description": null,
+       "family": null,
+       "name": "DuPont",
+       "orderCode": null,
+       "provenance": null,
+       "reference": null,
+       "series": null,
+       "spiceModel": null,
+       "status": null
+      },
+      "meltingPoint": 520.0,
+      "minimumBendRadius": null,
+      "name": "Kapton HN",
+      "provenance": [
+       {
+        "derivation": null,
+        "fields": [
+         "density"
+        ],
+        "retracted": null,
+        "retractionReason": null,
+        "retrievedDate": "2026-10-03",
+        "source": "manufacturerDatasheet",
+        "sourceName": "DuPont Kapton HN Polyimide Film technical data sheet (copy hosted by Epec)",
+        "sourceUrl": "https://www.epectec.com/downloads/DuPont-Kapton-HN-Polyimide-Film.pdf",
+        "verification": "valuesReadFromSource",
+        "verificationDate": "2026-10-03",
+        "verificationMethod": "Table 1 Physical Properties at 23 C: Density 1.42 g/cc, ASTM D-1505-90, identical for all four listed gauges (25/50/75/125 um); 1.42 g/cm3 x 1000 = 1420 kg/m3."
+       }
+      ],
+      "relativePermittivity": 3.4,
+      "resistivity": [
+       {
+        "temperature": null,
+        "value": 1500000000000000.0
+       }
+      ],
+      "specificHeat": 1090.0,
+      "surfaceResistivity": null,
+      "temperatureClass": 180.0,
+      "thermalConductivity": 0.2
+     },
+     "name": "Primary section 0 layer 1",
+     "orientation": "overlapping",
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        0.5
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "section": "Primary section 0",
+     "turnsAlignment": "spread",
+     "type": "conduction",
+     "windingStyle": "windByConsecutiveTurns"
+    }
+   ],
+   "sectionsDescription": [
+    {
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006342864823348695,
+      0.0
+     ],
+     "dimensions": [
+      0.0017100000000000006,
+      0.01978474266999376
+     ],
+     "fillingFactor": 0.22019179508017345,
+     "group": "Default group",
+     "layersAlignment": null,
+     "layersOrientation": "overlapping",
+     "margin": [
+      0.0,
+      0.0
+     ],
+     "name": "Primary section 0",
+     "numberLayers": null,
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0
+       ],
+       "winding": "Primary"
+      }
+     ],
+     "type": "conduction",
+     "windingOrder": null,
+     "windingStyle": "windByConsecutiveTurns",
+     "windingWindow": null
+    }
+   ],
+   "turnsDescription": [
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.009464871334996879
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 0",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.008468569089207734
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 1",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.007472266843418588
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 2",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.006475964597629444
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 3",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.005479662351840299
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 4",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.004483360106051153
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 5",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.003487057860262008
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 6",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.0024907556144728627
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 7",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.0014944533686837176
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 8",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      -0.0004981511228945726
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 9",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.0004981511228945726
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 10",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.0014944533686837179
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 11",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.002490755614472863
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 12",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.003487057860262008
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 13",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.004483360106051154
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 14",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.005479662351840299
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 15",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.006475964597629443
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 16",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.007472266843418588
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 17",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.008468569089207734
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 18",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.005915364823348695,
+      0.009464871334996879
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 0",
+     "length": 0.05518898030560883,
+     "name": "Primary parallel 0 turn 19",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.009464871334996879
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 20",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.008468569089207734
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 21",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.007472266843418588
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 22",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.006475964597629444
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 23",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.005479662351840299
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 24",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.004483360106051153
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 25",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.003487057860262008
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 26",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.0024907556144728627
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 27",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.0014944533686837176
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 28",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      -0.0004981511228945726
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 29",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.0004981511228945726
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 30",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.0014944533686837179
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 31",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.002490755614472863
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 32",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.003487057860262008
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 33",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.004483360106051154
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 34",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.005479662351840299
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 35",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.006475964597629443
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 36",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.007472266843418588
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 37",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.008468569089207734
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 38",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    },
+    {
+     "additionalCoordinates": null,
+     "angle": null,
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.006770364823348696,
+      0.009464871334996879
+     ],
+     "crossSectionalShape": "round",
+     "dimensions": [
+      0.000855,
+      0.000855
+     ],
+     "layer": "Primary section 0 layer 1",
+     "length": 0.06056110374324738,
+     "name": "Primary parallel 0 turn 39",
+     "orientation": "clockwise",
+     "parallel": 0,
+     "rotation": 0.0,
+     "section": "Primary section 0",
+     "winding": "Primary"
+    }
+   ]
+  },
+  "core": {
+   "functionalDescription": {
+    "gapping": [
+     {
+      "area": 0.00010668,
+      "coordinates": [
+       0.0,
+       0.0005,
+       0.0
+      ],
+      "distanceClosestNormalSurface": 0.0109,
+      "distanceClosestParallelSurface": 0.008,
+      "length": 0.001,
+      "sectionDimensions": [
+       0.0084,
+       0.0127
+      ],
+      "shape": "rectangular",
+      "type": "subtractive"
+     },
+     {
+      "area": 0.00010668,
+      "coordinates": [
+       0.0164,
+       0.0,
+       0.0
+      ],
+      "distanceClosestNormalSurface": 0.0113975,
+      "distanceClosestParallelSurface": 0.008,
+      "length": 5e-06,
+      "sectionDimensions": [
+       0.0084,
+       0.0127
+      ],
+      "shape": "rectangular",
+      "type": "residual"
+     }
+    ],
+    "material": {
+     "application": [
+      "power"
+     ],
+     "coerciveForce": [
+      {
+       "magneticField": 12.0,
+       "magneticFluxDensity": 0.0,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 15.0,
+       "magneticFluxDensity": 0.0,
+       "temperature": 25.0
+      }
+     ],
+     "curieTemperature": 220.0,
+     "density": 4800.0,
+     "family": "Broadband",
+     "heatCapacity": {
+      "nominal": 1046.0
+     },
+     "heatConductivity": {
+      "maximum": 4.3,
+      "minimum": 3.5
+     },
+     "manufacturerInfo": {
+      "datasheetUrl": "https://fair-rite.com/95-material-data-sheet/",
+      "name": "Fair-Rite"
+     },
+     "material": "ferrite",
+     "materialComposition": "MnZn",
+     "name": "95",
+     "permeability": {
+      "complex": {
+       "imaginary": [
+        {
+         "frequency": 10000.0,
+         "value": 10.85487971
+        },
+        {
+         "frequency": 50000.0,
+         "value": 15.08071529
+        },
+        {
+         "frequency": 100000.0,
+         "value": 22.6605352
+        },
+        {
+         "frequency": 300000.0,
+         "value": 77.7129077
+        },
+        {
+         "frequency": 500000.0,
+         "value": 311.2117623
+        },
+        {
+         "frequency": 600000.0,
+         "value": 596.173238
+        },
+        {
+         "frequency": 666000.0,
+         "value": 850.0189043
+        },
+        {
+         "frequency": 800000.0,
+         "value": 1433.358863
+        },
+        {
+         "frequency": 1000000.0,
+         "value": 2201.88238
+        },
+        {
+         "frequency": 1053656.858,
+         "value": 2421.569432
+        },
+        {
+         "frequency": 1107313.716,
+         "value": 2630.918412
+        },
+        {
+         "frequency": 1160970.574,
+         "value": 2823.520983
+        },
+        {
+         "frequency": 1214627.432,
+         "value": 2990.601753
+        },
+        {
+         "frequency": 1268284.29,
+         "value": 3126.811475
+        },
+        {
+         "frequency": 1321941.148,
+         "value": 3226.388722
+        },
+        {
+         "frequency": 1384886.371,
+         "value": 3295.545926
+        },
+        {
+         "frequency": 1457414.777,
+         "value": 3321.04264
+        },
+        {
+         "frequency": 1529943.183,
+         "value": 3291.542079
+        },
+        {
+         "frequency": 1602471.588,
+         "value": 3222.185382
+        },
+        {
+         "frequency": 1674999.994,
+         "value": 3124.839248
+        },
+        {
+         "frequency": 1747528.4,
+         "value": 3008.470146
+        },
+        {
+         "frequency": 1830738.28,
+         "value": 2862.615535
+        },
+        {
+         "frequency": 1926616.564,
+         "value": 2689.475888
+        },
+        {
+         "frequency": 2022494.848,
+         "value": 2518.366798
+        },
+        {
+         "frequency": 2118373.132,
+         "value": 2355.698003
+        },
+        {
+         "frequency": 2214251.416,
+         "value": 2202.589941
+        },
+        {
+         "frequency": 2310129.7,
+         "value": 2061.892139
+        },
+        {
+         "frequency": 2420128.265,
+         "value": 1913.66728
+        },
+        {
+         "frequency": 2546873.714,
+         "value": 1762.081347
+        },
+        {
+         "frequency": 2673619.163,
+         "value": 1627.386518
+        },
+        {
+         "frequency": 2800364.611,
+         "value": 1508.698338
+        },
+        {
+         "frequency": 2927110.06,
+         "value": 1403.869527
+        },
+        {
+         "frequency": 3053855.509,
+         "value": 1310.666808
+        },
+        {
+         "frequency": 3199267.138,
+         "value": 1216.515626
+        },
+        {
+         "frequency": 3366817.162,
+         "value": 1121.864878
+        },
+        {
+         "frequency": 3534367.186,
+         "value": 1040.576196
+        },
+        {
+         "frequency": 3701917.211,
+         "value": 968.8630128
+        },
+        {
+         "frequency": 3869467.235,
+         "value": 906.4265639
+        },
+        {
+         "frequency": 4037017.259,
+         "value": 851.3591527
+        },
+        {
+         "frequency": 4229242.874,
+         "value": 795.5838518
+        },
+        {
+         "frequency": 4456170.759,
+         "value": 738.7878974
+        },
+        {
+         "frequency": 4683098.644,
+         "value": 689.4375372
+        },
+        {
+         "frequency": 4910026.528,
+         "value": 646.6874082
+        },
+        {
+         "frequency": 5136954.413,
+         "value": 609.0186842
+        },
+        {
+         "frequency": 5363882.298,
+         "value": 575.8304133
+        },
+        {
+         "frequency": 5590810.183,
+         "value": 546.306114
+        },
+        {
+         "frequency": 5857020.818,
+         "value": 515.4297252
+        },
+        {
+         "frequency": 6163761.061,
+         "value": 484.1333502
+        },
+        {
+         "frequency": 6470501.304,
+         "value": 456.6186737
+        },
+        {
+         "frequency": 6777241.548,
+         "value": 431.9456253
+        },
+        {
+         "frequency": 7083981.791,
+         "value": 409.8823518
+        },
+        {
+         "frequency": 7390722.034,
+         "value": 389.7298605
+        },
+        {
+         "frequency": 7742636.827,
+         "value": 368.6036897
+        },
+        {
+         "frequency": 8148129.376,
+         "value": 346.8093611
+        },
+        {
+         "frequency": 8553621.925,
+         "value": 327.1758428
+        },
+        {
+         "frequency": 8959114.475,
+         "value": 309.3090625
+        },
+        {
+         "frequency": 9364607.024,
+         "value": 293.0917728
+        },
+        {
+         "frequency": 9770099.573,
+         "value": 278.2856744
+        },
+        {
+         "frequency": 10235310.22,
+         "value": 262.8467137
+        },
+        {
+         "frequency": 10771347.51,
+         "value": 246.789713
+        },
+        {
+         "frequency": 11307384.79,
+         "value": 232.4522741
+        },
+        {
+         "frequency": 11843422.08,
+         "value": 219.5101636
+        },
+        {
+         "frequency": 12379459.36,
+         "value": 207.8685596
+        },
+        {
+         "frequency": 12915496.65,
+         "value": 197.2500494
+        },
+        {
+         "frequency": 13530477.75,
+         "value": 186.2926109
+        },
+        {
+         "frequency": 14239087.49,
+         "value": 174.9416972
+        },
+        {
+         "frequency": 14947697.24,
+         "value": 164.7720028
+        },
+        {
+         "frequency": 15656306.98,
+         "value": 155.63913
+        },
+        {
+         "frequency": 16364916.73,
+         "value": 147.3570843
+        },
+        {
+         "frequency": 17073526.48,
+         "value": 139.849329
+        },
+        {
+         "frequency": 17886495.29,
+         "value": 132.0334317
+        },
+        {
+         "frequency": 18846228.43,
+         "value": 123.7355459
+        },
+        {
+         "frequency": 19805961.57,
+         "value": 116.3663788
+        },
+        {
+         "frequency": 20765694.71,
+         "value": 109.7275382
+        },
+        {
+         "frequency": 21725427.85,
+         "value": 103.721389
+        },
+        {
+         "frequency": 22685160.99,
+         "value": 98.30700755
+        },
+        {
+         "frequency": 23644894.13,
+         "value": 93.33801255
+        },
+        {
+         "frequency": 24770763.56,
+         "value": 88.11345075
+        },
+        {
+         "frequency": 26068042.55,
+         "value": 82.67439918
+        },
+        {
+         "frequency": 27365321.54,
+         "value": 77.84372845
+        },
+        {
+         "frequency": 28662600.52,
+         "value": 73.48687998
+        },
+        {
+         "frequency": 29959879.51,
+         "value": 69.58028982
+        },
+        {
+         "frequency": 31257158.5,
+         "value": 66.02328815
+        },
+        {
+         "frequency": 32745491.63,
+         "value": 62.38656941
+        },
+        {
+         "frequency": 34460418.1,
+         "value": 58.60077398
+        },
+        {
+         "frequency": 36175344.58,
+         "value": 55.22970448
+        },
+        {
+         "frequency": 37890271.05,
+         "value": 52.21043628
+        },
+        {
+         "frequency": 39605197.53,
+         "value": 49.49591725
+        },
+        {
+         "frequency": 41320124.0,
+         "value": 47.05374793
+        },
+        {
+         "frequency": 43287612.81,
+         "value": 44.51959931
+        },
+        {
+         "frequency": 45554644.68,
+         "value": 41.91331025
+        },
+        {
+         "frequency": 47821676.56,
+         "value": 39.60188065
+        },
+        {
+         "frequency": 50088708.43,
+         "value": 37.51543737
+        },
+        {
+         "frequency": 52355740.3,
+         "value": 35.66314676
+        },
+        {
+         "frequency": 54622772.18,
+         "value": 33.98702549
+        },
+        {
+         "frequency": 57223676.59,
+         "value": 32.2494624
+        },
+        {
+         "frequency": 60220559.31,
+         "value": 30.46694767
+        },
+        {
+         "frequency": 63217442.03,
+         "value": 28.88761602
+        },
+        {
+         "frequency": 66214324.75,
+         "value": 27.47621776
+        },
+        {
+         "frequency": 69211207.47,
+         "value": 26.2031141
+        },
+        {
+         "frequency": 72208090.18,
+         "value": 25.0611906
+        },
+        {
+         "frequency": 75646332.76,
+         "value": 23.87772768
+        },
+        {
+         "frequency": 79705277.3,
+         "value": 22.64566695
+        },
+        {
+         "frequency": 83764221.84,
+         "value": 21.55486374
+        },
+        {
+         "frequency": 87823166.38,
+         "value": 20.58355199
+        },
+        {
+         "frequency": 91882110.92,
+         "value": 19.72144771
+        },
+        {
+         "frequency": 95941055.46,
+         "value": 18.93632565
+        },
+        {
+         "frequency": 100000000.0,
+         "value": 18.23565674
+        }
+       ],
+       "real": [
+        {
+         "frequency": 10000.0,
+         "value": 3109.681343
+        },
+        {
+         "frequency": 50000.0,
+         "value": 3085.908785
+        },
+        {
+         "frequency": 100000.0,
+         "value": 3091.261364
+        },
+        {
+         "frequency": 300000.0,
+         "value": 3202.696445
+        },
+        {
+         "frequency": 500000.0,
+         "value": 3585.999124
+        },
+        {
+         "frequency": 600000.0,
+         "value": 3789.771005
+        },
+        {
+         "frequency": 666000.0,
+         "value": 3892.011047
+        },
+        {
+         "frequency": 800000.0,
+         "value": 3953.141716
+        },
+        {
+         "frequency": 1000000.0,
+         "value": 3583.492253
+        },
+        {
+         "frequency": 1053656.858,
+         "value": 3463.249795
+        },
+        {
+         "frequency": 1107313.716,
+         "value": 3309.251829
+        },
+        {
+         "frequency": 1160970.574,
+         "value": 3121.845682
+        },
+        {
+         "frequency": 1214627.432,
+         "value": 2908.020883
+        },
+        {
+         "frequency": 1268284.29,
+         "value": 2672.685868
+        },
+        {
+         "frequency": 1321941.148,
+         "value": 2424.820396
+        },
+        {
+         "frequency": 1384886.371,
+         "value": 2130.391162
+        },
+        {
+         "frequency": 1457414.777,
+         "value": 1795.948491
+        },
+        {
+         "frequency": 1529943.183,
+         "value": 1485.742176
+        },
+        {
+         "frequency": 1602471.588,
+         "value": 1203.918165
+        },
+        {
+         "frequency": 1674999.994,
+         "value": 957.9516383
+        },
+        {
+         "frequency": 1747528.4,
+         "value": 746.1055046
+        },
+        {
+         "frequency": 1830738.28,
+         "value": 543.3173481
+        },
+        {
+         "frequency": 1926616.564,
+         "value": 353.9172944
+        },
+        {
+         "frequency": 2022494.848,
+         "value": 205.5576287
+        },
+        {
+         "frequency": 2118373.132,
+         "value": 91.36724845
+        },
+        {
+         "frequency": 2214251.416,
+         "value": 3.521668244
+        },
+        {
+         "frequency": 2310129.7,
+         "value": -63.27652623
+        },
+        {
+         "frequency": 2420128.265,
+         "value": -120.596888
+        },
+        {
+         "frequency": 2546873.714,
+         "value": -165.4348537
+        },
+        {
+         "frequency": 2673619.163,
+         "value": -196.3691915
+        },
+        {
+         "frequency": 2800364.611,
+         "value": -216.0895962
+        },
+        {
+         "frequency": 2927110.06,
+         "value": -227.4841402
+        },
+        {
+         "frequency": 3053855.509,
+         "value": -232.8517336
+        },
+        {
+         "frequency": 3199267.138,
+         "value": -233.9599091
+        },
+        {
+         "frequency": 3366817.162,
+         "value": -231.844565
+        },
+        {
+         "frequency": 3534367.186,
+         "value": -226.2908888
+        },
+        {
+         "frequency": 3701917.211,
+         "value": -219.5408128
+        },
+        {
+         "frequency": 3869467.235,
+         "value": -211.1006785
+        },
+        {
+         "frequency": 4037017.259,
+         "value": -202.2441304
+        },
+        {
+         "frequency": 4229242.874,
+         "value": -192.4696384
+        },
+        {
+         "frequency": 4456170.759,
+         "value": -180.8806992
+        },
+        {
+         "frequency": 4683098.644,
+         "value": -169.9975436
+        },
+        {
+         "frequency": 4910026.528,
+         "value": -159.9564273
+        },
+        {
+         "frequency": 5136954.413,
+         "value": -150.429495
+        },
+        {
+         "frequency": 5363882.298,
+         "value": -141.9520096
+        },
+        {
+         "frequency": 5590810.183,
+         "value": -134.2769493
+        },
+        {
+         "frequency": 5857020.818,
+         "value": -126.0643083
+        },
+        {
+         "frequency": 6163761.061,
+         "value": -118.2281253
+        },
+        {
+         "frequency": 6470501.304,
+         "value": -111.2786221
+        },
+        {
+         "frequency": 6777241.548,
+         "value": -105.4118515
+        },
+        {
+         "frequency": 7083981.791,
+         "value": -100.3610382
+        },
+        {
+         "frequency": 7390722.034,
+         "value": -95.84253074
+        },
+        {
+         "frequency": 7742636.827,
+         "value": -91.43582815
+        },
+        {
+         "frequency": 8148129.376,
+         "value": -86.8723162
+        },
+        {
+         "frequency": 8553621.925,
+         "value": -82.78536002
+        },
+        {
+         "frequency": 8959114.475,
+         "value": -79.02692757
+        },
+        {
+         "frequency": 9364607.024,
+         "value": -75.73107101
+        },
+        {
+         "frequency": 9770099.573,
+         "value": -72.56433975
+        },
+        {
+         "frequency": 10235310.22,
+         "value": -69.19573081
+        },
+        {
+         "frequency": 10771347.51,
+         "value": -65.54640709
+        },
+        {
+         "frequency": 11307384.79,
+         "value": -62.15001148
+        },
+        {
+         "frequency": 11843422.08,
+         "value": -59.06187833
+        },
+        {
+         "frequency": 12379459.36,
+         "value": -56.14955942
+        },
+        {
+         "frequency": 12915496.65,
+         "value": -53.52537445
+        },
+        {
+         "frequency": 13530477.75,
+         "value": -50.67680472
+        },
+        {
+         "frequency": 14239087.49,
+         "value": -47.77098652
+        },
+        {
+         "frequency": 14947697.24,
+         "value": -45.13645994
+        },
+        {
+         "frequency": 15656306.98,
+         "value": -42.68177362
+        },
+        {
+         "frequency": 16364916.73,
+         "value": -40.46488568
+        },
+        {
+         "frequency": 17073526.48,
+         "value": -38.41863248
+        },
+        {
+         "frequency": 17886495.29,
+         "value": -36.20198475
+        },
+        {
+         "frequency": 18846228.43,
+         "value": -33.87730499
+        },
+        {
+         "frequency": 19805961.57,
+         "value": -31.79964137
+        },
+        {
+         "frequency": 20765694.71,
+         "value": -29.86918133
+        },
+        {
+         "frequency": 21725427.85,
+         "value": -28.09212654
+        },
+        {
+         "frequency": 22685160.99,
+         "value": -26.4573933
+        },
+        {
+         "frequency": 23644894.13,
+         "value": -24.95883345
+        },
+        {
+         "frequency": 24770763.56,
+         "value": -23.29655375
+        },
+        {
+         "frequency": 26068042.55,
+         "value": -21.58670951
+        },
+        {
+         "frequency": 27365321.54,
+         "value": -20.037234
+        },
+        {
+         "frequency": 28662600.52,
+         "value": -18.64739852
+        },
+        {
+         "frequency": 29959879.51,
+         "value": -17.33324946
+        },
+        {
+         "frequency": 31257158.5,
+         "value": -16.09778259
+        },
+        {
+         "frequency": 32745491.63,
+         "value": -14.85316529
+        },
+        {
+         "frequency": 34460418.1,
+         "value": -13.52693244
+        },
+        {
+         "frequency": 36175344.58,
+         "value": -12.35050391
+        },
+        {
+         "frequency": 37890271.05,
+         "value": -11.27915842
+        },
+        {
+         "frequency": 39605197.53,
+         "value": -10.28712678
+        },
+        {
+         "frequency": 41320124.0,
+         "value": -9.395554109
+        },
+        {
+         "frequency": 43287612.81,
+         "value": -8.473942873
+        },
+        {
+         "frequency": 45554644.68,
+         "value": -7.520409426
+        },
+        {
+         "frequency": 47821676.56,
+         "value": -6.649070224
+        },
+        {
+         "frequency": 50088708.43,
+         "value": -5.875386596
+        },
+        {
+         "frequency": 52355740.3,
+         "value": -5.182824302
+        },
+        {
+         "frequency": 54622772.18,
+         "value": -4.556807776
+        },
+        {
+         "frequency": 57223676.59,
+         "value": -3.889488194
+        },
+        {
+         "frequency": 60220559.31,
+         "value": -3.217742819
+        },
+        {
+         "frequency": 63217442.03,
+         "value": -2.62350508
+        },
+        {
+         "frequency": 66214324.75,
+         "value": -2.095937162
+        },
+        {
+         "frequency": 69211207.47,
+         "value": -1.624062336
+        },
+        {
+         "frequency": 72208090.18,
+         "value": -1.190920142
+        },
+        {
+         "frequency": 75646332.76,
+         "value": -0.754700411
+        },
+        {
+         "frequency": 79705277.3,
+         "value": -0.299246931
+        },
+        {
+         "frequency": 83764221.84,
+         "value": 0.108387617
+        },
+        {
+         "frequency": 87823166.38,
+         "value": 0.455740202
+        },
+        {
+         "frequency": 91882110.92,
+         "value": 0.762241819
+        },
+        {
+         "frequency": 95941055.46,
+         "value": 1.030803985
+        },
+        {
+         "frequency": 100000000.0,
+         "value": 1.277063694
+        }
+       ]
+      },
+      "initial": [
+       {
+        "frequency": 10000.0,
+        "temperature": -40.0,
+        "value": 2052.21
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": -20.0,
+        "value": 2284.74
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 0.0,
+        "value": 2558.98
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 10.0,
+        "value": 2718.75
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 20.0,
+        "value": 2879.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 25.0,
+        "value": 2980.0
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 30.0,
+        "value": 3061.79
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 35.0,
+        "value": 3149.67
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 40.0,
+        "value": 3249.6
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 45.0,
+        "value": 3332.87
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 50.0,
+        "value": 3426.62
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 55.0,
+        "value": 3501.34
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 60.0,
+        "value": 3569.75
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 70.0,
+        "value": 3682.77
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 80.0,
+        "value": 3741.24
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 90.0,
+        "value": 3764.52
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 100.0,
+        "value": 3761.35
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 110.0,
+        "value": 3755.41
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 120.0,
+        "value": 3744.45
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 130.0,
+        "value": 3749.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 135.0,
+        "value": 3761.0
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 140.0,
+        "value": 3759.68
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 145.0,
+        "value": 3775.81
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 150.0,
+        "value": 3787.08
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 155.0,
+        "value": 3821.4
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 160.0,
+        "value": 3852.38
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 170.0,
+        "value": 3934.55
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 180.0,
+        "value": 4023.88
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 195.0,
+        "value": 4217.1
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 205.0,
+        "value": 4239.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 210.0,
+        "value": 4307.96
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 215.0,
+        "value": 4333.76
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 220.0,
+        "value": 4368.94
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 225.0,
+        "value": 4298.84
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 230.0,
+        "value": 3835.68
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 235.0,
+        "value": 3133.97
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 240.0,
+        "value": 99.87
+       }
+      ]
+     },
+     "provenance": [
+      {
+       "fields": [
+        "remanence"
+       ],
+       "retrievedDate": "2026-10-24",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite 95 material data sheet, 95 Material Hysteresis Loop (25 and 100 C)",
+       "sourceUrl": "https://www.fair-rite.com/wp-content/uploads/2020/06/95_BH.jpg",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-24",
+       "verificationMethod": "Remanence at 100 C read where the 100 C loop's descending branch crosses H = 0: about 750-800 gauss, 0.08 T (the record held 0.8 T, above the 0.39 T saturation at 100 C; the 25 C loop gives about 1000 gauss, as the record's 0.102 T). Read by eye from the plotted curve, not digitised."
+      },
+      {
+       "fields": [
+        "heatConductivity",
+        "heatCapacity"
+       ],
+       "retrievedDate": "2026-10-11",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite Products Corp. - Reference Tables (Ferrite Material Constants)",
+       "sourceUrl": "https://fair-rite.com/tables/",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-11",
+       "verificationMethod": "Section 'FERRITE MATERIAL CONSTANTS' (page modified 2026-01-21). Source scope: 'typical for Fair-Rite MnZn and NiZn ferrites' (MgZn grade 46 NOT covered by the stated scope). As printed: Specific Heat : 0.25 cal/g/\u00b0C -> 1046 J/(kg\u00b7K) (thermochemical cal 4.184 J; 1046.7 with IT cal 4.1868); Thermal Conductivity : 35 \u2013 43 mW/cm \u2013 \u00b0C -> 3.5-4.3 W/(m\u00b7K). Note: Fair-Rite engineering-kit pages (e.g. https://fair-rite.com/product/engineering-kits-199000005/) reportedly print '3.5 - 4.5 mW/cm-\u00b0C' - a factor-10 inconsistency (and 4.5 vs 4.3) with the reference table; the Reference Tables page is the canonical one. Material 46 is MgZn and outside the stated 'MnZn and NiZn' scope -> left out."
+      },
+      {
+       "fields": [
+        "permeability.complex"
+       ],
+       "retrievedDate": "2026-10-17",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite 95 material data (CSV from the 95 material data sheet page)",
+       "sourceUrl": "https://www.fair-rite.com/wp-content/uploads/2015/04/95-Material-Fair-Rite.csv",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-17",
+       "verificationMethod": "All 108 rows of columns Frequency(Hz), mu', mu'' (1e+04 Hz to 1e+08 Hz)"
+      }
+     ],
+     "recommendations": {
+      "maximumFrequency": 5000000.0,
+      "minimumFrequency": 100000.0
+     },
+     "remanence": [
+      {
+       "magneticField": 0.0,
+       "magneticFluxDensity": 0.08,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 0.0,
+       "magneticFluxDensity": 0.10200000000000001,
+       "temperature": 25.0
+      }
+     ],
+     "resistivity": [
+      {
+       "temperature": 25.0,
+       "value": 2.0
+      }
+     ],
+     "saturation": [
+      {
+       "magneticField": 395.0,
+       "magneticFluxDensity": 0.39,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 397.0,
+       "magneticFluxDensity": 0.5,
+       "temperature": 25.0
+      }
+     ],
+     "type": "commercial",
+     "volumetricLosses": {
+      "default": [
+       {
+        "method": "roshen"
+       },
+       {
+        "method": "steinmetz",
+        "ranges": [
+         {
+          "alpha": 1.138866056015101,
+          "beta": 2.4654994127593297,
+          "ct0": 1.0641149226615467,
+          "ct1": 0.0030769718325019194,
+          "ct2": 2.0494997041601916e-05,
+          "k": 40.48104042844788,
+          "maximumFrequency": 200000.0,
+          "minimumFrequency": 100000.0
+         },
+         {
+          "alpha": 1.8767131665216026,
+          "beta": 2.4643395985816468,
+          "ct0": 1.040271855991125,
+          "ct1": 0.0018979708848836326,
+          "ct2": 1.1483865809545217e-05,
+          "k": 0.004918641978528738,
+          "maximumFrequency": 300000.0,
+          "minimumFrequency": 200000.0
+         },
+         {
+          "alpha": 2.1162788500132605,
+          "beta": 2.46326858984908,
+          "ct0": 1.0101476228831874,
+          "ct1": 0.00040590491532749393,
+          "ct2": 0.0,
+          "k": 0.00023717916601369928,
+          "maximumFrequency": 500000.0,
+          "minimumFrequency": 300000.0
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "numberStacks": 1,
+    "shape": {
+     "aliases": [],
+     "dimensions": {
+      "A": {
+       "maximum": 0.0255,
+       "minimum": 0.0241,
+       "nominal": 0.0248
+      },
+      "B": {
+       "maximum": 0.0198,
+       "minimum": 0.0194,
+       "nominal": 0.0196
+      },
+      "C": {
+       "maximum": 0.013,
+       "minimum": 0.0124,
+       "nominal": 0.0127
+      },
+      "D": {
+       "maximum": 0.0118,
+       "minimum": 0.011,
+       "nominal": 0.0114
+      },
+      "E": {
+       "minimum": 0.008
+      }
+     },
+     "family": "u",
+     "magneticCircuit": "open",
+     "name": "U 25/20/13",
+     "type": "standard"
+    },
+    "type": "twoPieceSet"
+   },
+   "geometricalDescription": [
+    {
+     "coordinates": [
+      0.0,
+      0.0,
+      -0.0
+     ],
+     "machining": [
+      {
+       "coordinates": [
+        0.0,
+        0.0005,
+        0.0
+       ],
+       "length": 0.001
+      }
+     ],
+     "material": "95",
+     "rotation": [
+      3.141592653589793,
+      3.141592653589793,
+      0.0
+     ],
+     "shape": {
+      "aliases": [],
+      "dimensions": {
+       "A": {
+        "maximum": 0.0255,
+        "minimum": 0.0241,
+        "nominal": 0.0248
+       },
+       "B": {
+        "maximum": 0.0198,
+        "minimum": 0.0194,
+        "nominal": 0.0196
+       },
+       "C": {
+        "maximum": 0.013,
+        "minimum": 0.0124,
+        "nominal": 0.0127
+       },
+       "D": {
+        "maximum": 0.0118,
+        "minimum": 0.011,
+        "nominal": 0.0114
+       },
+       "E": {
+        "minimum": 0.008
+       }
+      },
+      "family": "u",
+      "magneticCircuit": "open",
+      "name": "U 25/20/13",
+      "type": "standard"
+     },
+     "type": "halfSet"
+    },
+    {
+     "coordinates": [
+      0.0,
+      -0.0,
+      -0.0
+     ],
+     "material": "95",
+     "rotation": [
+      0.0,
+      3.141592653589793,
+      0.0
+     ],
+     "shape": {
+      "aliases": [],
+      "dimensions": {
+       "A": {
+        "maximum": 0.0255,
+        "minimum": 0.0241,
+        "nominal": 0.0248
+       },
+       "B": {
+        "maximum": 0.0198,
+        "minimum": 0.0194,
+        "nominal": 0.0196
+       },
+       "C": {
+        "maximum": 0.013,
+        "minimum": 0.0124,
+        "nominal": 0.0127
+       },
+       "D": {
+        "maximum": 0.0118,
+        "minimum": 0.011,
+        "nominal": 0.0114
+       },
+       "E": {
+        "minimum": 0.008
+       }
+      },
+      "family": "u",
+      "magneticCircuit": "open",
+      "name": "U 25/20/13",
+      "type": "standard"
+     },
+     "type": "halfSet"
+    }
+   ],
+   "name": "U 25/20/13",
+   "processedDescription": {
+    "columns": [
+     {
+      "area": 0.00010668,
+      "coordinates": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "depth": 0.0127,
+      "height": 0.0228,
+      "shape": "rectangular",
+      "type": "central",
+      "width": 0.0084
+     },
+     {
+      "area": 0.00010668,
+      "coordinates": [
+       0.0164,
+       0.0,
+       0.0
+      ],
+      "depth": 0.0127,
+      "height": 0.0228,
+      "shape": "rectangular",
+      "type": "lateral",
+      "width": 0.0084
+     }
+    ],
+    "depth": 0.0127,
+    "effectiveParameters": {
+     "effectiveArea": 0.0001058206598148123,
+     "effectiveLength": 0.08011647282228203,
+     "effectiveVolume": 8.477978016089361e-06,
+     "minimumArea": 0.00010413999999999999
+    },
+    "height": 0.0392,
+    "width": 0.0248,
+    "windingWindows": [
+     {
+      "area": 0.00018240000000000002,
+      "coordinates": [
+       0.0124,
+       0.0
+      ],
+      "height": 0.0228,
+      "width": 0.008
+     }
+    ]
+   }
+  },
+  "distributorsInfo": null,
+  "manufacturerInfo": null,
+  "rotation": null
+ }
+}

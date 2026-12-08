@@ -6092,3 +6092,43 @@ TEST_CASE("Temperature: ABT 2433 the hot spot follows the turn pitch without a s
         CHECK(std::abs(hotSpots[k] - hotSpots[k - 1]) < 0.05 * rise);
     }
 }
+
+TEST_CASE("Temperature: a U core's wound leg has a window on one side only", "[temperature][abt-3036]") {
+    // ABT #3036: the core's footprint was centred on the wound column. A U core's second leg lies on one side only
+    // (U 25/20/13: the wound leg at x = 0, the other leg on +x), so the run of each wrap on the leg's open side was
+    // counted as enclosed by the core, and the core ran hot. The design is a 40-turn U 25/20/13 inductor (Round
+    // 0.80 - Grade 1, 2 layers, 1.0 mm gap, material 95, +-2.5 A at 50 kHz, ambient 25 C) with the losses MKF
+    // simulates for it (0.93 W core, 3.56 W copper, per turn), kept beside it in *_outputs.json.
+    // REFERENCE: OMFEM 3D (.omfem-1475 build-2738) with the ABT #1816 recipe on this design's own closed-turn mesh,
+    // with its bobbin (k 0.2 W/mK), core k 3.9 W/mK, still air G = 8 mm, up = +y, fed these losses: core volume
+    // mean 79.69 C (energy balance 0.000 %). Before the fix the network's core mean rise was +16.2 % off; after it
+    // +5.2 %. The rise is compared, as in #1816.
+    auto jsonPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "u_25_20_13_inductor_40_turns.json");
+    auto mas = OpenMagneticsTesting::mas_loader(jsonPath);
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+
+    auto outputsPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "u_25_20_13_inductor_40_turns_outputs.json");
+    std::ifstream outputsFile(outputsPath);
+    REQUIRE(outputsFile.good());
+    MAS::Outputs outputs(json::parse(outputsFile));
+    REQUIRE(outputs.get_core_losses());
+    REQUIRE(outputs.get_winding_losses());
+    REQUIRE(outputs.get_winding_losses()->get_winding_losses_per_turn());
+    REQUIRE(outputs.get_winding_losses()->get_winding_losses_per_turn()->size() == magnetic.get_coil().get_turns_description().value().size());
+
+    TemperatureConfig config;
+    config.ambientTemperature = mas.get_inputs().get_operating_points()[0].get_conditions().get_ambient_temperature();
+    REQUIRE(config.ambientTemperature == 25);
+    config.coreLosses = outputs.get_core_losses()->get_core_losses();
+    config.windingLosses = outputs.get_winding_losses()->get_winding_losses();
+    config.windingLossesOutput = outputs.get_winding_losses().value();
+    config.plotSchematic = false;
+
+    Temperature temp(magnetic, config);
+    auto result = temp.calculateTemperatures();
+    REQUIRE(result.converged);
+
+    const double omfemCoreMean = 79.69;
+    const double rise = networkCoreMeanTemperature(temp) - config.ambientTemperature;
+    CHECK_THAT(rise, Catch::Matchers::WithinRel(omfemCoreMean - config.ambientTemperature, 0.10));
+}
