@@ -7,6 +7,9 @@
 #include "support/Settings.h"
 #include "support/Utils.h"
 #include <list>
+#include <bit>
+#include <memory>
+#include <unordered_map>
 #include <set>
 #include <numeric>
 #include <sstream>
@@ -17,6 +20,71 @@
 
 
 namespace OpenMagnetics {
+
+namespace {
+    struct WireAdviceMemoEntry {
+        std::vector<std::pair<Winding, double>> advisedWires;
+        double maximumOuterAreaProportion;
+        size_t realWindingPackingRefusals;
+        std::string firstRealWindingPackingRefusal;
+    };
+    struct WireAdviceMemo {
+        // Every catalogue registered while the memo lived, serialized; a catalogue is known by its index here.
+        std::vector<std::string> catalogues;
+        const std::vector<Wire>* registeredWires = nullptr;
+        size_t registeredCatalogue = 0;
+        std::unordered_map<std::string, WireAdviceMemoEntry> entries;
+    };
+    thread_local std::unique_ptr<WireAdviceMemo> activeWireAdviceMemo;
+
+    std::string exact_double_key(double value) {
+        return std::to_string(std::bit_cast<uint64_t>(value));
+    }
+}
+
+WireAdviceMemoScope::WireAdviceMemoScope() {
+    if (!activeWireAdviceMemo) {
+        activeWireAdviceMemo = std::make_unique<WireAdviceMemo>();
+        _owner = true;
+    }
+}
+
+WireAdviceMemoScope::WireAdviceMemoScope(const std::vector<Wire>* wires) {
+    // Only a memo some caller keeps alive is given the catalogue: alone, one advise has no repeats worth serializing it.
+    if (!activeWireAdviceMemo || activeWireAdviceMemo->registeredWires == wires) {
+        return;
+    }
+    // The catalogue as the advice reads it: each wire serialized, and its outer dimensions, which for a litz bundle
+    // can come from a wound footprint that is not serialized.
+    std::string catalogue;
+    for (const auto& wire : *wires) {
+        json wireJson;
+        to_json(wireJson, wire);
+        catalogue += wireJson.dump();
+        catalogue += "|" + exact_double_key(wire.get_maximum_outer_width()) + "|" + exact_double_key(wire.get_maximum_outer_height()) + "\n";
+    }
+    auto& memo = *activeWireAdviceMemo;
+    auto known = std::find(memo.catalogues.begin(), memo.catalogues.end(), catalogue);
+    size_t catalogueIndex = static_cast<size_t>(known - memo.catalogues.begin());
+    if (known == memo.catalogues.end()) {
+        memo.catalogues.push_back(std::move(catalogue));
+    }
+    _registers = true;
+    _previousWires = memo.registeredWires;
+    _previousCatalogue = memo.registeredCatalogue;
+    memo.registeredWires = wires;
+    memo.registeredCatalogue = catalogueIndex;
+}
+
+WireAdviceMemoScope::~WireAdviceMemoScope() {
+    if (_registers) {
+        activeWireAdviceMemo->registeredWires = _previousWires;
+        activeWireAdviceMemo->registeredCatalogue = _previousCatalogue;
+    }
+    if (_owner) {
+        activeWireAdviceMemo.reset();
+    }
+}
 // ABT #1496: the lead conductor a winding end is given as a connection: START and FINISH, every
 // parallel, leaving radially. An end the user already stated (a lead conductor or an exit, for any
 // parallel) is the user's and is left as it is.
@@ -1028,6 +1096,86 @@ std::vector<std::pair<Winding, double>> WireAdviser::get_advised_wire(std::vecto
                                                                                         double temperature,
                                                                                         uint8_t numberSections,
                                                                                         size_t maximumNumberResults){
+    if (!activeWireAdviceMemo || activeWireAdviceMemo->registeredWires != wires) {
+        return compute_advised_wire(wires, winding, section, current, temperature, numberSections, maximumNumberResults);
+    }
+    auto& memo = *activeWireAdviceMemo;
+    // Every input of the advice (see WireAdviceMemoScope).
+    std::string key = std::to_string(memo.registeredCatalogue);
+    {
+        json inputs;
+        to_json(inputs["winding"], winding);
+        to_json(inputs["section"], section);
+        to_json(inputs["current"], current);
+        inputs["temperature"] = exact_double_key(temperature);
+        inputs["numberSections"] = numberSections;
+        inputs["maximumNumberResults"] = maximumNumberResults;
+        inputs["maximumEffectiveCurrentDensity"] = exact_double_key(_maximumEffectiveCurrentDensity);
+        inputs["maximumNumberParallels"] = _maximumNumberParallels;
+        if (_wireSolidInsulationRequirements) {
+            to_json(inputs["wireSolidInsulationRequirements"], _wireSolidInsulationRequirements.value());
+        }
+        inputs["commonWireStandard"] = _commonWireStandard;
+        inputs["wireToWireDistance"] = exact_double_key(_wireToWireDistance);
+        inputs["borderToWireDistance"] = exact_double_key(_borderToWireDistance);
+        inputs["synthesizeLitz"] = _synthesizeLitz;
+        if (_synthesizeLitz) {
+            // The litz create_dataset adds after the catalogue, built from the wire database.
+            json synthesizedLitz = json::array();
+            for (const auto& wire : synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity, _commonWireStandard)) {
+                json wireJson;
+                to_json(wireJson, wire);
+                synthesizedLitz.push_back(wireJson);
+            }
+            inputs["synthesizedLitz"] = synthesizedLitz;
+        }
+        inputs["settings"] = Settings::GetInstance().fingerprint();
+        key += "|" + inputs.dump();
+    }
+    auto stored = memo.entries.find(key);
+    if (stored != memo.entries.end()) {
+        const auto& entry = stored->second;
+        _maximumOuterAreaProportion = entry.maximumOuterAreaProportion;
+        if (entry.realWindingPackingRefusals > 0) {
+            if (_realWindingPackingRefusals == 0) {
+                _firstRealWindingPackingRefusal = entry.firstRealWindingPackingRefusal;
+            }
+            _realWindingPackingRefusals += entry.realWindingPackingRefusals;
+        }
+        return entry.advisedWires;
+    }
+    // This call's own packing refusals, merged into the adviser's afterwards exactly as the filter merges them.
+    const size_t refusalsBefore = _realWindingPackingRefusals;
+    const std::string firstRefusalBefore = _firstRealWindingPackingRefusal;
+    _realWindingPackingRefusals = 0;
+    _firstRealWindingPackingRefusal.clear();
+    auto merge_refusals = [&]() {
+        const size_t refusalsOfThisCall = _realWindingPackingRefusals;
+        std::string firstRefusalOfThisCall = _firstRealWindingPackingRefusal;
+        _realWindingPackingRefusals = refusalsBefore + refusalsOfThisCall;
+        _firstRealWindingPackingRefusal = refusalsBefore > 0 ? firstRefusalBefore : firstRefusalOfThisCall;
+        return std::pair<size_t, std::string>{refusalsOfThisCall, std::move(firstRefusalOfThisCall)};
+    };
+    std::vector<std::pair<Winding, double>> advisedWires;
+    try {
+        advisedWires = compute_advised_wire(wires, winding, section, current, temperature, numberSections, maximumNumberResults);
+    }
+    catch (...) {
+        merge_refusals();
+        throw;
+    }
+    auto [refusalsOfThisCall, firstRefusalOfThisCall] = merge_refusals();
+    memo.entries.emplace(std::move(key), WireAdviceMemoEntry{advisedWires, _maximumOuterAreaProportion, refusalsOfThisCall, std::move(firstRefusalOfThisCall)});
+    return advisedWires;
+}
+
+std::vector<std::pair<Winding, double>> WireAdviser::compute_advised_wire(std::vector<Wire>* wires,
+                                                                          Winding winding,
+                                                                          Section section,
+                                                                          SignalDescriptor current,
+                                                                          double temperature,
+                                                                          uint8_t numberSections,
+                                                                          size_t maximumNumberResults){
     // WireAdviser instances are long-lived (CoilAdviser holds one across cores);
     // without this reset the reported maximum accumulates across advise calls.
     _maximumOuterAreaProportion = 0;

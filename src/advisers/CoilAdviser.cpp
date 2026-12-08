@@ -627,6 +627,9 @@ namespace OpenMagnetics {
         // Exact repeats of a loss solve (the per-pattern loss ranking, then the temperature gate, ABT #1394, on the
         // same wound coil) are answered from this call's memo.
         LossSolveMemoScope lossSolveMemoScope;
+        // ABT #3036: under a caller's WireAdviceMemoScope (the core adviser's coil stage check), the wire adviser's
+        // answers on this catalogue are kept for the next cores; alone this does nothing.
+        WireAdviceMemoScope wireAdviceMemoScope(wires);
         // ABT #415: fresh diagnosis per call; composed into _lastNoResultsReason on an empty return.
         _diagnosisWireCandidates = 0;
         _diagnosisWindAttempts = 0;

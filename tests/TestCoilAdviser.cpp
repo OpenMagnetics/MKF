@@ -4170,3 +4170,49 @@ TEST_CASE("Test_Real_Winding_Tie_Judge_Takes_A_Sibling_Lead_On_The_Corner", "[ad
     CHECK(filter.get_last_reason().find("tie judge") == std::string::npos);
     settings.reset();
 }
+
+TEST_CASE("CoilAdviser gives the same coils with the wire advice memo as without it", "[adviser][coil-adviser][wire-advice-memo]") {
+    // ABT #3036: the core adviser's coil stage check keeps one WireAdviceMemoScope over every candidate core and walks one
+    // catalogue. The coils, their order and the no-coil reason must be those of independent calls: a repeat (the same
+    // core twice) is answered from the memo, and a different core (another shape, so other sections) must not be.
+    settings.reset();
+    auto gapping = OpenMagneticsTesting::get_ground_gap(0.001);
+    std::vector<int64_t> numberTurns = {40, 20};
+    std::vector<double> turnsRatios = {double(numberTurns[0]) / numberTurns[1]};
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 100e-6, 25, WaveformLabel::TRIANGULAR,
+                                                                                  4, 0.5, 2, turnsRatios);
+    inputs.process();
+    std::vector<OpenMagnetics::Mas> candidates;
+    // A small window first, where the fit filters drop most of the catalogue, then a large one, where they do not.
+    for (std::string shape : {"EFD 20/10/7", "ETD 49", "EFD 20/10/7"}) {
+        OpenMagnetics::Mas mas;
+        mas.set_inputs(inputs);
+        mas.set_magnetic(OpenMagneticsTesting::get_quick_magnetic(shape, gapping, numberTurns, 1, "3C91"));
+        candidates.push_back(mas);
+    }
+    auto advise = [](OpenMagnetics::Mas mas, std::vector<OpenMagnetics::Wire>* wires) {
+        CoilAdviser coilAdviser;
+        auto coils = wires ? coilAdviser.get_advised_coil(wires, mas, 2) : coilAdviser.get_advised_coil(mas, 2);
+        json advised = json::array();
+        for (auto& coil : coils) {
+            json coilJson;
+            to_json(coilJson, coil);
+            advised.push_back(coilJson);
+        }
+        return advised.dump() + "|" + coilAdviser.get_last_no_results_reason().value_or("");
+    };
+    std::vector<std::string> independent;
+    for (auto& candidate : candidates) {
+        independent.push_back(advise(candidate, nullptr));
+    }
+    REQUIRE(independent[0] != independent[1]);
+    REQUIRE(independent[0] == independent[2]);
+    WireAdviceMemoScope memoScope;
+    auto catalogue = CoilAdviser().get_catalogue_wires();
+    WireAdviceMemoScope catalogueRegistration(&catalogue);
+    for (size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex) {
+        CAPTURE(candidateIndex);
+        CHECK(advise(candidates[candidateIndex], &catalogue) == independent[candidateIndex]);
+    }
+    settings.reset();
+}

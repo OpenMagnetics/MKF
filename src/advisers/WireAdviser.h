@@ -30,6 +30,35 @@ inline void to_json(json & j, const WireSolidInsulationRequirements & x) {
     j["minimumBreakdownVoltage"] = x.get_minimum_breakdown_voltage();
 }
 
+// ABT #3036: within one adviser run the wire adviser is asked the same question again and again: the same winding,
+// section, current and limits over the same catalogue, for every pattern and insulation combination of a core and for
+// every core of the same shape (95 and 97 of one shape share every section). While a WireAdviceMemoScope is alive on
+// a thread, WireAdviser::get_advised_wire keeps each answer under its exact inputs -- the catalogue's wires (serialized),
+// the serialized winding, section and current, the temperature, the number of sections, the number of results, every
+// limit and option the adviser holds, the litz it would synthesize, and every Settings value -- and answers an exact
+// repeat with the stored answer and the same side effects (the maximum outer area proportion, the real-winding packing
+// refusals). Nothing is matched approximately; a call that throws is not stored. The memo answers only for the
+// catalogue a scope registered (the wires vector the coil adviser walks), which must not change while it is
+// registered; any other wires vector is advised as before. Scopes nest: an inner scope uses the outer scope's memo,
+// which is freed when the outermost scope ends. The material databases (wire, insulation) are read, not keyed: they
+// must not change while a scope is alive, as for LossSolveMemoScope.
+class WireAdviceMemoScope {
+    public:
+        // Keeps the memo alive (opens it if none is), registering no catalogue.
+        WireAdviceMemoScope();
+        // Registers `wires` as the catalogue the memo answers for, until this scope ends, if a memo is alive and
+        // `wires` is not already the registered catalogue; otherwise does nothing.
+        explicit WireAdviceMemoScope(const std::vector<Wire>* wires);
+        ~WireAdviceMemoScope();
+        WireAdviceMemoScope(const WireAdviceMemoScope&) = delete;
+        WireAdviceMemoScope& operator=(const WireAdviceMemoScope&) = delete;
+    private:
+        bool _owner = false;
+        bool _registers = false;
+        const std::vector<Wire>* _previousWires = nullptr;
+        size_t _previousCatalogue = 0;
+};
+
 /**
  * @class WireAdviser
  * @brief Recommends optimal wire types and configurations for magnetic windings.
@@ -193,6 +222,14 @@ class WireAdviser {
                                                                                    double temperature,
                                                                                    uint8_t numberSections,
                                                                                    size_t maximumNumberResults=1);
+        // What get_advised_wire computes, without the memo (WireAdviceMemoScope).
+        std::vector<std::pair<Winding, double>> compute_advised_wire(std::vector<Wire>* wires,
+                                                                     Winding winding,
+                                                                     Section section,
+                                                                     SignalDescriptor current,
+                                                                     double temperature,
+                                                                     uint8_t numberSections,
+                                                                     size_t maximumNumberResults);
         // ctx-aware variant: applies a per-call library override and the
         // wireType constraint before delegating to the standard pipeline.
         std::vector<std::pair<Winding, double>> get_advised_wire(Winding winding,

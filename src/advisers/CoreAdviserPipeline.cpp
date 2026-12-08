@@ -447,7 +447,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::post_process_and_cut(std::vecto
 
 // ABT #3036: whether the coil adviser winds at least one coil on the core of this post-processed
 // candidate, from scratch (no wire, no layout: the stand-in is not a design). Logs why when it does not.
-static bool coil_stage_winds_a_coil(const Mas& postProcessed) {
+static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires) {
     Mas mas = postProcessed;
     auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
     for (auto& winding : coil.get_mutable_functional_description()) {
@@ -459,7 +459,7 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed) {
     coil.set_groups_description(std::nullopt);
     mas.set_outputs({});
     CoilAdviser coilAdviser;
-    if (!coilAdviser.get_advised_coil(mas, 1).empty()) {
+    if (!coilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
         return true;
     }
     logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil (backfilling): " +
@@ -508,6 +508,13 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
         temperatureGate.emplace(inputs, maximumTemperature.value());
         temperatureGate->set_application(get_application());
     }
+    // ABT #3036: the coil stage check below asks the wire adviser the same questions on every core of a shape (95
+    // and 97 share every section); one memo serves every candidate (see WireAdviceMemoScope). The catalogue it walks
+    // (CoilAdviser::get_catalogue_wires, the same for every candidate) is built once, when the first check runs, and
+    // registered with the memo for the rest of the walk.
+    WireAdviceMemoScope wireAdviceMemoScope;
+    std::optional<std::vector<Wire>> coilStageCatalogueWires;
+    std::optional<WireAdviceMemoScope> coilStageCatalogueRegistration;
     for (auto& magneticWithScoring : magneticsWithScoring) {
         if (masWithScoring.size() >= maximumNumberResults) {
             break;
@@ -553,7 +560,11 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                 // whose core saturates or overheats at the temperature those losses heat it to (CLLC: a
                 // U 41/12/12 at 102 C here, 218 C and saturated there, so no wire was advised). A core on
                 // which the coil adviser winds nothing is not returned; the next-scored core backfills.
-                if (!coil_stage_winds_a_coil(mas)) {
+                if (!coilStageCatalogueWires) {
+                    coilStageCatalogueWires = CoilAdviser().get_catalogue_wires();
+                    coilStageCatalogueRegistration.emplace(&coilStageCatalogueWires.value());
+                }
+                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value())) {
                     ++candidatesDropped;
                     continue;
                 }
