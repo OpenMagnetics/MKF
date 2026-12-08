@@ -3725,6 +3725,13 @@ TEST_CASE("Test_CoreAdviser_RejectsWindingKillingGaps", "[adviser][core-adviser]
     weights[CoreAdviser::CoreAdviserFilters::DIMENSIONS] = 1;
 
     settings.set_use_toroidal_cores(false);
+    // Approved by Alf on 2026-12-08 (ABT #3036): fix B drops a core on which the coil adviser winds no
+    // coil, judging each real coil with its full losses. At the default 130 C limit no core survives this
+    // 1200 V pk-pk design (the last one, PQ 32/30 - 95 - distributed 0.71 mm, has real coils at 160 C with
+    // 7.32 W, and saturates), so the fringing premise had nothing left to check. Only the temperature limit
+    // is raised, to 180 C; the electrical design is untouched. With it 4 cores come back (PQ 32/30 - 95 at
+    // 0.71 and 0.45 mm, RM 12 - 3C97 - 0.75 mm, P 36/22 - 3C95). settings.reset() below restores the limit.
+    settings.set_core_adviser_maximum_temperature(180);
     CoreAdviser coreAdviser;
     coreAdviser.set_mode(CoreAdviser::CoreAdviserModes::AVAILABLE_CORES);
     auto cores = load_test_data();
@@ -4618,6 +4625,18 @@ TEST_CASE("Test_CoreAdviser_Csv_Design_Without_Topology_Or_SubApplication_Advise
     settings.reset();
     clear_databases();
     auto inputs = load_abt1875_inputs("Error_inductance_with_Csv.json");
+    // Approved by Alf on 2026-12-08 (ABT #3036): fix B drops a core on which the coil adviser winds no
+    // coil, judging each real coil with its full losses. At the file's 100 C ambient every real coil on the
+    // 5 cores this design used to get runs at 168-197 C with 13-18 W, above the 130 C limit, so the adviser
+    // returned nothing and the test no longer checked that a design without topology advises. Only the
+    // ambient changes, 100 C -> 25 C (the file states it once, in the one operating point; the file is
+    // shared with TestMagnetizingInductance, so it is set here). With it 5 cores come back (PQ 50/40,
+    // EQ 50/32/20, EQ 50/32/23, PQ 50/50, EQ 50/32/25).
+    REQUIRE(inputs.get_operating_points().size() == 1);
+    REQUIRE(inputs.get_operating_points()[0].get_conditions().get_ambient_temperature() == 100);
+    for (auto& operatingPoint : inputs.get_mutable_operating_points()) {
+        operatingPoint.get_mutable_conditions().set_ambient_temperature(25);
+    }
     REQUIRE_FALSE(inputs.get_design_requirements().get_topology());
     REQUIRE_FALSE(inputs.get_design_requirements().get_sub_application());
     MagneticRoleDecision decision;
