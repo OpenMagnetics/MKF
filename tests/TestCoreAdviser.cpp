@@ -4689,3 +4689,61 @@ TEST_CASE("Test_CoreAdviser_Current_Given_Without_A_Peak_Is_Gated_On_The_Peak_Of
     REQUIRE(masMagnetics.size() > 0);
     settings.reset();
 }
+
+TEST_CASE("Test_CoreAdviser_Ranks_Every_Batch_Of_The_Walk_On_One_Scale", "[adviser][core-adviser][standard-cores][temperature-filter][abt-3066]") {
+    // ABT #3066: the CLLC resonant inductor of the web's wizard (standard cores, weights 40/30/30, 20 parts). Few
+    // first-pass ferrite cores pass the 130 C temperature gate, so the adviser walks to larger cores in batches. Each
+    // filter normalised its scores over the batch it was handed and the totals of different batches were listed in walk
+    // order: the coolest of the first pass's 4 survivors (95 U 41/12/12 4 stacks, 107 C) got the whole temperature
+    // credit, more than 95 E 41/17/13 4 stacks at 80 C, scored in a batch of larger cores. And the adviser kept one
+    // EFFICIENCY score per core, the last filter's, so a losses score and a temperature score were read as one thing.
+    // Now each filter's score is normalised once over every core it scored in the advise: a returned part's score is
+    // the sum of its filters' scores on that common scale, and the gapped parts are listed best first.
+    settings.reset();
+    clear_databases();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_core_adviser_include_distributed_gaps(true);
+    settings.set_core_adviser_include_margin(true);
+    settings.set_core_adviser_include_stacks(true);
+    settings.set_use_toroidal_cores(true);
+    settings.set_use_only_cores_in_stock(true);
+    settings.set_preferred_wire_standard(MAS::WireStandard::IEC_60317);
+    auto inputs = load_abt1875_inputs("abt3066_cllc_resonant_inductor_inputs.json");
+    CoreAdviser coreAdviser;
+    coreAdviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    auto results = coreAdviser.get_advised_core(inputs, abt1875_weights(), 20);
+    REQUIRE(!results.empty());
+
+    // Premise: the ranking combined batches (the first pass and at least one batch of the walk).
+    using RankingGroup = CoreAdviser::RankingGroup;
+    REQUIRE(coreAdviser.get_number_scored_pools(RankingGroup::GAPPED_CORES, MagneticFilters::TEMPERATURE) >= 2);
+    REQUIRE(coreAdviser.get_number_scored_pools(RankingGroup::GAPPED_CORES, MagneticFilters::CORE_DC_AND_SKIN_LOSSES) >= 2);
+
+    auto filterScorings = coreAdviser.get_filter_scorings();
+    size_t gappedParts = 0;
+    for (size_t index = 0; index < results.size(); ++index) {
+        const auto& [mas, score] = results[index];
+        const auto reference = mas.get_magnetic().get_reference();
+        INFO(index << ": " << reference << ", score " << score);
+        REQUIRE(filterScorings.contains(reference));
+        const auto& scorings = filterScorings.at(reference);
+        // Losses and temperature are two scores, not one EFFICIENCY entry the last filter overwrote.
+        CHECK(scorings.contains(MagneticFilters::CORE_DC_AND_SKIN_LOSSES));
+        CHECK(scorings.contains(MagneticFilters::TEMPERATURE));
+        double sum = 0;
+        for (const auto& [filter, scoring] : scorings) {
+            sum += scoring;
+        }
+        // The returned score is the common-scale total, not the batch's.
+        CHECK_THAT(score, Catch::Matchers::WithinRel(sum, 1e-12));
+        if (mas.get_magnetic().get_core().get_functional_description().get_type() != CoreType::TOROIDAL) {
+            CHECK(gappedParts == index);  // the gapped parts come first
+            if (index > 0) {
+                CHECK(score <= results[index - 1].second);  // best first, whichever batch scored them
+            }
+            ++gappedParts;
+        }
+    }
+    CHECK(gappedParts > 0);
+    settings.reset();
+}

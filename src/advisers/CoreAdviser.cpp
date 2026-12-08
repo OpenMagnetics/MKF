@@ -105,15 +105,207 @@ void CoreAdviser::set_weights(std::map<CoreAdviserFilters, double> weights) {
     _weights = weights;
 }
 
+void CoreAdviser::FilterScoringStore::record(MagneticFilters filter, CoreAdviserFilters bucket, double weight,
+                                             std::map<std::string, bool> configuration, bool halfWeightWhenAllEqual,
+                                             const std::vector<std::string>& references, const std::vector<double>& rawValues) {
+    if (references.size() != rawValues.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR,
+            "CoreAdviser: filter " + std::string(magic_enum::enum_name(filter)) + " gave " + std::to_string(rawValues.size()) +
+            " raw values for " + std::to_string(references.size()) + " candidates");
+    }
+    if (!configuration.contains("invert") || !configuration.contains("log")) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR,
+            "CoreAdviser: no normalisation configuration (invert, log) for the bucket of filter " + std::string(magic_enum::enum_name(filter)));
+    }
+    auto& groupRecords = records[group];
+    auto found = groupRecords.find(filter);
+    if (found == groupRecords.end()) {
+        FilterScoring scoring{bucket, weight, configuration.at("invert"), configuration.at("log"), halfWeightWhenAllEqual, {}};
+        found = groupRecords.emplace(filter, std::move(scoring)).first;
+        order[group].push_back(filter);
+    }
+    else {
+        const auto& existing = found->second;
+        if (existing.bucket != bucket || existing.weight != weight || existing.invert != configuration.at("invert") ||
+            existing.log != configuration.at("log") || existing.halfWeightWhenAllEqual != halfWeightWhenAllEqual) {
+            // One filter, one way of scoring per pool, or its scores cannot be put on one scale.
+            throw CalculationException(ErrorCode::CALCULATION_ERROR,
+                "CoreAdviser: filter " + std::string(magic_enum::enum_name(filter)) + " scored one pool with two weights (" +
+                std::to_string(existing.weight) + " and " + std::to_string(weight) + ") or two normalisations");
+        }
+    }
+    ++numberPools[group][filter];
+    for (size_t index = 0; index < references.size(); ++index) {
+        if (std::isnan(rawValues[index])) {
+            throw CalculationException(ErrorCode::CALCULATION_ERROR,
+                "CoreAdviser: filter " + std::string(magic_enum::enum_name(filter)) + " gave a NaN for " + references[index]);
+        }
+        // A candidate scored again (the stacked search, the retry without pruning) is the same
+        // candidate: its latest value is the one it was kept with.
+        found->second.rawValues[references[index]] = rawValues[index];
+    }
+}
+
+void CoreAdviser::FilterScoringStore::inherit(const std::string& parentReference, const std::string& childReference) {
+    for (auto& [recordGroup, groupRecords] : records) {
+        for (auto& [filter, scoring] : groupRecords) {
+            auto parent = scoring.rawValues.find(parentReference);
+            if (parent != scoring.rawValues.end()) {
+                scoring.rawValues[childReference] = parent->second;
+            }
+        }
+    }
+}
+
+std::map<CoreAdviser::RankingGroup, std::map<MagneticFilters, std::map<std::string, double>>> CoreAdviser::FilterScoringStore::normalised() const {
+    std::map<RankingGroup, std::map<MagneticFilters, std::map<std::string, double>>> result;
+    for (const auto& [recordGroup, groupRecords] : records) {
+        for (const auto& [filter, scoring] : groupRecords) {
+            std::vector<std::string> references;
+            std::vector<double> values;
+            references.reserve(scoring.rawValues.size());
+            values.reserve(scoring.rawValues.size());
+            for (const auto& [reference, value] : scoring.rawValues) {
+                references.push_back(reference);
+                values.push_back(value);
+            }
+            // The same normalisation the filter applied to its batch (OpenMagnetics::normalize_scoring),
+            // over every candidate it scored.
+            std::vector<double> normalisedValues;
+            const bool allEqual = !values.empty() &&
+                                  *std::min_element(values.begin(), values.end()) == *std::max_element(values.begin(), values.end());
+            if (scoring.halfWeightWhenAllEqual && allEqual) {
+                normalisedValues.assign(values.size(), scoring.weight * 0.5);
+            }
+            else {
+                normalisedValues = OpenMagnetics::normalize_scoring(values, scoring.weight, scoring.invert, scoring.log);
+            }
+            auto& filterResult = result[recordGroup][filter];
+            for (size_t index = 0; index < references.size(); ++index) {
+                filterResult[references[index]] = normalisedValues[index];
+            }
+        }
+    }
+    return result;
+}
+
+double CoreAdviser::FilterScoringStore::total(const std::string& reference,
+                                              const std::map<RankingGroup, std::map<MagneticFilters, std::map<std::string, double>>>& normalisedScorings) const {
+    double sum = 0;  // a candidate's score starts at 0 (create_magnetic_dataset)
+    bool scored = false;
+    auto addGroup = [&](RankingGroup addedGroup) {
+        auto groupOrder = order.find(addedGroup);
+        auto groupScorings = normalisedScorings.find(addedGroup);
+        if (groupOrder == order.end() || groupScorings == normalisedScorings.end()) {
+            return;
+        }
+        for (auto filter : groupOrder->second) {
+            const auto& filterScorings = groupScorings->second.at(filter);
+            auto found = filterScorings.find(reference);
+            if (found != filterScorings.end()) {
+                sum += found->second;
+                scored = true;
+            }
+        }
+    };
+    addGroup(RankingGroup::ALL_CANDIDATES);
+    addGroup(RankingGroup::GAPPED_CORES);
+    addGroup(RankingGroup::TOROIDAL_CORES);
+    if (!scored) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR,
+            "CoreAdviser: no filter scored candidate " + reference + ", so it cannot be ranked");
+    }
+    return sum;
+}
+
+std::string CoreAdviser::result_identity(const Magnetic& magnetic) {
+    auto numberStacks = magnetic.get_core().get_functional_description().get_number_stacks();
+    return magnetic.get_reference() + " | stacks " + (numberStacks ? std::to_string(numberStacks.value()) : std::string("unset"));
+}
+
+void CoreAdviser::note_scoring_reference(const Magnetic& result, const std::string& scoringReference) {
+    auto [found, inserted] = _scoringReferenceOfResult.emplace(result_identity(result), ScoredResult{result.get_reference(), scoringReference});
+    if (!inserted && found->second.scoringReference != scoringReference) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR,
+            "CoreAdviser: two returned parts named " + result.get_reference() + " were scored as different candidates (" +
+            found->second.scoringReference + ", " + scoringReference + "); they cannot be told apart in the ranking");
+    }
+}
+
+void CoreAdviser::rank_on_common_scale(std::vector<std::pair<Mas, double>>& results, size_t begin, size_t end) {
+    if (begin > end || end > results.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "CoreAdviser: rank_on_common_scale range out of the results");
+    }
+    if (begin == end) {
+        return;
+    }
+    const auto normalisedScorings = _filterScorings.normalised();
+    for (size_t index = begin; index < end; ++index) {
+        const auto& magnetic = results[index].first.get_magnetic();
+        auto scored = _scoringReferenceOfResult.find(result_identity(magnetic));
+        if (scored == _scoringReferenceOfResult.end()) {
+            throw CalculationException(ErrorCode::CALCULATION_ERROR,
+                "CoreAdviser: returned part " + magnetic.get_reference() + " has no record of the candidate it was scored as");
+        }
+        results[index].second = _filterScorings.total(scored->second.scoringReference, normalisedScorings);
+    }
+    std::stable_sort(results.begin() + static_cast<std::ptrdiff_t>(begin), results.begin() + static_cast<std::ptrdiff_t>(end),
+                     [](const std::pair<Mas, double>& left, const std::pair<Mas, double>& right) {
+                         return left.second > right.second;
+                     });
+}
+
+std::map<std::string, std::map<MagneticFilters, double>> CoreAdviser::get_filter_scorings() {
+    std::map<std::string, std::map<MagneticFilters, double>> perCandidate;
+    for (const auto& [recordGroup, groupScorings] : _filterScorings.normalised()) {
+        for (const auto& [filter, filterScorings] : groupScorings) {
+            for (const auto& [reference, scoring] : filterScorings) {
+                perCandidate[reference][filter] = scoring;
+            }
+        }
+    }
+    // A returned part is renamed after it is scored (post_process_core): list it under its name too.
+    for (const auto& [identity, scored] : _scoringReferenceOfResult) {
+        auto found = perCandidate.find(scored.scoringReference);
+        if (found != perCandidate.end() && scored.resultReference != scored.scoringReference) {
+            auto scorings = found->second;
+            perCandidate[scored.resultReference] = std::move(scorings);
+        }
+    }
+    return perCandidate;
+}
+
+size_t CoreAdviser::get_number_scored_pools(RankingGroup group, MagneticFilters filter) const {
+    auto groupPools = _filterScorings.numberPools.find(group);
+    if (groupPools == _filterScorings.numberPools.end()) {
+        return 0;
+    }
+    auto pools = groupPools->second.find(filter);
+    return pools == groupPools->second.end() ? 0 : pools->second;
+}
+
 std::map<std::string, std::map<CoreAdviser::CoreAdviserFilters, double>> CoreAdviser::get_scorings(bool weighted){
+    // ABT #3066: per bucket, the SUM of the scores of its filters (area product, fringing, inductance,
+    // losses and temperature all count as EFFICIENCY), each on the common scale; it used to be the
+    // last filter's batch-relative score. Then, as before, rescaled over the candidates to [0, 1]
+    // (or [0, the bucket's weight] when weighted).
+    std::map<MagneticFilters, CoreAdviserFilters> bucketOfFilter;
+    for (const auto& [recordGroup, groupRecords] : _filterScorings.records) {
+        for (const auto& [filter, scoring] : groupRecords) {
+            bucketOfFilter[filter] = scoring.bucket;
+        }
+    }
+    std::map<CoreAdviserFilters, std::map<std::string, double>> perBucket;
+    for (const auto& [reference, scoringPerFilter] : get_filter_scorings()) {
+        for (const auto& [filter, scoring] : scoringPerFilter) {
+            perBucket[bucketOfFilter.at(filter)][reference] += scoring;
+        }
+    }
     std::map<std::string, std::map<CoreAdviser::CoreAdviserFilters, double>> swappedScorings;
-    for (auto& [filter, aux] : _scorings) {
-        auto filterConfiguration = _filterConfiguration[filter];
-
-        auto normalizedScorings = OpenMagnetics::normalize_scoring(aux, weighted? _weights[filter] : 1, false, false);
-
+    for (auto& [bucket, aux] : perBucket) {
+        auto normalizedScorings = OpenMagnetics::normalize_scoring(aux, weighted? _weights[bucket] : 1, false, false);
         for (auto& [name, scoring] : aux) {
-            swappedScorings[name][filter] = normalizedScorings[name];
+            swappedScorings[name][bucket] = normalizedScorings[name];
         }
     }
     return swappedScorings;
@@ -288,6 +480,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs,
         if (coreDatabase.empty() && !LibraryContext::Scope::anyActive()) {
             load_cores();
         }
+        // ABT #3066: the standard search returned nothing; its scores are not a pool the catalogue's
+        // parts are ranked against.
+        _filterScorings.clear();
+        _scoringReferenceOfResult.clear();
         auto fallbackResults = get_advised_core(inputs, weights, &coreDatabase, maximumNumberResults);
         tag_results_as_available_fallback(fallbackResults);
         return fallbackResults;
@@ -401,9 +597,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs,
         std::move(partialResult.begin(), partialResult.end(), std::back_inserter(results));
     }
 
-    stable_sort_by_index(results, [](const std::pair<Mas, double>& b1, const std::pair<Mas, double>& b2) {
-        return b1.second > b2.second;
-    });
+    // ABT #3066: each batch scored its parts against its own cores; ranked together, on one scale.
+    rank_on_common_scale(results, 0, results.size());
 
     if (results.size() > maximumNumberResults) {
         results = std::vector<std::pair<Mas, double>>(results.begin(), results.end() - (results.size() - maximumNumberResults));
@@ -473,9 +668,9 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs,
             return magnetic.get_manufacturer_info()->get_reference().value();
         };
         std::move(widerSearchMagnetics.begin(), widerSearchMagnetics.end(), std::back_inserter(filteredMagnetics));
-        stable_sort_by_index(filteredMagnetics, [](const std::pair<Mas, double>& b1, const std::pair<Mas, double>& b2) {
-            return b1.second > b2.second;
-        });
+        // ABT #3066: the two searches scored their parts against different pools; ranked together,
+        // on one scale (stable: the first search's copy of a part both returned stays the one kept).
+        rank_on_common_scale(filteredMagnetics, 0, filteredMagnetics.size());
         std::vector<std::pair<Mas, double>> mergedMagnetics;
         std::set<std::string> usedKeys;
         for (auto& result : filteredMagnetics) {

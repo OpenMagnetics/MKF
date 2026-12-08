@@ -576,6 +576,8 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
             if (mas.get_magnetic().get_core().get_functional_description().get_type() == CoreType::TOROIDAL) {
                 mas.get_mutable_magnetic().get_mutable_coil().generate_toroidal_additional_coordinates();
             }
+            // ABT #3066: the part comes back renamed after its core; its scores are under the name it was scored as.
+            note_scoring_reference(mas.get_magnetic(), magneticWithScoring.first.get_reference());
             masWithScoring.push_back({mas, candidate[0].second});
             if (uniqueShapes) {
                 usedShapes.push_back(shapeName);
@@ -612,16 +614,22 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
 
     filterAreaProduct.set_scorings(&_scorings);
     filterAreaProduct.set_filter_configuration(&_filterConfiguration);
+    filterAreaProduct.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStored.set_scorings(&_scorings);
     filterEnergyStored.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStored.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     // A stock core's turns are re-seeded on every pass (and the retries below), so a cached
     // verdict from an earlier seeding would judge a different turn count.
     filterMagneticInductance.set_cache_usage(false);
@@ -657,6 +665,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
     MagneticCoreFilterSaturation filterSaturationAvailable;
     filterSaturationAvailable.set_scorings(&_scorings);
     filterSaturationAvailable.set_filter_configuration(&_filterConfiguration);
+    filterSaturationAvailable.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     magneticsWithScoring = filterSaturationAvailable.filter_magnetics(&magneticsWithScoring, inputs, 1, true);
     note_stage("Saturation filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
@@ -695,6 +704,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
             inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
         filterTemperature.set_scorings(&_scorings);
         filterTemperature.set_filter_configuration(&_filterConfiguration);
+        filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
         magneticsWithScoring = filterTemperature.filter_magnetics(
             &magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
         note_stage("Temperature filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -799,6 +809,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             magneticsWithScoring = filterTemperature.filter_magnetics(
                 &magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
         }
@@ -851,18 +862,25 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_suppress
 
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMinimumImpedance.set_scorings(&_scorings);
     filterMinimumImpedance.set_filter_configuration(&_filterConfiguration);
+    filterMinimumImpedance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterSaturation.set_scorings(&_scorings);
     filterSaturation.set_filter_configuration(&_filterConfiguration);
+    filterSaturation.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterTurnCount.set_scorings(&_scorings);
     filterTurnCount.set_filter_configuration(&_filterConfiguration);
+    filterTurnCount.set_filter_scoring_store(&_filterScorings);  // ABT #3066
 
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = *magnetics;
 
@@ -1016,30 +1034,39 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
 
     filterAreaProduct.set_scorings(&_scorings);
     filterAreaProduct.set_filter_configuration(&_filterConfiguration);
+    filterAreaProduct.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterAreaProduct.set_cache_usage(false);
     filterEnergyStored.set_scorings(&_scorings);
     filterEnergyStored.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStored.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStored.set_cache_usage(false);
     filterEnergyStoredFerrite.set_scorings(&_scorings);
     filterEnergyStoredFerrite.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStoredFerrite.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStoredFerrite.set_cache_usage(false);
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_cache_usage(false);
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_cache_usage(false);
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_cache_usage(false);
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_cache_usage(false);
     filterFringingFactor.set_scorings(&_scorings);
     filterFringingFactor.set_filter_configuration(&_filterConfiguration);
+    filterFringingFactor.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterFringingFactor.set_cache_usage(false);
     filterSaturation.set_scorings(&_scorings);
     filterSaturation.set_filter_configuration(&_filterConfiguration);
+    filterSaturation.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterSaturation.set_cache_usage(false);
 
     log_stage("Starting", magnetics->size());
@@ -1101,6 +1128,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        // ABT #3066: the gapped cores are ranked as one list, whichever batch scored them.
+        RankingGroupScope rankingGroupScope(_filterScorings, RankingGroup::GAPPED_CORES);
         note_pool(cores.size());
         // Add gaps to ferrite cores
         add_gapping_standard_cores(&cores, inputs);
@@ -1176,6 +1205,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
             note_stage("Temperature (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -1241,6 +1271,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                  (results.size() < maximumNumberResults ? " - fewer than requested, budget or catalogue exhausted." : "."),
                  "CoreAdviser", 2);
     }
+    // ABT #3066: the first pass and each batch of the walk scored their cores against that batch
+    // only (the coolest of 4 first-pass survivors got the whole temperature credit); the gapped
+    // parts are ranked together, each filter's score normalised over every core it scored.
+    rank_on_common_scale(results, 0, results.size());
 
     // ========================================================================
     // STEP 4: Process POWDER cores (ungapped toroidal) - if appropriate or if toroidal cores explicitly requested
@@ -1253,6 +1287,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        // ABT #3066: the toroids are ranked as one list, after the gapped cores.
+        RankingGroupScope rankingGroupScope(_filterScorings, RankingGroup::TOROIDAL_CORES);
         note_pool(cores.size());
         // Add powder materials
         cores = add_powder_materials(&cores, inputs);
@@ -1317,6 +1353,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
             note_stage("Temperature (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -1425,6 +1462,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                  (results.size() < maximumNumberResults ? " - fewer than requested, budget or catalogue exhausted." : "."),
                  "CoreAdviser", 2);
     }
+    // ABT #3066: the toroids too, among themselves, after the gapped parts.
+    rank_on_common_scale(results, ferriteResults, results.size());
     logEntry("Combined results: " + std::to_string(results.size()) +
              " (ferrite: " + std::to_string(ferriteResults) + " of " + std::to_string(ferriteCores.size()) +
              ", powder: " + std::to_string(results.size() - ferriteResults) + " of " + std::to_string(powderCores.size()) + ")", "CoreAdviser", 2);
@@ -1444,21 +1483,27 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_interfere
 
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_cache_usage(false);
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_cache_usage(false);
     filterMinimumImpedance.set_scorings(&_scorings);
     filterMinimumImpedance.set_filter_configuration(&_filterConfiguration);
+    filterMinimumImpedance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMinimumImpedance.set_cache_usage(false);
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_cache_usage(false);
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_cache_usage(false);
     filterTurnCount.set_scorings(&_scorings);
     filterTurnCount.set_filter_configuration(&_filterConfiguration);
+    filterTurnCount.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterTurnCount.set_cache_usage(false);
 
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = *magnetics;
