@@ -7388,6 +7388,11 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 return lead;
             };
             const lane_plan_detail::ScopedLaneLevelLeads scopedLevelLeads(levelLeads);
+            // ABT #2904: a pot core's wall slot, for the plan to fit its lanes into (lane_core_slot_width).
+            std::optional<lane_plan_detail::ScopedLaneCoreSlotWidth> scopedCoreSlot;
+            if (_coreLeadSlot) {
+                scopedCoreSlot.emplace(_coreLeadSlot->width);
+            }
             result.plan = terminal_lane_plan(slotRoutes, slotDiameters, slotAttachAxial, is_real_winding_blocking_applied(),
                                              slotAttachAdvance,
                                              is_real_winding_blocking_applied() ? slotTurnPaths

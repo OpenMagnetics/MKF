@@ -72,6 +72,45 @@ class ScopedLaneFloor {
     const LaneFloor* _previous;
 };
 
+// ABT #2904 (Alf, 2026-12-04: "MKF stacks them"; 2026-12-08: "Exits over entrances"): the width of the slot in a pot
+// core's wall that every terminal lead leaves through (Core::get_lead_slot), lent by Coil to terminal_lane_plan
+// while it plans; null for every other core. The leads run out side by side, parallel, at their lanes, and the slot's
+// walls are parallel, so the copper of the lane group (from its lowest lane less half that lead's extent to its highest
+// plus half) must not be wider than the slot. Where the plan as every other core has it (entrances on one half, exits
+// on the other) is wider, terminal_lane_plan plans again with each winding's exits on its entrances' half
+// (lane_fold_exits): an exit then shares the lane of every entrance it cannot meet, which is every one that leaves at
+// the other end of the window, so the two stand one above the other along the column axis. Folded or not, the group
+// is then centred on the crossing (every lane moved by the same amount: a consumer turns the winding so that the
+// crossing points at the slot's centre) and proven where it stands. A group that needs more than the slot's width
+// about its centre, or whose folded plan clashes, is reported (LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT).
+const double*& lane_core_slot_width();
+
+class ScopedLaneCoreSlotWidth {
+  public:
+    explicit ScopedLaneCoreSlotWidth(const double& width) : _previous(lane_core_slot_width()) { lane_core_slot_width() = &width; }
+    ~ScopedLaneCoreSlotWidth() { lane_core_slot_width() = _previous; }
+    ScopedLaneCoreSlotWidth(const ScopedLaneCoreSlotWidth&) = delete;
+    ScopedLaneCoreSlotWidth& operator=(const ScopedLaneCoreSlotWidth&) = delete;
+
+  private:
+    const double* _previous;
+};
+
+// Set by terminal_lane_plan for its own second pass (see lane_core_slot_width): the width of the lane group as planned
+// side by side, which was wider than the slot. Null in every other plan.
+const double*& lane_fold_exits();
+
+class ScopedLaneFoldExits {
+  public:
+    explicit ScopedLaneFoldExits(const double& sideBySideWidth) : _previous(lane_fold_exits()) { lane_fold_exits() = &sideBySideWidth; }
+    ~ScopedLaneFoldExits() { lane_fold_exits() = _previous; }
+    ScopedLaneFoldExits(const ScopedLaneFoldExits&) = delete;
+    ScopedLaneFoldExits& operator=(const ScopedLaneFoldExits&) = delete;
+
+  private:
+    const double* _previous;
+};
+
 // ABT #2274 (agent 27): how a terminal lead (an index into terminal_lane_plan's routes) at a lane is DRAWN where it leaves
 // its turn (Coil's plan_slot_step_ramps): empty when its route is drawn as stated (a stub from its turn's height at the lane
 // to its route's row); else its crossing row (rowY) and either its whole route moved to its turn's height at the lane (a

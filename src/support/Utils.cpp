@@ -3679,6 +3679,7 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
                 case LeadFindingKind::LIFT_TOO_SHORT: kind = "its lift off the face has no room for its bend"; break;
                 case LeadFindingKind::NO_CONSISTENT_RAMP: kind = "no ramp is consistent with its lane and no standoff moves it"; break;
                 case LeadFindingKind::LANE_TRAVEL_NO_ROOM: kind = "its wire has no room on its way to its return's lane"; break;
+                case LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT: kind = "the terminal leads do not fit the slot in the core's wall"; break;
             }
             return "real winding: the terminal lead of winding '" + route.winding + "' parallel " + std::to_string(route.parallel) +
                    " does not fit (" + kind + "): " + finding.witness;
@@ -4149,6 +4150,8 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
         else {
             magnetic.get_mutable_coil().set_core_lead_exit(autocompletedCore.get_lead_exit_geometry());
         }
+        // ABT #2904: a pot core's leads leave through a slot in its wall; the terminal lanes are planned to fit it.
+        magnetic.get_mutable_coil().set_core_lead_slot(autocompletedCore.get_lead_slot());
     }
 
     // ABT #646: real winding is a LAYOUT setting, not a drawing one — wind() reserves the

@@ -1738,6 +1738,23 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             }
         }
     }
+    // ABT #2904 (Alf, 2026-12-08, "Exits over entrances"): the second pass for a pot core's wall slot (see
+    // lane_core_slot_width). Each winding's exits take the half its entrances are on; a pinned lead keeps its pin's.
+    if (realWinding && lane_plan_detail::lane_fold_exits() != nullptr) {
+        for (size_t index = 0; index < routes.size(); ++index) {
+            if (!is_terminal(routes[index]) || routes[index].kind != ConnectionKind::TERMINAL_EXIT ||
+                (!pinHalves.empty() && pinHalves[index] != 0)) {
+                continue;
+            }
+            for (size_t other = 0; other < routes.size(); ++other) {
+                if (is_terminal(routes[other]) && routes[other].kind == ConnectionKind::TERMINAL_ENTRANCE &&
+                    routes[other].winding == routes[index].winding && routes[other].side == routes[index].side) {
+                    plan.halves[index] = plan.halves[other];
+                    break;
+                }
+            }
+        }
+    }
     plan.bundleRanks.assign(routes.size(), std::nullopt);
     plan.findings.assign(routes.size(), {});
     plan.overflowed.assign(routes.size(), false);
@@ -3010,9 +3027,87 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             }
         }
     }
+    // ABT #2904: THE LANE GROUP AGAINST A POT CORE'S WALL SLOT (see lane_core_slot_width).
+    const double* slotWidth = realWinding ? lane_plan_detail::lane_core_slot_width() : nullptr;
+    double groupWidth = std::numeric_limits<double>::quiet_NaN();
+    if (slotWidth != nullptr) {
+        // The copper of the lane group along the face: each lead's own stretch at its lane (lane_footprint) and half
+        // its extent along the lane either side.
+        double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
+        bool tangential = false;
+        for (size_t index = 0; index < routes.size(); ++index) {
+            if (!is_terminal(routes[index]) || !slots[index]) {
+                continue;
+            }
+            const bool leavesTangentially = plan.tangential[index].has_value() && plan.tangential[index].value();
+            tangential = tangential || leavesTangentially;
+            const auto footprint = lane_footprint(routes[index], &turnPaths[index].value(), slots[index].value());
+            const double halfExtent = lead_lane_extent(routes[index], turnPaths[index].value(), leavesTangentially) / 2;
+            low = std::min(low, footprint.first - halfExtent);
+            high = std::max(high, footprint.second + halfExtent);
+        }
+        if (std::isfinite(low) && std::isfinite(high)) {
+            groupWidth = high - low;
+            if (groupWidth > *slotWidth + tolerance && lane_plan_detail::lane_fold_exits() == nullptr) {
+                // Side by side it is wider than the slot: each winding's exits go over its entrances.
+                const lane_plan_detail::ScopedLaneFoldExits fold(groupWidth);
+                return terminal_lane_plan(routes, diameters, attachAxial, realWinding, attachAdvance, turnPathsIn, windings, pinHalves);
+            }
+            // THE GROUP IS CENTRED ON THE SLOT. The leads run out parallel to the crossing's plane and the slot's
+            // walls are parallel to it too (a consumer turns the winding so that the crossing points at the slot's
+            // centre), so the group must lie half its width either side of the crossing: every lane moves by the
+            // same amount, and the lanes are proven where they then stand (check_terminal_lanes below). A lead that
+            // leaves its turn tangentially stands where its turn ends, which a moved lane does not describe; such a
+            // group is left where it is and judged there.
+            const double shift = -(low + high) / 2;
+            if (!tangential && std::abs(shift) > tolerance) {
+                for (size_t index = 0; index < routes.size(); ++index) {
+                    if (is_terminal(routes[index]) && slots[index]) {
+                        slots[index] = slots[index].value() + shift;
+                    }
+                }
+                low += shift;
+                high += shift;
+            }
+            groupWidth = 2 * std::max(std::abs(low), std::abs(high));   // what the slot must hold about its centre
+        }
+    }
     const auto laneFindings = check_terminal_lanes(routes, diameters, slots, realWinding, turnPaths);
     for (size_t index = 0; index < routes.size(); ++index) {
         plan.findings[index].insert(plan.findings[index].end(), laneFindings[index].begin(), laneFindings[index].end());
+    }
+    if (slotWidth != nullptr && std::isfinite(groupWidth)) {
+        const double* sideBySide = lane_plan_detail::lane_fold_exits();
+        bool clashes = false;
+        for (const auto& found : plan.findings) {
+            clashes = clashes || !found.empty();
+        }
+        const bool tooWide = groupWidth > *slotWidth + tolerance;
+        if (tooWide || (sideBySide != nullptr && clashes)) {
+            std::ostringstream witness;
+            witness << std::setprecision(6) << "Real winding: the terminal leads do not fit the slot in the core's wall they leave through ("
+                    << *slotWidth * 1e3 << " mm wide): ";
+            if (sideBySide != nullptr) {
+                witness << "side by side they are " << *sideBySide * 1e3 << " mm wide, and with each winding's exits over its entrances ";
+                if (tooWide) {
+                    witness << "they still need " << groupWidth * 1e3 << " mm about the slot's centre";
+                }
+                else {
+                    witness << "they clash (see the other findings)";
+                }
+            }
+            else {
+                witness << "they need " << groupWidth * 1e3 << " mm about the slot's centre";
+            }
+            for (size_t index = 0; index < routes.size(); ++index) {
+                if (is_terminal(routes[index])) {
+                    LeadFinding finding;
+                    finding.kind = LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT;
+                    finding.witness = witness.str();
+                    plan.findings[index].push_back(finding);
+                }
+            }
+        }
     }
     return plan;
 }
@@ -4691,6 +4786,16 @@ const LaneFloor*& lane_floor() {
 const LaneLevelLeads*& lane_level_leads() {
     thread_local const LaneLevelLeads* leads = nullptr;
     return leads;
+}
+
+const double*& lane_core_slot_width() {
+    thread_local const double* width = nullptr;
+    return width;
+}
+
+const double*& lane_fold_exits() {
+    thread_local const double* sideBySideWidth = nullptr;
+    return sideBySideWidth;
 }
 
 }  // namespace OpenMagnetics::lane_plan_detail

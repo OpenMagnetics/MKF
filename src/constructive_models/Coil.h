@@ -477,6 +477,8 @@ enum class LeadFindingKind {
     LANE_TRAVEL_NO_ROOM,  // ABT #2645: on its way from its closing station to its return's lane a wire is forced along its
                           // layer by what is wound under it, into the end of its section; stated as far as the section
                           // lets it travel, the consumer refuses the part
+    LEADS_WIDER_THAN_CORE_SLOT,   // ABT #2904: the terminal leads do not fit the slot in a pot core's wall, side by side or
+                                  // with each winding's exits over its entrances (CoilLanePlanJudge.h lane_core_slot_width)
 };
 
 struct LeadFinding {
@@ -1601,6 +1603,9 @@ class Coil : public MAS::Coil {
         std::map<std::string, double> _storedSectionHeights;
         // See set_core_lead_exit.
         std::optional<CoreLeadExitGeometry> _coreLeadExit;
+        // ABT #2904: the slot in a pot core's wall the terminal leads leave through (Core::get_lead_slot), empty for every
+        // other core. See set_core_lead_slot.
+        std::optional<CoreLeadSlot> _coreLeadSlot;
         std::optional<std::string> _coreLeadExitRefusal;
         // Hand-drawn section rectangles (winding studio): section name ->
         // {coordinates, dimensions}, re-imposed at the end of every wind.
@@ -1977,6 +1982,11 @@ class Coil : public MAS::Coil {
         // open and the leads leave through it (the default). Transient, like the core columns.
         void set_core_lead_exit(std::optional<CoreLeadExitGeometry> leadExit) { _coreLeadExit = leadExit; _coreLeadExitRefusal.reset(); }
         const std::optional<CoreLeadExitGeometry>& get_core_lead_exit() const { return _coreLeadExit; }
+        // ABT #2904: handed over by magnetic_autocomplete before wind(), as the closed core's lead exit is. The terminal lanes
+        // are then planned to fit the slot (CoilLanePlanJudge.h lane_core_slot_width). A coil that is not told plans as
+        // for an open core.
+        void set_core_lead_slot(std::optional<CoreLeadSlot> slot) { _coreLeadSlot = slot; }
+        const std::optional<CoreLeadSlot>& get_core_lead_slot() const { return _coreLeadSlot; }
         // The core encloses the winding but has no lead exit (Core::get_lead_exit_refusal,
         // a catalogue drumRing). get_connection_layout throws this message; nothing else changes.
         void set_core_lead_exit_refusal(std::string refusal) { _coreLeadExit.reset(); _coreLeadExitRefusal = refusal; }

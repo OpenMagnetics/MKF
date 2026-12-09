@@ -1715,6 +1715,27 @@ std::optional<CoreLeadExitGeometry> Core::get_lead_exit_geometry() {
     return geometry;
 }
 
+std::optional<CoreLeadSlot> Core::get_lead_slot() {
+    if (get_shape_family() != CoreShapeFamily::P) {
+        return std::nullopt;
+    }
+    auto dimensions = flatten_dimensions(resolve_shape().get_dimensions().value());
+    const auto slot = dimensions.find("G");
+    if (slot == dimensions.end() || !(slot->second > 0)) {
+        return std::nullopt;
+    }
+    for (const char* needed : {"A", "E"}) {
+        if (dimensions.find(needed) == dimensions.end() || !(dimensions[needed] > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                std::string("A pot core states its wall slot (G) but not its dimension ") + needed + ", so where the slot crosses the wall is unknown.");
+        }
+    }
+    if (!(dimensions["A"] > dimensions["E"])) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "A pot core's wall has its outer diameter A at or below its inner diameter E.");
+    }
+    return CoreLeadSlot{slot->second, dimensions["E"] / 2, dimensions["A"] / 2};
+}
+
 void Core::process_gap_or_throw() {
     _lastGapProcessingFailure.reset();
     if (!process_gap()) {

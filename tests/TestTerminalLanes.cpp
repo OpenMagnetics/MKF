@@ -18,6 +18,7 @@
 #include "support/Settings.h"
 #include "support/Utils.h"
 
+#include <set>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1564,6 +1565,57 @@ TEST_CASE("A wire with a turn winding on under it is forced up on its way to its
     REQUIRE(counts.returns > 0);
     CHECK(counts.rising >= 1);
     CHECK(counts.onPlane + counts.rising + counts.level == counts.returns);
+    settings.reset();
+}
+
+// ABT #2904 (Alf, 2026-12-08, "Exits over entrances"). A pot core's terminal leads leave the winding window through the
+// slot in its wall, whose two walls are parallel and G apart. The P 59/36 inductor of the adviser sweep: 6 turns of
+// two litz parallels of 2.116 mm. Side by side, inputs on one half and outputs on the other, its four leads take four
+// lanes, 8.46 mm of copper against the slot's 8.0 mm, and the drawing ran them through the core's wall. The lanes are
+// now planned against the slot the core states (Core::get_lead_slot): where side by side is wider than the slot, each
+// winding's exits take its entrances' half -- here one exit over one entrance on a shared lane, three lanes, 6.35 mm --
+// and the group is centred on the slot, proven by check_terminal_lanes where it then stands. The fixture is the
+// adviser's design, unchanged (approved as a fixture by Alf, 2026-12-09); MVB++ draws the same file in its own test.
+TEST_CASE("A pot core's terminal leads are planned into its wall slot: exits over entrances, the group centred (P 59/36, two litz parallels)",
+          "[lead-exit][constructive-model][coil][abt2904]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_inductor_p_litz_wall_slot.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_core_lead_slot().has_value());
+    const auto slot = coil.get_core_lead_slot().value();
+    CHECK_THAT(slot.width, WithinAbs(dimension(fixture, "G"), 1e-12));
+    CHECK_THAT(slot.wallInnerRadius, WithinAbs(dimension(fixture, "E") / 2, 1e-12));
+    CHECK_THAT(slot.wallOuterRadius, WithinAbs(dimension(fixture, "A") / 2, 1e-12));
+    const double outerDiameter = coil.get_wires()[0].get_maximum_outer_width();
+    const auto layout = coil.get_connection_layout();
+    double low = std::numeric_limits<double>::max(), high = std::numeric_limits<double>::lowest();
+    size_t terminals = 0;
+    std::set<long long> lanes;   // on the nm grid
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+            continue;
+        }
+        CAPTURE(route.winding, route.parallel, route.kind == ConnectionKind::TERMINAL_ENTRANCE);
+        ++terminals;
+        REQUIRE(route.exitSlot.has_value());
+        low = std::min(low, route.exitSlot.value() - outerDiameter / 2);
+        high = std::max(high, route.exitSlot.value() + outerDiameter / 2);
+        lanes.insert(std::llround(route.exitSlot.value() * 1e9));
+        for (const auto& finding : route.findings) {
+            CHECK(finding.kind != LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT);
+        }
+        CHECK(route.findings.empty());
+    }
+    std::cout << "[abt2904] P 59/36: slot " << slot.width * 1e3 << " mm, " << terminals << " terminal leads on " << lanes.size()
+              << " lanes, copper from " << low * 1e3 << " to " << high * 1e3 << " mm" << std::endl;
+    CHECK(terminals == 4);
+    CHECK(lanes.size() == 3);                        // one exit over one entrance
+    CHECK(high - low <= slot.width + 1e-12);         // the group fits the slot
+    CHECK_THAT(low + high, WithinAbs(0.0, 1e-9));    // and is centred on it
     settings.reset();
 }
 

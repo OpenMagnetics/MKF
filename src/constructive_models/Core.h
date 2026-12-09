@@ -49,6 +49,15 @@ struct CoreLeadExitGeometry {
     std::optional<LeadFrame> leadFrame;   // set for LEAD_FRAME only
 };
 
+// ABT #2904: the slot in a pot core's wall (family P) through which the terminal leads leave the winding window. Its
+// two walls are parallel, `width` apart (dimension G), and it crosses the core's wall from `wallInnerRadius` (E / 2) to
+// `wallOuterRadius` (A / 2), measured from the column axis. Metres.
+struct CoreLeadSlot {
+    double width;
+    double wallInnerRadius;
+    double wallOuterRadius;
+};
+
 // Fill factor of a tape-wound core with the source it was taken from (see Core::get_tape_wound_fill_factor).
 struct TapeWoundFillFactor {
     double value;
@@ -179,6 +188,10 @@ class Core : public MAS::MagneticCore {
     // seated on a base plate (letter M); LEAD_FRAME for a molded body. THROWS for a drumRing with
     // no M: the catalogue ring-around-both-flanges construction has no lead exit.
     std::optional<CoreLeadExitGeometry> get_lead_exit_geometry();
+    // ABT #2904: the slot in the wall of a POT core (family P) that the terminal leads leave the winding window through
+    // (CoreLeadSlot); the slot is open over the whole window height. nullopt for every other family (an open window, a
+    // closed core with its own lead exit) and for a P shape that states no slot.
+    std::optional<CoreLeadSlot> get_lead_slot();
     // Why this core has NO lead exit although its winding is enclosed -- the message
     // get_lead_exit_geometry throws (a drumRing with no base plate M). nullopt otherwise.
     std::optional<std::string> get_lead_exit_refusal();
