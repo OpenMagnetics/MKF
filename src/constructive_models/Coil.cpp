@@ -13628,6 +13628,25 @@ std::map<std::string, uint64_t> Coil::align_blocked_ring_turns(bool forceSpreadB
                     continue;  // wound_distance_to_angle's does-not-fit sentinel — nothing sane to block
                 }
                 corridorsPerRing[space.layer].push_back({normalizeAngle(space.rotation), markerHalfAngle + turnHalfAngle});
+                // A Z return lands on its ring's first turn by running FORWARD from the drop (lay_toroidal_z_return),
+                // so no turn of a ring a return drops into may lie behind that drop. On a full circle the ring's lead
+                // anchor keeps the order; in a sector the re-spread and the nudge march from the sector's start, and a
+                // turn nudged out of the drop slot backwards landed behind it ('Primary parallel 0 turn 40' at 93.9 deg,
+                // the drop at 98.8 deg, four Z sectors on T 60/30/20, Alf 2026-12-09). So in a sector the whole arc
+                // from the sector's start up to the drop is a corridor of that ring too.
+                if (space.kind == ConnectionKind::LAYER_SQUEEZE && !space.isTerminal && !space.fromTurn.empty() &&
+                    !space.section.empty() &&
+                    toroidal_rings_return_on_top_face(space.section, settings.get_coil_use_real_winding_geometry())) {
+                    auto sectionArc = sectionOccupiedArc.find(space.section);
+                    if (sectionArc != sectionOccupiedArc.end() && !sectionArc->second.first) {
+                        const double sectorStart = sectionArc->second.second.first;
+                        const double behind = normalizeAngle(space.rotation - sectorStart);
+                        if (behind <= sectionArc->second.second.second) {
+                            corridorsPerRing[space.layer].push_back(
+                                {normalizeAngle(sectorStart + behind / 2), behind / 2 + turnHalfAngle});
+                        }
+                    }
+                }
             }
             // ABT #885: ANOTHER WINDING'S COPPER IS A CORRIDOR TOO. The re-spread and the nudge march
             // turns over "territory minus corridors", and the corridor set held only this ring's own

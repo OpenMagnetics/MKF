@@ -15151,6 +15151,44 @@ TEST_CASE("Test_Toroidal_Unstated_Order_Stays_U", "[coil][toroidal][real-geometr
     settings.reset();
 }
 
+// Alf, 2026-12-09 (Winding Studio): a toroid wound Z in four contiguous sectors of one winding, two to four rings
+// each, centred. The web's get_connection_layout threw "Toroidal Z return of 'Primary parallel 0 turn 39': the drop at
+// 98.79 deg lies past ring 'Primary section 1 layer 1''s first turn". Every section's returns must be laid.
+TEST_CASE("Test_Toroidal_Stated_Z_Four_Sectors_Lay_Every_Return", "[coil][toroidal][real-geometry][abt-2879]") {
+    settings.reset();
+    std::ifstream file(get_test_data_path(std::source_location::current(), "toroid_z_four_sectors.json"));
+    REQUIRE(file.good());
+    auto masJson = json::parse(file);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Magnetic magnetic(masJson.at("magnetic"));
+    REQUIRE(OpenMagnetics::magnetic_coil_needs_winding(magnetic));
+    const bool fits = OpenMagnetics::wind_magnetic_coil_as_described(magnetic);
+    INFO(magnetic.get_coil().get_last_fit_failure());
+    REQUIRE(fits);
+    auto& coil = magnetic.get_mutable_coil();
+    const auto turns = coil.get_turns_description().value();
+    // The premise: four sectors, each wound in more than one ring, so every sector has returns to lay.
+    std::map<std::string, std::set<std::string>> ringsOfSection;
+    for (const auto& turn : turns) {
+        ringsOfSection[turn.get_section().value()].insert(turn.get_layer().value());
+    }
+    REQUIRE(ringsOfSection.size() == 4);
+    size_t expectedReturns = 0;
+    for (const auto& [section, rings] : ringsOfSection) {
+        INFO(section);
+        REQUIRE(rings.size() >= 2);
+        expectedReturns += rings.size() - 1;
+    }
+    OpenMagnetics::ConnectionLayout layout;
+    REQUIRE_NOTHROW(layout = coil.get_connection_layout());
+    size_t returns = 0;
+    for (const auto& route : layout.routes) {
+        returns += route.toroidalReturn.has_value() ? 1 : 0;
+    }
+    CHECK(returns == expectedReturns);
+    settings.reset();
+}
+
 TEST_CASE("Test_Toroidal_Bifilar_Ring_Lays_Each_Parallel_Its_Own_Turn_Count", "[coil][toroidal][real-geometry]") {
     // ABT #1734: a toroidal ring whose capacity is not a multiple of the parallel count splits
     // its turns unevenly between the parallels (19 slots of a bifilar winding: 10 + 9). The
