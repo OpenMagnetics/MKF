@@ -458,6 +458,30 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
     coil.set_sections_description(std::nullopt);
     coil.set_groups_description(std::nullopt);
     mas.set_outputs({});
+    // ABT #3507 (Alf, 2026-12-09: "a hybrid, so it is run without the full real winding, but making sure that the
+    // real winding will fit later"): with real winding geometry on, every coil the check winds is wound with the real
+    // geometry, which made it 23x slower (174 s against 7.6 s on the web's default design, about 20 candidate cores
+    // checked). The check runs first with the ideal geometry; a core on which the coil adviser winds no coil even then
+    // is dropped there. Only a core it keeps is checked again with the real geometry, the verdict of record: a core
+    // whose real winding does not fit is still dropped and the next-scored core backfills.
+    auto& settings = Settings::GetInstance();
+    if (settings.get_coil_use_real_winding_geometry()) {
+        std::optional<std::string> idealRefusal;
+        {
+            SettingsGuard<bool> idealGeometry(settings, &Settings::get_coil_use_real_winding_geometry,
+                                              &Settings::set_coil_use_real_winding_geometry, false);
+            CoilAdviser idealCoilAdviser;
+            if (idealCoilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
+                idealRefusal = idealCoilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason");
+            }
+        }
+        if (idealRefusal) {
+            logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil, even with the ideal geometry "
+                     "(backfilling): " + postProcessed.get_magnetic().get_core().get_name().value_or("unnamed") + ": " +
+                         idealRefusal.value(), "CoreAdviser", 2);
+            return false;
+        }
+    }
     CoilAdviser coilAdviser;
     if (!coilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
         return true;
