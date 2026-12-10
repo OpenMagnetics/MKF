@@ -15701,11 +15701,18 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
         }
         // Raise every charged parallel to the layer count it spans in the wound layout.
         bool raiseToObserved() {
+            // Never armed (a toroid's round window, see arm()): extraPerParallel is empty and there is no station to
+            // raise. Without this the read of stationsBefore below ran past the empty table for every toroid wound
+            // for real: undefined behaviour that GCC happened not to execute (it loads the value only where the
+            // diagnostic prints it) and MSVC did, an access violation at address 0 in the Windows build of every
+            // consumer (MVB++'s wheel, any toroid with real winding on). The reads are checked (at()), so reaching
+            // them out of range again throws on every platform instead.
+            if (!active) return false;
             const auto observed = observedLayersPerParallel();
             bool raised = false;
             for (size_t windingIndex = 0; windingIndex < observed.size(); ++windingIndex) {
                 for (size_t parallelIndex = 0; parallelIndex < observed[windingIndex].size(); ++parallelIndex) {
-                    const size_t stationsBefore = extraPerParallel[windingIndex][parallelIndex];
+                    const size_t stationsBefore = extraPerParallel.at(windingIndex).at(parallelIndex);
                     const bool moved = raise(windingIndex, parallelIndex, observed[windingIndex][parallelIndex]);
                     if (moved && std::getenv("MKF_BLOCKING_DIAG")) {
                         std::cerr << "[stations] " << coil.get_functional_description()[windingIndex].get_name()
