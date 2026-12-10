@@ -5,6 +5,7 @@
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/WindingSkinEffectLosses.h"
 #include "physical_models/WindingProximityEffectLosses.h"
+#include "physical_models/WindingLossesDowellKernels.h"
 #include "support/MasAccess.h"
 #include "processors/MagneticSimulator.h"
 #include "support/Utils.h"
@@ -2841,6 +2842,163 @@ double calculate_winding_loss_harmonic_effective_number_layers(const Coil& coil,
     return numberLayers;
 }
 
+namespace {
+
+// One winding's input to the harmonic selection, resolved as get_winding_loss_harmonic_frequencies always resolved it:
+// its harmonics (listed, or computed from the waveform), and, from its first harmonic that carries loss, its wire and
+// the effective number of layers Dowell's F_R weighs it with.
+struct HarmonicSelectionWinding {
+    std::optional<Harmonics> computedHarmonics;
+    const Harmonics* harmonics = nullptr;
+    std::optional<Wire> wire;
+    double effectiveNumberLayers = 0;
+    // What the weights read besides the harmonics and the layers, serialised for the memo (only when wire is set): the
+    // resolved wire (type, conductor and strand dimensions) and its resolved conductor material (resistivity, permeability).
+    std::string wireKey;
+    std::string materialKey;
+};
+
+// Throws as the selection always threw, in the same order: the harmonics are read, then the wire and the layers are
+// resolved at the first harmonic that carries loss.
+HarmonicSelectionWinding resolve_harmonic_selection_winding(const Coil& coil, const OperatingPoint& operatingPoint, size_t windingIndex) {
+    HarmonicSelectionWinding winding;
+    const auto& excitation = operatingPoint.get_excitations_per_winding()[windingIndex];
+    const auto& current = mas_access::current_ref(excitation);
+    if (!current) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current");
+    }
+    if (!mas_access::harmonics_ref(*current)) {
+        if (!mas_access::waveform_ref(*current)) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current harmonics or waveform");
+        }
+        auto sampledWaveform = Inputs::calculate_sampled_waveform(current->get_waveform().value(), excitation.get_frequency());
+        winding.computedHarmonics = Inputs::calculate_harmonics_data(current->get_waveform().value(), sampledWaveform, excitation.get_frequency());
+    }
+    winding.harmonics = winding.computedHarmonics ? &winding.computedHarmonics.value() : &mas_access::harmonics_ref(*current).value();
+    const auto& amplitudes = winding.harmonics->get_amplitudes();
+    const auto& frequencies = winding.harmonics->get_frequencies();
+    if (amplitudes.size() != frequencies.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " lists " +
+                                    std::to_string(amplitudes.size()) + " amplitudes and " + std::to_string(frequencies.size()) + " frequencies");
+    }
+    for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (frequencies[harmonicIndex] <= 0 || amplitudes[harmonicIndex] == 0) {
+            continue;
+        }
+        winding.wire = Coil::resolve_wire(coil.get_functional_description()[windingIndex]);
+        winding.effectiveNumberLayers = calculate_winding_loss_harmonic_effective_number_layers(coil, windingIndex, winding.wire.value());
+        break;
+    }
+    return winding;
+}
+
+// Each harmonic's weight I_h^2 F_R(f_h) as calculate_winding_loss_harmonic_weight_factor computes it, with the material
+// and the conductor heights resolved once for all of the winding's frequencies.
+void weigh_winding_harmonics(const HarmonicSelectionWinding& winding, std::vector<std::pair<double, double>>& weightAndFrequency, double& total) {
+    const auto& amplitudes = winding.harmonics->get_amplitudes();
+    const auto& frequencies = winding.harmonics->get_frequencies();
+    const double temperature = defaults.ambientTemperature;
+    std::optional<WireMaterial> material;
+    double skinConductorHeight = 0;
+    double proximityConductorHeight = 0;
+    bool conductorHeightsResolved = false;
+    for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (frequencies[harmonicIndex] <= 0 || amplitudes[harmonicIndex] == 0) {
+            continue;  // DC is ohmic; a harmonic without current carries no loss
+        }
+        const Wire& wire = winding.wire.value();
+        const double frequency = frequencies[harmonicIndex];
+        // calculate_skin_factor and calculate_proximity_function each resolve the material and compute the skin depth,
+        // then their conductor height: the same steps, in that order, the material and the heights at the first frequency.
+        if (!material) {
+            material = wire.resolve_material();
+        }
+        double skinDepth = dowell_kernels::skin_depth_of_material(material.value(), frequency, temperature);
+        if (!conductorHeightsResolved) {
+            skinConductorHeight = dowell_kernels::skin_factor_conductor_height(wire);
+        }
+        double skinFactor = dowell_kernels::skin_factor_of_conductor(skinConductorHeight, skinDepth);
+        if (!conductorHeightsResolved) {
+            proximityConductorHeight = dowell_kernels::proximity_function_conductor_height(wire);
+            conductorHeightsResolved = true;
+        }
+        double proximityFunction = dowell_kernels::proximity_function_of_conductor(proximityConductorHeight, skinDepth);
+        double effectiveNumberLayers = winding.effectiveNumberLayers;
+        double factor = skinFactor + (effectiveNumberLayers * effectiveNumberLayers - 1) / 3 * proximityFunction;
+        if (!std::isfinite(factor) || factor < 0) {
+            throw NaNResultException("Winding-loss harmonic weight: F_R " + std::to_string(factor) + " at " + std::to_string(frequency) + " Hz");
+        }
+        double weight = amplitudes[harmonicIndex] * amplitudes[harmonicIndex] * factor;
+        weightAndFrequency.push_back({weight, frequency});
+        total += weight;
+    }
+}
+
+// Weighs one winding's harmonics and keeps them, heaviest first, until the rest carries at most the tolerance of its loss.
+void keep_winding_harmonics(const HarmonicSelectionWinding& winding, double tolerance, std::vector<double>& kept) {
+    std::vector<std::pair<double, double>> weightAndFrequency;
+    double total = 0;
+    weigh_winding_harmonics(winding, weightAndFrequency, total);
+    // Descending weight; equal weights by ascending frequency, so the selection does not depend on the list's order.
+    std::sort(weightAndFrequency.begin(), weightAndFrequency.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    double keptWeight = 0;
+    for (const auto& [weight, frequency] : weightAndFrequency) {
+        if (total - keptWeight <= tolerance * total) {
+            break;
+        }
+        keptWeight += weight;
+        if (std::none_of(kept.begin(), kept.end(), [&](double keptFrequency) { return is_same_harmonic_frequency(keptFrequency, frequency); })) {
+            kept.push_back(frequency);
+        }
+    }
+}
+
+// The selection's memo (per thread). The selection is a pure function of the tolerance and, per winding, of its
+// harmonics, its resolved wire and conductor material and its effective number of layers: the key holds all of them. It
+// reads no Settings, and weighs at a constant reference temperature. A design evaluated at several temperatures, or
+// several times by one loss solve, is selected once.
+struct HarmonicSelectionMemoWinding {
+    std::vector<double> amplitudes;
+    std::vector<double> frequencies;
+    bool weighed;
+    std::string wireKey;
+    std::string materialKey;
+    double effectiveNumberLayers;
+};
+struct HarmonicSelectionMemoEntry {
+    double tolerance;
+    std::vector<HarmonicSelectionMemoWinding> windings;
+    std::vector<double> kept;
+};
+
+bool harmonic_selection_memo_matches(const HarmonicSelectionMemoEntry& entry, double tolerance, const std::vector<HarmonicSelectionWinding>& windings) {
+    if (entry.tolerance != tolerance || entry.windings.size() != windings.size()) {
+        return false;
+    }
+    for (size_t windingIndex = 0; windingIndex < windings.size(); ++windingIndex) {
+        const auto& stored = entry.windings[windingIndex];
+        const auto& winding = windings[windingIndex];
+        if (stored.weighed != winding.wire.has_value()) {
+            return false;
+        }
+        if (stored.weighed && (stored.effectiveNumberLayers != winding.effectiveNumberLayers || stored.wireKey != winding.wireKey ||
+                               stored.materialKey != winding.materialKey)) {
+            return false;
+        }
+        if (stored.amplitudes != winding.harmonics->get_amplitudes() || stored.frequencies != winding.harmonics->get_frequencies()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+constexpr size_t harmonicSelectionMemoCapacity = 8;
+thread_local std::vector<HarmonicSelectionMemoEntry> harmonicSelectionMemo;
+
+}  // namespace
+
 std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double tolerance) {
     if (!std::isfinite(tolerance) || tolerance < 0 || tolerance >= 1) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Winding-loss harmonic selection: the tolerance is a loss share in [0, 1), got " + std::to_string(tolerance));
@@ -2851,61 +3009,52 @@ std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, cons
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: " + std::to_string(excitations.size()) +
                                     " excitations for a coil with " + std::to_string(numberWindings) + " windings");
     }
-    std::vector<double> kept;
-    for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
-        const auto& excitation = excitations[windingIndex];
-        const auto& current = mas_access::current_ref(excitation);
-        if (!current) {
-            throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current");
-        }
-        std::optional<Harmonics> computedHarmonics;
-        if (!mas_access::harmonics_ref(*current)) {
-            if (!mas_access::waveform_ref(*current)) {
-                throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current harmonics or waveform");
-            }
-            auto sampledWaveform = Inputs::calculate_sampled_waveform(current->get_waveform().value(), excitation.get_frequency());
-            computedHarmonics = Inputs::calculate_harmonics_data(current->get_waveform().value(), sampledWaveform, excitation.get_frequency());
-        }
-        const Harmonics& harmonics = computedHarmonics ? computedHarmonics.value() : mas_access::harmonics_ref(*current).value();
-        const auto& amplitudes = harmonics.get_amplitudes();
-        const auto& frequencies = harmonics.get_frequencies();
-        if (amplitudes.size() != frequencies.size()) {
-            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " lists " +
-                                        std::to_string(amplitudes.size()) + " amplitudes and " + std::to_string(frequencies.size()) + " frequencies");
-        }
-        std::vector<std::pair<double, double>> weightAndFrequency;
-        double total = 0;
-        std::optional<Wire> wire;
-        double effectiveNumberLayers = 0;
-        for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
-            if (frequencies[harmonicIndex] <= 0 || amplitudes[harmonicIndex] == 0) {
-                continue;  // DC is ohmic; a harmonic without current carries no loss
-            }
-            if (!wire) {
-                wire = Coil::resolve_wire(coil.get_functional_description()[windingIndex]);
-                effectiveNumberLayers = calculate_winding_loss_harmonic_effective_number_layers(coil, windingIndex, wire.value());
-            }
-            double weight = amplitudes[harmonicIndex] * amplitudes[harmonicIndex] *
-                            calculate_winding_loss_harmonic_weight_factor(wire.value(), effectiveNumberLayers, frequencies[harmonicIndex]);
-            weightAndFrequency.push_back({weight, frequencies[harmonicIndex]});
-            total += weight;
-        }
-        // Descending weight; equal weights by ascending frequency, so the selection does not depend on the list's order.
-        std::sort(weightAndFrequency.begin(), weightAndFrequency.end(), [](const auto& a, const auto& b) {
-            return a.first != b.first ? a.first > b.first : a.second < b.second;
-        });
-        double keptWeight = 0;
-        for (const auto& [weight, frequency] : weightAndFrequency) {
-            if (total - keptWeight <= tolerance * total) {
-                break;
-            }
-            keptWeight += weight;
-            if (std::none_of(kept.begin(), kept.end(), [&](double keptFrequency) { return is_same_harmonic_frequency(keptFrequency, frequency); })) {
-                kept.push_back(frequency);
+    // The memo's key: every winding resolved, its wire and material serialised. The selection resolves and weighs one
+    // winding after the other, so a weight that throws comes before a later winding's resolution error. When building
+    // the key throws, the selection runs unmemoised in that order, and throws (or returns) exactly as it always did.
+    std::vector<HarmonicSelectionWinding> windings;
+    bool keyed = true;
+    try {
+        windings.reserve(numberWindings);
+        for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+            windings.push_back(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex));
+            auto& winding = windings.back();
+            if (winding.wire) {
+                winding.wireKey = nlohmann::json(static_cast<const MAS::Wire&>(winding.wire.value())).dump();
+                winding.materialKey = nlohmann::json(winding.wire->resolve_material()).dump();
             }
         }
     }
+    catch (...) {
+        keyed = false;
+    }
+    if (!keyed) {
+        std::vector<double> kept;
+        for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+            keep_winding_harmonics(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex), tolerance, kept);
+        }
+        std::sort(kept.begin(), kept.end());
+        return kept;
+    }
+    for (const auto& entry : harmonicSelectionMemo) {
+        if (harmonic_selection_memo_matches(entry, tolerance, windings)) {
+            return entry.kept;
+        }
+    }
+    std::vector<double> kept;
+    for (const auto& winding : windings) {
+        keep_winding_harmonics(winding, tolerance, kept);
+    }
     std::sort(kept.begin(), kept.end());
+    HarmonicSelectionMemoEntry entry{tolerance, {}, kept};
+    for (const auto& winding : windings) {
+        entry.windings.push_back({winding.harmonics->get_amplitudes(), winding.harmonics->get_frequencies(), winding.wire.has_value(),
+                                  winding.wireKey, winding.materialKey, winding.effectiveNumberLayers});
+    }
+    if (harmonicSelectionMemo.size() >= harmonicSelectionMemoCapacity) {
+        harmonicSelectionMemo.erase(harmonicSelectionMemo.begin());
+    }
+    harmonicSelectionMemo.push_back(std::move(entry));
     return kept;
 }
 

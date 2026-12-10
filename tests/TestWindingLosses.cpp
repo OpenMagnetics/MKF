@@ -1,4 +1,5 @@
 #include <source_location>
+#include <thread>
 #include "support/Settings.h"
 #include "support/Painter.h"
 #include "physical_models/MagnetizingInductance.h"
@@ -7125,5 +7126,89 @@ TEST_CASE("Harmonic selection: the dropped harmonics carry at most the tolerance
     }
     CHECK_THROWS_AS(get_winding_loss_harmonic_frequencies(coil, operatingPoint, 1.0), InvalidInputException);
     CHECK_THROWS_AS(get_winding_loss_harmonic_frequencies(coil, operatingPoint, -1e-3), InvalidInputException);
+    settings.reset();
+}
+
+// ABT #2552 (P14 speed): get_winding_loss_harmonic_frequencies keeps its last answers per thread. It must answer a coil whose
+// wire or currents changed as a fresh computation does: checked against the same selection on a thread that has computed
+// nothing (an empty memo), right after this thread selected for the original coil. The premise: each change moves the
+// selection (asserted).
+TEST_CASE("Harmonic selection: the memo answers only the same wires, layers and currents", "[physical-model][winding-losses][abt-3279][abt-2552]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3279_llc600_E65_FS40.json");
+    std::ifstream file(path);
+    auto data = json::parse(file);
+    OpenMagnetics::Inputs inputs(data.at("inputs"), false);
+    OpenMagnetics::Magnetic magnetic(data.at("magnetic"));
+    const auto coil = magnetic.get_coil();
+    const auto operatingPoint = inputs.get_operating_point(0);
+    auto onFreshThread = [&](const OpenMagnetics::Coil& otherCoil, const OperatingPoint& otherOperatingPoint, double tolerance) {
+        std::vector<double> selection;
+        std::exception_ptr thrown;
+        std::thread([&] {
+            try {
+                selection = get_winding_loss_harmonic_frequencies(otherCoil, otherOperatingPoint, tolerance);
+            }
+            catch (...) {
+                thrown = std::current_exception();
+            }
+        }).join();
+        if (thrown) {
+            std::rethrow_exception(thrown);
+        }
+        return selection;
+    };
+
+    SECTION("another wire") {
+        bool premise = false;
+        for (double tolerance : {1e-3, 1e-2, 1e-1}) {
+            for (std::string wireName : {"Round 0.1 - Grade 1", "Round 2.50 - Grade 1"}) {
+                auto otherCoil = coil;
+                for (auto& winding : otherCoil.get_mutable_functional_description()) {
+                    winding.set_wire(wireName);
+                }
+                const auto fresh = onFreshThread(otherCoil, operatingPoint, tolerance);
+                const auto original = get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance);
+                if (fresh == original) {
+                    continue;
+                }
+                premise = true;
+                INFO("tolerance " << tolerance << ", " << wireName);
+                CHECK(original == onFreshThread(coil, operatingPoint, tolerance));
+                CHECK(get_winding_loss_harmonic_frequencies(otherCoil, operatingPoint, tolerance) == fresh);
+                // And back: the original coil's answer, not the other's.
+                CHECK(get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance) == original);
+            }
+        }
+        REQUIRE(premise);
+    }
+    SECTION("another current") {
+        const double tolerance = 1e-3;
+        const auto original = get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance);
+        REQUIRE(original == onFreshThread(coil, operatingPoint, tolerance));
+        // A harmonic of winding 1 the selection leaves out grows a thousandfold: it carries loss now.
+        auto otherOperatingPoint = operatingPoint;
+        auto& excitation = otherOperatingPoint.get_mutable_excitations_per_winding()[1];
+        auto current = excitation.get_current().value();
+        auto harmonics = current.get_harmonics().value();
+        std::optional<size_t> leftOut;
+        for (size_t index = 1; index < harmonics.get_amplitudes().size(); ++index) {
+            const double f = harmonics.get_frequencies()[index];
+            if (f > 0 && harmonics.get_amplitudes()[index] > 0 &&
+                std::none_of(original.begin(), original.end(), [&](double s) { return is_same_harmonic_frequency(s, f); })) {
+                leftOut = index;
+                break;
+            }
+        }
+        REQUIRE(leftOut);
+        harmonics.get_mutable_amplitudes()[leftOut.value()] *= 1000;
+        current.set_harmonics(harmonics);
+        excitation.set_current(current);
+        const auto fresh = onFreshThread(coil, otherOperatingPoint, tolerance);
+        REQUIRE(fresh != original);
+        CHECK(get_winding_loss_harmonic_frequencies(coil, otherOperatingPoint, tolerance) == fresh);
+        CHECK(get_winding_loss_harmonic_frequencies(coil, operatingPoint, tolerance) == original);
+    }
     settings.reset();
 }

@@ -1,5 +1,6 @@
 #include "physical_models/WindingSkinEffectLosses.h"
 #include "WindingProximityEffectLosses.h"
+#include "physical_models/WindingLossesDowellKernels.h"
 #include <magic_enum.hpp>
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/Resistivity.h"
@@ -2274,7 +2275,15 @@ double dowell_proximity_function(double h, double skinDepth) {
 
 double WindingProximityEffectLossesDowellModel::calculate_proximity_function(const Wire& wire, double frequency, double temperature) {
     double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
-    double D_prime = dowell_proximity_function(dowell_conductor_width_and_height(wire).second, skinDepth);
+    return dowell_kernels::proximity_function_of_conductor(dowell_kernels::proximity_function_conductor_height(wire), skinDepth);
+}
+
+double dowell_kernels::proximity_function_conductor_height(const Wire& wire) {
+    return dowell_conductor_width_and_height(wire).second;
+}
+
+double dowell_kernels::proximity_function_of_conductor(double conductorHeight, double skinDepth) {
+    double D_prime = dowell_proximity_function(conductorHeight, skinDepth);
     if (std::isnan(D_prime)) {
         throw NaNResultException("NaN found in Dowell's proximity function");
     }

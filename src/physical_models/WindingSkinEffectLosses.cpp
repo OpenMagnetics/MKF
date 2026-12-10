@@ -2,6 +2,7 @@
 #include <map>
 #include <tuple>
 #include "physical_models/WindingSkinEffectLosses.h"
+#include "physical_models/WindingLossesDowellKernels.h"
 #include "support/MasAccess.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/MagneticField.h"
@@ -145,8 +146,7 @@ std::shared_ptr<WindingSkinEffectLossesModel> WindingSkinEffectLosses::get_model
 }
 
 double WindingSkinEffectLosses::calculate_skin_depth(WireMaterialDataOrNameUnion material, double frequency, double temperature) {
-    // Read in place (a material record) or found by name; the constants once per process (they are constants).
-    static const Constants constants;
+    // Read in place (a material record) or found by name.
     std::optional<WireMaterial> resolvedWireMaterial;
     const WireMaterial* wireMaterialPointer;
     if (std::holds_alternative<WireMaterial>(material)) {
@@ -160,7 +160,12 @@ double WindingSkinEffectLosses::calculate_skin_depth(WireMaterialDataOrNameUnion
         resolvedWireMaterial.emplace();
         wireMaterialPointer = &resolvedWireMaterial.value();
     }
-    const WireMaterial& wireMaterial = *wireMaterialPointer;
+    return dowell_kernels::skin_depth_of_material(*wireMaterialPointer, frequency, temperature);
+};
+
+double dowell_kernels::skin_depth_of_material(const WireMaterial& wireMaterial, double frequency, double temperature) {
+    // The constants once per process (they are constants).
+    static const Constants constants;
     auto& resistivityModel = get_cached_resistivity_model(); // PERF-003: cached
     auto resistivity = (*resistivityModel).get_resistivity(wireMaterial, temperature);
 
@@ -1104,6 +1109,10 @@ double WindingSkinEffectLossesKutkutModel::calculate_turn_losses(const Wire& wir
 // ============================================================================
 double WindingSkinEffectLossesDowellModel::calculate_skin_factor(const Wire& wire, double frequency, double temperature) {
     double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
+    return dowell_kernels::skin_factor_of_conductor(dowell_kernels::skin_factor_conductor_height(wire), skinDepth);
+}
+
+double dowell_kernels::skin_factor_conductor_height(const Wire& wire) {
     double conductorHeight;
 
     if (wire.get_type() == WireType::PLANAR || wire.get_type() == WireType::RECTANGULAR || wire.get_type() == WireType::FOIL) {
@@ -1121,7 +1130,10 @@ double WindingSkinEffectLossesDowellModel::calculate_skin_factor(const Wire& wir
     else {
         throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Unknown type of wire");
     }
+    return conductorHeight;
+}
 
+double dowell_kernels::skin_factor_of_conductor(double conductorHeight, double skinDepth) {
     double zeta = conductorHeight / skinDepth;
     if (zeta < 1e-10) return 1.0;
 
