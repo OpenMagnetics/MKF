@@ -4516,6 +4516,24 @@ static double record_switching_frequency(const std::vector<double>& time, const 
     return std::round(cycleRate / frequency) * frequency;
 }
 
+// Whether the harmonics of a waveform that calculate_sampled_waveform has just accepted (at least 2 points, a time axis
+// as long as the data, spanning one period of a positive, finite frequency) can raise nothing: they are the exact Fourier
+// coefficients of its knots when it has a time axis and fewer points than the sampler's grid (neither samples nor denser
+// than the grid), and those raise only for a value or an instant that is not finite or for time going back.
+static bool harmonics_of_accepted_waveform_cannot_raise(const Waveform& waveform, size_t numberPointsSampledWaveforms) {
+    const auto& time = mas_access::time_ref(waveform);
+    const auto& data = waveform.get_data();
+    if (!time || data.size() >= numberPointsSampledWaveforms || time->size() != data.size()) {
+        return false;
+    }
+    for (size_t index = 0; index < data.size(); ++index) {
+        if (!std::isfinite((*time)[index]) || !std::isfinite(data[index]) || (index > 0 && (*time)[index] < (*time)[index - 1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 double Inputs::get_magnetic_flux_density_peak(const OperatingPointExcitation& excitation, double switchingFrequency) {
     const auto& magneticFluxDensity = mas_access::magnetic_flux_density_ref(excitation).value();
 
@@ -4525,8 +4543,14 @@ double Inputs::get_magnetic_flux_density_peak(const OperatingPointExcitation& ex
     if (!harmonicsField && mas_access::waveform_ref(magneticFluxDensity)) {
         const auto& magneticFluxDensityWaveform = mas_access::waveform_ref(magneticFluxDensity).value();
         auto sampledWaveform = Inputs::calculate_sampled_waveform(magneticFluxDensityWaveform, excitation.get_frequency());
-        // Harmonic k at k times the excitation frequency, as every other MKF harmonics list (ABT #1880).
-        waveformHarmonics = calculate_harmonics_data(magneticFluxDensityWaveform, sampledWaveform, excitation.get_frequency());
+        // Harmonic k at k times the excitation frequency, as every other MKF harmonics list (ABT #1880), so the first is
+        // at the excitation frequency itself: asked at that frequency (a switching cycle of a line-cycle record, priced
+        // at its own frequency) the search below never reads them and the answer is the processed peak. The waveform's
+        // checks ran in its sampling above; the harmonics are computed whenever computing them could still raise.
+        if (switchingFrequency != excitation.get_frequency() ||
+            !harmonics_of_accepted_waveform_cannot_raise(magneticFluxDensityWaveform, settings.get_inputs_number_points_sampled_waveforms())) {
+            waveformHarmonics = calculate_harmonics_data(magneticFluxDensityWaveform, sampledWaveform, excitation.get_frequency());
+        }
     }
     const Harmonics* harmonicsRead = harmonicsField ? &harmonicsField.value() : (waveformHarmonics ? &waveformHarmonics.value() : nullptr);
 
