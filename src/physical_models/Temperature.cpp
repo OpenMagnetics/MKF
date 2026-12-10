@@ -222,8 +222,11 @@ double Temperature::getCoreThermalConductivity() const {
     // ABT #1753: the one core-material resolver — the MAS value, or a WARNING-flagged estimate from
     // the sourced materials of the same class, family, or all of MAS. No per-composition constants
     // and no configured default: those were numbers nobody could trace to a datasheet.
-    auto coreMaterial = Core(_magnetic.get_core()).resolve_material();
-    return resolve_core_material_heat_conductivity(coreMaterial).value;
+    if (!_coreThermalConductivity) {
+        auto coreMaterial = Core(_magnetic.get_core()).resolve_material();
+        _coreThermalConductivity = resolve_core_material_heat_conductivity(coreMaterial).value;
+    }
+    return _coreThermalConductivity.value();
 }
 
 double Temperature::getBobbinThermalConductivity() const {

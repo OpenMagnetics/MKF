@@ -73,6 +73,9 @@ MKF_MAS_OPTIONAL_REF(Coil, sections_description, std::optional<std::vector<MAS::
 
 MKF_MAS_OPTIONAL_REF(FieldPoint, label, std::optional<std::string>)
 
+MKF_MAS_OPTIONAL_REF(CoreMaterial, provenance, std::optional<std::vector<MAS::Provenance>>)
+MKF_MAS_OPTIONAL_REF(Provenance, fields, std::optional<std::vector<std::string>>)
+
 } // namespace OpenMagnetics::mas_access
 
 #undef MKF_MAS_OPTIONAL_REF

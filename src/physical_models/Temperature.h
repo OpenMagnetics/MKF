@@ -519,6 +519,9 @@ private:
      * the MAS value, or a flagged class/family/all-sourced estimate (absence never throws).
      */
     double getCoreThermalConductivity() const;
+    // getCoreThermalConductivity's answer, resolved at its first call: the node and connection builders of one network
+    // all ask for it, and nothing in the network changes the core.
+    mutable std::optional<double> _coreThermalConductivity;
     
     /**
      * @brief Get bobbin thermal conductivity from bobbin material data
