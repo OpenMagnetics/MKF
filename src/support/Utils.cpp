@@ -15,6 +15,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <set>
 #include <atomic>
 #include <math.h>
 #include <cmath>
@@ -2935,7 +2936,9 @@ void weigh_winding_harmonics(const HarmonicSelectionWinding& winding, std::vecto
 }
 
 // Weighs one winding's harmonics and keeps them, heaviest first, until the rest carries at most the tolerance of its loss.
-void keep_winding_harmonics(const HarmonicSelectionWinding& winding, double tolerance, std::vector<double>& kept) {
+// keptSorted holds kept's values: a frequency matches a kept one only within harmonicFrequencyMatchRelativeTolerance of it,
+// so only the kept frequencies in a window a little wider than that are tested, with is_same_harmonic_frequency itself.
+void keep_winding_harmonics(const HarmonicSelectionWinding& winding, double tolerance, std::vector<double>& kept, std::multiset<double>& keptSorted) {
     std::vector<std::pair<double, double>> weightAndFrequency;
     double total = 0;
     weigh_winding_harmonics(winding, weightAndFrequency, total);
@@ -2949,8 +2952,20 @@ void keep_winding_harmonics(const HarmonicSelectionWinding& winding, double tole
             break;
         }
         keptWeight += weight;
-        if (std::none_of(kept.begin(), kept.end(), [&](double keptFrequency) { return is_same_harmonic_frequency(keptFrequency, frequency); })) {
+        // Every weighed frequency is positive. is_same_harmonic_frequency(k, f) needs |k - f| <= 1e-9 max(k, f), so k lies in
+        // [f (1 - 1e-9), f / (1 - 1e-9)], inside the window [f (1 - 4e-9), f (1 + 4e-9)] searched here.
+        static_assert(harmonicFrequencyMatchRelativeTolerance <= 1e-9);
+        bool matchesKept = false;
+        for (auto candidate = keptSorted.lower_bound(frequency * (1 - 4 * harmonicFrequencyMatchRelativeTolerance));
+             candidate != keptSorted.end() && *candidate <= frequency * (1 + 4 * harmonicFrequencyMatchRelativeTolerance); ++candidate) {
+            if (is_same_harmonic_frequency(*candidate, frequency)) {
+                matchesKept = true;
+                break;
+            }
+        }
+        if (!matchesKept) {
             kept.push_back(frequency);
+            keptSorted.insert(frequency);
         }
     }
 }
@@ -3030,8 +3045,9 @@ std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, cons
     }
     if (!keyed) {
         std::vector<double> kept;
+        std::multiset<double> keptSorted;
         for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
-            keep_winding_harmonics(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex), tolerance, kept);
+            keep_winding_harmonics(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex), tolerance, kept, keptSorted);
         }
         std::sort(kept.begin(), kept.end());
         return kept;
@@ -3042,8 +3058,9 @@ std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, cons
         }
     }
     std::vector<double> kept;
+    std::multiset<double> keptSorted;
     for (const auto& winding : windings) {
-        keep_winding_harmonics(winding, tolerance, kept);
+        keep_winding_harmonics(winding, tolerance, kept, keptSorted);
     }
     std::sort(kept.begin(), kept.end());
     HarmonicSelectionMemoEntry entry{tolerance, {}, kept};

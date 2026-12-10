@@ -2066,11 +2066,16 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     else {
         auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
+        // MAS::Field has no move constructor (a copy of every mesh point per harmonic, and of every field held so far
+        // on each reallocation): each harmonic's points are swapped into a field already in place.
+        inducingFields.reserve(aux.fieldPerHarmonic.size());
         for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
             if (_bandedSplit && !in_banded_pass(aux.fieldPerHarmonic[auxIndex].get_frequency())) {
                 continue;
             }
-            inducingFields.push_back(std::move(aux.fieldPerHarmonic[auxIndex]));
+            inducingFields.emplace_back();
+            inducingFields.back().set_frequency(aux.fieldPerHarmonic[auxIndex].get_frequency());
+            inducingFields.back().get_mutable_data().swap(aux.fieldPerHarmonic[auxIndex].get_mutable_data());
             currentPhasePerHarmonicPerWinding.push_back(std::move(aux.currentPhasePerHarmonicPerWinding.at(auxIndex)));
             gaugePhasePerHarmonic.push_back(aux.gaugePhasePerHarmonic.at(auxIndex));
             meshAmplitudePerHarmonicPerWinding.push_back(std::move(aux.amplitudePerHarmonicPerWinding.at(auxIndex)));

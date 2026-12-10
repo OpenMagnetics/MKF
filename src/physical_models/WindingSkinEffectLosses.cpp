@@ -228,18 +228,26 @@ std::pair<double, std::vector<std::pair<double, double>>> WindingSkinEffectLosse
 
 // ABT #1314: the share of each harmonic of its winding's current that the strand of `turnIndex` carries, |I_strand,h| /
 // |I_winding,h|, from the parallel current split. Harmonic 0 (DC) and harmonics without current keep the DC divider.
+// splitIndexPerFrequency: the split's frequency_index of each harmonic frequency already searched by this call of
+// calculate_skin_effect_losses (one split), searched once per distinct frequency value instead of once per turn.
 static std::vector<double> split_current_divider_per_harmonic(const ParallelCurrentSplit& split, size_t turnIndex, size_t windingIndex,
-                                                              const SignalDescriptor& current, double dcDivider) {
-    if (!current.get_harmonics()) {
+                                                              const SignalDescriptor& current, double dcDivider,
+                                                              std::map<double, size_t>& splitIndexPerFrequency) {
+    if (!mas_access::harmonics_ref(current)) {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Skin effect losses: current is missing harmonics");
     }
-    const auto harmonics = current.get_harmonics().value();
+    const auto& harmonics = mas_access::harmonics_ref(current).value();
     std::vector<double> divider(harmonics.get_amplitudes().size(), dcDivider);
     for (size_t harmonicIndex = 1; harmonicIndex < divider.size(); ++harmonicIndex) {
         if (harmonics.get_amplitudes()[harmonicIndex] == 0) {
             continue;
         }
-        const size_t splitIndex = split.frequency_index(harmonics.get_frequencies()[harmonicIndex]);
+        const double harmonicFrequency = harmonics.get_frequencies()[harmonicIndex];
+        auto foundSplitIndex = splitIndexPerFrequency.find(harmonicFrequency);
+        if (foundSplitIndex == splitIndexPerFrequency.end()) {
+            foundSplitIndex = splitIndexPerFrequency.emplace(harmonicFrequency, split.frequency_index(harmonicFrequency)).first;
+        }
+        const size_t splitIndex = foundSplitIndex->second;
         if (split.zeroHarmonicPerWindingPerFrequency.at(splitIndex).at(windingIndex)) {
             // ABT #1880: zero both in the list and in the waveform. The split carries the zero phasor: so does the strand.
             divider[harmonicIndex] = 0;
@@ -288,6 +296,8 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     }
     // The wire of each winding, resolved at its first turn.
     std::vector<std::optional<Wire>> wirePerWinding;
+    // The parallel current split's index of each harmonic frequency, searched once (split_current_divider_per_harmonic).
+    std::map<double, size_t> splitIndexPerFrequency;
 
     auto windingLossesPerTurn = windingLossesOutput.get_winding_losses_per_turn().value();
 
@@ -353,7 +363,8 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
 
         std::optional<std::vector<double>> splitDivider;
         if (parallelCurrentSplit && coil.get_number_parallels(windingIndex) > 1) {
-            splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnIndex, windingIndex, current, currentDividerPerTurn[turnIndex]);
+            splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnIndex, windingIndex, current, currentDividerPerTurn[turnIndex],
+                                                              splitIndexPerFrequency);
         }
         // The losses per meter of a turn depend only on its winding (wire, current, model) and its current divider:
         // the turns of a winding that share a divider (every turn of a single-strand winding) are evaluated once.
@@ -431,7 +442,7 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
             std::optional<std::vector<double>> splitDivider;
             if (parallelCurrentSplit && coil.get_number_parallels(windingIndex) > 1) {
                 splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnPerParallel.at({windingIndex, int64_t(parallelIndex)}), windingIndex,
-                                                                  current, dividerFound->second);
+                                                                  current, dividerFound->second, splitIndexPerFrequency);
             }
             auto lossesPerMeterPerHarmonic = calculate_skin_effect_losses_per_meter(coil.resolve_wire(windingIndex), current, temperature, dividerFound->second, modelOverrideForWinding(windingIndex),
                                                                                     splitDivider ? &splitDivider.value() : nullptr).second;

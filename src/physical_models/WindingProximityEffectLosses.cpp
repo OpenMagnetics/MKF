@@ -531,17 +531,18 @@ std::pair<double, std::vector<std::pair<double, double>>> WindingProximityEffect
     return {totalProximityEffectLossesPerMeter, lossesPerHarmonic};
 }
 
-WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, WindingWindowMagneticStrengthFieldPhasorOutput windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+// The coil, the losses so far and the field are read in place: the field holds every harmonic's field at every turn point.
+WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses(const Coil& coil, double temperature, const WindingLossesOutput& windingLossesOutput, const WindingWindowMagneticStrengthFieldPhasorOutput& windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
     return calculate_proximity_effect_losses_impl(coil, temperature, windingLossesOutput, windingWindowMagneticStrengthFieldOutput.get_field_per_frequency(),
-                                                  windingWindowMagneticStrengthFieldOutput.get_quadrature_field_per_frequency(), modelOverride, modelPerWireType, parallelCurrentSplit);
+                                                  &windingWindowMagneticStrengthFieldOutput.get_quadrature_field_per_frequency(), modelOverride, modelPerWireType, parallelCurrentSplit);
 }
 
-WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, WindingWindowMagneticStrengthFieldOutput windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses(const Coil& coil, double temperature, const WindingLossesOutput& windingLossesOutput, const WindingWindowMagneticStrengthFieldOutput& windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
     return calculate_proximity_effect_losses_impl(coil, temperature, windingLossesOutput, windingWindowMagneticStrengthFieldOutput.get_field_per_frequency(),
-                                                  std::nullopt, modelOverride, modelPerWireType, parallelCurrentSplit);
+                                                  nullptr, modelOverride, modelPerWireType, parallelCurrentSplit);
 }
 
-WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses_impl(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, const std::vector<ComplexField>& fieldPerFrequency, const std::optional<std::vector<ComplexField>>& quadratureFieldPerFrequency, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_losses_impl(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, const std::vector<ComplexField>& fieldPerFrequency, const std::vector<ComplexField>* quadratureFieldPerFrequency, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
     if (quadratureFieldPerFrequency && quadratureFieldPerFrequency->size() != fieldPerFrequency.size()) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Proximity losses: " + std::to_string(fieldPerFrequency.size()) + " in-phase harmonic fields but " +
                                     std::to_string(quadratureFieldPerFrequency->size()) + " quadrature harmonic fields");
@@ -657,7 +658,7 @@ WindingLossesOutput WindingProximityEffectLosses::calculate_proximity_effect_los
             auto& fieldPerHarmonic = fieldPerFrequency[fieldIndex];
             const std::vector<ComplexFieldPoint>* quadratureHarmonicData = nullptr;
             if (quadratureFieldPerFrequency) {
-                quadratureHarmonicData = &quadratureFieldPerFrequency.value()[fieldIndex].get_data();
+                quadratureHarmonicData = &(*quadratureFieldPerFrequency)[fieldIndex].get_data();
                 if (quadratureHarmonicData->size() != fieldPerHarmonic.get_data().size()) {
                     throw InvalidInputException(ErrorCode::INVALID_INPUT, "Proximity losses: the quadrature field has " + std::to_string(quadratureHarmonicData->size()) +
                                                 " points where the in-phase field has " + std::to_string(fieldPerHarmonic.get_data().size()));
