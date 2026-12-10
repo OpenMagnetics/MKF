@@ -144,6 +144,12 @@ class BHLoopRoshenModel : public BHLoopModel {
                                                     double temperature,
                                                     std::optional<double> magneticFluxDensityPeak,
                                                     std::optional<double> magneticFieldStrengthPeak);
+    // The first two points of get_hysteresis_loop(coreMaterial, temperature, nullopt, magneticFieldStrengthPeak)'s upper
+    // path, the only ones get_amplitude_permeability reads, computed as the loop computes them (the same field points,
+    // the same branch values and the same shift), without the rest of the loop. Empty when the path has fewer than two.
+    std::optional<std::array<std::pair<double, double>, 2>> get_hysteresis_loop_upper_path_start(const CoreMaterial& coreMaterial,
+                                                                                                 double temperature,
+                                                                                                 double magneticFieldStrengthPeak);
     // B on the major loop's upper or lower branch at field H (Roshen's two half-loop hyperbolas,
     // parameters from get_major_loop_parameters)
     static double major_loop_flux_density(double magneticFieldStrength, bool upper, double coerciveForce,
