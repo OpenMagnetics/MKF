@@ -1189,7 +1189,7 @@ CoilAlignment Coil::get_turns_alignment(std::optional<std::string> sectionName) 
 WindingOrder Coil::get_winding_order(const std::string& sectionName) const {
     // Per-section override wins.
     if (mas_access::sections_description_ref(*this)) {
-        auto sections = get_sections_description().value();
+        const auto& sections = mas_access::sections_description_ref(*this).value();
         for (const auto& section : sections) {
             if (section.get_name() == sectionName) {
                 if (section.get_winding_order()) {
@@ -1202,7 +1202,7 @@ WindingOrder Coil::get_winding_order(const std::string& sectionName) const {
 
     // Else the bobbin winding window's default.
     if (std::holds_alternative<Bobbin>(get_bobbin())) {
-        auto bobbin = std::get<Bobbin>(get_bobbin());
+        const auto& bobbin = std::get<Bobbin>(get_bobbin());
         if (bobbin.get_processed_description()) {
             auto windingWindows = bobbin.get_processed_description().value().get_winding_windows();
             if (windingWindows.size() > 0 && windingWindows[0].get_winding_order()) {
@@ -18006,8 +18006,9 @@ const std::vector<Section> Coil::get_sections_by_winding(std::string windingName
 }
 
 const Section Coil::get_section_by_name(std::string name) const {
-    auto sections = get_sections_description().value();
-    for (auto & section : sections) {
+    // Read in place (the generated getter copies every section); a missing description throws as .value() did.
+    const auto& sections = mas_access::sections_description_ref(*this).value();
+    for (const auto& section : sections) {
         if (section.get_name() == name) {
             return section;
         }
@@ -18016,8 +18017,8 @@ const Section Coil::get_section_by_name(std::string name) const {
 }
 
 const Layer Coil::get_layer_by_name(const std::string& name) const {
-    // One copy of the layers (the generated getter returns them by value), not two.
-    const auto layersDescription = get_layers_description();
+    // Read in place: the generated getter returns the layers by value.
+    const auto& layersDescription = mas_access::layers_description_ref(*this);
     if (!layersDescription) {
         throw CoilNotProcessedException("Coil is missing layers description");
     }
