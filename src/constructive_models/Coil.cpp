@@ -2257,7 +2257,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     // ABT #1487: every call re-derives the outside links, so only the last layout's overflows stand
     // (records starts empty).
     std::vector<ConnectionReservedSpace> spaces;
-    if (!get_layers_description() || !get_sections_description() || !get_turns_description()) {
+    if (!mas_access::layers_description_ref(*this) || !mas_access::sections_description_ref(*this) || !mas_access::turns_description_ref(*this)) {
         return spaces;
     }
     auto bobbin = resolve_bobbin();
@@ -9891,7 +9891,7 @@ std::map<std::string, std::pair<double, double>> Coil::compute_u_landing_extra_d
     if (!std::getenv("MKF_NO_SPREAD_ALL")) {
         return extraDepths;
     }
-    if (!get_layers_description() || !get_turns_description()) {
+    if (!mas_access::layers_description_ref(*this) || !mas_access::turns_description_ref(*this)) {
         return extraDepths;
     }
     auto bobbin = resolve_bobbin();
@@ -11650,8 +11650,8 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
 void Coil::fund_terminal_bends_against_sibling_wraps() {
     // A terminal bend is a connection lead's: a coil wound without lead planning has none to fund (as
     // charge_tangent_departures charges none).
-    if (!settings.get_coil_use_real_winding_geometry() || !_connectionLeadPlanning || !get_turns_description() ||
-        !get_layers_description()) {
+    if (!settings.get_coil_use_real_winding_geometry() || !_connectionLeadPlanning || !mas_access::turns_description_ref(*this) ||
+        !mas_access::layers_description_ref(*this)) {
         return;
     }
     if (resolve_bobbin().get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
@@ -11822,7 +11822,7 @@ void Coil::fund_bundles_against_sibling_wraps(std::vector<Turn>& turns, std::vec
 // ABT #2289: reported as a warning, not refused (Alf, 2026-11-06: "Warn in MKF, keep going"); the
 // layout is kept as it is.
 void Coil::warn_about_radial_steps_closer_than_the_wire_to_sibling_wraps() {
-    if (!settings.get_coil_use_real_winding_geometry() || !get_turns_description() || !get_layers_description()) {
+    if (!settings.get_coil_use_real_winding_geometry() || !mas_access::turns_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
         return;
     }
     if (resolve_bobbin().get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
@@ -12381,7 +12381,7 @@ void Coil::refuse_foil_ends_without_lead_conductor() {
 
 void Coil::charge_tangent_departures() {
     // A tangent departure is a connection lead: a coil wound without lead planning charges none.
-    if (!settings.get_coil_use_real_winding_geometry() || !_connectionLeadPlanning || !get_turns_description()) {
+    if (!settings.get_coil_use_real_winding_geometry() || !_connectionLeadPlanning || !mas_access::turns_description_ref(*this)) {
         return;
     }
     std::vector<ConnectionRoute> routes;
@@ -12459,7 +12459,7 @@ void Coil::recharge_turns_moved_since(std::vector<Turn>& turns, const std::vecto
 }
 
 void Coil::align_blocked_layer_turns() {
-    if (!get_layers_description() || !get_turns_description()) {
+    if (!mas_access::layers_description_ref(*this) || !mas_access::turns_description_ref(*this)) {
         return;
     }
     const bool realWinding = settings.get_coil_use_real_winding_geometry();
@@ -13620,7 +13620,7 @@ bool Coil::are_insulation_layers_inside_winding_window() {
 
 std::map<std::string, uint64_t> Coil::align_blocked_ring_turns(bool forceSpreadBaseline) {
     std::map<std::string, uint64_t> ringDeficitSlots;
-    if (!get_turns_description() || !get_layers_description()) {
+    if (!mas_access::turns_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
         return ringDeficitSlots;
     }
     auto bobbin = resolve_bobbin();
@@ -14493,7 +14493,7 @@ std::map<std::string, uint64_t> Coil::align_blocked_ring_turns(bool forceSpreadB
 }
 
 void Coil::apply_connection_reserved_space() {
-    if (!get_sections_description() || !get_layers_description()) {
+    if (!mas_access::sections_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
         return;
     }
     // ABT #187: this function's height/area math is rectangular. Toroidal (round-window) coils
@@ -14828,7 +14828,7 @@ void Coil::rebuild_layers_description_from_turns() {
     }
     // The turns are the coil's own: the frame round trip above must leave them exactly as given.
     set_turns_description(turns);
-    if (!built || !get_layers_description()) {
+    if (!built || !mas_access::layers_description_ref(*this)) {
         throw CoilException(ErrorCode::COIL_WINDING_ERROR,
             "The winder built no layers from the sections of this coil, so the layers its turns name cannot be rebuilt");
     }
@@ -14956,7 +14956,7 @@ void Coil::generate_toroidal_additional_coordinates() {
     if (!settings.get_coil_include_additional_coordinates()) {
         return;
     }
-    if (!get_turns_description() || !get_layers_description()) {
+    if (!mas_access::turns_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
         return;
     }
     auto bobbin = resolve_bobbin();
@@ -15480,7 +15480,7 @@ bool Coil::wind_at_current_footprints(std::vector<double> proportionPerWinding, 
         // Keep what this wind's own fit checks found, and measure the worst turn past the window
         // (how far, which way) on the layout as laid out.
         std::string ownCheck = _lastFitFailure != fitFailureBefore ? "; " + _lastFitFailure : std::string();
-        if (get_turns_description() && !are_turns_inside_winding_window() &&
+        if (mas_access::turns_description_ref(*this) && !are_turns_inside_winding_window() &&
             ownCheck.find(_lastFitFailure) == std::string::npos) {
             ownCheck += "; " + _lastFitFailure;
         }
@@ -15491,10 +15491,10 @@ bool Coil::wind_at_current_footprints(std::vector<double> proportionPerWinding, 
     }
     // ABT #1174: record the lead-sleeve decision on the connections, where MAS carries it, once
     // the wind has placed the margins the decision depends on.
-    if (get_turns_description() && _inputs && _inputs->has_insulation_coordination_requirements()) {
+    if (mas_access::turns_description_ref(*this) && _inputs && _inputs->has_insulation_coordination_requirements()) {
         assign_lead_sleeves();
     }
-    if (!ok && !get_turns_description()) {
+    if (!ok && !mas_access::turns_description_ref(*this)) {
         // ABT #930: a wind that produces NO turns at all is the one failure the caller cannot
         // diagnose from the result — there is nothing to inspect. wind()'s bool is discarded by
         // magnetic_autocomplete (and by the Impedance / StrayCapacitance scoring paths), so the
@@ -15875,7 +15875,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // repetitions changed), plan_section_group re-maps the ordinals so every section gets ITS
     // OWN winding's margin instead of whatever sat at that position in the previous layout.
     if (_marginsPerSection.empty() && !_marginsExplicitlyCleared &&
-        settings.get_coil_allow_margin_tape() && get_sections_description()) {
+        settings.get_coil_allow_margin_tape() && mas_access::sections_description_ref(*this)) {
         auto sectionsWithMargins = get_sections_description().value();
         std::vector<std::vector<double>> recoveredMargins;
         std::vector<std::string> recoveredWindings;
@@ -15993,7 +15993,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                 }
             }
 
-            if (tryRewind && (!are_sections_and_layers_fitting() || !get_turns_description())) {
+            if (tryRewind && (!are_sections_and_layers_fitting() || !mas_access::turns_description_ref(*this))) {
                 logEntry("Trying to rewind", "Coil", 2);
                 try_rewind();
             }
@@ -16007,7 +16007,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // keep_stored_section_heights grew past the window -- its crossings need more height than its
     // neighbours could give -- is laid out for real all the same, so the customer sees the real
     // layout overflow. wind() still returns false and names the overflow (_storedHeightOverflows).
-    if (!result && settings.get_coil_use_real_winding_geometry() && get_turns_description() &&
+    if (!result && settings.get_coil_use_real_winding_geometry() && mas_access::turns_description_ref(*this) &&
         !_storedHeightOverflows.empty()) {
         result = true;
     }
@@ -16141,7 +16141,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                     delimit_and_compact();
                 }
             }
-            if (!crossingSettled && get_layers_description() && get_turns_description()) {
+            if (!crossingSettled && mas_access::layers_description_ref(*this) && mas_access::turns_description_ref(*this)) {
                 const std::string why = crossingDivergence();
                 if (!why.empty()) {
                     throw CoilException(
@@ -16154,7 +16154,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             }
         }
     }
-    if (settings.get_coil_use_real_winding_geometry() && !_connectionLeadPlanning && get_turns_description()) {
+    if (settings.get_coil_use_real_winding_geometry() && !_connectionLeadPlanning && mas_access::turns_description_ref(*this)) {
         // The real geometry's layout laws that do not depend on any lead (ABT #1424 bundle order at
         // every layer turnaround, ABT #1401 helical pitch at the final radius, the radial steps
         // against sibling wraps, ABT #2091 recharge of moved turns) all live in
@@ -16324,7 +16324,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                 // or a turn outside the window. When an interior section ended below the whole
                 // layers the later ones can hold, let it take more of its own and settle again
                 // (redistribute_section_turns_for_blocking). Once per wind.
-                if (!_redistributeToWholeLayersOnOverflow && get_turns_description()) {
+                if (!_redistributeToWholeLayersOnOverflow && mas_access::turns_description_ref(*this)) {
                     const std::string fitFailureBefore = _lastFitFailure;
                     const bool overflows = !are_sections_and_layers_fitting() || !are_turns_inside_winding_window();
                     _lastFitFailure = fitFailureBefore;
@@ -16383,7 +16383,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
         // The blocking fixpoint shares the station raise (a spill needs a station, a station can
         // spill): when the budget runs out with the layout still growing it is the same divergence
         // as above, and the last state is not a layout anybody may consume.
-        if (!blockingConverged && get_layers_description() && get_turns_description()) {
+        if (!blockingConverged && mas_access::layers_description_ref(*this) && mas_access::turns_description_ref(*this)) {
             const std::string why = crossingDivergence();
             if (!why.empty()) {
                 throw CoilException(
@@ -16428,7 +16428,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
         // An entrance-edge flip (ABT #616: a winding's entrance moves to the other window edge, and
         // every one of its rows with it) is a different geometry, not a deeper one; as in the
         // fixpoint above the reservations restart from that geometry's measurement, at most twice.
-        if (get_turns_description() && get_layers_description() &&
+        if (mas_access::turns_description_ref(*this) && mas_access::layers_description_ref(*this) &&
             resolve_bobbin().get_winding_window_shape() != WindingWindowShape::ROUND) {
             std::map<std::string, std::pair<double, double>> seedDepths;
             auto seedSlots = compute_connection_blocked_slots_per_layer(&seedDepths);
@@ -16486,7 +16486,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                     if (mas_access::layers_description_ref(*this)) {
                         wind_by_turns();
                     }
-                    if (!get_layers_description() || !get_turns_description()) {
+                    if (!mas_access::layers_description_ref(*this) || !mas_access::turns_description_ref(*this)) {
                         throw CoilException(
                             ErrorCode::COIL_WINDING_ERROR,
                             "Real winding: the sections refilled at the capacity their real connection corridors "
@@ -16851,7 +16851,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             // (T 12.7/7.9/12.7, 20 + 20 turns x 2 of 0.541 mm, interleaved: the same three one-slot
             // deficits on the last four re-winds, shipped with two turns 0.227 mm apart and two
             // single-turn rings outside their sector). Refuse it instead of returning it.
-            if (!toroidalBlockingSettled && get_turns_description()) {
+            if (!toroidalBlockingSettled && mas_access::turns_description_ref(*this)) {
                 auto unresolvedDeficits = align_blocked_ring_turns();
                 std::string unresolved;
                 for (const auto& [ringName, deficitSlots] : unresolvedDeficits) {
@@ -16906,7 +16906,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                     auto turnsBeforeSettle = get_turns_description();
                     align_blocked_ring_turns();
                     bool settleMoved = false;
-                    if (get_turns_description() && turnsBeforeSettle) {
+                    if (mas_access::turns_description_ref(*this) && turnsBeforeSettle) {
                         const auto& before = turnsBeforeSettle.value();
                         const auto after = get_turns_description().value();
                         settleMoved = before.size() != after.size();
@@ -17025,7 +17025,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
 // look ahead. Ideal winding is untouched -- it places exactly N stations with no endings, so the
 // names stay turn 0..N-1.
 void Coil::name_turns_by_beginning() {
-    if (!settings.get_coil_use_real_winding_geometry() || !get_turns_description()) {
+    if (!settings.get_coil_use_real_winding_geometry() || !mas_access::turns_description_ref(*this)) {
         return;
     }
     auto turns = get_turns_description().value();
@@ -17115,7 +17115,7 @@ static std::optional<std::pair<double, double>> section_overlap(const Section& f
 }
 
 bool Coil::apply_custom_section_rects() {
-    if (_customSectionRects.empty() || !get_sections_description()) {
+    if (_customSectionRects.empty() || !mas_access::sections_description_ref(*this)) {
         return true;
     }
     auto sections = get_sections_description().value();
@@ -17345,7 +17345,7 @@ bool Coil::wind_planar(std::vector<size_t> stackUp, std::optional<double> border
             }
         }
     }
-    return are_sections_and_layers_fitting() && get_turns_description();
+    return are_sections_and_layers_fitting() && mas_access::turns_description_ref(*this);
 }
 
 /**
@@ -17775,21 +17775,21 @@ namespace {
 // get_turns_by_layer / get_turns_by_section: throws if the turns description is missing or a turn
 // has no layer (section).
 std::map<std::string, std::vector<Turn>> group_turns_by_layer(const Coil& coil) {
-    auto turns = coil.get_turns_description().value();
+    const auto& turns = mas_access::turns_description_ref(coil).value();
     std::map<std::string, std::vector<Turn>> turnsByLayer;
-    for (auto & turn : turns) {
+    for (const auto & turn : turns) {
         auto layerName = turn.get_layer().value();
-        turnsByLayer[layerName].push_back(std::move(turn));
+        turnsByLayer[layerName].push_back(turn);
     }
     return turnsByLayer;
 }
 
 std::map<std::string, std::vector<Turn>> group_turns_by_section(const Coil& coil) {
-    auto turns = coil.get_turns_description().value();
+    const auto& turns = mas_access::turns_description_ref(coil).value();
     std::map<std::string, std::vector<Turn>> turnsBySection;
-    for (auto & turn : turns) {
+    for (const auto & turn : turns) {
         auto sectionName = turn.get_section().value();
-        turnsBySection[sectionName].push_back(std::move(turn));
+        turnsBySection[sectionName].push_back(turn);
     }
     return turnsBySection;
 }
@@ -17806,47 +17806,62 @@ const std::vector<Turn>& turns_of_group(const std::map<std::string, std::vector<
 }
 } // namespace
 
-// The generated getters return the descriptions by value. That one copy is unavoidable here, so
-// the lookups below move the matching elements out of it rather than copying them a second time.
+// The generated setters copy-assign their by-value argument into the member; these move it in (same value stored).
+void Coil::set_turns_description(std::optional<std::vector<Turn>> value) {
+    _turnByName.clear();
+    _turnIndexByName.clear();
+    mas_access::turns_description_mutable(*this) = std::move(value);
+}
+
+void Coil::set_layers_description(std::optional<std::vector<Layer>> value) {
+    mas_access::layers_description_mutable(*this) = std::move(value);
+}
+
+void Coil::set_sections_description(std::optional<std::vector<Section>> value) {
+    mas_access::sections_description_mutable(*this) = std::move(value);
+}
+
+// The descriptions are read in place (mas_access; the generated getters return them by value), and only the
+// matching elements are copied out.
 std::vector<Layer> Coil::get_layers_by_section(std::string sectionName) const {
-    auto layers = get_layers_description().value();
+    const auto& layers = mas_access::layers_description_ref(*this).value();
     std::vector<Layer> foundLayers;
-    for (auto & layer : layers) {
+    for (const auto & layer : layers) {
         if (layer.get_section().value() == sectionName) {
-            foundLayers.push_back(std::move(layer));
+            foundLayers.push_back(layer);
         }
     }
     return foundLayers;
 }
 
 std::vector<Turn> Coil::get_turns_by_layer(std::string layerName) const {
-    auto turns = get_turns_description().value();
+    const auto& turns = mas_access::turns_description_ref(*this).value();
     std::vector<Turn> foundTurns;
-    for (auto & turn : turns) {
+    for (const auto & turn : turns) {
         if (turn.get_layer().value() == layerName) {
-            foundTurns.push_back(std::move(turn));
+            foundTurns.push_back(turn);
         }
     }
     return foundTurns;
 }
 
 std::vector<Turn> Coil::get_turns_by_winding(std::string windingName) const {
-    auto turns = get_turns_description().value();
+    const auto& turns = mas_access::turns_description_ref(*this).value();
     std::vector<Turn> foundTurns;
-    for (auto & turn : turns) {
+    for (const auto & turn : turns) {
         if (turn.get_winding() == windingName) {
-            foundTurns.push_back(std::move(turn));
+            foundTurns.push_back(turn);
         }
     }
     return foundTurns;
 }
 
 std::vector<Turn> Coil::get_turns_by_section(std::string sectionName) const {
-    auto turns = get_turns_description().value();
+    const auto& turns = mas_access::turns_description_ref(*this).value();
     std::vector<Turn> foundTurns;
-    for (auto & turn : turns) {
+    for (const auto & turn : turns) {
         if (turn.get_section().value() == sectionName) {
-            foundTurns.push_back(std::move(turn));
+            foundTurns.push_back(turn);
         }
     }
     return foundTurns;
@@ -18211,7 +18226,7 @@ double Coil::computed_filling_factor(const std::string& name, const std::vector<
 }
 
 std::string Coil::describe_first_section_overflow() {
-    if (!get_sections_description() || !get_layers_description()) {
+    if (!mas_access::sections_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
         return "";
     }
     const double ffLimit = settings.get_coil_allow_coating_squish() ? 1.0 + 1e-3 : 1.0;
@@ -18451,7 +18466,7 @@ bool Coil::are_sections_and_layers_fitting() {
             const double tol = 1e-9;
             if (mas_access::turns_description_ref(*this)) {
                 auto wires = get_wires();
-                auto turnsForEnvelope = get_turns_description().value();
+                const auto& turnsForEnvelope = mas_access::turns_description_ref(*this).value();
                 for (const auto& turn : turnsForEnvelope) {
                     size_t windowIndex = 0;
                     if (turn.get_section()) {
@@ -21100,8 +21115,8 @@ std::vector<RevolutionHalfPath> Coil::get_revolutions_at_half_path() {
 // outside these bounds is a layout nobody can wind, and it is refused with the pair, the distance
 // and the envelope rather than handed to a consumer to discover.
 void Coil::refuse_sibling_layer_links_closer_than_the_wire() {
-    if (!settings.get_coil_use_real_winding_geometry() || !get_turns_description() ||
-        !get_layers_description()) {
+    if (!settings.get_coil_use_real_winding_geometry() || !mas_access::turns_description_ref(*this) ||
+        !mas_access::layers_description_ref(*this)) {
         return;
     }
     if (resolve_bobbin().get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
@@ -21355,7 +21370,7 @@ CoilBendJudgement Coil::judge_corners_against_wire_flexibility() {
     if (!settings.get_coil_use_real_winding_geometry()) {
         return judgement;  // the ideal 2D layout is a separate contract (Alf, explicit scope)
     }
-    if (!get_turns_description() || !get_sections_description()) {
+    if (!mas_access::turns_description_ref(*this) || !mas_access::sections_description_ref(*this)) {
         return judgement;
     }
     if (is_planar()) {
@@ -21497,7 +21512,7 @@ CoilBendJudgement Coil::judge_corners_against_wire_flexibility() {
 
 std::vector<Coil::LeadCollisionJudgement> Coil::judge_lead_collisions() {
     std::vector<LeadCollisionJudgement> leads;
-    if (!is_real_winding_blocking_applied() || !get_turns_description()) {
+    if (!is_real_winding_blocking_applied() || !mas_access::turns_description_ref(*this)) {
         return leads;
     }
     const auto routes = get_connection_layout().routes;
@@ -21517,7 +21532,7 @@ std::vector<Coil::LeadCollisionJudgement> Coil::judge_lead_collisions() {
 }
 
 std::vector<LeadExitClash> Coil::judge_lead_exit_clashes() {
-    if (!_coreLeadExit || !get_turns_description()) {
+    if (!_coreLeadExit || !mas_access::turns_description_ref(*this)) {
         return {};
     }
     return get_connection_layout().leadExitClashes;
@@ -21525,7 +21540,7 @@ std::vector<LeadExitClash> Coil::judge_lead_exit_clashes() {
 
 std::vector<Coil::UnmodelledLeadJudgement> Coil::judge_unmodelled_tangent_leads() {
     std::vector<UnmodelledLeadJudgement> leads;
-    if (!is_real_winding_blocking_applied() || !get_turns_description()) {
+    if (!is_real_winding_blocking_applied() || !mas_access::turns_description_ref(*this)) {
         return leads;
     }
     const auto routes = get_connection_layout().routes;
@@ -21642,7 +21657,7 @@ void Coil::check_no_coincident_turns() const {
 std::vector<CopperOverlap> Coil::judge_copper_overlaps() {
     std::vector<ConnectionRoute> routes;
     std::vector<ConnectionReservedSpace> spaces;
-    if (get_turns_description() && is_real_winding_blocking_applied()) {
+    if (mas_access::turns_description_ref(*this) && is_real_winding_blocking_applied()) {
         // The in-window lead copper only: a closed core's exit run lies outside the window
         // and its plan checks its own clearances.
         spaces = get_connection_reserved_spaces(&routes, nullptr, false);
@@ -22042,7 +22057,7 @@ std::vector<TurnOutsideWindow> Coil::judge_turns_outside_window() {
 
 std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
     std::vector<RideOverCoreContact> contacts;
-    if (!get_turns_description() || !is_real_winding_blocking_applied()) {
+    if (!mas_access::turns_description_ref(*this) || !is_real_winding_blocking_applied()) {
         return contacts;
     }
     const auto layout = get_connection_layout();
@@ -22293,7 +22308,7 @@ std::vector<WindingLeadsBelowFlexibility> Coil::judge_leads_against_wire_flexibi
     std::vector<WindingLeadsBelowFlexibility> windings;
     // The coil's own record of how it was wound, not the ambient setting: the leads were planned
     // for the bends of the layout this coil carries.
-    if (!is_real_winding_blocking_applied() || !get_turns_description()) {
+    if (!is_real_winding_blocking_applied() || !mas_access::turns_description_ref(*this)) {
         return windings;
     }
     const auto routes = get_connection_layout().routes;
@@ -22463,7 +22478,7 @@ TurnOrientation Coil::get_turn_orientation_in_winding_window(const WindingWindow
 }
 
 void Coil::apply_group_window_sides(bool inverse) {
-    if (!get_groups_description() || !get_sections_description()) {
+    if (!get_groups_description() || !mas_access::sections_description_ref(*this)) {
         return;
     }
     if (inverse && !_groupWindowSidesApplied) {
@@ -22818,12 +22833,12 @@ bool Coil::wind_by_sections(std::vector<double> proportionPerWinding, std::vecto
         // its initial nullopt state. Skip devirtualize in that case — there
         // is nothing to devirtualize, and our caller (fast_wind) treats the
         // missing sections_description as the "couldn't wind" signal.
-        if (result && get_sections_description()) {
+        if (result && mas_access::sections_description_ref(*this)) {
             devirtualize_sections_description();
         }
     }
 
-    if (result && get_sections_description()) {
+    if (result && mas_access::sections_description_ref(*this)) {
         restore_stated_section_winding_orders();
         if (bobbinWindingWindowShape == WindingWindowShape::ROUND &&
             get_winding_orientation() == WindingOrientation::CONTIGUOUS) {
@@ -23611,7 +23626,7 @@ Coil::SectionGroupPlan Coil::plan_section_group(Group group, const std::vector<d
 
 void Coil::preload_stored_section_heights_from_sections() {
     _storedSectionHeights.clear();
-    if (!get_sections_description() || !sections_stacked_axially_on_concentric_core(*this)) {
+    if (!mas_access::sections_description_ref(*this) || !sections_stacked_axially_on_concentric_core(*this)) {
         return;
     }
     const auto sections = get_sections_description().value();
@@ -27934,7 +27949,7 @@ bool Coil::wind_by_rectangular_turns() {
                             turn.set_cross_sectional_shape(TurnCrossSectionalShape::RECTANGULAR);
                         }
                         turn.set_coordinate_system(CoordinateSystem::CARTESIAN);
-                        turns.push_back(turn);
+                        turns.push_back(std::move(turn));
                         currentTurnCenterWidth += currentTurnWidthIncrement;
                         currentTurnCenterHeight -= currentTurnHeightIncrement;
                         currentTurnIndex[windingIndex][parallelIndex]++; 
@@ -27989,7 +28004,7 @@ bool Coil::wind_by_rectangular_turns() {
                             }
                             turn.set_coordinate_system(CoordinateSystem::CARTESIAN);
 
-                            turns.push_back(turn);
+                            turns.push_back(std::move(turn));
                             currentTurnCenterWidth += currentTurnWidthIncrement;
                             currentTurnCenterHeight -= currentTurnHeightIncrement;
                             currentTurnIndex[windingIndex][parallelIndex]++; 
@@ -28000,7 +28015,7 @@ bool Coil::wind_by_rectangular_turns() {
         }
     }
 
-    set_turns_description(turns);
+    set_turns_description(std::move(turns));
     return true;
 }
 
@@ -30403,7 +30418,8 @@ bool Coil::delimit_and_compact_rectangular_window() {
         if (mas_access::turns_description_ref(*this)) {
             // One grouping of the turns for the whole loop instead of a full copy of them per
             // layer (see group_turns_by_layer); built where get_turns_by_layer was first called.
-            std::optional<std::map<std::string, std::vector<Turn>>> turnsByLayer;
+            // The turns are read in place: nothing below changes them, only the layers (stored after the loop).
+            std::optional<std::map<std::string, std::vector<const Turn*>>> turnsByLayer;
             // The layers are stored once, after the loop: storing the whole vector at the end of every layer's
             // iteration copied it once per layer. A layer's iteration edits only that layer and the next one, so
             // when one throws, the stored layers are put back to what the per-iteration store had left: those two
@@ -30420,20 +30436,26 @@ bool Coil::delimit_and_compact_rectangular_window() {
                 try {
                     if (layers[i].get_type() == ElectricalType::CONDUCTION) {
                         if (!turnsByLayer) {
-                            turnsByLayer = group_turns_by_layer(*this);
+                            turnsByLayer.emplace();
+                            for (const auto& turn : mas_access::turns_description_ref(*this).value()) {
+                                (*turnsByLayer)[turn.get_layer().value()].push_back(&turn);
+                            }
                         }
-                        const auto& turnsInLayer = turns_of_group(turnsByLayer.value(), layers[i].get_name());
+                        static const std::vector<const Turn*> noTurns;
+                        const auto foundLayerTurns = turnsByLayer->find(layers[i].get_name());
+                        const auto& turnsInLayer = foundLayerTurns == turnsByLayer->end() ? noTurns : foundLayerTurns->second;
                         if (turnsInLayer.empty()) {
                             // Its first turn is read below: a conduction layer with no turns is a coil the
                             // winder left inconsistent, not a layer to size from garbage (ABT #1614).
                             throw CoilNotProcessedException("delimit_and_compact_rectangular_window: conduction layer " + layers[i].get_name() + " has no turns");
                         }
                         auto layerCoordinates = layers[i].get_coordinates();
-                        double currentLayerMaximumWidth = (turnsInLayer[0].get_coordinates()[0] - layerCoordinates[0]) + turnsInLayer[0].get_dimensions().value()[0] / 2;
-                        double currentLayerMinimumWidth = (turnsInLayer[0].get_coordinates()[0] - layerCoordinates[0]) - turnsInLayer[0].get_dimensions().value()[0] / 2;
-                        double currentLayerMaximumHeight = (turnsInLayer[0].get_coordinates()[1] - layerCoordinates[1]) + turnsInLayer[0].get_dimensions().value()[1] / 2;
-                        double currentLayerMinimumHeight = (turnsInLayer[0].get_coordinates()[1] - layerCoordinates[1]) - turnsInLayer[0].get_dimensions().value()[1] / 2;
-                        for (auto& turn : turnsInLayer) {
+                        double currentLayerMaximumWidth = (turnsInLayer[0]->get_coordinates()[0] - layerCoordinates[0]) + turnsInLayer[0]->get_dimensions().value()[0] / 2;
+                        double currentLayerMinimumWidth = (turnsInLayer[0]->get_coordinates()[0] - layerCoordinates[0]) - turnsInLayer[0]->get_dimensions().value()[0] / 2;
+                        double currentLayerMaximumHeight = (turnsInLayer[0]->get_coordinates()[1] - layerCoordinates[1]) + turnsInLayer[0]->get_dimensions().value()[1] / 2;
+                        double currentLayerMinimumHeight = (turnsInLayer[0]->get_coordinates()[1] - layerCoordinates[1]) - turnsInLayer[0]->get_dimensions().value()[1] / 2;
+                        for (const Turn* turnInLayer : turnsInLayer) {
+                            const Turn& turn = *turnInLayer;
                             currentLayerMaximumWidth = std::max(currentLayerMaximumWidth, (turn.get_coordinates()[0] - layerCoordinates[0]) + turn.get_dimensions().value()[0] / 2);
                             currentLayerMinimumWidth = std::min(currentLayerMinimumWidth, (turn.get_coordinates()[0] - layerCoordinates[0]) - turn.get_dimensions().value()[0] / 2);
                             currentLayerMaximumHeight = std::max(currentLayerMaximumHeight, (turn.get_coordinates()[1] - layerCoordinates[1]) + turn.get_dimensions().value()[1] / 2);
@@ -30459,7 +30481,8 @@ bool Coil::delimit_and_compact_rectangular_window() {
                             if (layers[i].get_type() == ElectricalType::CONDUCTION && !turnsInLayer.empty()) {
                                 size_t ffAxis = (layers[i].get_orientation() == WindingOrientation::OVERLAPPING) ? 1 : 0;
                                 double copperAlongAxis = 0;
-                                for (auto& turn : turnsInLayer) {
+                                for (const Turn* turnInLayer : turnsInLayer) {
+                            const Turn& turn = *turnInLayer;
                                     copperAlongAxis += turn.get_dimensions().value()[ffAxis];
                                 }
                                 double envelope = (ffAxis == 1)
@@ -30672,7 +30695,7 @@ bool Coil::delimit_and_compact_rectangular_window() {
                 }
 
                 for (size_t layerIndex = 0; layerIndex < layers.size(); ++layerIndex) {
-                    if (layers[layerIndex].get_section().value() == sections[sectionIndex].get_name()){
+                    if (mas_access::section_ref(layers[layerIndex]).value() == sections[sectionIndex].get_name()){
                         if (groupType == WiringTechnology::PRINTED) {
                             layers[layerIndex].set_coordinates(std::vector<double>({
                                 layers[layerIndex].get_coordinates()[0],
@@ -30687,7 +30710,7 @@ bool Coil::delimit_and_compact_rectangular_window() {
                         }
                         for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
 
-                            if (turns[turnIndex].get_layer().value() == layers[layerIndex].get_name()){
+                            if (mas_access::layer_ref(turns[turnIndex]).value() == layers[layerIndex].get_name()){
 
 
                                 turns[turnIndex].set_coordinate_system(CoordinateSystem::CARTESIAN);
@@ -30741,12 +30764,12 @@ bool Coil::delimit_and_compact_rectangular_window() {
             }
         }
         if (mas_access::turns_description_ref(*this)) {
-            set_turns_description(turns);
+            set_turns_description(std::move(turns));
         }
         if (mas_access::layers_description_ref(*this)) {
-            set_layers_description(layers);
+            set_layers_description(std::move(layers));
         }
-        set_sections_description(sections);
+        set_sections_description(std::move(sections));
     }
 
     // Add extra margin for support if required
@@ -30754,7 +30777,7 @@ bool Coil::delimit_and_compact_rectangular_window() {
 
     // Compact groups in planar case
 
-    if (get_layers_description() && groupType == WiringTechnology::PRINTED) {
+    if (mas_access::layers_description_ref(*this) && groupType == WiringTechnology::PRINTED) {
 
         if (get_groups_description()) {
             auto groups = get_groups_description().value();
@@ -31315,7 +31338,7 @@ void Coil::try_rewind() {
     // (get_proportion_per_winding_for_whole_layers, the split fast_wind already takes) and the new
     // layout is kept only when it fits; otherwise the coil is left exactly as it was.
     auto resplitByWholeLayers = [&]() {
-        if (!get_sections_description() || !get_layers_description()) {
+        if (!mas_access::sections_description_ref(*this) || !mas_access::layers_description_ref(*this)) {
             return;
         }
         auto fallbackSectionsDescription = get_sections_description();
@@ -31324,10 +31347,11 @@ void Coil::try_rewind() {
         auto fallbackProportionPerWinding = _currentProportionPerWinding;
         auto fallbackSectionShares = _sectionSharesOfSplit;
         const std::string fallbackFitFailure = _lastFitFailure;
+        // Called at most once, right before the lambda returns: the snapshot is moved back.
         auto restoreFallback = [&]() {
-            set_sections_description(fallbackSectionsDescription);
-            set_layers_description(fallbackLayersDescription);
-            set_turns_description(fallbackTurnsDescription);
+            set_sections_description(std::move(fallbackSectionsDescription));
+            set_layers_description(std::move(fallbackLayersDescription));
+            set_turns_description(std::move(fallbackTurnsDescription));
             _currentProportionPerWinding = fallbackProportionPerWinding;
             _sectionSharesOfSplit = fallbackSectionShares;
             _lastFitFailure = fallbackFitFailure;
@@ -31337,7 +31361,7 @@ void Coil::try_rewind() {
         // delimited and compacted to their content, so a crammed layer reads back as a section exactly
         // as wide as the one layer it got and as tall as the turns it overflowed with.
         if (!wind_by_sections(_currentProportionPerWinding, _currentPattern, _currentRepetitions) ||
-            !get_sections_description()) {
+            !mas_access::sections_description_ref(*this)) {
             restoreFallback();
             return;
         }
@@ -31347,12 +31371,12 @@ void Coil::try_rewind() {
             restoreFallback();
             return;
         }
-        if (!wind_by_sections_with_whole_layer_split(wholeLayerSplit.value()) || !get_sections_description()) {
+        if (!wind_by_sections_with_whole_layer_split(wholeLayerSplit.value()) || !mas_access::sections_description_ref(*this)) {
             restoreFallback();
             return;
         }
         wind_by_layers();
-        if (!get_layers_description() || !are_sections_and_layers_fitting()) {
+        if (!mas_access::layers_description_ref(*this) || !are_sections_and_layers_fitting()) {
             restoreFallback();
             return;
         }
@@ -31380,7 +31404,7 @@ void Coil::try_rewind() {
             break;
         }
     }
-    if (!get_turns_description() && everyConductionSectionHasLayers) {
+    if (!mas_access::turns_description_ref(*this) && everyConductionSectionHasLayers) {
         wind_by_turns();
         delimit_and_compact();
     }
@@ -31645,9 +31669,9 @@ void Coil::try_rewind() {
 
     if (!mas_access::layers_description_ref(*this)) {
         if (fallbackTurnsDescription) {
-            set_sections_description(fallbackSectionsDescription);
-            set_layers_description(fallbackLayersDescription);
-            set_turns_description(fallbackTurnsDescription);
+            set_sections_description(std::move(fallbackSectionsDescription));
+            set_layers_description(std::move(fallbackLayersDescription));
+            set_turns_description(std::move(fallbackTurnsDescription));
             _currentProportionPerWinding = fallbackProportionPerWinding;
             resplitByWholeLayers();
         }
@@ -31663,12 +31687,12 @@ void Coil::try_rewind() {
     else if (fallbackTurnsDescription) {
         // The reallocated layout is no better than the fallback -- keep the
         // fallback's turns rather than leaving turns_description unset (ABT #621).
-        set_sections_description(fallbackSectionsDescription);
-        set_layers_description(fallbackLayersDescription);
-        set_turns_description(fallbackTurnsDescription);
+        set_sections_description(std::move(fallbackSectionsDescription));
+        set_layers_description(std::move(fallbackLayersDescription));
+        set_turns_description(std::move(fallbackTurnsDescription));
         _currentProportionPerWinding = fallbackProportionPerWinding;
     }
-    if (!are_sections_and_layers_fitting() || !get_turns_description()) {
+    if (!are_sections_and_layers_fitting() || !mas_access::turns_description_ref(*this)) {
         resplitByWholeLayers();
     }
 }
@@ -32924,7 +32948,7 @@ std::pair<double, double> Coil::toroidal_section_margin_angles(const Section& se
             stations.push_back({radius, coordinates[1] - halfPitch, coordinates[1] + halfPitch});
         }
     }
-    if (stations.empty() && get_layers_description()) {
+    if (stations.empty() && mas_access::layers_description_ref(*this)) {
         for (const auto& layer : get_layers_by_section(section.get_name())) {
             if (layer.get_type() != ElectricalType::CONDUCTION) {
                 continue;

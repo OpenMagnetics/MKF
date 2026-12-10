@@ -2113,11 +2113,10 @@ class Coil : public MAS::Coil {
         // ABT #1626: the turns can only change through this setter (MAS::Coil hands them out by
         // value), so it drops the turn caches built from the previous turns. get_turn_by_name kept
         // a copy of each turn and returned it unchanged after a rewind moved the turn.
-        void set_turns_description(std::optional<std::vector<Turn>> value) {
-            _turnByName.clear();
-            _turnIndexByName.clear();
-            MAS::Coil::set_turns_description(std::move(value));
-        }
+        // The three description setters move their argument into the member (MAS::Coil's copy it).
+        void set_turns_description(std::optional<std::vector<Turn>> value);
+        void set_layers_description(std::optional<std::vector<Layer>> value);
+        void set_sections_description(std::optional<std::vector<Section>> value);
 
 
         std::vector<WindingStyle> wind_by_consecutive_turns(std::vector<uint64_t> numberTurns, std::vector<uint64_t> numberParallels, std::vector<size_t> numberSlots);

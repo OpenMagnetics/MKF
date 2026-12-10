@@ -43,6 +43,13 @@
         return object.*mas_access_member(mas_access_detail::Class##_##member##_tag{});                                \
     }
 
+// Write access to a member whose MAS setter copy-assigns: only for the members MKF's own setters move into (Coil's
+// descriptions, Coil.cpp). Declared after the member's MKF_MAS_OPTIONAL_REF line, whose tag it reuses.
+#define MKF_MAS_OPTIONAL_MUTABLE(Class, member, ...)                                                                  \
+    inline __VA_ARGS__& member##_mutable(MAS::Class& object) {                                                        \
+        return object.*mas_access_member(mas_access_detail::Class##_##member##_tag{});                                \
+    }
+
 namespace OpenMagnetics::mas_access {
 
 MKF_MAS_OPTIONAL_REF(Waveform, time, std::optional<std::vector<double>>)
@@ -70,6 +77,12 @@ MKF_MAS_OPTIONAL_REF(MagneticCore, processed_description, std::optional<MAS::Cor
 MKF_MAS_OPTIONAL_REF(Coil, turns_description, std::optional<std::vector<MAS::Turn>>)
 MKF_MAS_OPTIONAL_REF(Coil, layers_description, std::optional<std::vector<MAS::Layer>>)
 MKF_MAS_OPTIONAL_REF(Coil, sections_description, std::optional<std::vector<MAS::Section>>)
+MKF_MAS_OPTIONAL_MUTABLE(Coil, turns_description, std::optional<std::vector<MAS::Turn>>)
+MKF_MAS_OPTIONAL_MUTABLE(Coil, layers_description, std::optional<std::vector<MAS::Layer>>)
+MKF_MAS_OPTIONAL_MUTABLE(Coil, sections_description, std::optional<std::vector<MAS::Section>>)
+MKF_MAS_OPTIONAL_REF(Layer, section, std::optional<std::string>)
+MKF_MAS_OPTIONAL_REF(Turn, layer, std::optional<std::string>)
+MKF_MAS_OPTIONAL_REF(Turn, section, std::optional<std::string>)
 
 MKF_MAS_OPTIONAL_REF(FieldPoint, label, std::optional<std::string>)
 
@@ -79,3 +92,4 @@ MKF_MAS_OPTIONAL_REF(Provenance, fields, std::optional<std::vector<std::string>>
 } // namespace OpenMagnetics::mas_access
 
 #undef MKF_MAS_OPTIONAL_REF
+#undef MKF_MAS_OPTIONAL_MUTABLE
