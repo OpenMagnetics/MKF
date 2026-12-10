@@ -1719,7 +1719,14 @@ std::optional<CoreLeadSlot> Core::get_lead_slot() {
     if (get_shape_family() != CoreShapeFamily::P) {
         return std::nullopt;
     }
-    auto dimensions = flatten_dimensions(resolve_shape().get_dimensions().value());
+    // Only a pot core of subtype 1 or 2 has a slot G wide through its wall. Subtype 3 states G for the holes through
+    // its back plate (P 150/30) and subtype 4 for an opening that is not a wall slot either (P 70/14.5): their wall is
+    // whole, so they state no slot for the lanes to be planned into.
+    const auto shape = resolve_shape();
+    if (!shape.get_family_subtype() || (shape.get_family_subtype().value() != "1" && shape.get_family_subtype().value() != "2")) {
+        return std::nullopt;
+    }
+    auto dimensions = flatten_dimensions(shape.get_dimensions().value());
     const auto slot = dimensions.find("G");
     if (slot == dimensions.end() || !(slot->second > 0)) {
         return std::nullopt;

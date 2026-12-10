@@ -190,7 +190,8 @@ class Core : public MAS::MagneticCore {
     std::optional<CoreLeadExitGeometry> get_lead_exit_geometry();
     // ABT #2904: the slot in the wall of a POT core (family P) that the terminal leads leave the winding window through
     // (CoreLeadSlot); the slot is open over the whole window height. nullopt for every other family (an open window, a
-    // closed core with its own lead exit) and for a P shape that states no slot.
+    // closed core with its own lead exit) and for a P shape that states no slot through its wall (no G, or a subtype
+    // other than 1 and 2: subtype 3's G is the width of the holes in its back plate).
     std::optional<CoreLeadSlot> get_lead_slot();
     // Why this core has NO lead exit although its winding is enclosed -- the message
     // get_lead_exit_geometry throws (a drumRing with no base plate M). nullopt otherwise.

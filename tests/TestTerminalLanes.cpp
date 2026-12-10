@@ -1619,6 +1619,35 @@ TEST_CASE("A pot core's terminal leads are planned into its wall slot: exits ove
     settings.reset();
 }
 
+// ABT #2904: only a pot core of subtype 1 or 2 has a slot through its wall. Subtype 3 (P 150/30) states G for the holes
+// in its back plate and subtype 4 (P 70/14.5) has no wall slot either, so neither gives the lane plan a slot.
+TEST_CASE("Only a pot core with a slot through its wall (subtypes 1 and 2) states a lead slot",
+          "[lead-exit][constructive-model][core][abt2904][abt2904-subtype]") {
+    size_t withSlot = 0, withoutSlot = 0;
+    for (const auto& name : get_core_shape_names(MAS::CoreShapeFamily::P)) {
+        INFO(name);
+        const auto shape = find_core_shape_by_name(name);
+        REQUIRE(shape.get_family_subtype());
+        auto dimensions = flatten_dimensions(shape.get_dimensions().value());
+        auto core = OpenMagneticsTesting::get_quick_core(name, json::parse("[]"), 1, "N87");
+        const auto slot = core.get_lead_slot();
+        const std::string subtype = shape.get_family_subtype().value();
+        if (subtype == "1" || subtype == "2") {
+            REQUIRE(slot);
+            CHECK_THAT(slot->width, WithinAbs(dimensions["G"], 1e-12));
+            ++withSlot;
+        }
+        else {
+            CHECK_FALSE(slot);
+            ++withoutSlot;
+        }
+    }
+    CHECK(withSlot > 0);
+    CHECK(withoutSlot > 0);   // P 150/30 (subtype 3) and P 70/14.5 (subtype 4)
+    CHECK_FALSE(OpenMagneticsTesting::get_quick_core("P 150/30", json::parse("[]"), 1, "N87").get_lead_slot());
+    CHECK_FALSE(OpenMagneticsTesting::get_quick_core("P 70/14.5", json::parse("[]"), 1, "N87").get_lead_slot());
+}
+
 // The dragback rule refuses a lane that cannot hold its siblings. The same wound bifilar layout,
 // moved radially inward (every station by the same amount, so the layout's kinds -- decided by
 // the winding order and the layers -- are unchanged) until the source layer sits at 0.99 OD from
