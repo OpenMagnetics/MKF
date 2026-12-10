@@ -1,3 +1,5 @@
+#include <cstring>
+#include <bit>
 #include "processors/Inputs.h"
 #include "support/MasAccess.h"
 #include "support/LogOnceScope.h"
@@ -4414,6 +4416,8 @@ std::vector<double> Inputs::calculate_switching_cycles_envelope(const std::vecto
     return averages;
 }
 
+static double record_switching_frequency(const std::vector<double>& time, const std::vector<double>& data, double frequency);
+
 double Inputs::get_switching_frequency(const OperatingPointExcitation& excitation) {
     // The switching frequency of an excitation is its frequency, unless its current is a line-cycle
     // record: a record of repeated switching cycles (find_switching_cycle_valleys) described at the
@@ -4446,14 +4450,51 @@ double Inputs::get_switching_frequency(const OperatingPointExcitation& excitatio
     if ((time.back() - time.front()) * frequency >= static_cast<double>(minimumSwitchingCyclesInRecord)) {
         return frequency;
     }
-    auto valleys = find_switching_cycle_valleys(time, waveform.get_data());
+    // The rest reads only the record's time axis, its samples and the frequency: a record read again (every trial count
+    // of a turns solve reads the same current) is answered from this thread's last few, compared bit for bit. A record
+    // whose cycles throw stores nothing.
+    struct SwitchingFrequencyMemoEntry {
+        double frequency;
+        std::vector<double> time;
+        std::vector<double> data;
+        double switchingFrequency;
+    };
+    constexpr size_t switchingFrequencyMemoCapacity = 4;
+    constexpr size_t switchingFrequencyMemoMinimumSamples = 1024;
+    thread_local std::vector<SwitchingFrequencyMemoEntry> switchingFrequencyMemo;
+    const auto& data = waveform.get_data();
+    const bool memoised = data.size() >= switchingFrequencyMemoMinimumSamples;
+    if (memoised) {
+        for (const auto& entry : switchingFrequencyMemo) {
+            if (std::bit_cast<uint64_t>(entry.frequency) == std::bit_cast<uint64_t>(frequency) && entry.time.size() == time.size() &&
+                entry.data.size() == data.size() &&
+                std::memcmp(entry.time.data(), time.data(), time.size() * sizeof(double)) == 0 &&
+                std::memcmp(entry.data.data(), data.data(), data.size() * sizeof(double)) == 0) {
+                return entry.switchingFrequency;
+            }
+        }
+    }
+    double switchingFrequency = record_switching_frequency(time, data, frequency);
+    if (memoised) {
+        if (switchingFrequencyMemo.size() >= switchingFrequencyMemoCapacity) {
+            switchingFrequencyMemo.erase(switchingFrequencyMemo.begin());
+        }
+        switchingFrequencyMemo.push_back({frequency, time, data, switchingFrequency});
+    }
+    return switchingFrequency;
+}
+
+// get_switching_frequency of a record: its switching cycles' rate, rounded to a harmonic of the frequency, or the frequency
+// itself when it shows no switching cycles.
+static double record_switching_frequency(const std::vector<double>& time, const std::vector<double>& data, double frequency) {
+    auto valleys = Inputs::find_switching_cycle_valleys(time, data);
     if (!valleys) {
         return frequency;
     }
     // One switching period per cycle, as the core-loss split reads them (regularize_switching_cycle_valleys, ABT #2522,
     // Alf 2026-11-27). Each regularized cycle then rounds to one median period below; the rounding stays for a cycle
     // whose neighbours' mean (the regularization's yardstick) differs from the record's median.
-    valleys = regularize_switching_cycle_valleys(time, waveform.get_data(), valleys.value());
+    valleys = Inputs::regularize_switching_cycle_valleys(time, data, valleys.value());
     // The record's switching rate is its number of cycles over their span. A cycle in which the line
     // outran the ripple, so that it shows no valley, appears as one cycle twice the usual length: each
     // cycle counts as its length in typical cycles (the median one), rounded. A periodic record switches

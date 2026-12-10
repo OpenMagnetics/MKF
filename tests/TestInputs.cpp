@@ -1,3 +1,5 @@
+#include <numbers>
+#include <thread>
 #include <source_location>
 #include "support/CoilMesher.h"
 #include "support/Painter.h"
@@ -2471,6 +2473,53 @@ TEST_CASE("Test_Switching_Frequency_Read_From_The_Waveform_Not_The_Cached_Harmon
     double processedSwitchingFrequency = OpenMagnetics::Inputs::get_switching_frequency(processedExcitation);
     CHECK_THAT(processedSwitchingFrequency, Catch::Matchers::WithinRel(100000, 1e-3));
     CHECK_THAT(OpenMagnetics::Inputs::get_switching_frequency(storedExcitation), Catch::Matchers::WithinRel(processedSwitchingFrequency, 1e-9));
+}
+
+TEST_CASE("Test_Switching_Frequency_Of_A_Record_Is_Remembered_Only_For_The_Same_Record", "[processor][inputs][abt-2552]") {
+    // ABT #2552 (P14 speed): get_switching_frequency keeps a line-cycle record's switching frequency per thread (a turns
+    // solve reads the same current at every trial count). It must answer another record, or the same record at another
+    // frequency, as a fresh computation does: checked against a thread that has computed nothing.
+    auto lineCycleRecord = [](double switchingFrequency) {
+        const size_t numberSamples = 16384;
+        const double lineFrequency = 50;
+        std::vector<double> time(numberSamples), data(numberSamples);
+        for (size_t i = 0; i < numberSamples; ++i) {
+            time[i] = static_cast<double>(i) / numberSamples / lineFrequency;
+            double ripplePhase = std::fmod(time[i] * switchingFrequency, 1.0);
+            double triangle = ripplePhase < 0.5 ? 4 * ripplePhase - 1 : 3 - 4 * ripplePhase;
+            data[i] = 10 * std::sin(2 * std::numbers::pi * lineFrequency * time[i]) + triangle;
+        }
+        Waveform waveform;
+        waveform.set_time(time);
+        waveform.set_data(data);
+        SignalDescriptor current;
+        current.set_waveform(waveform);
+        OperatingPointExcitation excitation;
+        excitation.set_frequency(lineFrequency);
+        excitation.set_current(current);
+        return excitation;
+    };
+    auto onFreshThread = [](const OperatingPointExcitation& excitation) {
+        double switchingFrequency = 0;
+        std::thread([&] { switchingFrequency = OpenMagnetics::Inputs::get_switching_frequency(excitation); }).join();
+        return switchingFrequency;
+    };
+    const auto twentyKilohertz = lineCycleRecord(20000);
+    const auto fortyKilohertz = lineCycleRecord(40000);
+    const double fresh20 = onFreshThread(twentyKilohertz);
+    const double fresh40 = onFreshThread(fortyKilohertz);
+    // The premise: two records whose switching frequencies differ.
+    REQUIRE_THAT(fresh20, Catch::Matchers::WithinRel(20000, 1e-3));
+    REQUIRE_THAT(fresh40, Catch::Matchers::WithinRel(40000, 1e-3));
+    CHECK(OpenMagnetics::Inputs::get_switching_frequency(twentyKilohertz) == fresh20);
+    CHECK(OpenMagnetics::Inputs::get_switching_frequency(fortyKilohertz) == fresh40);
+    CHECK(OpenMagnetics::Inputs::get_switching_frequency(twentyKilohertz) == fresh20);
+    // The same samples read at another excitation frequency: the rate rounds to that frequency's harmonics.
+    auto atSixtyHertz = twentyKilohertz;
+    atSixtyHertz.set_frequency(60);
+    const double fresh60 = onFreshThread(atSixtyHertz);
+    REQUIRE(fresh60 != fresh20);
+    CHECK(OpenMagnetics::Inputs::get_switching_frequency(atSixtyHertz) == fresh60);
 }
 
 TEST_CASE("Test_Scale_Time_To_Frequency_Keeps_No_Spectrum_Of_The_Old_Time_Axis", "[processor][inputs][bug]") {
