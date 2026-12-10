@@ -4437,6 +4437,25 @@ TEST_CASE("Test_Rm_Shape_Missing_Required_Dimension_Throws", "[constructive-mode
     REQUIRE_THROWS_AS(CorePiece::factory(typeTwoWithoutC), InvalidInputException);
 }
 
+// GitHub MKF #62: PM, P and UR pieces read familySubtype without checking it, so a hand-built shape
+// without one crashed the host process (SIGSEGV) instead of throwing.
+TEST_CASE("Test_Shape_Without_Family_Subtype_Throws", "[constructive-model][core][core-piece]") {
+    for (const std::string name : {"PM 50/39", "P 14/8", "UR 59/36/17"}) {
+        CAPTURE(name);
+        auto shape = find_core_shape_by_name(name);
+        REQUIRE(shape.get_family_subtype());
+        REQUIRE_NOTHROW(CorePiece::factory(shape));
+        shape.set_family_subtype(std::nullopt);
+        try {
+            CorePiece::factory(shape);
+            FAIL("CorePiece::factory accepted a shape without familySubtype");
+        }
+        catch (const InvalidInputException& e) {
+            CHECK(e.code() == ErrorCode::INVALID_CORE_DATA);
+        }
+    }
+}
+
 // ABT #2372 (web report #193): an EI saved as twoPieceSet was processed as a mirrored E+E — le
 // 21.74 mm instead of 10.87 mm, twice the volume and the window — because Core(json) kept whatever
 // type it was given. The family decides the type, through one rule, and a contradiction is refused.

@@ -94,6 +94,16 @@ double CorePiece::exact_effective_length(double exactC1, double effectiveArea) {
     return exactC1 * effectiveArea;
 }
 
+// The PM, P and UR geometries branch on the family subtype, so a shape without one cannot be built.
+// Throw instead of dereferencing the empty optional (that crashed the host process, GitHub MKF #62).
+static std::string require_family_subtype(const CoreShape& shape, const std::string& family) {
+    if (!shape.get_family_subtype()) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+            family + " shape " + shape.get_name().value_or("<unnamed>") + " has no familySubtype; its geometry depends on it");
+    }
+    return shape.get_family_subtype().value();
+}
+
 // ABT #1766: excess reluctance of a right-angle bend joining two rectangular limbs of widths a and b, in squares
 // (divide by mu times the depth), with both straight arms measured from the a x b corner rectangle. The bend is the
 // L channel of the Schwarz-Christoffel map dz/dzeta = (b/pi) sqrt((zeta - q)/(zeta + 1)) / zeta, q = (a/b)^2 (the
@@ -1245,7 +1255,7 @@ class CorePiecePm : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "PM");
 
         std::vector<double> lengths_areas;
         std::vector<double> lengths_areas_2;
@@ -1351,7 +1361,7 @@ class CorePieceP : public CorePiece {
 
     double get_lateral_leg_area() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "P");
         double pi = std::numbers::pi;
         double d1 = dimensions["A"];
         double d2 = dimensions["E"];
@@ -1400,7 +1410,7 @@ class CorePieceP : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "P");
         std::vector<double> lengths_areas;
         std::vector<double> lengths_areas_2;
         std::vector<double> areas;
@@ -1898,7 +1908,7 @@ class CorePieceUr : public CorePiece {
 
     void process_columns() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "UR");
 
         double windingWindowWidth;
         if (dimensions.find("E") == dimensions.end() || (roundFloat(dimensions["E"]) == 0)) {
@@ -1953,7 +1963,7 @@ class CorePieceUr : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "UR");
         std::vector<double> lengths;
         std::vector<double> areas;
         double pi = std::numbers::pi;
