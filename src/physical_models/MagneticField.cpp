@@ -37,6 +37,7 @@ namespace std {
 #include <sstream>
 #include <numbers>
 #include <complex>
+#include <condition_variable>
 #include <streambuf>
 #include <vector>
 #include <list>
@@ -1729,6 +1730,87 @@ struct SlotCorrection {
 };
 }  // namespace
 
+namespace {
+// The calling thread's caches of split and field operators, emptied (each set by the function that holds the cache).
+thread_local void (*releaseSplitOperatorCache)() = nullptr;
+thread_local void (*releaseFieldOperatorCache)() = nullptr;
+// A job of BandThreads ends as the new thread each job had before ended: with no split or field operators kept for a later
+// job on its thread (their caches' keys leave out inputs the operators read, ABT #2691), nor their memory held.
+void release_operator_caches() {
+    if (releaseSplitOperatorCache) {
+        releaseSplitOperatorCache();
+    }
+    if (releaseFieldOperatorCache) {
+        releaseFieldOperatorCache();
+    }
+}
+
+// Long-lived threads for the independent jobs of a banded solve: the bands of a parallel current split and the passes of a
+// banded field (ABT #2897). A thread that ends leaves what it freed in its allocator's caches, where no other thread reuses
+// it: hundreds of MB per band of a split (the near-field preconditioner's LU fill), piling up over a run. A thread that
+// waits for its next job reuses that memory. Every job still gets a thread of its own at once (an idle one, or a new one
+// when none is idle), so as many jobs run at a time as on one new thread per job.
+class BandThreads {
+  public:
+    struct Job {
+        std::function<void()> run;  // must not throw
+        bool done = false;          // under the threads' mutex
+    };
+    // Never destroyed: its idle threads wait until the process ends.
+    static BandThreads& instance() {
+        static BandThreads* threads = new BandThreads();
+        return *threads;
+    }
+    // Hands `job` to an idle thread, or to a new one. Starting a new thread may throw (std::system_error); `job` has then
+    // not started.
+    void start(Job& job) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_idle.empty()) {
+            auto worker = std::make_unique<Worker>();
+            worker->job = &job;
+            Worker* started = worker.get();
+            worker->thread = std::thread([this, started]() { work(*started); });
+            _workers.push_back(std::move(worker));
+            return;
+        }
+        Worker* worker = _idle.back();
+        _idle.pop_back();
+        worker->job = &job;
+        worker->wake.notify_one();
+    }
+    // Returns when `job` has run.
+    void wait(Job& job) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        _finished.wait(lock, [&job]() { return job.done; });
+    }
+
+  private:
+    struct Worker {
+        std::thread thread;
+        std::condition_variable wake;
+        Job* job = nullptr;  // under the threads' mutex
+    };
+    void work(Worker& worker) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        while (true) {
+            worker.wake.wait(lock, [&worker]() { return worker.job != nullptr; });
+            Job* job = worker.job;
+            lock.unlock();
+            job->run();
+            lock.lock();
+            worker.job = nullptr;
+            job->done = true;
+            _idle.push_back(&worker);
+            _finished.notify_all();
+        }
+    }
+    std::mutex _mutex;
+    std::condition_variable _finished;
+    std::vector<std::unique_ptr<Worker>> _workers;
+    std::vector<Worker*> _idle;
+};
+} // namespace
+
 WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, std::optional<ParallelCurrentSplit> parallelCurrentSplit) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     auto includeFringing = settings.get_magnetic_field_include_fringing();
@@ -1789,29 +1871,33 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                         field._windowWallFieldCache = _windowWallFieldCache;
                         return field;
                     };
-                    std::vector<std::thread> passThreads;
-                    auto join_all = [&passThreads]() {
-                        for (auto& passThread : passThreads) {
-                            passThread.join();
+                    std::vector<BandThreads::Job> passJobs(passes);
+                    size_t startedPasses = 2;
+                    auto wait_all = [&]() {
+                        for (size_t geometry = 2; geometry < startedPasses; ++geometry) {
+                            BandThreads::instance().wait(passJobs[geometry]);
                         }
                     };
                     try {
                         for (size_t geometry = 2; geometry < passes; ++geometry) {
-                            passThreads.emplace_back([&, geometry]() {
+                            passJobs[geometry].run = [&, geometry]() {
                                 Settings::GetInstance() = settings;
                                 FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                                 MagneticField field = fresh_field();
                                 run_pass(field, geometry);
-                            });
+                                release_operator_caches();
+                            };
+                            BandThreads::instance().start(passJobs[geometry]);
+                            startedPasses = geometry + 1;
                         }
                     }
                     catch (...) {
-                        join_all();  // the threads started so far, before the exception leaves
+                        wait_all();  // the passes started so far, before the exception leaves
                         throw;
                     }
                     MagneticField field = fresh_field();
                     run_pass(field, 1);
-                    join_all();
+                    wait_all();
                 }
                 else {
                     for (size_t geometry = 1; geometry < passes && !thrownPerGeometry[geometry - 1]; ++geometry) {
@@ -6568,6 +6654,7 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
         std::shared_ptr<const FlatCellFieldOperator> fieldOperator;
     };
     thread_local FieldOperatorCache cache;
+    releaseFieldOperatorCache = []() { cache = FieldOperatorCache(); };
     if (cache.fieldOperator && cache.key.size() == key.size() && std::memcmp(cache.key.data(), key.data(), key.size() * sizeof(double)) == 0) {
         return cache.fieldOperator;
     }
@@ -7251,27 +7338,31 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         const bool first_band_resolved = !thrownPerBand[0] && splitPerBand[0] && splitPerBand[0]->has_flat_turns();
         if (first_band_resolved && bands.size() > 1) {
             if (team) {
-                std::vector<std::thread> bandThreads;
-                auto join_all = [&bandThreads]() {
-                    for (auto& bandThread : bandThreads) {
-                        bandThread.join();
+                std::vector<BandThreads::Job> bandJobs(bands.size());
+                size_t startedBands = 2;
+                auto wait_all = [&]() {
+                    for (size_t bandIndex = 2; bandIndex < startedBands; ++bandIndex) {
+                        BandThreads::instance().wait(bandJobs[bandIndex]);
                     }
                 };
                 try {
                     for (size_t bandIndex = 2; bandIndex < bands.size(); ++bandIndex) {
-                        bandThreads.emplace_back([&, bandIndex]() {
+                        bandJobs[bandIndex].run = [&, bandIndex]() {
                             Settings::GetInstance() = settings;
                             FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                             solve_band(bandIndex);
-                        });
+                            release_operator_caches();
+                        };
+                        BandThreads::instance().start(bandJobs[bandIndex]);
+                        startedBands = bandIndex + 1;
                     }
                 }
                 catch (...) {
-                    join_all();  // the threads started so far, before the exception leaves
+                    wait_all();  // the bands started so far, before the exception leaves
                     throw;
                 }
                 solve_band(1);
-                join_all();
+                wait_all();
             }
             else {
                 for (size_t bandIndex = 1; bandIndex < bands.size(); ++bandIndex) {
@@ -8004,6 +8095,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     constexpr size_t splitPreconditionerGroupTurns = 4;
     constexpr size_t maximumCachedOperatorValues = 8 * 1024 * 1024;  // 64 MB
     thread_local SplitOperators operatorCache;
+    releaseSplitOperatorCache = []() { operatorCache = SplitOperators(); };
     SplitOperators freshOperators;
     const SplitOperators* operators = nullptr;
     std::vector<double> wallPotentialPerElement;
