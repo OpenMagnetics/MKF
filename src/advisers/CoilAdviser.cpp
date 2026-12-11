@@ -625,8 +625,10 @@ namespace OpenMagnetics {
     std::vector<Mas> CoilAdviser::get_advised_coil(std::vector<Wire>* wires, Mas mas, size_t maximumNumberResults){
         logEntry("Starting Coil Adviser", "CoilAdviser", 3);
         // Exact repeats of a loss solve (the per-pattern loss ranking, then the temperature gate, ABT #1394, on the
-        // same wound coil) are answered from this call's memo.
-        LossSolveMemoScope lossSolveMemoScope;
+        // same wound coil) are answered from this call's memo. ABT #3536: it is this call's own layer even under a
+        // caller's scope, so the solves of the candidates it does not return are freed when it returns; the core
+        // adviser's coil stage check calls it on every core it keeps, and the run kept every wound candidate's solve.
+        LossSolveMemoScope lossSolveMemoScope(LossSolveMemoScope::Layer{});
         // ABT #3036: under a caller's WireAdviceMemoScope (the core adviser's coil stage check), the wire adviser's
         // answers on this catalogue are kept for the next cores; alone this does nothing.
         WireAdviceMemoScope wireAdviceMemoScope(wires);
@@ -1152,6 +1154,13 @@ namespace OpenMagnetics {
             _lastNoResultsReason = reason;
             logEntry("WARNING: " + reason, "CoilAdviser", 1);
         }
+
+        // The caller evaluates the returned coils again (the magnetic adviser's scoring): their solves stay in its memo.
+        std::vector<std::string> returnedReferences;
+        for (auto& returned : masesWithoutScoring) {
+            returnedReferences.push_back(returned.get_mutable_magnetic().get_reference());
+        }
+        lossSolveMemoScope.keep_references(returnedReferences);
 
         return masesWithoutScoring;
     }
@@ -1679,11 +1688,15 @@ namespace OpenMagnetics {
         // `realWinderRefusal` and the walk goes on. Any other exception, and this one with the
         // setting off, propagates.
         auto windCandidate = [&](Coil& candidateCoil, const std::vector<double>& proportions, std::string* realWinderRefusal) -> bool {
+            // The setting is read before the try: in the WASM build (-fwasm-exceptions) a handler that reads
+            // the thread_local Settings compiled to '__cxa_begin_catch; unreachable', so every real-winder
+            // refusal trapped the web's core and magnetic advisers (same pattern as ABT #2542).
+            const bool realWindingGeometry = settings.get_coil_use_real_winding_geometry();
             try {
                 return candidateCoil.wind(proportions, pattern, repetitions);
             }
             catch (const CoilException& e) {
-                if (e.code() != ErrorCode::COIL_WINDING_ERROR || !settings.get_coil_use_real_winding_geometry()) {
+                if (e.code() != ErrorCode::COIL_WINDING_ERROR || !realWindingGeometry) {
                     throw;
                 }
                 *realWinderRefusal = e.what();

@@ -2107,6 +2107,88 @@ namespace {
         CHECK(LossSolveMemoScope::get_statistics().entries == 0);
     }
 
+    TEST_CASE("A loss-solve memo layer frees its solves when it ends, except those of the references it keeps", "[processor][magnetic-simulator]") {
+        // ABT #3536: the coil adviser opens a layer per call. Inside the core adviser's run-long memo it kept every wound
+        // candidate's solve for the whole run (5.7 GB natively on a 3-winding design with real winding geometry on). A
+        // layer answers repeats from the outer memo, files its own solves, and on ending hands the outer memo only the
+        // solves of the references it was asked to keep.
+        auto path = get_examples_dir() / "01_simple_inductor_etd34_n87.json";
+        REQUIRE(std::filesystem::exists(path));
+        auto mas = OpenMagneticsTesting::mas_loader(path.string());
+        auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+        auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+        if (!magnetic.get_coil().get_turns_description()) {
+            magnetic.get_mutable_coil().wind();
+        }
+        const auto operatingPoint = inputs.get_operating_points()[0];
+        auto warmer = operatingPoint;
+        warmer.get_mutable_conditions().set_ambient_temperature(operatingPoint.get_conditions().get_ambient_temperature() + 1);
+        auto keptMagnetic = magnetic;
+        MagneticManufacturerInfo keptInfo;
+        keptInfo.set_name("ABT 3536");
+        keptInfo.set_reference(magnetic.get_reference() + " kept");
+        keptMagnetic.set_manufacturer_info(keptInfo);
+        REQUIRE(keptMagnetic.get_reference() != magnetic.get_reference());
+        auto solve = [](OperatingPoint thisOperatingPoint, const OpenMagnetics::Magnetic& thisMagnetic) {
+            MagneticSimulator simulator;
+            std::optional<WindingLossesOutput> windingLosses;
+            std::optional<TemperatureOutput> temperature;
+            auto coreLosses = simulator.calculate_core_losses(thisOperatingPoint, thisMagnetic, &windingLosses, &temperature);
+            json result;
+            to_json(result["coreLosses"], coreLosses);
+            to_json(result["windingLosses"], windingLosses.value());
+            to_json(result["temperature"], temperature.value());
+            return result.dump();
+        };
+        const auto fresh = solve(operatingPoint, magnetic);
+        const auto freshWarmer = solve(warmer, magnetic);
+        const auto freshKept = solve(operatingPoint, keptMagnetic);
+
+        REQUIRE(LossSolveMemoScope::get_statistics().entries == 0);
+        {
+            LossSolveMemoScope run;
+            CHECK(solve(operatingPoint, magnetic) == fresh);
+            CHECK(LossSolveMemoScope::get_statistics().entries == 1);
+            {
+                LossSolveMemoScope layer(LossSolveMemoScope::Layer{});
+                CHECK(LossSolveMemoScope::get_statistics().entries == 0);
+                // A repeat of a solve the outer memo holds is answered from it.
+                CHECK(solve(operatingPoint, magnetic) == fresh);
+                CHECK(LossSolveMemoScope::get_statistics().hits == 1);
+                CHECK(LossSolveMemoScope::get_statistics().misses == 0);
+                // New solves are filed in the layer, and repeats within it are answered from it.
+                CHECK(solve(warmer, magnetic) == freshWarmer);
+                CHECK(solve(operatingPoint, keptMagnetic) == freshKept);
+                CHECK(solve(operatingPoint, keptMagnetic) == freshKept);
+                auto statistics = LossSolveMemoScope::get_statistics();
+                CHECK(statistics.entries == 2);
+                CHECK(statistics.hits == 2);
+                CHECK(statistics.misses == 2);
+                layer.keep_references({keptMagnetic.get_reference()});
+            }
+            // The outer memo holds its own solve and the kept reference's, and counts the layer's hits and misses.
+            auto statistics = LossSolveMemoScope::get_statistics();
+            CHECK(statistics.entries == 2);
+            CHECK(statistics.hits == 2);
+            CHECK(statistics.misses == 3);
+            CHECK(solve(operatingPoint, keptMagnetic) == freshKept);
+            CHECK(LossSolveMemoScope::get_statistics().hits == 3);
+            // The solve of the reference not kept left with the layer: solving it again is a miss.
+            CHECK(solve(warmer, magnetic) == freshWarmer);
+            CHECK(LossSolveMemoScope::get_statistics().misses == 4);
+            CHECK(LossSolveMemoScope::get_statistics().entries == 3);
+        }
+        CHECK(LossSolveMemoScope::get_statistics().entries == 0);
+        {
+            // With no scope open, a layer is a memo of its own, freed when it ends.
+            LossSolveMemoScope layer(LossSolveMemoScope::Layer{});
+            CHECK(solve(operatingPoint, magnetic) == fresh);
+            CHECK(solve(operatingPoint, magnetic) == fresh);
+            CHECK(LossSolveMemoScope::get_statistics().hits == 1);
+        }
+        CHECK(LossSolveMemoScope::get_statistics().entries == 0);
+    }
+
     // =========================================================================
     // Datasheet builder: build_datasheet() turns a simulated MAS into a
     // manufacturer-style datasheetInfo block populated from the Outputs and the

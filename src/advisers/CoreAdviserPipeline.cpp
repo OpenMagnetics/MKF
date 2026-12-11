@@ -458,6 +458,9 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
     coil.set_sections_description(std::nullopt);
     coil.set_groups_description(std::nullopt);
     mas.set_outputs({});
+    // ABT #3536: the coils wound here are only a verdict and are discarded, so the loss solves of the coils the coil
+    // adviser returns are freed with this check instead of joining the core adviser's memo for the rest of the run.
+    LossSolveMemoScope coilStageLossSolves(LossSolveMemoScope::Layer{});
     // ABT #3507 (Alf, 2026-12-09: "a hybrid, so it is run without the full real winding, but making sure that the
     // real winding will fit later"): with real winding geometry on, every coil the check winds is wound with the real
     // geometry, which made it 23x slower (174 s against 7.6 s on the web's default design, about 20 candidate cores

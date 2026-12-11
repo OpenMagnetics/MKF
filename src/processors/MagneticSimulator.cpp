@@ -8,6 +8,7 @@
 #include "physical_models/InitialPermeability.h"
 #include "physical_models/ReluctanceNetwork.h"
 #include "support/Settings.h"
+#include <set>
 #include <MAS.hpp>
 #include "support/Exceptions.h"
 #include "support/NumberFormat.h"
@@ -226,6 +227,7 @@ namespace {
         return magneticJson.dump();
     }
     struct LossSolveMemoEntry {
+        std::string reference;  // the solved magnetic's reference, by which a layer keeps its entries (keep_references)
         std::optional<Magnetic> magnetic;  // the magnetic as solved, until another solve shares its key
         std::optional<std::string> magneticKey;  // its full description, built from it then
         SolvedLosses solved;
@@ -243,6 +245,10 @@ namespace {
         size_t numberEntries = 0;
         size_t hits = 0;
         size_t misses = 0;
+        // ABT #3536: the memo of the scope this layer was opened inside (LossSolveMemoScope::Layer), searched after
+        // this one; the solves made while the layer is open are filed in it and leave with it.
+        std::unique_ptr<LossSolveMemo> outer;
+        std::set<std::string> keptReferences;
     };
     thread_local std::unique_ptr<LossSolveMemo> activeLossSolveMemo;
 }
@@ -254,9 +260,44 @@ LossSolveMemoScope::LossSolveMemoScope() {
     }
 }
 
+LossSolveMemoScope::LossSolveMemoScope(Layer) {
+    auto layer = std::make_unique<LossSolveMemo>();
+    layer->outer = std::move(activeLossSolveMemo);
+    activeLossSolveMemo = std::move(layer);
+    _owner = true;
+}
+
+void LossSolveMemoScope::keep_references(const std::vector<std::string>& references) {
+    if (!_owner || !activeLossSolveMemo) {
+        return;
+    }
+    activeLossSolveMemo->keptReferences.insert(references.begin(), references.end());
+}
+
 LossSolveMemoScope::~LossSolveMemoScope() {
-    if (_owner) {
-        activeLossSolveMemo.reset();
+    if (!_owner) {
+        return;
+    }
+    auto layer = std::move(activeLossSolveMemo);
+    activeLossSolveMemo = std::move(layer->outer);
+    if (!activeLossSolveMemo) {
+        return;
+    }
+    // A layer opened inside another scope hands the outer memo its counts and the solves of the references it was
+    // asked to keep; every other solve it holds is freed with it.
+    activeLossSolveMemo->hits += layer->hits;
+    activeLossSolveMemo->misses += layer->misses;
+    if (layer->keptReferences.empty()) {
+        return;
+    }
+    for (auto& [key, layerEntries] : layer->entries) {
+        for (auto& entry : layerEntries) {
+            if (!layer->keptReferences.contains(entry.reference)) {
+                continue;
+            }
+            activeLossSolveMemo->entries[key].push_back(std::move(entry));
+            ++activeLossSolveMemo->numberEntries;
+        }
     }
 }
 
@@ -325,16 +366,26 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
     try {
         if (activeLossSolveMemo) {
             // References into an unordered_map stay valid while the solve below adds entries of its own.
-            auto& sharingKey = activeLossSolveMemo->entries[loss_solve_key(operatingPoint, magnetic, windingLossesScope)];
+            auto key = loss_solve_key(operatingPoint, magnetic, windingLossesScope);
             std::optional<std::string> magneticKey;
             const SolvedLosses* found = nullptr;
-            for (auto& entry : sharingKey) {
-                if (!magneticKey) {
-                    magneticKey = magnetic_memo_key(magnetic);
+            // The open layer first, then the memos of the scopes it was opened inside (ABT #3536).
+            auto& sharingKey = activeLossSolveMemo->entries[key];
+            auto find_in = [&](std::vector<LossSolveMemoEntry>& filed) {
+                for (auto& entry : filed) {
+                    if (!magneticKey) {
+                        magneticKey = magnetic_memo_key(magnetic);
+                    }
+                    if (entry.full_key() == magneticKey.value()) {
+                        found = &entry.solved;
+                        return;
+                    }
                 }
-                if (entry.full_key() == magneticKey.value()) {
-                    found = &entry.solved;
-                    break;
+            };
+            find_in(sharingKey);
+            for (auto* layer = activeLossSolveMemo->outer.get(); layer != nullptr && found == nullptr; layer = layer->outer.get()) {
+                if (auto filed = layer->entries.find(key); filed != layer->entries.end()) {
+                    find_in(filed->second);
                 }
             }
             if (found != nullptr) {
@@ -344,6 +395,7 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
             else {
                 ++activeLossSolveMemo->misses;
                 LossSolveMemoEntry entry;
+                entry.reference = magnetic.get_reference();
                 if (magneticKey) {
                     entry.magneticKey = std::move(magneticKey);
                 }

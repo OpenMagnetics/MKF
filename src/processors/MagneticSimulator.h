@@ -135,7 +135,18 @@ enum class NoThermalOperatingPointPolicy {
 class LossSolveMemoScope {
     public:
         LossSolveMemoScope();
+        // ABT #3536: a scope that opens its own layer of the memo even inside another scope. A repeat is still
+        // answered from the outer scopes' memos, but the solves made while the layer is open are filed in it and freed
+        // when it ends, except those of the references given to keep_references, which the outer memo keeps. The coil
+        // adviser opens one per call: its every wound candidate is solved once or twice in that call, and the core and
+        // magnetic advisers that call it per core kept all of them for the whole run (5.7 GB natively, std::bad_alloc in
+        // the web engine's 4 GB, with real winding geometry on).
+        struct Layer {};
+        explicit LossSolveMemoScope(Layer);
         ~LossSolveMemoScope();
+        // The references whose solves the outer memo keeps when this layer ends (the coils a call returns, which its
+        // caller evaluates again). Does nothing on a scope that opened no memo of its own.
+        void keep_references(const std::vector<std::string>& references);
         LossSolveMemoScope(const LossSolveMemoScope&) = delete;
         LossSolveMemoScope& operator=(const LossSolveMemoScope&) = delete;
         struct Statistics {
