@@ -479,6 +479,8 @@ enum class LeadFindingKind {
                           // lets it travel, the consumer refuses the part
     LEADS_WIDER_THAN_CORE_SLOT,   // ABT #2904: the terminal leads do not fit the slot in a pot core's wall, side by side or
                                   // with each winding's exits over its entrances (CoilLanePlanJudge.h lane_core_slot_width)
+    LEAD_OUTSIDE_CORE_OPENING,    // ABT #2904: the terminal lead leaves the winding window at a height where the core's
+                                  // opening for the leads is closed (CoreLeadSlot::openFrom / openTo: an RS set's round half)
 };
 
 struct LeadFinding {
@@ -1013,6 +1015,12 @@ struct ConnectionRoute {
     // enough for both its bends. A LIFT_TOO_SHORT finding when the stub has less axial room than the lift
     // and its bend onto the run need. Empty on every other route.
     std::optional<double> liftLength;
+    // ABT #2904 (Alf, 2026-12-09: "Route it up into the window"), on a TERMINAL lead of a core whose opening for the
+    // leads covers part of the window's height only (CoreLeadSlot::openFrom / openTo): the radius of the column in which
+    // the lead climbs from its row into the opening. Its waypoints then run turn -> (stub) -> along its row to this
+    // column -> up it to the opening's nearest row -> out on that row; a consumer draws the lead from them, at its lane.
+    // Equal to the turn's own radius when the lead climbs in its own turn's column. Empty on every other route.
+    std::optional<double> openingRiserX;
     // ABT #1423: set when this TERMINAL lead leaves tangentially off a lateral face straight (see
     // TangentDeparture): a consumer draws the straight lead from tangentDeparture->point along
     // ->direction and ends the turn there, and follows neither `waypoints` (then only the lead's
@@ -1269,6 +1277,11 @@ struct ConnectionLayout {
     // ABT #2879: every turn of a toroid whose top-face run rides over a Z return (ToroidalTurnLift), in turn
     // order. Empty for every other coil, and for a toroid with no stated Z.
     std::vector<ToroidalTurnLift> toroidalTurnLifts;
+    // ABT #2904: the heights (turn axis, the window's frame) between which the core's opening for the terminal leads is
+    // open, when it covers part of the window's height only (CoreLeadSlot::openFrom / openTo: an RS set's slab half).
+    // Every terminal lead leaves on a row inside it, or carries a LEAD_OUTSIDE_CORE_OPENING finding. Empty for a core
+    // open over the window's whole height.
+    std::optional<std::pair<double, double>> coreLeadOpening;
     // Total displacement a turn at `radius` on `side` rides over.
     double ride_at(double radius, int side) const {
         double ride = 0;

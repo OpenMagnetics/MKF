@@ -1648,6 +1648,219 @@ TEST_CASE("Only a pot core with a slot through its wall (subtypes 1 and 2) state
     CHECK_FALSE(OpenMagneticsTesting::get_quick_core("P 70/14.5", json::parse("[]"), 1, "N87").get_lead_slot());
 }
 
+// ABT #2904 (Alf, 2026-12-09: "make sure that the RS has the exit window smaller", and no pot core's slot for the round
+// half): an RS set is a slab on a closed pot round, so its terminal leads have an opening only where the slab's flats cut
+// the window, over the slab half's part of the window's height (the upper half: MKF places the slab on top).
+TEST_CASE("An RS set's opening for the terminal leads is its slab half's: the chord at the flats, over the upper half of the window",
+          "[lead-exit][constructive-model][core][abt2904][abt2904-rs]") {
+    for (const auto& name : get_core_shape_names(MAS::CoreShapeFamily::RS)) {
+        INFO(name);
+        auto core = OpenMagneticsTesting::get_quick_core(name, json::parse("[]"), 1, "N87");
+        auto dimensions = flatten_dimensions(find_core_shape_by_name(name).get_dimensions().value());
+        const auto slot = core.get_lead_slot();
+        REQUIRE(slot);
+        const double chord = 2 * std::sqrt(dimensions["E"] * dimensions["E"] / 4 - dimensions["C"] * dimensions["C"] / 4);
+        CHECK(slot->width > 0);
+        CHECK(slot->width <= chord + 1e-12);
+        if (dimensions.count("G") && dimensions["G"] > 0) {
+            CHECK(slot->width <= dimensions["G"] + 1e-12);
+            CHECK_THAT(slot->width, WithinAbs(std::min(chord, dimensions["G"]), 1e-12));
+        }
+        CHECK_THAT(slot->wallInnerRadius, WithinAbs(dimensions["C"] / 2, 1e-12));
+        CHECK_THAT(slot->wallOuterRadius, WithinAbs(dimensions["C"] / 2, 1e-12));
+        const auto windows = core.get_winding_windows();
+        REQUIRE(windows.size() >= 1);
+        const double centre = windows[0].get_coordinates().value()[1];
+        const double height = windows[0].get_height().value();
+        REQUIRE(slot->openFrom);
+        REQUIRE(slot->openTo);
+        CHECK_THAT(slot->openFrom.value(), WithinAbs(centre, 1e-12));
+        CHECK_THAT(slot->openTo.value(), WithinAbs(centre + height / 2, 1e-12));
+        CHECK_FALSE(core.get_lead_exit_refusal());
+    }
+    CHECK(get_core_shape_names(MAS::CoreShapeFamily::RS).size() == 8);
+    // A pot core's slot is open over the whole window; a double slab has no round half and keeps its open window.
+    auto pot = OpenMagneticsTesting::get_quick_core("P 30/19", json::parse("[]"), 1, "N87");
+    REQUIRE(pot.get_lead_slot());
+    CHECK_FALSE(pot.get_lead_slot()->openFrom);
+    CHECK_FALSE(pot.get_lead_slot()->openTo);
+    auto doubleSlab = OpenMagneticsTesting::get_quick_core("DS 30/19", json::parse("[]"), 1, "N87");
+    CHECK_FALSE(doubleSlab.get_lead_slot());
+}
+
+// ABT #2904 (Alf, 2026-12-09: "Route it up into the window"; 2026-12-10: "Finish the riser"). An RS set's opening for the
+// terminal leads is its slab half's, over the upper half of the window; the round half below is a closed cup. A lead
+// whose turn ends below the opening keeps its run on its row as far as a riser column that is free at its lane, climbs
+// there to the opening's nearest row and leaves on it. The column stands against the outer face of the first layer
+// outward that the riser clears; the layout does not pay for it. Two designs on an RS 30/19 with its bobbin, both
+// approved as fixtures by Alf on 2026-12-10:
+//  * one winding, 8 turns of two parallels of 0.5 mm round wire in one layer: both entrances rise on their own layer's face;
+//  * a Primary (8 turns of 0.5 mm) under a Secondary (4 turns of 1.0 mm), one layer each and no return: the Primary's
+//    entrance runs out under the Secondary and rises on the Secondary's face, the Secondary's on its own.
+// MVB++ draws the same two files in its own test.
+TEST_CASE("An RS set's terminal leads that start below its slab's opening rise into it beside the winding (RS 30/19)",
+          "[lead-exit][constructive-model][coil][abt2904][abt2904-rs][abt2904-rs-riser]") {
+    auto& settings = Settings::GetInstance();
+    for (const std::string file : {"realwinding_rs3019_round_2p_riser.json", "realwinding_rs3019_round_2w_riser.json"}) {
+        CAPTURE(file);
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        auto fixture = load_fixture(file);
+        auto magnetic = autocomplete(fixture["magnetic"]);
+        auto& coil = magnetic.get_mutable_coil();
+        REQUIRE(coil.is_real_winding_blocking_applied());
+        REQUIRE(coil.get_core_lead_slot().has_value());
+        const auto slot = coil.get_core_lead_slot().value();
+        REQUIRE(slot.openFrom);
+        REQUIRE(slot.openTo);
+        const double openFrom = slot.openFrom.value();
+        const double openTo = slot.openTo.value();
+        const auto wires = coil.get_wires();
+        auto half_of = [&](const std::string& winding) {
+            auto wire = wires[coil.get_winding_index_by_name(winding)];
+            return std::max(wire.get_maximum_outer_width(), wire.get_maximum_outer_height()) / 2;
+        };
+        // The outer face of the winding: the riser of every lead of these two designs stands against it.
+        double outerFace = 0;
+        const auto turns = coil.get_turns_description().value();
+        for (const auto& turn : turns) {
+            outerFace = std::max(outerFace, turn.get_coordinates().at(0) + half_of(turn.get_winding()));
+        }
+        const auto layout = coil.get_connection_layout();
+        REQUIRE(layout.coreLeadOpening);
+        CHECK_THAT(layout.coreLeadOpening->first, WithinAbs(openFrom, 1e-12));
+        CHECK_THAT(layout.coreLeadOpening->second, WithinAbs(openTo, 1e-12));
+        size_t terminals = 0, risers = 0;
+        for (const auto& route : layout.routes) {
+            if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+                continue;
+            }
+            const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+            CAPTURE(route.winding, route.parallel, entrance);
+            ++terminals;
+            const double half = half_of(route.winding);
+            REQUIRE(route.waypoints.size() >= 2);
+            // Every lead leaves the window on a row inside the opening, and none is reported.
+            const std::vector<double> border = entrance ? route.waypoints.front() : route.waypoints.back();
+            CHECK(border.at(1) - half >= openFrom - 1e-9);
+            CHECK(border.at(1) + half <= openTo + 1e-9);
+            CHECK(route.findings.empty());
+            const std::vector<double> attach = entrance ? route.waypoints.back() : route.waypoints.front();
+            if (attach.at(1) - half >= openFrom - 1e-9) {
+                CHECK_FALSE(route.openingRiserX);   // its turn ends inside the opening: it leaves as it always did
+                continue;
+            }
+            // Its turn ends below the opening: turn -> along its row -> up the riser column -> out on the opening's
+            // nearest row.
+            ++risers;
+            REQUIRE(route.openingRiserX);
+            REQUIRE(route.waypoints.size() >= 4);
+            const size_t last = route.waypoints.size() - 1;
+            const std::vector<double> top = entrance ? route.waypoints[1] : route.waypoints[last - 1];
+            const std::vector<double> bottom = entrance ? route.waypoints[2] : route.waypoints[last - 2];
+            const double column = route.openingRiserX.value();
+            CHECK_THAT(column, WithinAbs(outerFace + half, 1e-9));
+            CHECK_THAT(top.at(0), WithinAbs(column, 1e-12));
+            CHECK_THAT(bottom.at(0), WithinAbs(column, 1e-12));
+            CHECK_THAT(top.at(1), WithinAbs(openFrom + half, 1e-9));
+            CHECK_THAT(border.at(1), WithinAbs(openFrom + half, 1e-9));
+            CHECK(bottom.at(1) + half < openFrom);
+            CHECK(attach.at(0) < column);
+            std::cout << "[abt2904] " << file << ": " << route.winding << " parallel " << route.parallel << (entrance ? " entrance" : " exit")
+                      << " rises at " << column * 1e3 << " mm from row " << bottom.at(1) * 1e3 << " to " << top.at(1) * 1e3 << " mm" << std::endl;
+        }
+        CHECK(terminals == 4);
+        CHECK(risers == 2);   // the two entrances; the exits end at the top of their layers, inside the opening
+    }
+    settings.reset();
+}
+
+// ABT #2904 (Alf, 2026-12-10: "Finish the riser"): the refusal side. A riser is drawn as far out as the turns under it
+// ride over the returns, and it must have bent onto its exit row before the window's outer side: beyond it, below the
+// opening, is the cup's wall. The RS 30/19 litz transformer of the adviser sweep (its design unchanged; approved as a
+// fixture by Alf, 2026-12-10): the Primary's two entrances rise on the Secondary's face; the Secondary's four low
+// leads would rise at 11.25 mm, which fits the 12.5 mm window as wound but not drawn 0.94 mm further out over the
+// Primary's two returns, so they keep their rows and each is reported (LEAD_OUTSIDE_CORE_OPENING).
+TEST_CASE("An RS set's lead whose riser does not fit inside the window with its turns' ride keeps its row and is reported (RS 30/19 litz transformer)",
+          "[lead-exit][constructive-model][coil][abt2904][abt2904-rs][abt2904-rs-riser]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_transformer_rs_litz_ride.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_core_lead_slot().has_value());
+    const auto slot = coil.get_core_lead_slot().value();
+    REQUIRE(slot.openFrom);
+    REQUIRE(slot.openTo);
+    const double openFrom = slot.openFrom.value();
+    const auto wires = coil.get_wires();
+    auto half_of = [&](const std::string& winding) {
+        auto wire = wires[coil.get_winding_index_by_name(winding)];
+        return std::max(wire.get_maximum_outer_width(), wire.get_maximum_outer_height()) / 2;
+    };
+    const auto window = coil.resolve_bobbin().get_processed_description().value().get_winding_windows()[0];
+    const double windowOuter = window.get_coordinates().value()[0] + window.get_width().value() / 2;
+    double secondaryOuterLayer = 0;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        if (turn.get_winding() == "Secondary") {
+            secondaryOuterLayer = std::max(secondaryOuterLayer, turn.get_coordinates().at(0));
+        }
+    }
+    const auto layout = coil.get_connection_layout();
+    size_t risers = 0, reported = 0;
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+            continue;
+        }
+        const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+        CAPTURE(route.winding, route.parallel, entrance);
+        const double half = half_of(route.winding);
+        const std::vector<double> attach = entrance ? route.waypoints.back() : route.waypoints.front();
+        const std::vector<double> border = entrance ? route.waypoints.front() : route.waypoints.back();
+        size_t outside = 0;
+        for (const auto& finding : route.findings) {
+            if (finding.kind == LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING) {
+                ++outside;
+                CHECK_FALSE(finding.witness.empty());
+            }
+        }
+        if (attach.at(1) - half >= openFrom - 1e-9) {
+            CHECK_FALSE(route.openingRiserX);   // the Primary's exits end at the top, inside the opening
+            CHECK(outside == 0);
+            continue;
+        }
+        if (route.winding == "Primary") {
+            ++risers;
+            REQUIRE(route.openingRiserX);
+            CHECK(outside == 0);
+            CHECK_THAT(border.at(1), WithinAbs(openFrom + half, 1e-9));
+            // It stands inside the window, bend and ride included.
+            const double column = route.openingRiserX.value();
+            CHECK(column + layout.ride_at(column, route.side) + route.plannedBendRadius + half <= windowOuter + 1e-9);
+            continue;
+        }
+        // The Secondary: the column it would rise in is its outer layer's (its own turn's for an exit, its first layer's
+        // face for an entrance). As wound it fits the window; with its ride it does not.
+        ++reported;
+        CHECK_FALSE(route.openingRiserX);
+        CHECK(outside == 1);
+        CHECK(border.at(1) + half < openFrom);   // it keeps its row, below the opening
+        const double ride = layout.ride_at(secondaryOuterLayer, route.side);
+        CHECK(ride > 0);
+        CHECK(secondaryOuterLayer + route.plannedBendRadius + half <= windowOuter);
+        CHECK(secondaryOuterLayer + ride + route.plannedBendRadius + half > windowOuter);
+    }
+    CHECK(risers == 2);
+    CHECK(reported == 4);
+    std::cout << "[abt2904] RS 30/19 litz transformer: " << risers << " leads rise, " << reported << " are reported; the Secondary's column "
+              << secondaryOuterLayer * 1e3 << " mm rides " << layout.ride_at(secondaryOuterLayer, 0) * 1e3 << " mm, window to " << windowOuter * 1e3
+              << " mm" << std::endl;
+    settings.reset();
+}
+
 // The dragback rule refuses a lane that cannot hold its siblings. The same wound bifilar layout,
 // moved radially inward (every station by the same amount, so the layout's kinds -- decided by
 // the winding order and the layers -- are unchanged) until the source layer sits at 0.99 OD from

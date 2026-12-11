@@ -8646,6 +8646,403 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             *leadExitClashesOut = std::move(leadExitClashes);
         }
     }
+    // ABT #2904 (Alf, 2026-12-09: "make sure that the RS has the exit window smaller"): a core whose opening for the
+    // terminal leads is open over part of the window's height only (CoreLeadSlot::openFrom / openTo: an RS set's slab
+    // half over its closed pot round). A lead's run leaves the window on its row, half its section either side; one that
+    // leaves outside the opening runs into the core's wall. It is reported with the numbers and the consumer refuses the
+    // part. (Alf, same day: "Route it up into the window" -- bringing such a lead up into the opening before it leaves is
+    // the next stage; until it is routed there, this judgement is what keeps it out of the wall.)
+    if (_coreLeadSlot && _coreLeadSlot->openFrom && _coreLeadSlot->openTo && is_real_winding_blocking_applied()) {
+        const double openFrom = _coreLeadSlot->openFrom.value();
+        const double openTo = _coreLeadSlot->openTo.value();
+        const double contact = 1e-9;
+        // FIRST LOOK (Alf, 2026-12-09: "Route it up into the window"): a lead that would leave outside the opening is
+        // brought into it before it leaves. It keeps its run on its row as far as a riser column that is free AT ITS LANE,
+        // climbs there to the nearest row of the opening and leaves on that row. The riser's column is the lead's own
+        // turn's (a lead that leaves its turn on its own row and has nothing wound past it at its lane) or stands against
+        // the outer face of a layer, the first one outward that every wrap, layer step and other lead clears, inside the
+        // window. The wound copper is the round row-end judge's model: one revolution per station pair, cut at the lanes
+        // of the leads that start or end it. The layout does not pay for the riser (no reserved space): it is proven
+        // clear of the copper as wound, or the lead keeps its row and is reported.
+        using P3 = RowEndPoint;
+        const double twoPi = 2 * std::numbers::pi;
+        const double riserTolerance = 1e-10;
+        struct RiserPiece {
+            std::string name;
+            std::optional<RowEndHelix> helix;
+            P3 a{}, b{};
+            double half = 0;
+            std::string fromTurn, toTurn;
+        };
+        // The rides (ABT #685): on a lead's face every turn at or outside a return's level is drawn that level's rise
+        // further out, and so is every waypoint of a lead at its own radius. The judge works in that drawn frame, per face.
+        ConnectionLayout riserRides;
+        riserRides.rideLevels = compute_ride_placement(routes).levels;
+        std::set<int> riserSides;
+        for (const auto& r : routes) {
+            if (r.kind == ConnectionKind::TERMINAL_ENTRANCE || r.kind == ConnectionKind::TERMINAL_EXIT) {
+                riserSides.insert(r.side);
+            }
+        }
+        std::map<int, std::vector<RiserPiece>> woundPieces;
+        std::vector<std::pair<double, double>> returnColumns;
+        std::vector<double> layerFaces;
+        std::optional<std::string> riserNotModelled;
+        const bool riserColumnRound = bobbin.get_processed_description().value().get_column_shape() == ColumnShape::ROUND;
+        auto riser_label = [](const ConnectionRoute& r) {
+            return "winding '" + r.winding + "' parallel " + std::to_string(r.parallel) +
+                   (r.kind == ConnectionKind::TERMINAL_ENTRANCE ? " entrance" : " exit");
+        };
+        auto lead_half = [&](const ConnectionRoute& r) {
+            auto wire = wires[get_winding_index_by_name(r.winding)];
+            if (auto leadConductor = resolve_lead_conductor(r.winding, r.kind == ConnectionKind::TERMINAL_ENTRANCE ? End::START : End::FINISH,
+                                                            r.parallel)) {
+                wire = leadConductor.value();
+            }
+            return std::max({wire.get_maximum_outer_width(), wire.get_maximum_outer_height(), r.sleeveOuterDiameter.value_or(0.0)}) / 2;
+        };
+        auto riser_lane_of = [&](size_t k) -> std::optional<double> {
+            const auto& r = routes[k];
+            if (r.axialLead || r.laneTangential.value_or(false) || r.tangentDeparture || !r.pinWaypoints.empty()) {
+                return std::nullopt;
+            }
+            return r.rowEndX ? r.rowEndX : exitSlots[k];
+        };
+        auto riser_lead_of_turn = [&](const std::string& turnName, ConnectionKind kind) -> std::optional<size_t> {
+            for (size_t k = 0; k < routes.size(); ++k) {
+                const auto& r = routes[k];
+                if (r.kind == kind && (kind == ConnectionKind::TERMINAL_ENTRANCE ? r.toTurn : r.fromTurn) == turnName) {
+                    return k;
+                }
+            }
+            return std::nullopt;
+        };
+        if (riserColumnRound && !layersAreContiguous) {
+            const auto turnsAll = get_turns_description().value();
+            for (size_t t = 0; t < turnsAll.size(); ++t) {
+                const auto& from = turnsAll[t];
+                if (from.get_cross_sectional_shape() && from.get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
+                    const auto fromWire = resolve_wire(get_winding_index_by_name(from.get_winding()));
+                    layerFaces.push_back(from.get_coordinates().at(0) +
+                                         std::max(fromWire.get_maximum_outer_width(), fromWire.get_maximum_outer_height()) / 2);
+                }
+                std::optional<size_t> next;
+                for (size_t n = t + 1; n < turnsAll.size() && !next; ++n) {
+                    if (turnsAll[n].get_winding() == from.get_winding() && turnsAll[n].get_parallel() == from.get_parallel()) {
+                        next = n;
+                    }
+                }
+                if (!next) {
+                    continue;
+                }
+                const auto& to = turnsAll[next.value()];
+                const std::string name = "the wrap '" + from.get_name() + "' -> '" + to.get_name() + "'";
+                bool roundWrap = true;
+                for (const auto* turn : {&from, &to}) {
+                    if (!turn->get_cross_sectional_shape() || turn->get_cross_sectional_shape().value() != TurnCrossSectionalShape::ROUND) {
+                        roundWrap = false;
+                    }
+                }
+                if (!roundWrap) {
+                    if (!riserNotModelled) {
+                        riserNotModelled = name + " is not round copper, which the riser's judge does not model";
+                    }
+                    continue;
+                }
+                const auto toWire = resolve_wire(get_winding_index_by_name(to.get_winding()));
+                const double half = std::max(toWire.get_maximum_outer_width(), toWire.get_maximum_outer_height()) / 2;
+                const double rFrom = from.get_coordinates().at(0);
+                const double rTo = to.get_coordinates().at(0);
+                const double yFrom = from.get_coordinates().at(1);
+                const double yTo = to.get_coordinates().at(1);
+                bool isReturn = false;
+                for (const auto& r : routes) {
+                    if (r.kind == ConnectionKind::Z_DRAGBACK && r.fromTurn == from.get_name() && r.toTurn == to.get_name()) {
+                        // A return lies at its own lane azimuth, which this layout does not hold yet: its column is kept
+                        // clear of risers altogether.
+                        double lo = std::min(rFrom, rTo), hi = std::max(rFrom, rTo);
+                        for (const auto& w : r.waypoints) {
+                            lo = std::min(lo, w.at(0));
+                            hi = std::max(hi, w.at(0));
+                        }
+                        returnColumns.push_back({lo - half, hi + half});
+                        isReturn = true;
+                    }
+                }
+                if (isReturn) {
+                    continue;
+                }
+                if (std::abs(rTo - rFrom) > half) {
+                    for (int side : riserSides) {
+                        woundPieces[side].push_back({name + " (layer step)", std::nullopt, P3{0.0, yFrom, rFrom + riserRides.ride_at(rFrom, side)},
+                                                     P3{0.0, yTo, rTo + riserRides.ride_at(rTo, side)}, half, from.get_name(), to.get_name()});
+                    }
+                    continue;
+                }
+                double phiStart = twoPi, yStart = yFrom;
+                double phiEnd = 0.0, yEnd = yTo;
+                const double slope = (yFrom - yTo) / twoPi;
+                bool cut = true;
+                const auto in = riser_lead_of_turn(from.get_name(), ConnectionKind::TERMINAL_ENTRANCE);
+                if (in) {
+                    const auto& r = routes[in.value()];
+                    const auto lane = riser_lane_of(in.value());
+                    if (!lane || !(std::abs(lane.value()) < rTo)) {
+                        cut = false;
+                    }
+                    else if (r.rowEndX) {
+                        phiStart = twoPi + std::asin(r.rowEndX.value() / rTo);
+                        yStart = r.rowEndHeight.value();
+                    }
+                    else {
+                        phiStart = twoPi + std::asin(lane.value() / rTo);
+                        yStart = yTo + slope * phiStart;
+                    }
+                }
+                const auto out = riser_lead_of_turn(to.get_name(), ConnectionKind::TERMINAL_EXIT);
+                if (out && cut) {
+                    const auto& r = routes[out.value()];
+                    const auto lane = riser_lane_of(out.value());
+                    if (!lane || !(std::abs(lane.value()) < rTo)) {
+                        cut = false;
+                    }
+                    else if (r.rowEndX) {
+                        phiEnd = std::asin(r.rowEndX.value() / rTo);
+                        yEnd = r.rowEndHeight.value();
+                        if (!in) {
+                            phiStart = twoPi;
+                            yStart = r.rowEndFromHeight.value();
+                        }
+                    }
+                    else {
+                        phiEnd = std::asin(lane.value() / rTo);
+                        yEnd = yTo + slope * phiEnd;
+                    }
+                }
+                if (!cut || !(phiStart > phiEnd)) {
+                    if (!riserNotModelled) {
+                        riserNotModelled = name + " starts or ends on a lead without a lane on its turn, which the riser's judge does not model";
+                    }
+                    continue;
+                }
+                // As MVB++ draws it under its ride (row_end_ridden_helix): the half on the connection face translated along
+                // the face normal, the rest on its own circle, a straight riser bridging the two at each border.
+                for (int side : riserSides) {
+                    const auto ridden = row_end_ridden_helix(row_end_helix(rTo, phiEnd, yEnd, phiStart, yStart), riserRides.ride_at(rTo, side));
+                    for (const auto& h : ridden.helices) {
+                        woundPieces[side].push_back({name, h, {}, {}, half, from.get_name(), to.get_name()});
+                    }
+                    for (const auto& [a, b] : ridden.risers) {
+                        woundPieces[side].push_back({name + " (ride step)", std::nullopt, a, b, half, from.get_name(), to.get_name()});
+                    }
+                }
+            }
+            std::sort(layerFaces.begin(), layerFaces.end());
+        }
+        // The least clearance of a straight piece p -> q of a lead (coated half `half`) to the copper that can touch it (the
+        // wound copper and the other leads' runs), and what it is least to; the largest double when none can. Wraps whose
+        // distance floor already clears the lead are not measured, so a positive value is not the least gap to the winding.
+        // `ownTurn`: the turn the lead attaches to, when the piece starts on it (its own first / last wrap is then the lead's
+        // own copper there).
+        auto riser_clearance = [&](const P3& p, const P3& q, double half, size_t index, const std::string& ownTurn, bool entrance) {
+            const int side = routes[index].side;
+            double worst = std::numeric_limits<double>::max();
+            std::string with;
+            auto consider = [&](double distance, double otherHalf, const std::string& name) {
+                if (distance - half - otherHalf < worst) {
+                    worst = distance - half - otherHalf;
+                    with = name;
+                }
+            };
+            const double yLo = std::min(p[1], q[1]), yHi = std::max(p[1], q[1]);
+            for (const auto& piece : woundPieces[side]) {
+                if (!ownTurn.empty() && (entrance ? piece.fromTurn : piece.toTurn) == ownTurn) {
+                    continue;
+                }
+                if (piece.helix) {
+                    const auto& h = piece.helix.value();
+                    const double yB = h.yA + h.k * (h.phiB - h.phiA);
+                    const double axial = std::max({0.0, std::min(h.yA, yB) - yHi, yLo - std::max(h.yA, yB)});
+                    // In plan the helix lies on its circle about (0, centreD); the piece's ends are its nearest and farthest
+                    // points from that axis (it runs along the lane, away from the axis).
+                    const double rP = std::hypot(p[0], p[2] - h.centreD), rQ = std::hypot(q[0], q[2] - h.centreD);
+                    const double radial = std::max({0.0, std::min(rP, rQ) - h.radius, h.radius - std::max(rP, rQ)});
+                    if (std::hypot(axial, radial) > half + piece.half + worst + riserTolerance && worst < std::numeric_limits<double>::max()) {
+                        continue;   // a rigorous floor on its distance already puts it past the least found
+                    }
+                    if (std::hypot(axial, radial) >= half + piece.half) {
+                        continue;   // a rigorous floor on its distance already clears the lead: it cannot be what the lead meets
+                    }
+                    consider(row_end_helix_distance(h, [&](const P3& a, const P3& b) { return row_end_segment_distance(a, b, p, q); }, riserTolerance),
+                             piece.half, piece.name);
+                }
+                else {
+                    consider(row_end_segment_distance(piece.a, piece.b, p, q), piece.half, piece.name);
+                }
+            }
+            for (size_t other = 0; other < routes.size(); ++other) {
+                const auto& o = routes[other];
+                if (other == index || (o.kind != ConnectionKind::TERMINAL_ENTRANCE && o.kind != ConnectionKind::TERMINAL_EXIT) ||
+                    o.waypoints.size() < 2 || o.side != side) {
+                    continue;   // itself, no lead, or a lead on the other face of the column
+                }
+                const auto oLane = riser_lane_of(other);
+                for (size_t w = 0; w + 1 < o.waypoints.size(); ++w) {
+                    const double r0 = o.waypoints[w].at(0), r1 = o.waypoints[w + 1].at(0);
+                    if (!oLane || !(std::abs(oLane.value()) < r0) || !(std::abs(oLane.value()) < r1)) {
+                        consider(0.0, 0.0, "the run of " + riser_label(o) + ", which is not at a lane on the face");
+                        continue;
+                    }
+                    const double x = oLane.value();
+                    consider(row_end_segment_distance(P3{x, o.waypoints[w].at(1), riserRides.ride_at(r0, o.side) + std::sqrt(r0 * r0 - x * x)},
+                                                      P3{x, o.waypoints[w + 1].at(1), riserRides.ride_at(r1, o.side) + std::sqrt(r1 * r1 - x * x)},
+                                                      p, q),
+                             lead_half(o), "the run of " + riser_label(o));
+                }
+            }
+            return std::make_pair(worst, with);
+        };
+        for (size_t index = 0; index < routes.size(); ++index) {
+            auto& route = routes[index];
+            if ((route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) ||
+                route.waypoints.size() < 2 || route.axialLead || route.tangentDeparture) {
+                continue;
+            }
+            // Its run's row: the height of the route's outermost point.
+            const auto outermost = std::max_element(route.waypoints.begin(), route.waypoints.end(),
+                                                    [](const auto& a, const auto& b) { return a.at(0) < b.at(0); });
+            const double row = outermost->at(1);
+            // The lead's own section there, as its lane was planned for (its stated lead conductor, else the winding's
+            // wire; its sleeve where it has one).
+            const double half = lead_half(route);
+            const double below = openFrom - (row - half);
+            const double above = (row + half) - openTo;
+            if (!(below > contact || above > contact)) {
+                continue;
+            }
+            const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+            std::string unrouted;
+            const auto lane = riser_lane_of(index);
+            std::vector<std::vector<double>> wp = route.waypoints;
+            if (entrance) {
+                std::reverse(wp.begin(), wp.end());   // attach first, border last
+            }
+            if (!riserColumnRound || layersAreContiguous) {
+                unrouted = "bringing a lead up into the opening is modelled on a round column with overlapping layers only";
+            }
+            else if (riserNotModelled) {
+                unrouted = riserNotModelled.value();
+            }
+            else if (!lane || route.liftLength || route.wrapDirection.value_or(-1) != -1) {
+                unrouted = "its lead is not a plain run at a lane of a clockwise turn";
+            }
+            else if (openTo - openFrom < 2 * half - contact) {
+                unrouted = "the opening is lower than the lead is high";
+            }
+            else if (std::abs(wp[wp.size() - 2].at(1) - row) > contact || !(std::abs(lane.value()) < wp[wp.size() - 2].at(0))) {
+                unrouted = "its run is not level on its row from its turn's column";
+            }
+            else {
+                const double x = lane.value();
+                const double borderX = wp.back().at(0);
+                const double runFromX = wp[wp.size() - 2].at(0);
+                const double exitRow = below > contact ? openFrom + half : openTo - half;
+                const double windowOuter = windowCenterLayerAxis + windowSizeLayerAxis / 2;
+                const std::string attachTurn = entrance ? route.toTurn : route.fromTurn;
+                std::vector<double> candidates;
+                if (wp.size() == 2 && !route.rowEndX) {
+                    // It leaves its turn on its own row: its own turn's column. Not a row end / row start, whose turn MKF
+                    // ends on the row for a lead that leaves it level.
+                    candidates.push_back(runFromX);
+                }
+                for (double face : layerFaces) {
+                    const double column = face + half;
+                    if (column > runFromX + contact && (candidates.empty() || column > candidates.back() + contact)) {
+                        candidates.push_back(column);
+                    }
+                }
+                auto point = [&](double radius, double y) {
+                    return P3{x, y, riserRides.ride_at(radius, route.side) + std::sqrt(radius * radius - x * x)};
+                };
+                // The bend the riser takes onto its exit row, at the radius the lead is planned for.
+                const double bend = route.plannedBendRadius > 0 ? route.plannedBendRadius : 0.0;
+                std::ostringstream tried;
+                tried << std::setprecision(6);
+                bool routed = false;
+                for (double column : candidates) {
+                    // The riser is drawn its column's ride further out, and it must have bent onto its exit row before the
+                    // window's outer side: beyond it, below the opening, is the core's wall, and the bend would cut its rim.
+                    const double ride = riserRides.ride_at(column, route.side);
+                    const double reach = column + ride + bend + half;
+                    if (reach > windowOuter + contact) {
+                        tried << "; a riser at " << column * 1e3 << " mm (drawn " << ride * 1e3 << " mm further out by the ride over the returns, "
+                              << "with its " << bend * 1e3 << " mm bend onto its exit row) would reach " << (reach - windowOuter) * 1e3
+                              << " mm past the window's outer side";
+                        break;
+                    }
+                    bool inReturnColumn = false;
+                    for (const auto& [lo, hi] : returnColumns) {
+                        inReturnColumn = inReturnColumn || (column + half > lo + contact && column - half < hi - contact);
+                    }
+                    if (inReturnColumn) {
+                        tried << "; a riser at " << column * 1e3 << " mm would stand in a return's column";
+                        continue;
+                    }
+                    const bool ownColumn = std::abs(column - runFromX) <= contact;
+                    const auto riser = riser_clearance(point(column, row), point(column, exitRow), half, index, ownColumn ? attachTurn : std::string(),
+                                                       entrance);
+                    const auto run = riser_clearance(point(column, exitRow), point(borderX, exitRow), half, index, std::string(), entrance);
+                    const auto& worst = riser.first < run.first ? riser : run;
+                    if (worst.first < -contact) {
+                        tried << "; a riser at " << column * 1e3 << " mm meets " << worst.second << " by " << -worst.first * 1e3 << " mm";
+                        continue;
+                    }
+                    std::vector<std::vector<double>> routedWaypoints(wp.begin(), wp.end() - 1);
+                    if (!ownColumn) {
+                        routedWaypoints.push_back({column, row});
+                    }
+                    routedWaypoints.push_back({column, exitRow});
+                    routedWaypoints.push_back({borderX, exitRow});
+                    if (entrance) {
+                        std::reverse(routedWaypoints.begin(), routedWaypoints.end());
+                    }
+                    route.waypoints = std::move(routedWaypoints);
+                    route.routedLength = roundFloat(route.routedLength + std::abs(exitRow - row), 9);
+                    route.openingRiserX = column;
+                    routed = true;
+                    if (std::getenv("MKF_LANE_MOVE_DIAG")) {
+                        std::cerr << "[opening-riser] " << riser_label(route) << ": row " << row * 1e3 << " mm -> riser at " << column * 1e3
+                                  << " mm" << (ownColumn ? " (its own turn's column)" : "") << " to row " << exitRow * 1e3
+                                  << " mm";
+                        if (worst.second.empty()) {
+                            std::cerr << ", no copper within touch";
+                        }
+                        else {
+                            std::cerr << ", nearest of the copper within touch " << worst.first * 1e3 << " mm from " << worst.second;
+                        }
+                        std::cerr << tried.str() << "\n";
+                    }
+                    break;
+                }
+                if (!routed) {
+                    unrouted = "no riser column is free at its lane" + tried.str();
+                }
+            }
+            if (unrouted.empty()) {
+                continue;
+            }
+            std::ostringstream witness;
+            witness << std::setprecision(6) << "Real winding: the terminal lead of winding '" << route.winding << "' parallel " << route.parallel
+                    << (entrance ? " entrance" : " exit") << " leaves the winding window on its row " << row * 1e3 << " mm (" << half * 2e3
+                    << " mm high there), and the core's opening for the leads is open only from " << openFrom * 1e3 << " to " << openTo * 1e3
+                    << " mm: the lead stands " << (below > contact ? below : above) * 1e3 << " mm " << (below > contact ? "below" : "above")
+                    << " it, in the core's wall. It is not brought up into the opening: " << unrouted;
+            LeadFinding finding;
+            finding.kind = LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING;
+            finding.witness = witness.str();
+            route.findings.push_back(finding);
+        }
+    }
     // Spec section 17: a tangent lead's collisions (ABT #2012) and unmodelled conditions (ABT #2061) feed
     // its route's findings, so ConnectionRoute::findings is the complete record of every lead.
     for (auto& route : routes) {
@@ -8919,6 +9316,9 @@ ConnectionLayout Coil::get_connection_layout() {
     }
     ConnectionLayout layout;
     get_connection_reserved_spaces(&layout.routes, &layout.leadExitSolids, true, &layout.leadExitClashes);
+    if (_coreLeadSlot && _coreLeadSlot->openFrom && _coreLeadSlot->openTo) {
+        layout.coreLeadOpening = std::make_pair(_coreLeadSlot->openFrom.value(), _coreLeadSlot->openTo.value());
+    }
 
     // THE BUMPS (ABT #685). A route that lays a LANE — a return the wire must climb back along —
     // displaces every turn at or outside its destination radius on the same face, because the lane

@@ -52,10 +52,18 @@ struct CoreLeadExitGeometry {
 // ABT #2904: the slot in a pot core's wall (family P) through which the terminal leads leave the winding window. Its
 // two walls are parallel, `width` apart (dimension G), and it crosses the core's wall from `wallInnerRadius` (E / 2) to
 // `wallOuterRadius` (A / 2), measured from the column axis. Metres.
+// An RS set (Alf, 2026-12-09: "make sure that the RS has the exit window smaller", no pot core's slot for its round half):
+// the slab half is open where its flats cut the window, the round half is a closed pot. The opening is then `width`
+// across at the flat (the chord of the window's circle E there, or the slab's stated opening G where that is narrower),
+// lies C / 2 from the column axis (both radii: the wall has no thickness along the leads there), and is open only
+// between the heights `openFrom` and `openTo` on the turn axis, in the winding window's frame: the slab half's part of
+// the window. Both empty for a slot that is open over the whole window height (a pot core).
 struct CoreLeadSlot {
     double width;
     double wallInnerRadius;
     double wallOuterRadius;
+    std::optional<double> openFrom = std::nullopt;
+    std::optional<double> openTo = std::nullopt;
 };
 
 // Fill factor of a tape-wound core with the source it was taken from (see Core::get_tape_wound_fill_factor).
@@ -192,6 +200,8 @@ class Core : public MAS::MagneticCore {
     // (CoreLeadSlot); the slot is open over the whole window height. nullopt for every other family (an open window, a
     // closed core with its own lead exit) and for a P shape that states no slot through its wall (no G, or a subtype
     // other than 1 and 2: subtype 3's G is the width of the holes in its back plate).
+    // For an RS set (a slab on a closed pot round): the slab half's opening, open over that half's part of the window
+    // only (CoreLeadSlot::openFrom / openTo); it needs the processed winding window.
     std::optional<CoreLeadSlot> get_lead_slot();
     // Why this core has NO lead exit although its winding is enclosed -- the message
     // get_lead_exit_geometry throws (a drumRing with no base plate M). nullopt otherwise.

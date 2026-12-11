@@ -1716,6 +1716,34 @@ std::optional<CoreLeadExitGeometry> Core::get_lead_exit_geometry() {
 }
 
 std::optional<CoreLeadSlot> Core::get_lead_slot() {
+    if (get_shape_family() == CoreShapeFamily::RS) {
+        // The slab is the half MKF places on top (create_geometrical_description; Temperature.cpp books the flat-cut
+        // plate on the top yoke), the closed pot round the one below: the leads' opening is the upper half of the window.
+        auto dimensions = flatten_dimensions(resolve_shape().get_dimensions().value());
+        for (const char* needed : {"C", "E"}) {
+            if (dimensions.find(needed) == dimensions.end() || !(dimensions[needed] > 0)) {
+                throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                    std::string("An RS core does not state its dimension ") + needed + ", so where its slab half opens the winding window is unknown.");
+            }
+        }
+        const double flat = dimensions["C"] / 2;
+        const double window = dimensions["E"] / 2;
+        if (!(flat < window)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                "An RS core's flats (C) do not cut into its winding window (E), so its slab half has no opening for the terminal leads.");
+        }
+        // Across the opening at the flat: the chord of the window's circle there.
+        double width = 2 * std::sqrt(window * window - flat * flat);
+        if (const auto stated = dimensions.find("G"); stated != dimensions.end() && stated->second > 0) {
+            width = std::min(width, stated->second);   // two statements of one opening: the leads must pass both
+        }
+        auto windows = get_winding_windows();
+        if (windows.empty() || !windows[0].get_height() || !windows[0].get_coordinates()) {
+            throw CoreNotProcessedException("the lead opening of an RS core needs its processed winding window");
+        }
+        const double centre = windows[0].get_coordinates().value()[1];
+        return CoreLeadSlot{width, flat, flat, centre, centre + windows[0].get_height().value() / 2};
+    }
     if (get_shape_family() != CoreShapeFamily::P) {
         return std::nullopt;
     }
