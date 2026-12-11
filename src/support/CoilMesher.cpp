@@ -470,7 +470,23 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
 }
 
 std::vector<Field> CoilMesher::generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel) {
-    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicTolerance, customCurrentDirectionPerWinding, coilMesherModel).fieldPerHarmonic;
+    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicTolerance, customCurrentDirectionPerWinding, coilMesherModel).fields_per_harmonic();
+}
+
+std::vector<Field> InducingCoilMesh::fields_per_harmonic() const {
+    std::vector<Field> fieldPerHarmonic;
+    fieldPerHarmonic.reserve(valuePerHarmonic.size());
+    for (size_t harmonicIndex = 0; harmonicIndex < valuePerHarmonic.size(); ++harmonicIndex) {
+        auto& field = fieldPerHarmonic.emplace_back();
+        field.set_frequency(frequencyPerHarmonic[harmonicIndex]);
+        auto& data = field.get_mutable_data();
+        data.reserve(points.size());
+        for (size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex) {
+            data.push_back(points[pointIndex]);
+            data.back().set_value(valuePerHarmonic[harmonicIndex][pointIndex]);
+        }
+    }
+    return fieldPerHarmonic;
 }
 
 InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, bool unitCurrentForSilentParallels) {
@@ -545,7 +561,11 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
 
     std::map<size_t, Field> tempFieldPerHarmonic;
     std::map<size_t, std::vector<double>> amplitudePerWindingPerHarmonic;
+    // The mesh's points once, and per harmonic their values (see InducingCoilMesh).
+    std::vector<FieldPoint> meshPoints;
+    std::map<size_t, std::vector<double>> valuePerHarmonicIndex;
     for (auto harmonicIndex : commonHarmonicIndexes) {
+        valuePerHarmonicIndex[harmonicIndex];
         amplitudePerWindingPerHarmonic[harmonicIndex].assign(coil.get_functional_description().size(), 0.0);
         Field field;
         field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
@@ -586,11 +606,12 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
         }
 
         auto fieldPoints = breakdownModelPerWinding[windingIndex]->generate_mesh_inducing_turn(turn, wire, turnIndex, turn.get_length(), meshCore);
-        // MAS classes declare a destructor, so they have no move constructor: every reallocation of a harmonic's
-        // point list copies each point. Room for every turn meshed like the first one is made once.
+        // MAS classes declare a destructor, so they have no move constructor: every reallocation of the point list
+        // copies each point. Room for every turn meshed like the first one is made once.
         if (turnIndex == 0) {
-            for (auto& [harmonicIndex, field] : tempFieldPerHarmonic) {
-                field.get_mutable_data().reserve(turns.size() * fieldPoints.size());
+            meshPoints.reserve(turns.size() * fieldPoints.size());
+            for (auto& [harmonicIndex, values] : valuePerHarmonicIndex) {
+                values.reserve(turns.size() * fieldPoints.size());
             }
         }
 
@@ -606,59 +627,54 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
                 throw NaNResultException("NaN found in harmonicCurrentPeakInTurn value");
             }
             harmonicCurrentPeakInTurn *= currentDirectionPerWinding[windingIndex];
-            auto& harmonicData = tempFieldPerHarmonic[harmonicIndex].get_mutable_data();
+            auto& values = valuePerHarmonicIndex[harmonicIndex];
             for (auto& fieldPoint : fieldPoints) {
-                FieldPoint fieldPointThisHarmonic(fieldPoint);
-                fieldPointThisHarmonic.set_value(fieldPoint.get_value() * harmonicCurrentPeakInTurn);
-                harmonicData.push_back(std::move(fieldPointThisHarmonic));
+                values.push_back(fieldPoint.get_value() * harmonicCurrentPeakInTurn);
             }
         }
+        meshPoints.insert(meshPoints.end(), fieldPoints.begin(), fieldPoints.end());
     }
-    std::vector<Field> fieldPerHarmonic;
-    std::vector<std::vector<double>> phasePerHarmonicPerWinding;
-    std::vector<std::optional<double>> gaugePhasePerHarmonic;
-    std::vector<std::vector<double>> amplitudePerHarmonicPerWinding;
-    std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
-    // In ascending harmonic order. A Field has no move constructor (see above): its points are handed over by swapping
-    // the point lists, into a list with room for every harmonic.
-    fieldPerHarmonic.reserve(tempFieldPerHarmonic.size());
+    InducingCoilMesh mesh;
+    // In ascending harmonic order; a harmonic whose mesh holds no point is left out.
+    mesh.frequencyPerHarmonic.reserve(tempFieldPerHarmonic.size());
+    mesh.valuePerHarmonic.reserve(tempFieldPerHarmonic.size());
     for (auto& [harmonicIndex, meshedField] : tempFieldPerHarmonic) {
-        if (meshedField.get_data().size() > 0) {
-            fieldPerHarmonic.emplace_back();
-            fieldPerHarmonic.back().set_frequency(meshedField.get_frequency());
-            fieldPerHarmonic.back().get_mutable_data().swap(meshedField.get_mutable_data());
+        auto& values = valuePerHarmonicIndex.at(harmonicIndex);
+        if (values.size() > 0) {
+            mesh.frequencyPerHarmonic.push_back(meshedField.get_frequency());
+            mesh.valuePerHarmonic.push_back(std::move(values));
             auto commonPosition = std::find(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), harmonicIndex);
             if (commonPosition == commonHarmonicIndexes.end()) {
                 throw CalculationException(ErrorCode::CALCULATION_ERROR, "generate_mesh_inducing_coil: meshed harmonic " + std::to_string(harmonicIndex) +
                                            " is not one of the common harmonics");
             }
-            phasePerHarmonicPerWinding.push_back(phasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
-            gaugePhasePerHarmonic.push_back(gaugePhasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
-            amplitudePerHarmonicPerWinding.push_back(amplitudePerWindingPerHarmonic.at(harmonicIndex));
-            currentAmplitudePerHarmonicPerWinding.push_back(currentAmplitudePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.currentPhasePerHarmonicPerWinding.push_back(phasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.gaugePhasePerHarmonic.push_back(gaugePhasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.amplitudePerHarmonicPerWinding.push_back(amplitudePerWindingPerHarmonic.at(harmonicIndex));
+            mesh.currentAmplitudePerHarmonicPerWinding.push_back(currentAmplitudePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
         }
     }
 
-    // Guard the harmonic[0] access — if every tempFieldPerHarmonic
-    // entry had zero data the vector is empty and the loop below
+    // Guard the harmonic[0] access — if every harmonic's mesh
+    // had no point the list is empty and the loop below
     // SEGVs. Triggered by isolated_buck whose primary-loop excitation
     // produced no usable harmonic content with the picked core.
-    if (fieldPerHarmonic.empty()) {
+    if (mesh.valuePerHarmonic.empty()) {
         throw CoilNotProcessedException(
             "generate_mesh_inducing_coil: no harmonic produced inducing-field data "
             "(every tempFieldPerHarmonic[i].get_data() was empty) — the picked "
             "core / operating-point combination does not excite the mesh");
     }
 
-    for (auto& inducingFieldPoint : fieldPerHarmonic[0].get_data()) {
+    for (double value : mesh.valuePerHarmonic[0]) {
 
-        if (std::isnan(inducingFieldPoint.get_value())) {
+        if (std::isnan(value)) {
             throw NaNResultException("NaN found in inducingFieldPoint value");
         }
     }
 
-    return {std::move(fieldPerHarmonic), std::move(phasePerHarmonicPerWinding), std::move(gaugePhasePerHarmonic), std::move(amplitudePerHarmonicPerWinding),
-            std::move(currentAmplitudePerHarmonicPerWinding)};
+    mesh.points = std::move(meshPoints);
+    return mesh;
 }
 
 std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {

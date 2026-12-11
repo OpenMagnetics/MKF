@@ -84,7 +84,7 @@ struct WindowRegion {
 // The inducing mesh of a coil together with the PHASE of every winding's current at every
 // meshed harmonic (MAS excitation convention, 2026-09-24).
 //
-// fieldPerHarmonic carries, per turn, the signed peak AMPLITUDE of the harmonic current
+// fieldPerHarmonic (fields_per_harmonic(); held as points + valuePerHarmonic) carries, per turn, the signed peak AMPLITUDE of the harmonic current
 // (MKF's MAS harmonic amplitude x the turn's current divider x the winding's direction c_k),
 // exactly as generate_mesh_inducing_coil always did. currentPhasePerHarmonicPerWinding[i][k]
 // is the phase (rad) of winding k's current at the harmonic of fieldPerHarmonic[i], taken
@@ -94,7 +94,14 @@ struct WindowRegion {
 // turn of winding k is  value * exp(j * phase[k]).  Inducing points that belong to no turn
 // (equivalent fringing sources) carry the gauge phase 0.
 struct InducingCoilMesh {
-    std::vector<Field> fieldPerHarmonic;
+    // The mesh is the same at every harmonic, so its points are held once: each point as its mesher model made it (its
+    // value the model's, for the turn's unit current), and per harmonic only the value of every point
+    // (valuePerHarmonic[i][p], the value point p carries in fieldPerHarmonic's terms at frequencyPerHarmonic[i]).
+    std::vector<FieldPoint> points;
+    std::vector<double> frequencyPerHarmonic;
+    std::vector<std::vector<double>> valuePerHarmonic;
+    // fieldPerHarmonic as one Field per harmonic: every point, carrying its value at that harmonic.
+    std::vector<Field> fields_per_harmonic() const;
     std::vector<std::vector<double>> currentPhasePerHarmonicPerWinding;
     // ABSOLUTE phase (rad, on the waveforms' own time base) of the gauge at the harmonic of
     // fieldPerHarmonic[i]: subtracting it refers any other signal on the same time base (the

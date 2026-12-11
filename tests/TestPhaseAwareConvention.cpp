@@ -760,17 +760,20 @@ TEST_CASE("Test_Harmonic_Phase_Zero_Harmonics_Contribute_Nothing", "[physical-mo
     }
     auto mesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
     auto exactZeroMesh = CoilMesher().generate_mesh_inducing_coil_phasors(magnetic, exactZeroOperatingPoint, settings.get_winding_losses_harmonic_tolerance());
-    REQUIRE(mesh.fieldPerHarmonic.size() == exactZeroMesh.fieldPerHarmonic.size());
+    // The mesh holds its points once and their values per harmonic; the comparison reads them as one Field per harmonic.
+    const auto meshFieldPerHarmonic = mesh.fields_per_harmonic();
+    const auto exactZeroMeshFieldPerHarmonic = exactZeroMesh.fields_per_harmonic();
+    REQUIRE(meshFieldPerHarmonic.size() == exactZeroMeshFieldPerHarmonic.size());
     CHECK(mesh.currentPhasePerHarmonicPerWinding == exactZeroMesh.currentPhasePerHarmonicPerWinding);
     CHECK(mesh.gaugePhasePerHarmonic == exactZeroMesh.gaugePhasePerHarmonic);
     CHECK(mesh.currentAmplitudePerHarmonicPerWinding == exactZeroMesh.currentAmplitudePerHarmonicPerWinding);
     // The mesher reads harmonic i of every winding, and winding 0 lists only [0, 100k, 300k]: at i = 2 winding 1's
     // 200 kHz zero is meshed beside winding 0's 300 kHz. That position must carry winding 1's zero.
     size_t positionsWithAZero = 0;
-    for (size_t position = 0; position < mesh.fieldPerHarmonic.size(); ++position) {
-        INFO("meshed harmonic " << position << " at " << mesh.fieldPerHarmonic[position].get_frequency() << " Hz");
-        const auto& data = mesh.fieldPerHarmonic[position].get_data();
-        const auto& exactZeroData = exactZeroMesh.fieldPerHarmonic[position].get_data();
+    for (size_t position = 0; position < meshFieldPerHarmonic.size(); ++position) {
+        INFO("meshed harmonic " << position << " at " << meshFieldPerHarmonic[position].get_frequency() << " Hz");
+        const auto& data = meshFieldPerHarmonic[position].get_data();
+        const auto& exactZeroData = exactZeroMeshFieldPerHarmonic[position].get_data();
         REQUIRE(data.size() == exactZeroData.size());
         size_t differing = 0;
         for (size_t pointIndex = 0; pointIndex < data.size(); ++pointIndex) {
