@@ -1867,6 +1867,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     auto fresh_field = [this]() {
                         MagneticField field(_magneticFieldStrengthModel, _magneticFieldStrengthFringingEffectModel);
                         field._includeRoundTurnEddyReaction = _includeRoundTurnEddyReaction;
+                        field._includeFoilEddyReaction = _includeFoilEddyReaction;
                         field._returnNetMmfOnWindowWalls = _returnNetMmfOnWindowWalls;
                         field._windowWallFieldCache = _windowWallFieldCache;
                         return field;
@@ -2231,9 +2232,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     }
 
     // ABT #1645: every foil turn is a thin strip that screens the field crossing it (see ScreeningStrip). Without
-    // foil the list is empty and nothing below changes.
+    // foil, or with the foil eddy reaction off (ABT #3563), the list is empty and nothing below changes.
     std::vector<ScreeningStrip> screeningStrips;
-    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+    for (size_t turnIndex = 0; _includeFoilEddyReaction && turnIndex < turns.size(); ++turnIndex) {
         size_t windingIndex = windingIndexPerTurn[turnIndex];
         const auto& wire = _wirePerWinding[windingIndex];
         if (wire.get_type() != WireType::FOIL) {

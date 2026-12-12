@@ -1555,3 +1555,20 @@ TEST_CASE("Test_Painter_Tiles_A_Field_Given_On_Unequal_Cells", "[physical-model]
     CHECK_THAT(area, WithinRel(18.5 * 37.5 * millimetre * millimetre, 2e-3));
     settings.reset();
 }
+
+// ABT #3563: an OPEN one-turn foil between the windings (no net current, 0.05 mm against a 0.21 mm skin depth, lying along
+// the leakage flux) leaves the leakage where it is. The leakage solve ran with the foil's eddy screening, built for the
+// field at a conductor behind the foil, and read 386-393 uH at 100 kHz. OMFEM 2D harmonic eddy solve of MKF's own window and
+// turns, the foil a solid conductor of zero net current: 101.46 uH at 1 Hz and at 100 kHz (290k elements; 101.38 uH and
+// 101.37 uH on half of them).
+TEST_CASE("Test_Leakage_With_An_Open_Foil_Does_Not_Depend_On_The_Frequency", "[physical-model][leakage-inductance][foil]") {
+    settings.reset();
+    auto magnetic = large_window_transformer("Foil 0.05");
+    double atOneHertz = leakage_of(magnetic, 1, 0, 2);
+    double atHundredKilohertz = leakage_of(magnetic, 100000, 0, 2);
+    INFO("1 Hz " << atOneHertz << " H, 100 kHz " << atHundredKilohertz << " H");
+    CHECK_THAT(atOneHertz, WithinRel(101.46e-6, 0.03));
+    CHECK_THAT(atHundredKilohertz, WithinRel(101.46e-6, 0.03));
+    CHECK_THAT(atHundredKilohertz, WithinRel(atOneHertz, 1e-9));
+    settings.reset();
+}

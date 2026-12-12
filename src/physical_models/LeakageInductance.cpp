@@ -227,6 +227,11 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
     MagneticField magneticField(settings.get_leakage_inductance_magnetic_field_strength_model(), MagneticFieldStrengthFringingEffectModels::ROSHEN);
     // Leakage is the magnetostatic field of the turns' nominal currents (as OMFEM's leakage solve): no eddy reaction.
     magneticField.set_include_round_turn_eddy_reaction(false);
+    // ABT #3563: nor the foils'. A foil here is open: it carries no net current. Lying along the leakage flux it then
+    // changes nothing (U 93/76/30, 240 : foil : 240, OMFEM 101.46 uH at 1 Hz and at 100 kHz). Where the flux crosses its
+    // wide face (sections side by side) its eddy currents do lower the leakage, and this does not see it: PQ 40/40,
+    // 40 : foil : 40, OMFEM 346 uH at 1 Hz and 280 uH at 100 kHz, here 340 uH at both.
+    magneticField.set_include_foil_eddy_reaction(false);
     magneticField.set_return_net_mmf_on_window_walls(returnNetMmfOnWindowWalls);
     if (returnNetMmfOnWindowWalls) {
         magneticField.set_window_wall_field_cache(_windowWallFieldCache);

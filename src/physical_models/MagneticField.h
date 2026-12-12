@@ -400,6 +400,11 @@ class MagneticField {
         // conductors (losses, the Painter); off for a magnetostatic quantity such as the leakage inductance, defined by
         // the turns' nominal currents alone.
         bool _includeRoundTurnEddyReaction = true;
+        // ABT #3563: the foil turns' eddy reaction (ScreeningStrip, ABT #1645) in the field. On and off with the round
+        // turns' above, for the same reasons. The strip factor is built for the field AT a conductor behind the foil: it
+        // scales each source's contribution by itself, so contributions that cancel across an unscreened window no longer
+        // do, and the window's stored energy cannot be integrated from it.
+        bool _includeFoilEddyReaction = true;
         // ABT #2758: return the window's net ampere-turns on its walls. The conductors' image lattice (CENTER mesher,
         // complete cells) cannot hold a net current: Ampere round the window would need H inside the mu -> inf walls, and
         // the truncated lattice sums to a spurious field that depends on where the lattice is cut (it is centred on the
@@ -445,6 +450,7 @@ class MagneticField {
     public:
         void set_window_wall_field_cache(std::shared_ptr<WindowWallFieldCache> cache) { _windowWallFieldCache = std::move(cache); }
         void set_include_round_turn_eddy_reaction(bool value) { _includeRoundTurnEddyReaction = value; }
+        void set_include_foil_eddy_reaction(bool value) { _includeFoilEddyReaction = value; }
         void set_return_net_mmf_on_window_walls(bool value) { _returnNetMmfOnWindowWalls = value; }
         std::vector<Wire> _wirePerWinding;
         std::vector<double> _wireMaxOuterWidth;  // Precomputed for performance
