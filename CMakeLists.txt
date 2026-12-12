@@ -265,11 +265,21 @@ if(MKF_USE_KIRCHHOFF)
             -DKIRCHHOFF_INSTALL_RUNTIME_DIR=lib/kirchhoff
             -DKIRCHHOFF_INSTALL_INCLUDE_DIR=include/kirchhoff
         BUILD_ALWAYS OFF
+        # Only the library (it brings its ngspice): none of Kirchhoff's own demos and tests is used here.
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target KirchhoffApi
         INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR> --component Kirchhoff_Runtime --prefix "${KIRCHHOFF_RUNTIME_DIR}"
         BUILD_BYPRODUCTS "${KIRCHHOFF_API_LIB}" "${KIRCHHOFF_NGSPICE_LIB}")
     add_library(KirchhoffApi SHARED IMPORTED)
     set_target_properties(KirchhoffApi PROPERTIES IMPORTED_LOCATION "${KIRCHHOFF_API_LIB}")
     add_dependencies(KirchhoffApi kirchhoff_ext)
+    # An imported target with its SONAME stated, not a bare path: the file does not exist yet when CMake generates,
+    # and for a shared library whose SONAME it cannot read CMake links "-lngspice", which is the system copy
+    # where there is one and an error where there is none.
+    add_library(KirchhoffNgspice SHARED IMPORTED)
+    set_target_properties(KirchhoffNgspice PROPERTIES
+        IMPORTED_LOCATION "${KIRCHHOFF_NGSPICE_LIB}"
+        IMPORTED_SONAME "libngspice.so.0")
+    add_dependencies(KirchhoffNgspice kirchhoff_ext)
 endif()
 
 
@@ -883,7 +893,7 @@ if(INCLUDE_MKF_TESTS)
     # copies lack (ABT #3508).
     if(MKF_USE_KIRCHHOFF)
         target_include_directories(MKF_tests PRIVATE "${KIRCHHOFF_NGSPICE_INCLUDE_DIR}")
-        target_link_libraries(MKF_tests PRIVATE "${KIRCHHOFF_NGSPICE_LIB}")
+        target_link_libraries(MKF_tests PRIVATE KirchhoffNgspice)
     endif()
 
     # Precompiled header for the test target.
