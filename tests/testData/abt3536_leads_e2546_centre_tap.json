@@ -1,0 +1,1753 @@
+{
+ "magnetic": {
+  "coil": {
+   "bobbin": {
+    "distributorsInfo": null,
+    "functionalDescription": null,
+    "manufacturerInfo": null,
+    "name": null,
+    "processedDescription": {
+     "columnCornerRadius": 0.0013250000000000007,
+     "columnDepth": 0.010849999999999999,
+     "columnShape": "rectangular",
+     "columnThickness": 0.0013250000000000007,
+     "columnWidth": 0.0045000000000000005,
+     "coordinates": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "dividers": null,
+     "pins": null,
+     "wallThickness": 0.0010999999999999994,
+     "windingWindows": [
+      {
+       "angle": null,
+       "area": 5.2999999999999994e-05,
+       "column": null,
+       "coordinates": [
+        0.007,
+        0.0,
+        0.0
+       ],
+       "height": 0.0106,
+       "radialHeight": null,
+       "sectionsAlignment": "innerOrTop",
+       "sectionsOrientation": "overlapping",
+       "shape": "rectangular",
+       "width": 0.004999999999999999,
+       "windingOrder": null
+      }
+     ]
+    }
+   },
+   "functionalDescription": [
+    {
+     "connections": null,
+     "isolationSide": "primary",
+     "name": "Primary",
+     "numberParallels": 2,
+     "numberTurns": 14,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": 1240.0,
+       "grade": 1,
+       "material": null,
+       "numberLayers": null,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "enamelled"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 9.079202768874503e-08,
+       "unit": null
+      },
+      "conductingDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": 0.00034300000000000004,
+       "minimum": 0.00033800000000000003,
+       "nominal": 0.00034,
+       "unit": null
+      },
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": {
+       "datasheetUrl": null,
+       "description": null,
+       "family": null,
+       "name": "Elektrisola",
+       "orderCode": null,
+       "orderableCodes": null,
+       "provenance": null,
+       "reference": null,
+       "series": null,
+       "spiceModel": null,
+       "status": null
+      },
+      "material": "copper",
+      "name": "Round 27.5 - Single Build",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": 0.000376,
+       "minimum": 0.000358,
+       "nominal": 0.000367,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": "27.5 AWG",
+      "strand": null,
+      "twistPitch": null,
+      "type": "round"
+     },
+     "woundWith": null
+    },
+    {
+     "connections": null,
+     "isolationSide": "secondary",
+     "name": "Secondary 0 Half 1",
+     "numberParallels": 4,
+     "numberTurns": 1,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": 5000.0,
+       "grade": 2,
+       "material": null,
+       "numberLayers": null,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "enamelled"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 5.191238386626481e-07,
+       "unit": null
+      },
+      "conductingDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.000813,
+       "unit": null
+      },
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": {
+       "datasheetUrl": null,
+       "description": null,
+       "family": null,
+       "name": "Nearson",
+       "orderCode": null,
+       "orderableCodes": null,
+       "provenance": null,
+       "reference": null,
+       "series": null,
+       "spiceModel": null,
+       "status": null
+      },
+      "material": "copper",
+      "name": "Round 20.0 - Heavy Build",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.000879,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": "20 AWG",
+      "strand": null,
+      "twistPitch": null,
+      "type": "round"
+     },
+     "woundWith": null
+    },
+    {
+     "connections": null,
+     "isolationSide": "secondary",
+     "name": "Secondary 0 Half 2",
+     "numberParallels": 4,
+     "numberTurns": 1,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": 5000.0,
+       "grade": 2,
+       "material": null,
+       "numberLayers": null,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "enamelled"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 5.191238386626481e-07,
+       "unit": null
+      },
+      "conductingDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.000813,
+       "unit": null
+      },
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": {
+       "datasheetUrl": null,
+       "description": null,
+       "family": null,
+       "name": "Nearson",
+       "orderCode": null,
+       "orderableCodes": null,
+       "provenance": null,
+       "reference": null,
+       "series": null,
+       "spiceModel": null,
+       "status": null
+      },
+      "material": "copper",
+      "name": "Round 20.0 - Heavy Build",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.000879,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": "20 AWG",
+      "strand": null,
+      "twistPitch": null,
+      "type": "round"
+     },
+     "woundWith": [
+      "Secondary 0 Half 1"
+     ]
+    }
+   ],
+   "groupsDescription": [
+    {
+     "coordinateSystem": "cartesian",
+     "coordinates": [
+      0.007,
+      0.0
+     ],
+     "dimensions": [
+      0.004999999999999999,
+      0.0106
+     ],
+     "name": "Default group",
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Primary"
+      },
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Secondary 0 Half 1"
+      },
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Secondary 0 Half 2"
+      }
+     ],
+     "pcb": null,
+     "sectionsOrientation": "overlapping",
+     "type": "wound",
+     "windingWindow": null
+    }
+   ]
+  },
+  "core": {
+   "functionalDescription": {
+    "gapping": [
+     {
+      "area": 0.000120969,
+      "coordinates": [
+       0.0,
+       5e-05,
+       0.0
+      ],
+      "distanceClosestNormalSurface": 0.00635,
+      "distanceClosestParallelSurface": 0.006325,
+      "length": 0.0001,
+      "sectionDimensions": [
+       0.00635,
+       0.019049999999999997
+      ],
+      "shape": "rectangular",
+      "type": "subtractive"
+     },
+     {
+      "area": 6.096e-05,
+      "coordinates": [
+       0.0111,
+       0.0,
+       0.0
+      ],
+      "distanceClosestNormalSurface": 0.0063975,
+      "distanceClosestParallelSurface": 0.006325,
+      "length": 5e-06,
+      "sectionDimensions": [
+       0.0032,
+       0.019049999999999997
+      ],
+      "shape": "rectangular",
+      "type": "residual"
+     },
+     {
+      "area": 6.096e-05,
+      "coordinates": [
+       -0.0111,
+       0.0,
+       0.0
+      ],
+      "distanceClosestNormalSurface": 0.0063975,
+      "distanceClosestParallelSurface": 0.006325,
+      "length": 5e-06,
+      "sectionDimensions": [
+       0.0032,
+       0.019049999999999997
+      ],
+      "shape": "rectangular",
+      "type": "residual"
+     }
+    ],
+    "material": {
+     "alternatives": [
+      "TD3",
+      "KL95W",
+      "KL96W",
+      "N41",
+      "P47",
+      "PEL95",
+      "TM81",
+      "N51",
+      "TP4C",
+      "98"
+     ],
+     "application": [
+      "power"
+     ],
+     "coerciveForce": [
+      {
+       "magneticField": 12.0,
+       "magneticFluxDensity": 0.0,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 15.0,
+       "magneticFluxDensity": 0.0,
+       "temperature": 25.0
+      }
+     ],
+     "curieTemperature": 220.0,
+     "density": 4800.0,
+     "family": "Broadband",
+     "heatCapacity": {
+      "nominal": 1046.0
+     },
+     "heatConductivity": {
+      "maximum": 4.3,
+      "minimum": 3.5
+     },
+     "manufacturerInfo": {
+      "datasheetUrl": "https://fair-rite.com/95-material-data-sheet/",
+      "name": "Fair-Rite"
+     },
+     "material": "ferrite",
+     "materialComposition": "MnZn",
+     "name": "95",
+     "permeability": {
+      "complex": {
+       "imaginary": [
+        {
+         "frequency": 10000.0,
+         "value": 10.85487971
+        },
+        {
+         "frequency": 50000.0,
+         "value": 15.08071529
+        },
+        {
+         "frequency": 100000.0,
+         "value": 22.6605352
+        },
+        {
+         "frequency": 300000.0,
+         "value": 77.7129077
+        },
+        {
+         "frequency": 500000.0,
+         "value": 311.2117623
+        },
+        {
+         "frequency": 600000.0,
+         "value": 596.173238
+        },
+        {
+         "frequency": 666000.0,
+         "value": 850.0189043
+        },
+        {
+         "frequency": 800000.0,
+         "value": 1433.358863
+        },
+        {
+         "frequency": 1000000.0,
+         "value": 2201.88238
+        },
+        {
+         "frequency": 1053656.858,
+         "value": 2421.569432
+        },
+        {
+         "frequency": 1107313.716,
+         "value": 2630.918412
+        },
+        {
+         "frequency": 1160970.574,
+         "value": 2823.520983
+        },
+        {
+         "frequency": 1214627.432,
+         "value": 2990.601753
+        },
+        {
+         "frequency": 1268284.29,
+         "value": 3126.811475
+        },
+        {
+         "frequency": 1321941.148,
+         "value": 3226.388722
+        },
+        {
+         "frequency": 1384886.371,
+         "value": 3295.545926
+        },
+        {
+         "frequency": 1457414.777,
+         "value": 3321.04264
+        },
+        {
+         "frequency": 1529943.183,
+         "value": 3291.542079
+        },
+        {
+         "frequency": 1602471.588,
+         "value": 3222.185382
+        },
+        {
+         "frequency": 1674999.994,
+         "value": 3124.839248
+        },
+        {
+         "frequency": 1747528.4,
+         "value": 3008.470146
+        },
+        {
+         "frequency": 1830738.28,
+         "value": 2862.615535
+        },
+        {
+         "frequency": 1926616.564,
+         "value": 2689.475888
+        },
+        {
+         "frequency": 2022494.848,
+         "value": 2518.366798
+        },
+        {
+         "frequency": 2118373.132,
+         "value": 2355.698003
+        },
+        {
+         "frequency": 2214251.416,
+         "value": 2202.589941
+        },
+        {
+         "frequency": 2310129.7,
+         "value": 2061.892139
+        },
+        {
+         "frequency": 2420128.265,
+         "value": 1913.66728
+        },
+        {
+         "frequency": 2546873.714,
+         "value": 1762.081347
+        },
+        {
+         "frequency": 2673619.163,
+         "value": 1627.386518
+        },
+        {
+         "frequency": 2800364.611,
+         "value": 1508.698338
+        },
+        {
+         "frequency": 2927110.06,
+         "value": 1403.869527
+        },
+        {
+         "frequency": 3053855.509,
+         "value": 1310.666808
+        },
+        {
+         "frequency": 3199267.138,
+         "value": 1216.515626
+        },
+        {
+         "frequency": 3366817.162,
+         "value": 1121.864878
+        },
+        {
+         "frequency": 3534367.186,
+         "value": 1040.576196
+        },
+        {
+         "frequency": 3701917.211,
+         "value": 968.8630128
+        },
+        {
+         "frequency": 3869467.235,
+         "value": 906.4265639
+        },
+        {
+         "frequency": 4037017.259,
+         "value": 851.3591527
+        },
+        {
+         "frequency": 4229242.874,
+         "value": 795.5838518
+        },
+        {
+         "frequency": 4456170.759,
+         "value": 738.7878974
+        },
+        {
+         "frequency": 4683098.644,
+         "value": 689.4375372
+        },
+        {
+         "frequency": 4910026.528,
+         "value": 646.6874082
+        },
+        {
+         "frequency": 5136954.413,
+         "value": 609.0186842
+        },
+        {
+         "frequency": 5363882.298,
+         "value": 575.8304133
+        },
+        {
+         "frequency": 5590810.183,
+         "value": 546.306114
+        },
+        {
+         "frequency": 5857020.818,
+         "value": 515.4297252
+        },
+        {
+         "frequency": 6163761.061,
+         "value": 484.1333502
+        },
+        {
+         "frequency": 6470501.304,
+         "value": 456.6186737
+        },
+        {
+         "frequency": 6777241.548,
+         "value": 431.9456253
+        },
+        {
+         "frequency": 7083981.791,
+         "value": 409.8823518
+        },
+        {
+         "frequency": 7390722.034,
+         "value": 389.7298605
+        },
+        {
+         "frequency": 7742636.827,
+         "value": 368.6036897
+        },
+        {
+         "frequency": 8148129.376,
+         "value": 346.8093611
+        },
+        {
+         "frequency": 8553621.925,
+         "value": 327.1758428
+        },
+        {
+         "frequency": 8959114.475,
+         "value": 309.3090625
+        },
+        {
+         "frequency": 9364607.024,
+         "value": 293.0917728
+        },
+        {
+         "frequency": 9770099.573,
+         "value": 278.2856744
+        },
+        {
+         "frequency": 10235310.22,
+         "value": 262.8467137
+        },
+        {
+         "frequency": 10771347.51,
+         "value": 246.789713
+        },
+        {
+         "frequency": 11307384.79,
+         "value": 232.4522741
+        },
+        {
+         "frequency": 11843422.08,
+         "value": 219.5101636
+        },
+        {
+         "frequency": 12379459.36,
+         "value": 207.8685596
+        },
+        {
+         "frequency": 12915496.65,
+         "value": 197.2500494
+        },
+        {
+         "frequency": 13530477.75,
+         "value": 186.2926109
+        },
+        {
+         "frequency": 14239087.49,
+         "value": 174.9416972
+        },
+        {
+         "frequency": 14947697.24,
+         "value": 164.7720028
+        },
+        {
+         "frequency": 15656306.98,
+         "value": 155.63913
+        },
+        {
+         "frequency": 16364916.73,
+         "value": 147.3570843
+        },
+        {
+         "frequency": 17073526.48,
+         "value": 139.849329
+        },
+        {
+         "frequency": 17886495.29,
+         "value": 132.0334317
+        },
+        {
+         "frequency": 18846228.43,
+         "value": 123.7355459
+        },
+        {
+         "frequency": 19805961.57,
+         "value": 116.3663788
+        },
+        {
+         "frequency": 20765694.71,
+         "value": 109.7275382
+        },
+        {
+         "frequency": 21725427.85,
+         "value": 103.721389
+        },
+        {
+         "frequency": 22685160.99,
+         "value": 98.30700755
+        },
+        {
+         "frequency": 23644894.13,
+         "value": 93.33801255
+        },
+        {
+         "frequency": 24770763.56,
+         "value": 88.11345075
+        },
+        {
+         "frequency": 26068042.55,
+         "value": 82.67439918
+        },
+        {
+         "frequency": 27365321.54,
+         "value": 77.84372845
+        },
+        {
+         "frequency": 28662600.52,
+         "value": 73.48687998
+        },
+        {
+         "frequency": 29959879.51,
+         "value": 69.58028982
+        },
+        {
+         "frequency": 31257158.5,
+         "value": 66.02328815
+        },
+        {
+         "frequency": 32745491.63,
+         "value": 62.38656941
+        },
+        {
+         "frequency": 34460418.1,
+         "value": 58.60077398
+        },
+        {
+         "frequency": 36175344.58,
+         "value": 55.22970448
+        },
+        {
+         "frequency": 37890271.05,
+         "value": 52.21043628
+        },
+        {
+         "frequency": 39605197.53,
+         "value": 49.49591725
+        },
+        {
+         "frequency": 41320124.0,
+         "value": 47.05374793
+        },
+        {
+         "frequency": 43287612.81,
+         "value": 44.51959931
+        },
+        {
+         "frequency": 45554644.68,
+         "value": 41.91331025
+        },
+        {
+         "frequency": 47821676.56,
+         "value": 39.60188065
+        },
+        {
+         "frequency": 50088708.43,
+         "value": 37.51543737
+        },
+        {
+         "frequency": 52355740.3,
+         "value": 35.66314676
+        },
+        {
+         "frequency": 54622772.18,
+         "value": 33.98702549
+        },
+        {
+         "frequency": 57223676.59,
+         "value": 32.2494624
+        },
+        {
+         "frequency": 60220559.31,
+         "value": 30.46694767
+        },
+        {
+         "frequency": 63217442.03,
+         "value": 28.88761602
+        },
+        {
+         "frequency": 66214324.75,
+         "value": 27.47621776
+        },
+        {
+         "frequency": 69211207.47,
+         "value": 26.2031141
+        },
+        {
+         "frequency": 72208090.18,
+         "value": 25.0611906
+        },
+        {
+         "frequency": 75646332.76,
+         "value": 23.87772768
+        },
+        {
+         "frequency": 79705277.3,
+         "value": 22.64566695
+        },
+        {
+         "frequency": 83764221.84,
+         "value": 21.55486374
+        },
+        {
+         "frequency": 87823166.38,
+         "value": 20.58355199
+        },
+        {
+         "frequency": 91882110.92,
+         "value": 19.72144771
+        },
+        {
+         "frequency": 95941055.46,
+         "value": 18.93632565
+        },
+        {
+         "frequency": 100000000.0,
+         "value": 18.23565674
+        }
+       ],
+       "real": [
+        {
+         "frequency": 10000.0,
+         "value": 3109.681343
+        },
+        {
+         "frequency": 50000.0,
+         "value": 3085.908785
+        },
+        {
+         "frequency": 100000.0,
+         "value": 3091.261364
+        },
+        {
+         "frequency": 300000.0,
+         "value": 3202.696445
+        },
+        {
+         "frequency": 500000.0,
+         "value": 3585.999124
+        },
+        {
+         "frequency": 600000.0,
+         "value": 3789.771005
+        },
+        {
+         "frequency": 666000.0,
+         "value": 3892.011047
+        },
+        {
+         "frequency": 800000.0,
+         "value": 3953.141716
+        },
+        {
+         "frequency": 1000000.0,
+         "value": 3583.492253
+        },
+        {
+         "frequency": 1053656.858,
+         "value": 3463.249795
+        },
+        {
+         "frequency": 1107313.716,
+         "value": 3309.251829
+        },
+        {
+         "frequency": 1160970.574,
+         "value": 3121.845682
+        },
+        {
+         "frequency": 1214627.432,
+         "value": 2908.020883
+        },
+        {
+         "frequency": 1268284.29,
+         "value": 2672.685868
+        },
+        {
+         "frequency": 1321941.148,
+         "value": 2424.820396
+        },
+        {
+         "frequency": 1384886.371,
+         "value": 2130.391162
+        },
+        {
+         "frequency": 1457414.777,
+         "value": 1795.948491
+        },
+        {
+         "frequency": 1529943.183,
+         "value": 1485.742176
+        },
+        {
+         "frequency": 1602471.588,
+         "value": 1203.918165
+        },
+        {
+         "frequency": 1674999.994,
+         "value": 957.9516383
+        },
+        {
+         "frequency": 1747528.4,
+         "value": 746.1055046
+        },
+        {
+         "frequency": 1830738.28,
+         "value": 543.3173481
+        },
+        {
+         "frequency": 1926616.564,
+         "value": 353.9172944
+        },
+        {
+         "frequency": 2022494.848,
+         "value": 205.5576287
+        },
+        {
+         "frequency": 2118373.132,
+         "value": 91.36724845
+        },
+        {
+         "frequency": 2214251.416,
+         "value": 3.521668244
+        },
+        {
+         "frequency": 2310129.7,
+         "value": -63.27652623
+        },
+        {
+         "frequency": 2420128.265,
+         "value": -120.596888
+        },
+        {
+         "frequency": 2546873.714,
+         "value": -165.4348537
+        },
+        {
+         "frequency": 2673619.163,
+         "value": -196.3691915
+        },
+        {
+         "frequency": 2800364.611,
+         "value": -216.0895962
+        },
+        {
+         "frequency": 2927110.06,
+         "value": -227.4841402
+        },
+        {
+         "frequency": 3053855.509,
+         "value": -232.8517336
+        },
+        {
+         "frequency": 3199267.138,
+         "value": -233.9599091
+        },
+        {
+         "frequency": 3366817.162,
+         "value": -231.844565
+        },
+        {
+         "frequency": 3534367.186,
+         "value": -226.2908888
+        },
+        {
+         "frequency": 3701917.211,
+         "value": -219.5408128
+        },
+        {
+         "frequency": 3869467.235,
+         "value": -211.1006785
+        },
+        {
+         "frequency": 4037017.259,
+         "value": -202.2441304
+        },
+        {
+         "frequency": 4229242.874,
+         "value": -192.4696384
+        },
+        {
+         "frequency": 4456170.759,
+         "value": -180.8806992
+        },
+        {
+         "frequency": 4683098.644,
+         "value": -169.9975436
+        },
+        {
+         "frequency": 4910026.528,
+         "value": -159.9564273
+        },
+        {
+         "frequency": 5136954.413,
+         "value": -150.429495
+        },
+        {
+         "frequency": 5363882.298,
+         "value": -141.9520096
+        },
+        {
+         "frequency": 5590810.183,
+         "value": -134.2769493
+        },
+        {
+         "frequency": 5857020.818,
+         "value": -126.0643083
+        },
+        {
+         "frequency": 6163761.061,
+         "value": -118.2281253
+        },
+        {
+         "frequency": 6470501.304,
+         "value": -111.2786221
+        },
+        {
+         "frequency": 6777241.548,
+         "value": -105.4118515
+        },
+        {
+         "frequency": 7083981.791,
+         "value": -100.3610382
+        },
+        {
+         "frequency": 7390722.034,
+         "value": -95.84253074
+        },
+        {
+         "frequency": 7742636.827,
+         "value": -91.43582815
+        },
+        {
+         "frequency": 8148129.376,
+         "value": -86.8723162
+        },
+        {
+         "frequency": 8553621.925,
+         "value": -82.78536002
+        },
+        {
+         "frequency": 8959114.475,
+         "value": -79.02692757
+        },
+        {
+         "frequency": 9364607.024,
+         "value": -75.73107101
+        },
+        {
+         "frequency": 9770099.573,
+         "value": -72.56433975
+        },
+        {
+         "frequency": 10235310.22,
+         "value": -69.19573081
+        },
+        {
+         "frequency": 10771347.51,
+         "value": -65.54640709
+        },
+        {
+         "frequency": 11307384.79,
+         "value": -62.15001148
+        },
+        {
+         "frequency": 11843422.08,
+         "value": -59.06187833
+        },
+        {
+         "frequency": 12379459.36,
+         "value": -56.14955942
+        },
+        {
+         "frequency": 12915496.65,
+         "value": -53.52537445
+        },
+        {
+         "frequency": 13530477.75,
+         "value": -50.67680472
+        },
+        {
+         "frequency": 14239087.49,
+         "value": -47.77098652
+        },
+        {
+         "frequency": 14947697.24,
+         "value": -45.13645994
+        },
+        {
+         "frequency": 15656306.98,
+         "value": -42.68177362
+        },
+        {
+         "frequency": 16364916.73,
+         "value": -40.46488568
+        },
+        {
+         "frequency": 17073526.48,
+         "value": -38.41863248
+        },
+        {
+         "frequency": 17886495.29,
+         "value": -36.20198475
+        },
+        {
+         "frequency": 18846228.43,
+         "value": -33.87730499
+        },
+        {
+         "frequency": 19805961.57,
+         "value": -31.79964137
+        },
+        {
+         "frequency": 20765694.71,
+         "value": -29.86918133
+        },
+        {
+         "frequency": 21725427.85,
+         "value": -28.09212654
+        },
+        {
+         "frequency": 22685160.99,
+         "value": -26.4573933
+        },
+        {
+         "frequency": 23644894.13,
+         "value": -24.95883345
+        },
+        {
+         "frequency": 24770763.56,
+         "value": -23.29655375
+        },
+        {
+         "frequency": 26068042.55,
+         "value": -21.58670951
+        },
+        {
+         "frequency": 27365321.54,
+         "value": -20.037234
+        },
+        {
+         "frequency": 28662600.52,
+         "value": -18.64739852
+        },
+        {
+         "frequency": 29959879.51,
+         "value": -17.33324946
+        },
+        {
+         "frequency": 31257158.5,
+         "value": -16.09778259
+        },
+        {
+         "frequency": 32745491.63,
+         "value": -14.85316529
+        },
+        {
+         "frequency": 34460418.1,
+         "value": -13.52693244
+        },
+        {
+         "frequency": 36175344.58,
+         "value": -12.35050391
+        },
+        {
+         "frequency": 37890271.05,
+         "value": -11.27915842
+        },
+        {
+         "frequency": 39605197.53,
+         "value": -10.28712678
+        },
+        {
+         "frequency": 41320124.0,
+         "value": -9.395554109
+        },
+        {
+         "frequency": 43287612.81,
+         "value": -8.473942873
+        },
+        {
+         "frequency": 45554644.68,
+         "value": -7.520409426
+        },
+        {
+         "frequency": 47821676.56,
+         "value": -6.649070224
+        },
+        {
+         "frequency": 50088708.43,
+         "value": -5.875386596
+        },
+        {
+         "frequency": 52355740.3,
+         "value": -5.182824302
+        },
+        {
+         "frequency": 54622772.18,
+         "value": -4.556807776
+        },
+        {
+         "frequency": 57223676.59,
+         "value": -3.889488194
+        },
+        {
+         "frequency": 60220559.31,
+         "value": -3.217742819
+        },
+        {
+         "frequency": 63217442.03,
+         "value": -2.62350508
+        },
+        {
+         "frequency": 66214324.75,
+         "value": -2.095937162
+        },
+        {
+         "frequency": 69211207.47,
+         "value": -1.624062336
+        },
+        {
+         "frequency": 72208090.18,
+         "value": -1.190920142
+        },
+        {
+         "frequency": 75646332.76,
+         "value": -0.754700411
+        },
+        {
+         "frequency": 79705277.3,
+         "value": -0.299246931
+        },
+        {
+         "frequency": 83764221.84,
+         "value": 0.108387617
+        },
+        {
+         "frequency": 87823166.38,
+         "value": 0.455740202
+        },
+        {
+         "frequency": 91882110.92,
+         "value": 0.762241819
+        },
+        {
+         "frequency": 95941055.46,
+         "value": 1.030803985
+        },
+        {
+         "frequency": 100000000.0,
+         "value": 1.277063694
+        }
+       ]
+      },
+      "initial": [
+       {
+        "frequency": 10000.0,
+        "temperature": -40.0,
+        "value": 2052.21
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": -20.0,
+        "value": 2284.74
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 0.0,
+        "value": 2558.98
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 10.0,
+        "value": 2718.75
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 20.0,
+        "value": 2879.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 25.0,
+        "value": 2980.0
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 30.0,
+        "value": 3061.79
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 35.0,
+        "value": 3149.67
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 40.0,
+        "value": 3249.6
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 45.0,
+        "value": 3332.87
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 50.0,
+        "value": 3426.62
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 55.0,
+        "value": 3501.34
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 60.0,
+        "value": 3569.75
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 70.0,
+        "value": 3682.77
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 80.0,
+        "value": 3741.24
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 90.0,
+        "value": 3764.52
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 100.0,
+        "value": 3761.35
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 110.0,
+        "value": 3755.41
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 120.0,
+        "value": 3744.45
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 130.0,
+        "value": 3749.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 135.0,
+        "value": 3761.0
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 140.0,
+        "value": 3759.68
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 145.0,
+        "value": 3775.81
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 150.0,
+        "value": 3787.08
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 155.0,
+        "value": 3821.4
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 160.0,
+        "value": 3852.38
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 170.0,
+        "value": 3934.55
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 180.0,
+        "value": 4023.88
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 195.0,
+        "value": 4217.1
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 205.0,
+        "value": 4239.18
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 210.0,
+        "value": 4307.96
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 215.0,
+        "value": 4333.76
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 220.0,
+        "value": 4368.94
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 225.0,
+        "value": 4298.84
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 230.0,
+        "value": 3835.68
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 235.0,
+        "value": 3133.97
+       },
+       {
+        "frequency": 10000.0,
+        "temperature": 240.0,
+        "value": 99.87
+       }
+      ]
+     },
+     "provenance": [
+      {
+       "fields": [
+        "remanence"
+       ],
+       "retrievedDate": "2026-10-24",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite 95 material data sheet, 95 Material Hysteresis Loop (25 and 100 C)",
+       "sourceUrl": "https://www.fair-rite.com/wp-content/uploads/2020/06/95_BH.jpg",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-24",
+       "verificationMethod": "Remanence at 100 C read where the 100 C loop's descending branch crosses H = 0: about 750-800 gauss, 0.08 T (the record held 0.8 T, above the 0.39 T saturation at 100 C; the 25 C loop gives about 1000 gauss, as the record's 0.102 T). Read by eye from the plotted curve, not digitised."
+      },
+      {
+       "fields": [
+        "heatConductivity",
+        "heatCapacity"
+       ],
+       "retrievedDate": "2026-10-11",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite Products Corp. - Reference Tables (Ferrite Material Constants)",
+       "sourceUrl": "https://fair-rite.com/tables/",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-11",
+       "verificationMethod": "Section 'FERRITE MATERIAL CONSTANTS' (page modified 2026-01-21). Source scope: 'typical for Fair-Rite MnZn and NiZn ferrites' (MgZn grade 46 NOT covered by the stated scope). As printed: Specific Heat : 0.25 cal/g/\u00b0C -> 1046 J/(kg\u00b7K) (thermochemical cal 4.184 J; 1046.7 with IT cal 4.1868); Thermal Conductivity : 35 \u2013 43 mW/cm \u2013 \u00b0C -> 3.5-4.3 W/(m\u00b7K). Note: Fair-Rite engineering-kit pages (e.g. https://fair-rite.com/product/engineering-kits-199000005/) reportedly print '3.5 - 4.5 mW/cm-\u00b0C' - a factor-10 inconsistency (and 4.5 vs 4.3) with the reference table; the Reference Tables page is the canonical one. Material 46 is MgZn and outside the stated 'MnZn and NiZn' scope -> left out."
+      },
+      {
+       "fields": [
+        "permeability.complex"
+       ],
+       "retrievedDate": "2026-10-17",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Fair-Rite 95 material data (CSV from the 95 material data sheet page)",
+       "sourceUrl": "https://www.fair-rite.com/wp-content/uploads/2015/04/95-Material-Fair-Rite.csv",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-10-17",
+       "verificationMethod": "All 108 rows of columns Frequency(Hz), mu', mu'' (1e+04 Hz to 1e+08 Hz)"
+      }
+     ],
+     "recommendations": {
+      "maximumFrequency": 5000000.0,
+      "minimumFrequency": 100000.0
+     },
+     "remanence": [
+      {
+       "magneticField": 0.0,
+       "magneticFluxDensity": 0.08,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 0.0,
+       "magneticFluxDensity": 0.10200000000000001,
+       "temperature": 25.0
+      }
+     ],
+     "resistivity": [
+      {
+       "temperature": 25.0,
+       "value": 2.0
+      }
+     ],
+     "saturation": [
+      {
+       "magneticField": 395.0,
+       "magneticFluxDensity": 0.39,
+       "temperature": 100.0
+      },
+      {
+       "magneticField": 397.0,
+       "magneticFluxDensity": 0.5,
+       "temperature": 25.0
+      }
+     ],
+     "type": "commercial",
+     "volumetricLosses": {
+      "default": [
+       {
+        "method": "roshen"
+       },
+       {
+        "method": "steinmetz",
+        "ranges": [
+         {
+          "alpha": 1.138866056015101,
+          "beta": 2.4654994127593297,
+          "ct0": 1.0641149226615467,
+          "ct1": 0.0030769718325019194,
+          "ct2": 2.0494997041601916e-05,
+          "k": 40.48104042844788,
+          "maximumFrequency": 200000.0,
+          "minimumFrequency": 100000.0
+         },
+         {
+          "alpha": 1.8767131665216026,
+          "beta": 2.4643395985816468,
+          "ct0": 1.040271855991125,
+          "ct1": 0.0018979708848836326,
+          "ct2": 1.1483865809545217e-05,
+          "k": 0.004918641978528738,
+          "maximumFrequency": 300000.0,
+          "minimumFrequency": 200000.0
+         },
+         {
+          "alpha": 2.1162788500132605,
+          "beta": 2.46326858984908,
+          "ct0": 1.0101476228831874,
+          "ct1": 0.00040590491532749393,
+          "ct2": 0.0,
+          "k": 0.00023717916601369928,
+          "maximumFrequency": 500000.0,
+          "minimumFrequency": 300000.0
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "numberStacks": 3,
+    "shape": {
+     "aliases": [],
+     "dimensions": {
+      "A": {
+       "maximum": 0.0259,
+       "minimum": 0.0249
+      },
+      "B": {
+       "maximum": 0.0097,
+       "minimum": 0.0093
+      },
+      "C": {
+       "maximum": 0.00665,
+       "minimum": 0.00605
+      },
+      "D": {
+       "maximum": 0.0066,
+       "minimum": 0.0062
+      },
+      "E": {
+       "maximum": 0.0194,
+       "minimum": 0.0186
+      },
+      "F": {
+       "maximum": 0.00665,
+       "minimum": 0.00605
+      }
+     },
+     "family": "e",
+     "magneticCircuit": "open",
+     "name": "E 25.4/6",
+     "type": "standard"
+    },
+    "type": "twoPieceSet"
+   },
+   "name": "95 E 25.4/6 3 stacks ungapped",
+   "processedDescription": {
+    "columns": [
+     {
+      "area": 0.000120969,
+      "coordinates": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "depth": 0.019049999999999997,
+      "height": 0.0128,
+      "shape": "rectangular",
+      "type": "central",
+      "width": 0.00635
+     },
+     {
+      "area": 6.096e-05,
+      "coordinates": [
+       0.0111,
+       0.0,
+       0.0
+      ],
+      "depth": 0.019049999999999997,
+      "height": 0.0128,
+      "shape": "rectangular",
+      "type": "lateral",
+      "width": 0.0032
+     },
+     {
+      "area": 6.096e-05,
+      "coordinates": [
+       -0.0111,
+       0.0,
+       0.0
+      ],
+      "depth": 0.019049999999999997,
+      "height": 0.0128,
+      "shape": "rectangular",
+      "type": "lateral",
+      "width": 0.0032
+     }
+    ],
+    "depth": 0.019049999999999997,
+    "effectiveParameters": {
+     "effectiveArea": 0.00012018967797751844,
+     "effectiveLength": 0.045260815477056286,
+     "effectiveVolume": 5.439882837187278e-06,
+     "minimumArea": 0.00011811000000000002
+    },
+    "height": 0.019,
+    "width": 0.0254,
+    "windingWindows": [
+     {
+      "area": 8.096e-05,
+      "coordinates": [
+       0.006337499999999999,
+       0.0
+      ],
+      "height": 0.012799999999999999,
+      "width": 0.006325
+     }
+    ]
+   }
+  },
+  "distributorsInfo": null,
+  "manufacturerInfo": {
+   "datasheetInfo": null,
+   "datasheetUrl": null,
+   "description": null,
+   "family": null,
+   "name": "",
+   "orderCode": null,
+   "orderableCodes": null,
+   "provenance": null,
+   "reference": "95 E 25.4/6 3 stacks ungapped, Turns: 14, Order: 102, Interleaved, Margin Taped 01",
+   "series": null,
+   "spiceModel": null,
+   "status": null
+  },
+  "rotation": null
+ },
+ "proportions": [
+  0.5,
+  0.25,
+  0.25
+ ],
+ "pattern": [
+  1,
+  0,
+  2
+ ],
+ "repetitions": 2
+}

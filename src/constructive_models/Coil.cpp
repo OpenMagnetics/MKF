@@ -6655,9 +6655,16 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                             others.push_back(strip);
                             continue;
                         }
-                        if (!exitSlots[other] || o.liftLength || o.laneTangential.value_or(false) || o.slotRampLength) {
+                        // ABT #3536: a lead whose lane lies at or past its turn's half extent (TerminalLanePlan::tangential,
+                        // ConnectionRoute::laneTangential; e.g. a one-turn winding's outermost leg) leaves off the back of its
+                        // turn and corners onto a radial run that begins at z = 0 and goes out at its lane
+                        // (TangentDeparture::Kind::OFF_THE_BACK, cornerEnd = {lane, rowHeight, 0}). So in front of the column,
+                        // where this row end is, that lead too is the plane x = lane through its waypoints. The piece behind
+                        // the column is judged where it is planned (plan_terminal_tangential_departures).
+                        if (!exitSlots[other] || o.liftLength || o.slotRampLength) {
                             throw std::logic_error("The row-end judge of " + label_route(route) + " does not model the lead of " + label_route(o) +
-                                                   " (no lane, a lift, an axial or tangential lead, or a slot ramp)");
+                                                   " (" + (!exitSlots[other] ? "it has no lane" : o.liftLength ? "it leaves by a lift" :
+                                                   "it has a slot ramp") + ")");
                         }
                         const double ox = exitSlots[other].value();
                         const auto& oAttach = o.kind == ConnectionKind::TERMINAL_ENTRANCE ? o.waypoints.back() : o.waypoints.front();

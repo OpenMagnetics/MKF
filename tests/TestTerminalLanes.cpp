@@ -2394,6 +2394,44 @@ TEST_CASE("A terminal ramp off an IRREGULAR column is planned on the turn MKF wo
     settings.reset();
 }
 
+// ABT #3536. A candidate the coil adviser winds again with its leads planned for Alf's centre-tapped design (E 25.4/6, three
+// stacks: Primary 14 turns x 2 parallels, the two secondary halves 1 turn x 4 parallels, wound together). A one-turn
+// conductor's two leads can stand past the straight of the face, on lanes the plan marks tangential
+// (ConnectionRoute::laneTangential). The judge of a lead's row end refused to model such a neighbour and threw an untyped
+// error that ended the adviser run; the neighbour's run is the plane at its lane, as every lead's.
+TEST_CASE("The row-end judge models a neighbour lead on a tangential lane (E 25.4/6, one-turn secondary halves)",
+          "[lead-exit][constructive-model][coil][abt3536-leads]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3536_leads_e2546_centre_tap.json");
+    OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::RECTANGULAR);
+    coil.set_connection_lead_planning(true);
+    const auto proportions = fixture["proportions"].get<std::vector<double>>();
+    const auto pattern = fixture["pattern"].get<std::vector<size_t>>();
+    bool fits = false;
+    REQUIRE_NOTHROW(fits = coil.wind(proportions, pattern, fixture["repetitions"].get<size_t>()));
+    CHECK(fits);
+    size_t terminals = 0, tangential = 0, rowEnds = 0;
+    for (const auto& route : coil.get_connection_layout().routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) continue;
+        ++terminals;
+        CAPTURE(route.winding, route.parallel);
+        CHECK(route.exitSlot.has_value());
+        CHECK(route.findings.empty());
+        if (route.laneTangential.value_or(false)) ++tangential;
+        if (route.rowEndX) ++rowEnds;
+    }
+    CHECK(terminals == 20);
+    // The premise: there are both tangential lanes and row ends to judge against them.
+    CHECK(tangential > 0);
+    CHECK(rowEnds > 0);
+    settings.reset();
+}
+
 }  // namespace lead_exit_suite
 
 // ABT #1397: the seated drum-ring's coil ends are joined to their terminal legs by a BOND solid (the
