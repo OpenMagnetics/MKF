@@ -224,17 +224,30 @@ class CoilMesher {
     static void append_slot_mouth(std::vector<WindowWallSheet>& sheets, double wallX, double yStart, double yEnd, double current, bool atWindowCorner,
                                   bool cornerAtStart, std::optional<size_t> winding = std::nullopt, size_t window = 0);
     static std::vector<WindowWallSheet> generate_multi_window_wall_sheet_sources(Magnetic magnetic, std::optional<OperatingPoint> operatingPoint);
+    // Cell edges of a rectangular grid, ascending along each axis (metres): one point sits at the centre of every cell.
+    struct GridCellEdges {
+        std::vector<double> x;
+        std::vector<double> y;
+    };
+    // numberCells equal cells from start to end.
+    static std::vector<double> uniform_cell_edges(double start, double end, size_t numberCells);
+    // Every grid below returns its points and, in the same order, the area of each point's cell.
+    //
     // meshAllWindows: mesh every distinct winding-window region (multi-column cores)
     // instead of only window 0. Painting wants it; the leakage energy integrator must
     // NOT use it — its revolution bookkeeping already accounts for the full turn from
     // one window's cross-section, so meshing both sides would double-count energy.
-    static std::pair<Field, double> generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns = false, bool includeInsideTurns = true, bool meshAllWindows = false);
-    // Uniform cell-centred grid over the WHOLE core winding window of a single-window core with a rectangular
+    // cellEdges: the cells of the single rectangular region (main column face to the bobbin window's outer edge, over the
+    // column height), in place of numberPointsX x numberPointsY equal ones; refused for the other regions.
+    static std::pair<Field, std::vector<double>> generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns = false, bool includeInsideTurns = true, bool meshAllWindows = false,
+                                                                            const std::optional<GridCellEdges>& cellEdges = std::nullopt);
+    // Cell-centred grid over the WHOLE core winding window of a single-window core with a rectangular
     // window: x from the main column face to the lateral column face, y over the window height, conductors
     // included. The leakage energy integral needs every point where the field stores energy: the copper, the
     // space between separated sections, and the bobbin walls and clearances beyond the bobbin window
-    // (ABT #1240). Throws for toroids and multi-window cores, whose windows this frame does not describe.
-    static std::pair<Field, double> generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY);
+    // (ABT #1240). cellEdges must span that window. Throws for toroids and multi-window cores, whose windows this
+    // frame does not describe.
+    static std::pair<Field, std::vector<double>> generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, const GridCellEdges& cellEdges);
 };
 
 class CoilMesherModel {

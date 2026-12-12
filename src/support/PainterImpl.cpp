@@ -2403,6 +2403,21 @@ void Painter::paint_field_point(double xCoordinate, double yCoordinate, double x
 }
 
 
+namespace {
+// The stretch {start, end} painted for each coordinate of one axis of a grid: from halfway to its neighbour on each side,
+// so the stretches tile the axis; at its ends the outer half is as long as the inner one.
+std::map<double, std::pair<double, double>> grid_cell_extents(const std::set<double>& coordinates) {
+    std::vector<double> sorted(coordinates.begin(), coordinates.end());
+    std::map<double, std::pair<double, double>> extents;
+    for (size_t index = 0; index < sorted.size(); ++index) {
+        double before = index > 0 ? sorted[index] - sorted[index - 1] : sorted[index + 1] - sorted[index];
+        double after = index + 1 < sorted.size() ? sorted[index + 1] - sorted[index] : before;
+        extents[sorted[index]] = {sorted[index] - before / 2, sorted[index] + after / 2};
+    }
+    return extents;
+}
+}  // namespace
+
 void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magnetic, size_t harmonicIndex, std::optional<ComplexField> inputField) {
     set_image_size(magnetic);
     _fieldPainted = true;
@@ -2451,6 +2466,22 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
     auto magneticFieldMinimumColor = settings.get_painter_color_magnetic_field_minimum();
     auto magneticFieldMaximumColor = settings.get_painter_color_magnetic_field_maximum();
     auto [pixelXDimension, pixelYDimension] = Painter::get_pixel_dimensions(magnetic);
+    // A given field comes on its own grid, not on the painter's, and its cells need not be equal (the leakage field's
+    // follow the coil's layers): when its points fill a rectangular grid, each is painted over its own cell.
+    std::map<double, std::pair<double, double>> cellExtentsX;
+    std::map<double, std::pair<double, double>> cellExtentsY;
+    if (inputField) {
+        std::set<double> abscissas;
+        std::set<double> ordinates;
+        for (const auto& datum : field.get_data()) {
+            abscissas.insert(datum.get_point()[0]);
+            ordinates.insert(datum.get_point()[1]);
+        }
+        if (abscissas.size() > 1 && ordinates.size() > 1 && abscissas.size() * ordinates.size() == field.get_data().size()) {
+            cellExtentsX = grid_cell_extents(abscissas);
+            cellExtentsY = grid_cell_extents(ordinates);
+        }
+    }
 
     for (const auto& datum : field.get_data()) {
         double value = module_of(datum);
@@ -2459,7 +2490,14 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
         stream << std::scientific << std::setprecision(1) << value;
         std::string label = stream.str() + (logarithmicScale ? " log10(A/m)" : " A/m");
         auto& point = datum.get_point();
-        paint_field_point(point[0], point[1], pixelXDimension, pixelYDimension, color, label);
+        if (cellExtentsX.empty()) {
+            paint_field_point(point[0], point[1], pixelXDimension, pixelYDimension, color, label);
+        }
+        else {
+            const auto [startX, endX] = cellExtentsX.at(point[0]);
+            const auto [startY, endY] = cellExtentsY.at(point[1]);
+            paint_field_point((startX + endX) / 2, (startY + endY) / 2, endX - startX, endY - startY, color, label);
+        }
     }
 }
 

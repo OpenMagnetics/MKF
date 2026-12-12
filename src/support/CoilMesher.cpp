@@ -164,7 +164,51 @@ bool is_passed_from_all_turns(const std::vector<Turn>& turns, double pointX, dou
     return noTurnsBelow ^ noTurnsAbove;
 }
 
-std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns, bool includeInsideTurns, bool meshAllWindows) {
+std::vector<double> CoilMesher::uniform_cell_edges(double start, double end, size_t numberCells) {
+    if (numberCells == 0) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs at least one point per axis");
+    }
+    if (!std::isfinite(start) || !std::isfinite(end) || !(end > start)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs a region of positive size, got " + std::to_string(start) + " m to " + std::to_string(end) + " m");
+    }
+    std::vector<double> edges(numberCells + 1);
+    for (size_t index = 0; index < numberCells; ++index) {
+        edges[index] = start + (end - start) * static_cast<double>(index) / static_cast<double>(numberCells);
+    }
+    edges[numberCells] = end;
+    return edges;
+}
+
+namespace {
+// The cells must be ascending and tile [start, end]: the energy integral is over the whole region.
+void check_cell_edges(const std::vector<double>& edges, double start, double end) {
+    if (edges.size() < 2) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs at least one cell per axis");
+    }
+    double tolerance = 1e-9 * (end - start);
+    if (!(std::abs(edges.front() - start) <= tolerance) || !(std::abs(edges.back() - end) <= tolerance)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "The cells of a field grid do not span its region");
+    }
+    for (size_t index = 0; index + 1 < edges.size(); ++index) {
+        if (!(edges[index + 1] > edges[index])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "The cell edges of a field grid are not ascending");
+        }
+    }
+}
+
+std::pair<std::vector<double>, std::vector<double>> cell_centres_and_sizes(const std::vector<double>& edges) {
+    std::vector<double> centres;
+    std::vector<double> sizes;
+    for (size_t index = 0; index + 1 < edges.size(); ++index) {
+        centres.push_back((edges[index] + edges[index + 1]) / 2);
+        sizes.push_back(edges[index + 1] - edges[index]);
+    }
+    return {centres, sizes};
+}
+}  // namespace
+
+std::pair<Field, std::vector<double>> CoilMesher::generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns, bool includeInsideTurns, bool meshAllWindows,
+                                                                             const std::optional<GridCellEdges>& cellEdges) {
     auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
 
     std::vector<FieldPoint> points;
@@ -174,11 +218,16 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
     std::vector<std::pair<std::vector<double>, std::vector<double>>> regionGrids;
     double coreWidth = magnetic.get_mutable_core().get_width();
     double coreHeight = magnetic.get_mutable_core().get_height();
-    double dA;
+    double dA = 0;
+    std::vector<double> cellSizesX;  // with cellEdges only: the cells are not equal
+    std::vector<double> cellSizesY;
 
     auto bobbinWindingWindows = bobbin.get_processed_description().value().get_winding_windows();
     if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR &&
         meshAllWindows && bobbinWindingWindows.size() > 1) {
+        if (cellEdges) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Cell edges describe one winding window, not a mesh of all of them");
+        }
         // Multi-column cores: mesh every DISTINCT winding-window region. Windows
         // sharing one region (the same region wound from two different columns)
         // are meshed once; the regions of today's multi-window cores are congruent
@@ -229,18 +278,29 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
         double coreColumnWidth = magnetic.get_mutable_core().get_columns()[0].get_width();
         double coreColumnHeight = magnetic.get_mutable_core().get_columns()[0].get_height();
 
-        double totalWidthInGrid = bobbinWidthStart + bobbinWidth - coreColumnWidth / 2;
-        double pixelXDimension = totalWidthInGrid / numberPointsX;
-        double pixelYDimension = coreColumnHeight / numberPointsY;
+        if (cellEdges) {
+            check_cell_edges(cellEdges->x, coreColumnWidth / 2, bobbinWidthStart + bobbinWidth);
+            check_cell_edges(cellEdges->y, -coreColumnHeight / 2, coreColumnHeight / 2);
+            std::vector<double> centresX;
+            std::vector<double> centresY;
+            std::tie(centresX, cellSizesX) = cell_centres_and_sizes(cellEdges->x);
+            std::tie(centresY, cellSizesY) = cell_centres_and_sizes(cellEdges->y);
+            regionGrids.push_back({centresX, centresY});
+        }
+        else {
+            double totalWidthInGrid = bobbinWidthStart + bobbinWidth - coreColumnWidth / 2;
+            double pixelXDimension = totalWidthInGrid / numberPointsX;
+            double pixelYDimension = coreColumnHeight / numberPointsY;
 
-        regionGrids.push_back({linspace(coreColumnWidth / 2 + pixelXDimension / 2, bobbinWidthStart + bobbinWidth - pixelXDimension / 2, numberPointsX),
-                               linspace(-coreColumnHeight / 2 + pixelYDimension / 2, coreColumnHeight / 2 - pixelYDimension / 2, numberPointsY)});
-
-        double dx = totalWidthInGrid / numberPointsX;
-        double dy = coreColumnHeight / numberPointsY;
-        dA = dx * dy;
+            regionGrids.push_back({linspace(coreColumnWidth / 2 + pixelXDimension / 2, bobbinWidthStart + bobbinWidth - pixelXDimension / 2, numberPointsX),
+                                   linspace(-coreColumnHeight / 2 + pixelYDimension / 2, coreColumnHeight / 2 - pixelYDimension / 2, numberPointsY)});
+            dA = pixelXDimension * pixelYDimension;
+        }
     }
     else {
+        if (cellEdges) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Cell edges describe a rectangular winding window, this one is round");
+        }
         // For toroidal cores with round winding windows, use standard Cartesian grid
         // This provides consistent behavior across all core types
         regionGrids.push_back({linspace(-coreWidth / 2 * extraDimension, coreWidth / 2 * extraDimension, numberPointsX),
@@ -249,6 +309,7 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
         double dy = coreHeight * extraDimension / numberPointsY;
         dA = dx * dy;
     }
+    std::vector<double> cellAreas;
     auto isPlanar = magnetic.get_wires()[0].get_type() == WireType::PLANAR;
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
@@ -286,6 +347,7 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
                 FieldPoint fieldPoint;
                 fieldPoint.set_point(std::vector<double>{bobbinPointsX[i], bobbinPointsY[j]});
                 points.push_back(fieldPoint);
+                cellAreas.push_back(cellEdges ? cellSizesX[i] * cellSizesY[j] : dA);
             }
         }
     }
@@ -293,14 +355,11 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
     inducedField.set_data(points);
     inducedField.set_frequency(frequency);
 
-    return {inducedField, dA};
+    return {inducedField, cellAreas};
 }
 
 
-std::pair<Field, double> CoilMesher::generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY) {
-    if (numberPointsX == 0 || numberPointsY == 0) {
-        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core winding window grid needs at least one point per axis");
-    }
+std::pair<Field, std::vector<double>> CoilMesher::generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, const GridCellEdges& cellEdges) {
     auto core = magnetic.get_core();
     if (!core.get_processed_description()) {
         throw CoreNotProcessedException("needed to grid the winding window");
@@ -320,23 +379,27 @@ std::pair<Field, double> CoilMesher::generate_mesh_core_winding_window_grid(Magn
     double windowLeftEdgeX = core.get_columns()[0].get_width() / 2;
     double windowWidth = windingWindows[0].get_width().value();
     double windowHeight = windingWindows[0].get_height().value();
-    double pixelXDimension = windowWidth / static_cast<double>(numberPointsX);
-    double pixelYDimension = windowHeight / static_cast<double>(numberPointsY);
+    check_cell_edges(cellEdges.x, windowLeftEdgeX, windowLeftEdgeX + windowWidth);
+    check_cell_edges(cellEdges.y, -windowHeight / 2, windowHeight / 2);
+    auto [centresX, cellSizesX] = cell_centres_and_sizes(cellEdges.x);
+    auto [centresY, cellSizesY] = cell_centres_and_sizes(cellEdges.y);
 
     std::vector<FieldPoint> points;
-    points.reserve(numberPointsX * numberPointsY);
-    for (size_t j = 0; j < numberPointsY; ++j) {
-        double y = -windowHeight / 2 + (static_cast<double>(j) + 0.5) * pixelYDimension;
-        for (size_t i = 0; i < numberPointsX; ++i) {
+    std::vector<double> cellAreas;
+    points.reserve(centresX.size() * centresY.size());
+    cellAreas.reserve(centresX.size() * centresY.size());
+    for (size_t j = 0; j < centresY.size(); ++j) {
+        for (size_t i = 0; i < centresX.size(); ++i) {
             FieldPoint fieldPoint;
-            fieldPoint.set_point(std::vector<double>{windowLeftEdgeX + (static_cast<double>(i) + 0.5) * pixelXDimension, y});
+            fieldPoint.set_point(std::vector<double>{centresX[i], centresY[j]});
             points.push_back(fieldPoint);
+            cellAreas.push_back(cellSizesX[i] * cellSizesY[j]);
         }
     }
     Field inducedField;
     inducedField.set_data(points);
     inducedField.set_frequency(frequency);
-    return {inducedField, pixelXDimension * pixelYDimension};
+    return {inducedField, cellAreas};
 }
 
 size_t CoilMesher::get_reference_winding_index(Coil coil) {

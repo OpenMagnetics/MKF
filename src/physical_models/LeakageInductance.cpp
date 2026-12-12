@@ -45,6 +45,11 @@ std::pair<size_t, size_t> LeakageInductance::calculate_number_points_needed_for_
         throw CoilNotProcessedException("Turns description is missing");
     }
 
+    auto bobbin = coil.resolve_bobbin();
+    if (bobbin.get_winding_window_shape() != WindingWindowShape::ROUND) {
+        throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA, "A rectangular window's leakage grid follows its layers (calculate_layer_aligned_cell_edges), not a number of points");
+    }
+
     double minimumDistanceHorizontallyOrRadially = DBL_MAX;
     double minimumDistanceVerticallyOrAngular = DBL_MAX;
 
@@ -68,27 +73,128 @@ std::pair<size_t, size_t> LeakageInductance::calculate_number_points_needed_for_
         }
     }
 
-    auto bobbin = coil.resolve_bobbin();
     auto windingWindowsDimensions = bobbin.get_winding_window_dimensions();
-    auto windingWindowShape = bobbin.get_winding_window_shape();
-    size_t numberPointsX;
-    size_t numberPointsY;
-    if (windingWindowShape == WindingWindowShape::ROUND) {
-        double angleInDistance = 2 * std::numbers::pi * windingWindowsDimensions[0] * (windingWindowsDimensions[1] / DEGREES_IN_CIRCLE);
-        numberPointsX = size_t(ceil(windingWindowsDimensions[0] / minimumDistanceHorizontallyOrRadially));
-        numberPointsY = size_t(ceil(angleInDistance / minimumDistanceVerticallyOrAngular));
-    }
-    else {
-        numberPointsX = size_t(ceil(windingWindowsDimensions[0] / minimumDistanceHorizontallyOrRadially));
-        numberPointsY = size_t(ceil(windingWindowsDimensions[1] / minimumDistanceVerticallyOrAngular));
-    }
+    double angleInDistance = 2 * std::numbers::pi * windingWindowsDimensions[0] * (windingWindowsDimensions[1] / DEGREES_IN_CIRCLE);
+    size_t numberPointsX = size_t(ceil(windingWindowsDimensions[0] / minimumDistanceHorizontallyOrRadially));
+    size_t numberPointsY = size_t(ceil(angleInDistance / minimumDistanceVerticallyOrAngular));
 
     return {numberPointsX, numberPointsY};
 }
 
-std::pair<ComplexField, double> LeakageInductance::calculate_magnetic_field(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding) {
+namespace {
+// A stretch [start, end] of one axis that wants cells no larger than cellSize; alignCells puts a cell edge at its ends.
+struct CellSizeSpan {
+    double start;
+    double end;
+    double cellSize;
+    bool alignCells;
+};
+
+std::vector<double> calculate_cell_edges(const std::vector<CellSizeSpan>& spans, double start, double end, double maximumCellSize) {
+    // The winder rounds its coordinates to a nanometre, so faces closer than this are one face.
+    constexpr double coincidence = 10e-9;
+    std::vector<double> breakpoints = {start, end};
+    for (const auto& span : spans) {
+        if (!span.alignCells) {
+            continue;
+        }
+        for (double face : {span.start, span.end}) {
+            if (face > start + coincidence && face < end - coincidence) {
+                breakpoints.push_back(face);
+            }
+        }
+    }
+    std::sort(breakpoints.begin(), breakpoints.end());
+    std::vector<double> edges = {start};
+    for (size_t index = 1; index < breakpoints.size(); ++index) {
+        double from = edges.back();
+        double to = breakpoints[index];
+        if (to - from <= coincidence) {
+            continue;  // the same face, given by two neighbouring layers
+        }
+        double cellSize = maximumCellSize;
+        for (const auto& span : spans) {
+            if (span.start < to - coincidence && span.end > from + coincidence) {
+                cellSize = std::min(cellSize, span.cellSize);
+            }
+        }
+        // A stretch that is a whole number of cells long keeps that number.
+        size_t numberCells = std::max(size_t(1), static_cast<size_t>(std::ceil((to - from) / cellSize * (1 - 1e-9))));
+        for (size_t cell = 1; cell < numberCells; ++cell) {
+            edges.push_back(from + (to - from) * static_cast<double>(cell) / static_cast<double>(numberCells));
+        }
+        edges.push_back(to);
+    }
+    return edges;
+}
+}  // namespace
+
+CoilMesher::GridCellEdges LeakageInductance::calculate_layer_aligned_cell_edges(const Coil& coil, double xStart, double xEnd, double yStart, double yEnd, double precisionLevel) {
+    if (!std::isfinite(precisionLevel) || !(precisionLevel > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Leakage grid: the precision level must be positive, got " + std::to_string(precisionLevel));
+    }
+    if (!std::isfinite(xStart) || !std::isfinite(xEnd) || !std::isfinite(yStart) || !std::isfinite(yEnd) || !(xEnd > xStart) || !(yEnd > yStart)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "Leakage grid: the winding window has no positive size");
+    }
+    if (!coil.get_layers_description()) {
+        throw CoilNotProcessedException("Layers description is missing");
+    }
+    if (!coil.get_turns_description()) {
+        throw CoilNotProcessedException("Turns description is missing");
+    }
+    auto check_rectangle = [](const std::vector<double>& coordinates, const std::vector<double>& dimensions, const std::string& name) {
+        if (coordinates.size() < 2 || dimensions.size() < 2) {
+            throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION, "Leakage grid: " + name + " has no two-dimensional position and size");
+        }
+        for (size_t axis = 0; axis < 2; ++axis) {
+            if (!std::isfinite(coordinates[axis]) || !std::isfinite(dimensions[axis]) || dimensions[axis] < 0) {
+                throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION, "Leakage grid: " + name + " has a position or size that is not a length");
+            }
+        }
+    };
+
+    std::array<std::vector<CellSizeSpan>, 2> spansPerAxis;
+    const auto layers = coil.get_layers_description().value();
+    for (const auto& layer : layers) {
+        const auto& coordinates = layer.get_coordinates();
+        const auto& dimensions = layer.get_dimensions();
+        check_rectangle(coordinates, dimensions, "layer " + layer.get_name());
+        const bool isConductor = layer.get_type() == ElectricalType::CONDUCTION;
+        const size_t acrossAxis = layer.get_orientation() == WindingOrientation::OVERLAPPING ? 0 : 1;
+        const double cellsAcross = precisionLevel * (isConductor ? CELLS_ACROSS_CONDUCTOR_LAYER : CELLS_ACROSS_INSULATION_LAYER);
+        if (dimensions[acrossAxis] > 0) {
+            spansPerAxis[acrossAxis].push_back({coordinates[acrossAxis] - dimensions[acrossAxis] / 2, coordinates[acrossAxis] + dimensions[acrossAxis] / 2,
+                                                dimensions[acrossAxis] / cellsAcross, true});
+        }
+        const size_t alongAxis = 1 - acrossAxis;
+        if (isConductor && dimensions[alongAxis] > 0) {
+            spansPerAxis[alongAxis].push_back({coordinates[alongAxis] - dimensions[alongAxis] / 2, coordinates[alongAxis] + dimensions[alongAxis] / 2,
+                                               std::numeric_limits<double>::max(), true});
+        }
+    }
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        if (!turn.get_dimensions()) {
+            throw CoilNotProcessedException("Turns is missing dimensions, which is needed for leakage inductance calculation");
+        }
+        const auto& coordinates = turn.get_coordinates();
+        const auto dimensions = turn.get_dimensions().value();
+        check_rectangle(coordinates, dimensions, "turn " + turn.get_name());
+        for (size_t axis = 0; axis < 2; ++axis) {
+            if (dimensions[axis] > 0) {
+                spansPerAxis[axis].push_back({coordinates[axis] - dimensions[axis] / 2, coordinates[axis] + dimensions[axis] / 2,
+                                              dimensions[axis] / (precisionLevel * CELLS_ALONG_TURN), false});
+            }
+        }
+    }
+
+    const double maximumCellSize = std::min(MAXIMUM_CELL_SIZE, std::min(xEnd - xStart, yEnd - yStart) / CELLS_ACROSS_WINDOW) / precisionLevel;
+    return {calculate_cell_edges(spansPerAxis[0], xStart, xEnd, maximumCellSize), calculate_cell_edges(spansPerAxis[1], yStart, yEnd, maximumCellSize)};
+}
+
+std::pair<ComplexField, std::vector<double>> LeakageInductance::calculate_magnetic_field(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding) {
     auto phasorField = calculate_magnetic_field_phasor(operatingPoint, magnetic, sourceIndex, destinationIndex, harmonicIndex, customCurrentDirectionPerWinding);
-    return {phasorField.inPhase, phasorField.dA};
+    return {phasorField.inPhase, phasorField.cellAreas};
 }
 
 LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding,
@@ -96,7 +202,6 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
 
     auto harmonics = operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value();
     auto frequency = harmonics.get_frequencies()[harmonicIndex];
-    auto [numberPointsX, numberPointsY] = calculate_grid_points(magnetic, frequency);
 
     // ABT #1240. The window field is the exact 2-D field of the conductors (true cross-section, true
     // current, uniform density) inside the high-permeability window, built from a complete image lattice,
@@ -106,34 +211,10 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
     // the Wang two-filament planar mesh (no images), the truncated [-M, M] lattice (side-by-side sections
     // 0.68-0.85) and the zeroed in-conductor field.
     SettingsGuard<bool> completeCellsGuard(settings, &Settings::get_magnetic_field_mirroring_complete_cells, &Settings::set_magnetic_field_mirroring_complete_cells, true);
-    auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
-    bool singleRectangularWindow = bobbin.get_winding_window_shape() == WindingWindowShape::RECTANGULAR &&
-                                   magnetic.get_mutable_core().get_shape_family() != CoreShapeFamily::T &&
-                                   magnetic.get_mutable_core().get_winding_windows().size() == 1;
-    std::pair<Field, double> meshResult;
-    if (singleRectangularWindow) {
-        // The point counts resolve the bobbin window (window 0, a single chamber on a sectioned bobbin); keep
-        // that pitch over the larger core window.
-        auto bobbinWindowDimensions = bobbin.get_winding_window_dimensions();
-        auto coreWindingWindow = magnetic.get_mutable_core().get_winding_windows()[0];
-        if (!coreWindingWindow.get_width() || !coreWindingWindow.get_height()) {
-            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "Cannot calculate leakage inductance: the core winding window has no width or height");
-        }
-        double coreWindowWidth = coreWindingWindow.get_width().value();
-        double coreWindowHeight = coreWindingWindow.get_height().value();
-        size_t coreNumberPointsX = static_cast<size_t>(std::ceil(static_cast<double>(numberPointsX) * coreWindowWidth / bobbinWindowDimensions[0]));
-        size_t coreNumberPointsY = static_cast<size_t>(std::ceil(static_cast<double>(numberPointsY) * coreWindowHeight / bobbinWindowDimensions[1]));
-        meshResult = CoilMesher::generate_mesh_core_winding_window_grid(magnetic, frequency, coreNumberPointsX, coreNumberPointsY);
+    auto [inducedField, cellAreas] = generate_leakage_grid(magnetic, frequency);
+    if (inducedField.get_data().size() == 0) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Mesh generation failed: induced field data is empty");
     }
-    else {
-        meshResult = CoilMesher::generate_mesh_induced_grid(magnetic, frequency, numberPointsX, numberPointsY);
-    }
-    Field inducedField = meshResult.first;
-
-        if (inducedField.get_data().size() == 0) {
-            throw CalculationException(ErrorCode::CALCULATION_ERROR, "Mesh generation failed: induced field data is empty");
-        }
-    double dA = meshResult.second;
 
     // Use dedicated leakage inductance H-field model (default: BINNS_LAWRENSON, which works best for air-only calculations)
     // ABT #1759: leakage is the conductors' field with gap fringing switched OFF (every caller, and the guard below), so no
@@ -210,7 +291,7 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
         }
     }
 
-    return {field, quadratureField, dA};
+    return {field, quadratureField, cellAreas};
 }
 
 LeakageInductanceOutput LeakageInductance::calculate_leakage_inductance(Magnetic magnetic, double frequency, size_t sourceIndex, size_t destinationIndex, size_t harmonicIndex) {
@@ -320,10 +401,10 @@ LeakageInductanceOutput LeakageInductance::calculate_leakage_inductance(Magnetic
 
     auto magneticFieldResult = calculate_magnetic_field_phasor(operatingPoint, magnetic, sourceIndex, destinationIndex, harmonicIndex, currentDirectionPerWinding);
     ComplexField field = magneticFieldResult.inPhase;
-    double dA = magneticFieldResult.dA;
+    const auto& cellAreas = magneticFieldResult.cellAreas;
 
     // Time-averaged energy of a phasor field: in-phase plus quadrature.
-    double energy = integrate_leakage_energy(magnetic, field, dA) + integrate_leakage_energy(magnetic, magneticFieldResult.quadrature, dA);
+    double energy = integrate_leakage_energy(magnetic, field, cellAreas) + integrate_leakage_energy(magnetic, magneticFieldResult.quadrature, cellAreas);
 
     // The field model drives every turn with the PEAK amplitude of the current harmonic
     // (CoilMesher::generate_mesh_inducing_coil), so |H|^2 is a peak-squared field and the
@@ -410,7 +491,11 @@ LeakageInductanceOutput LeakageInductance::calculate_leakage_inductance_all_wind
     return leakageInductanceOutput;
 }
 
-double LeakageInductance::integrate_leakage_energy(Magnetic& magnetic, ComplexField& field, double dA) {
+double LeakageInductance::integrate_leakage_energy(Magnetic& magnetic, ComplexField& field, const std::vector<double>& cellAreas) {
+    if (field.get_data().size() != cellAreas.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Leakage energy: " + std::to_string(field.get_data().size()) + " field points for " +
+                                   std::to_string(cellAreas.size()) + " grid cells");
+    }
     auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
     double bobbinColumnWidth = bobbin.get_processed_description()->get_column_width().value();
     double bobbinColumnDepth = bobbin.get_processed_description()->get_column_depth();
@@ -426,7 +511,8 @@ double LeakageInductance::integrate_leakage_energy(Magnetic& magnetic, ComplexFi
     double vacuumPermeability = Constants().vacuumPermeability;
 
     double energy = 0;
-    for (auto datum : field.get_data()){
+    for (size_t pointIndex = 0; pointIndex < cellAreas.size(); ++pointIndex) {
+        const auto& datum = field.get_data()[pointIndex];
         double length = 0;
 
         if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
@@ -450,7 +536,7 @@ double LeakageInductance::integrate_leakage_energy(Magnetic& magnetic, ComplexFi
         }
 
         double magneticFieldStrengthSquared = pow(datum.get_real(), 2) + pow(datum.get_imaginary(), 2);
-        energy += 0.5 * vacuumPermeability * magneticFieldStrengthSquared * dA * length;
+        energy += 0.5 * vacuumPermeability * magneticFieldStrengthSquared * cellAreas[pointIndex] * length;
     }
 
     return energy;
@@ -508,10 +594,10 @@ double LeakageInductance::calculate_leakage_field_energy(Magnetic magnetic, cons
     // window, which the conductors' image lattice cannot hold; the walls return it where the core drops it.
     auto magneticFieldResult = calculate_magnetic_field_phasor(operatingPoint, magnetic, 0, 1, harmonicIndex, directions, returns_net_mmf_on_window_walls(magnetic));
     ComplexField field = magneticFieldResult.inPhase;
-    double dA = magneticFieldResult.dA;
+    const auto& cellAreas = magneticFieldResult.cellAreas;
 
     // Time-averaged energy of a phasor field: in-phase plus quadrature.
-    double energy = integrate_leakage_energy(magnetic, field, dA) + integrate_leakage_energy(magnetic, magneticFieldResult.quadrature, dA);
+    double energy = integrate_leakage_energy(magnetic, field, cellAreas) + integrate_leakage_energy(magnetic, magneticFieldResult.quadrature, cellAreas);
 
     return energy;
 }
@@ -1240,38 +1326,68 @@ LeakageInductance::ToroidalLeakageEnergy LeakageInductance::calculate_toroidal_l
     return result;
 }
 
-std::pair<size_t, size_t> LeakageInductance::calculate_grid_points(Magnetic& magnetic, double frequency) {
-    size_t numberPointsX;
-    size_t numberPointsY;
-    auto isPlanar = magnetic.get_wires()[0].get_type() == WireType::PLANAR;
+double LeakageInductance::resolve_grid_precision_level(Magnetic& magnetic) {
+    bool isPlanar = magnetic.get_wires()[0].get_type() == WireType::PLANAR;
+    return isPlanar ? settings.get_leakage_inductance_grid_precision_level_planar() : settings.get_leakage_inductance_grid_precision_level_wound();
+}
 
-    
-    if (settings.get_leakage_inductance_grid_auto_scaling()) {
-        auto gridPoints = calculate_number_points_needed_for_leakage(magnetic.get_coil());
-        numberPointsX = gridPoints.first;
-        numberPointsY = gridPoints.second;
-        double precisionLevel = 1;
-        if (isPlanar)  {
-            precisionLevel = settings.get_leakage_inductance_grid_precision_level_planar();
+std::pair<Field, std::vector<double>> LeakageInductance::generate_leakage_grid(Magnetic& magnetic, double frequency) {
+    bool autoScaling = settings.get_leakage_inductance_grid_auto_scaling();
+    // The grid set by the user, used when the auto scaling is off. If planar, the counts are swapped, as Y is larger by default.
+    size_t settingsNumberPointsX = settings.get_magnetic_field_number_points_x();
+    size_t settingsNumberPointsY = settings.get_magnetic_field_number_points_y();
+    if (magnetic.get_wires()[0].get_type() == WireType::PLANAR) {
+        std::swap(settingsNumberPointsX, settingsNumberPointsY);
+    }
+
+    auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
+    if (bobbin.get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
+        if (!autoScaling) {
+            return CoilMesher::generate_mesh_induced_grid(magnetic, frequency, settingsNumberPointsX, settingsNumberPointsY);
+        }
+        auto [numberPointsX, numberPointsY] = calculate_number_points_needed_for_leakage(magnetic.get_coil());
+        double precisionLevel = resolve_grid_precision_level(magnetic);
+        return CoilMesher::generate_mesh_induced_grid(magnetic, frequency, static_cast<size_t>(std::ceil(static_cast<double>(numberPointsX) * precisionLevel)),
+                                                      static_cast<size_t>(std::ceil(static_cast<double>(numberPointsY) * precisionLevel)));
+    }
+
+    auto bobbinWindowDimensions = bobbin.get_winding_window_dimensions();
+    double windowStartX = magnetic.get_mutable_core().get_columns()[0].get_width() / 2;
+    if (magnetic.get_mutable_core().get_shape_family() != CoreShapeFamily::T && magnetic.get_mutable_core().get_winding_windows().size() == 1) {
+        auto coreWindingWindow = magnetic.get_mutable_core().get_winding_windows()[0];
+        if (!coreWindingWindow.get_width() || !coreWindingWindow.get_height()) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "Cannot calculate leakage inductance: the core winding window has no width or height");
+        }
+        double coreWindowWidth = coreWindingWindow.get_width().value();
+        double coreWindowHeight = coreWindingWindow.get_height().value();
+        CoilMesher::GridCellEdges cellEdges;
+        if (autoScaling) {
+            cellEdges = calculate_layer_aligned_cell_edges(magnetic.get_coil(), windowStartX, windowStartX + coreWindowWidth, -coreWindowHeight / 2, coreWindowHeight / 2,
+                                                           resolve_grid_precision_level(magnetic));
         }
         else {
-            precisionLevel = settings.get_leakage_inductance_grid_precision_level_wound();
+            // The point counts of the settings are the bobbin window's (window 0, a single chamber on a sectioned bobbin);
+            // keep that pitch over the larger core window.
+            size_t coreNumberPointsX = static_cast<size_t>(std::ceil(static_cast<double>(settingsNumberPointsX) * coreWindowWidth / bobbinWindowDimensions[0]));
+            size_t coreNumberPointsY = static_cast<size_t>(std::ceil(static_cast<double>(settingsNumberPointsY) * coreWindowHeight / bobbinWindowDimensions[1]));
+            cellEdges = {CoilMesher::uniform_cell_edges(windowStartX, windowStartX + coreWindowWidth, coreNumberPointsX),
+                         CoilMesher::uniform_cell_edges(-coreWindowHeight / 2, coreWindowHeight / 2, coreNumberPointsY)};
         }
-        precisionLevel = std::max(MINIMUM_PRECISION_LEVEL, precisionLevel);
-        numberPointsX *= precisionLevel;
-        numberPointsY *= precisionLevel;
-    }
-    else {
-        numberPointsX = settings.get_magnetic_field_number_points_x();
-        numberPointsY = settings.get_magnetic_field_number_points_y();
-        if (isPlanar) {
-            // If planar, we swap the number of points, as Y is larger by default
-            numberPointsX = settings.get_magnetic_field_number_points_y();
-            numberPointsY = settings.get_magnetic_field_number_points_x();
-        }
+        return CoilMesher::generate_mesh_core_winding_window_grid(magnetic, frequency, cellEdges);
     }
 
-    return {numberPointsX, numberPointsY};
+    // A core with several winding windows: the region from the main column to the bobbin window's outer edge.
+    if (!autoScaling) {
+        return CoilMesher::generate_mesh_induced_grid(magnetic, frequency, settingsNumberPointsX, settingsNumberPointsY);
+    }
+    auto bobbinWindingWindow = bobbin.get_processed_description()->get_winding_windows()[0];
+    if (!bobbinWindingWindow.get_coordinates() || !bobbinWindingWindow.get_width()) {
+        throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA, "Cannot calculate leakage inductance: the bobbin winding window has no position or width");
+    }
+    double columnHeight = magnetic.get_mutable_core().get_columns()[0].get_height();
+    double regionEndX = bobbinWindingWindow.get_coordinates().value()[0] + bobbinWindingWindow.get_width().value() / 2;
+    auto cellEdges = calculate_layer_aligned_cell_edges(magnetic.get_coil(), windowStartX, regionEndX, -columnHeight / 2, columnHeight / 2, resolve_grid_precision_level(magnetic));
+    return CoilMesher::generate_mesh_induced_grid(magnetic, frequency, 0, 0, false, true, false, cellEdges);
 }
 
 } // namespace OpenMagnetics
