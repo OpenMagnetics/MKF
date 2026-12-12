@@ -1960,7 +1960,8 @@ std::vector<std::complex<double>> dense_knots_exact_coefficients(const std::vect
     samples.set_data(std::vector<double>(gridValues.begin(), gridValues.begin() + static_cast<std::ptrdiff_t>(M)));
     std::vector<std::complex<double>> coefficients = uniform_samples_exact_coefficients(samples);
 
-    constexpr size_t numberMoments = 22;  // p = 0..21
+    // static: MSVC does not accept a captured local constexpr as a constant inside the lambdas below (C2131).
+    static constexpr size_t numberMoments = 22;  // p = 0..21
     static const std::pair<std::vector<double>, std::vector<double>> quadrature = [] {
         std::pair<std::vector<double>, std::vector<double>> nodesAndWeights;
         gauss_legendre_unit_interval(12, nodesAndWeights.first, nodesAndWeights.second);  // exact to degree 23 >= 1 + 21 (numberNodes)
@@ -1968,7 +1969,7 @@ std::vector<std::complex<double>> dense_knots_exact_coefficients(const std::vect
     }();
     const auto& nodes = quadrature.first;
     const auto& weights = quadrature.second;
-    constexpr size_t numberNodes = 12;
+    static constexpr size_t numberNodes = 12;
 
     // mu_p[m], stored p-major. The pieces are the segments of x cut at the grid instants.
     std::vector<double> moments(numberMoments * M, 0.0);
