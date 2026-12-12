@@ -208,7 +208,7 @@ class Settings
         double _coilMesherInsideTurnsFactor = 1.05;
 
         bool _leakageInductanceGridAutoScaling = true;
-        double _leakageInductanceGridPrecisionLevelPlanar = 3;
+        double _leakageInductanceGridPrecisionLevelPlanar = 1;
         double _leakageInductanceGridPrecisionLevelWound = 1;
 
         size_t _coilAdviserMaximumNumberWires = 30;  // Keep in sync with reset() (reduced from 100 for web frontend performance)

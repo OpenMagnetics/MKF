@@ -350,7 +350,7 @@ namespace {
         _coilMesherInsideTurnsFactor = 1.05;
 
         _leakageInductanceGridAutoScaling = true;
-        _leakageInductanceGridPrecisionLevelPlanar = 3;
+        _leakageInductanceGridPrecisionLevelPlanar = 1;
         _leakageInductanceGridPrecisionLevelWound = 1;
         
         _coilAdviserMaximumNumberWires = 30;  // OPTIMIZATION: Reduced from 100 to 30 for web frontend performance
