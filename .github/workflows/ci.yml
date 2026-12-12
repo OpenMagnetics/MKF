@@ -88,6 +88,10 @@ jobs:
     - name: Install Ninja
       run: choco install ninja -y
     
+    - name: MinGW-w64 for the ngspice Kirchhoff builds
+      shell: cmd
+      run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make patch mingw-w64-x86_64-gcc"
+    
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
@@ -99,6 +103,7 @@ jobs:
       run: |
         cmake -B ${{github.workspace}}/build `
           -G Ninja `
+          -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
           -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} `
           -DINCLUDE_MKF_TESTS=ON `
           -DEMBED_MAS_DATA=ON

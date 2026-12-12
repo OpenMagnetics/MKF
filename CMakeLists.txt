@@ -212,11 +212,18 @@ if(MKF_USE_KIRCHHOFF)
     set(KIRCHHOFF_GIT_TAG "main" CACHE STRING "Kirchhoff git tag/branch to build (when fetching from GitHub)")
     set(KIRCHHOFF_SOURCE_DIR "" CACHE PATH "Local Kirchhoff working tree (leave empty to fetch from GitHub)")
     set(KIRCHHOFF_BUILD_DIR "${CMAKE_BINARY_DIR}/kirchhoff-build")
-    set(KIRCHHOFF_API_LIB "${KIRCHHOFF_BUILD_DIR}/libKirchhoffApi.so")
     # Kirchhoff builds its own ngspice and installs it, with its headers, next to libKirchhoffApi.so (its
     # Kirchhoff_Runtime component). MKF_tests compiles and links against that copy, never a system libngspice.
     set(KIRCHHOFF_RUNTIME_DIR "${CMAKE_BINARY_DIR}/kirchhoff-runtime")
-    set(KIRCHHOFF_NGSPICE_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/libngspice.so.0")
+    if(WIN32)
+        set(KIRCHHOFF_API_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/KirchhoffApi.dll")
+        set(KIRCHHOFF_API_IMPLIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/KirchhoffApi.lib")
+        set(KIRCHHOFF_NGSPICE_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/libngspice-0.dll")
+        set(KIRCHHOFF_NGSPICE_IMPLIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/ngspice.lib")
+    else()
+        set(KIRCHHOFF_API_LIB "${KIRCHHOFF_BUILD_DIR}/libKirchhoffApi.so")
+        set(KIRCHHOFF_NGSPICE_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/libngspice.so.0")
+    endif()
     set(KIRCHHOFF_NGSPICE_INCLUDE_DIR "${KIRCHHOFF_RUNTIME_DIR}/include/kirchhoff")
     if(KIRCHHOFF_SOURCE_DIR)
         set(_kirchhoff_src SOURCE_DIR "${KIRCHHOFF_SOURCE_DIR}")
@@ -268,7 +275,7 @@ if(MKF_USE_KIRCHHOFF)
         # Only the library (it brings its ngspice): none of Kirchhoff's own demos and tests is used here.
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target KirchhoffApi
         INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR> --component Kirchhoff_Runtime --prefix "${KIRCHHOFF_RUNTIME_DIR}"
-        BUILD_BYPRODUCTS "${KIRCHHOFF_API_LIB}" "${KIRCHHOFF_NGSPICE_LIB}")
+        BUILD_BYPRODUCTS "${KIRCHHOFF_API_LIB}" "${KIRCHHOFF_NGSPICE_LIB}" ${KIRCHHOFF_API_IMPLIB} ${KIRCHHOFF_NGSPICE_IMPLIB})
     add_library(KirchhoffApi SHARED IMPORTED)
     set_target_properties(KirchhoffApi PROPERTIES IMPORTED_LOCATION "${KIRCHHOFF_API_LIB}")
     add_dependencies(KirchhoffApi kirchhoff_ext)
@@ -280,6 +287,10 @@ if(MKF_USE_KIRCHHOFF)
         IMPORTED_LOCATION "${KIRCHHOFF_NGSPICE_LIB}"
         IMPORTED_SONAME "libngspice.so.0")
     add_dependencies(KirchhoffNgspice kirchhoff_ext)
+    if(WIN32)
+        set_target_properties(KirchhoffApi PROPERTIES IMPORTED_IMPLIB "${KIRCHHOFF_API_IMPLIB}")
+        set_target_properties(KirchhoffNgspice PROPERTIES IMPORTED_IMPLIB "${KIRCHHOFF_NGSPICE_IMPLIB}")
+    endif()
 endif()
 
 
@@ -894,6 +905,12 @@ if(INCLUDE_MKF_TESTS)
     if(MKF_USE_KIRCHHOFF)
         target_include_directories(MKF_tests PRIVATE "${KIRCHHOFF_NGSPICE_INCLUDE_DIR}")
         target_link_libraries(MKF_tests PRIVATE KirchhoffNgspice)
+    endif()
+    if(WIN32)
+        # Windows has no RPATH: the DLLs MKF_tests needs go next to it, before catch_discover_tests runs it.
+        add_custom_command(TARGET MKF_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MKF_tests> $<TARGET_FILE_DIR:MKF_tests>
+            COMMAND_EXPAND_LISTS)
     endif()
 
     # Precompiled header for the test target.
