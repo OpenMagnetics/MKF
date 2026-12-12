@@ -12,6 +12,9 @@ on:
 
 env:
   BUILD_TYPE: Release
+  # Kirchhoff's TAS submodule carries gigabytes of component catalogues in Git LFS; building and testing MKF
+  # reads none of them.
+  GIT_LFS_SKIP_SMUDGE: 1
 
 jobs:
   build-linux:
