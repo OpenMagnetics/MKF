@@ -109,7 +109,7 @@ jobs:
           -DEMBED_MAS_DATA=ON
     
     - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} -j $env:NUMBER_OF_PROCESSORS
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} -j $env:NUMBER_OF_PROCESSORS -- -k 0   # every compile error of a run, not only the first
     
     - name: Run tests
       working-directory: ${{github.workspace}}/build

@@ -3069,7 +3069,7 @@ TEST_CASE("calculate_core_losses of a coil with turns and sections but no layers
     OpenMagnetics::Core core;
     core.set_functional_description(MAS::CoreFunctionalDescription(coreJson["functionalDescription"]));
     core.set_processed_description(MAS::CoreProcessedDescription(coreJson["processedDescription"]));
-    core.set_geometrical_description(std::vector<MAS::CoreGeometricalDescriptionElement>(coreJson["geometricalDescription"]));
+    core.set_geometrical_description(coreJson["geometricalDescription"].get<std::vector<MAS::CoreGeometricalDescriptionElement>>());
     OpenMagnetics::Coil coil(call["magnetic"]["coil"], false);
     REQUIRE(coil.get_turns_description());
     REQUIRE(coil.get_sections_description());
@@ -4312,11 +4312,11 @@ TEST_CASE("Test_Rewind_With_Every_Section_In_The_Main_Window_Keeps_Second_Crossi
     settings.set_coil_include_additional_coordinates(true);
     OpenMagnetics::Coil coil;
     coil.set_bobbin_from_json(fixture["coil"]["bobbin"]);
-    coil.set_functional_description(std::vector<OpenMagnetics::Winding>(fixture["coil"]["functionalDescription"]));
-    coil.set_sections_description(std::vector<Section>(fixture["coil"]["sectionsDescription"]));
-    coil.set_groups_description(std::vector<Group>(fixture["coil"]["groupsDescription"]));
+    coil.set_functional_description(fixture["coil"]["functionalDescription"].get<std::vector<OpenMagnetics::Winding>>());
+    coil.set_sections_description(fixture["coil"]["sectionsDescription"].get<std::vector<Section>>());
+    coil.set_groups_description(fixture["coil"]["groupsDescription"].get<std::vector<Group>>());
     coil.set_group_window_sides_applied(true);
-    coil.set_core_columns(std::vector<ColumnElement>(fixture["coreColumns"]));
+    coil.set_core_columns(fixture["coreColumns"].get<std::vector<ColumnElement>>());
     const auto sections = coil.get_sections_description().value();
     for (const auto& section : sections) {
         REQUIRE(section.get_winding_window().value_or(0) == 0);

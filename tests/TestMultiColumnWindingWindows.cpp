@@ -651,7 +651,7 @@ TEST_CASE("WoundWith_SurvivesJsonBoundary_AndGroupsSections", "[constructive-mod
     settings.set_coil_include_additional_coordinates(true);
     OpenMagnetics::Coil coilLikeWasm;
     coilLikeWasm.set_bobbin_from_json(coilJson["bobbin"]);
-    coilLikeWasm.set_functional_description(std::vector<OpenMagnetics::Winding>(coilJson["functionalDescription"]));
+    coilLikeWasm.set_functional_description(coilJson["functionalDescription"].get<std::vector<OpenMagnetics::Winding>>());
     coilLikeWasm.preload_margins({});
     coilLikeWasm.set_layers_orientation(WindingOrientation::OVERLAPPING);
     coilLikeWasm.set_turns_alignment(CoilAlignment::CENTERED);
@@ -723,7 +723,7 @@ TEST_CASE("WoundWith_WebFixtureMultiWindowBobbin", "[constructive-model][coil][m
 
     OpenMagnetics::Coil coil;
     coil.set_bobbin_from_json(coilJson["bobbin"]);
-    coil.set_functional_description(std::vector<OpenMagnetics::Winding>(coilJson["functionalDescription"]));
+    coil.set_functional_description(coilJson["functionalDescription"].get<std::vector<OpenMagnetics::Winding>>());
     coil.preload_margins({});
     coil.set_layers_orientation(WindingOrientation::OVERLAPPING);
     coil.set_turns_alignment(CoilAlignment::CENTERED);
