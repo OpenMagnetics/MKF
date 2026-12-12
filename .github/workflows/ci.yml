@@ -41,6 +41,10 @@ jobs:
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build \
@@ -84,6 +88,10 @@ jobs:
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build `
@@ -131,6 +139,10 @@ jobs:
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
 
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build \
@@ -175,6 +187,10 @@ jobs:
 
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
+
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
 
     - name: Configure CMake (coverage)
       run: |
