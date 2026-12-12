@@ -3143,6 +3143,10 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             if (!connection.get_pin_name() || !connection.get_end() || connection.get_end().value() == End::TAP) {
                 continue;
             }
+            // A junction's pinName names a splice inside the part, not a pin: it has no lead to a pin.
+            if (is_junction_connection(connection)) {
+                continue;
+            }
             // Throws naming the pin when the bobbin has no pins[] or no pin of that name.
             auto pin = bobbin.get_pin(connection.get_pin_name().value());
             const bool entrance = connection.get_end().value() == End::START;
@@ -15511,6 +15515,7 @@ std::optional<double> Coil::get_litz_flattening(size_t windingIndex) const {
 }
 
 bool Coil::wind(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions) {
+    validate_junctions();
     lane_plan_detail::section25_printed().clear();   // ABT #2274: [section25-order] once per pair per wind
     // ABT #1531: A LITZ BUNDLE FLATTENS IN A WOUND LAYER. Wound round first, as every wind always
     // has; only a fresh wind that does not fit, with coilLitzDeformation on, tries the bundle as an oval
@@ -20890,8 +20895,68 @@ std::optional<CoilSectionInterface> Coil::get_coil_section_interface(size_t firs
     return found->second;
 }
 
+void Coil::validate_junctions() {
+    std::map<std::string, size_t> junctionMembers;
+    std::map<std::string, std::string> junctionWinding;   // a winding naming each node, for the messages
+    std::map<std::string, std::string> terminalWinding;   // pinName -> a winding with a non-junction connection on it
+    const auto& windings = get_functional_description();
+    for (const auto& winding : windings) {
+        if (!winding.get_connections()) {
+            continue;
+        }
+        const auto connections = winding.get_connections().value();
+        for (const auto& connection : connections) {
+            if (is_junction_connection(connection)) {
+                if (!connection.get_pin_name()) {
+                    throw InvalidInputException(ErrorCode::COIL_JUNCTION_UNNAMED,
+                        "Winding '" + winding.get_name() + "' has a junction connection without pinName; a junction's pinName names "
+                        "the node it is spliced to.");
+                }
+                ++junctionMembers[connection.get_pin_name().value()];
+                junctionWinding.emplace(connection.get_pin_name().value(), winding.get_name());
+            }
+            else if (connection.get_pin_name()) {
+                terminalWinding.emplace(connection.get_pin_name().value(), winding.get_name());
+            }
+        }
+    }
+    if (junctionMembers.empty()) {
+        return;
+    }
+    std::set<std::string> bobbinPinNames;
+    auto bobbin = resolve_bobbin();
+    if (bobbin.get_processed_description() && bobbin.get_processed_description()->get_pins()) {
+        const auto pins = bobbin.get_processed_description()->get_pins().value();
+        for (const auto& pin : pins) {
+            if (pin.get_name()) {
+                bobbinPinNames.insert(pin.get_name().value());
+            }
+        }
+    }
+    for (const auto& [node, members] : junctionMembers) {
+        if (bobbinPinNames.contains(node)) {
+            throw InvalidInputException(ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL,
+                "Junction '" + node + "' (winding '" + junctionWinding.at(node) + "') has the name of a pin of the bobbin; a "
+                "junction has no terminal, so its node cannot be a pin.");
+        }
+        auto terminal = terminalWinding.find(node);
+        if (terminal != terminalWinding.end()) {
+            throw InvalidInputException(ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL,
+                "Junction '" + node + "' (winding '" + junctionWinding.at(node) + "') is also the pinName of a connection of "
+                "winding '" + terminal->second + "' that is not a junction; every connection on a junction node must be of type "
+                "junction.");
+        }
+        if (members < 2) {
+            throw InvalidInputException(ErrorCode::COIL_JUNCTION_SINGLE_MEMBER,
+                "Junction '" + node + "' (winding '" + junctionWinding.at(node) + "') joins " + std::to_string(members) +
+                " connection; a junction splices at least two wire ends.");
+        }
+    }
+}
+
 std::vector<ChamberCrossover> Coil::get_chamber_crossovers() {
     std::vector<ChamberCrossover> crossovers;
+    validate_junctions();
     auto bobbin = resolve_bobbin();
     if (!bobbin.get_processed_description() || bobbin.get_number_chambers() < 2) {
         return crossovers;
@@ -20906,9 +20971,14 @@ std::vector<ChamberCrossover> Coil::get_chamber_crossovers() {
     auto wires = get_wires();
     const auto& windings = get_functional_description();
 
-    // The pins a junction may land on: a shared pinName that names a bobbin pin is two leads to one
-    // pin, each leaving its own chamber - no wire crosses the wall. A shared pinName that is NOT a
-    // pin of the bobbin is a junction in the wire itself, which does.
+    // Two windings are spliced (a wire crosses the wall between their chambers) when they share a
+    // junction node: connections of type junction with the same pinName. A shared pinName of any
+    // terminal type is two leads to one terminal, each leaving its own chamber - no wire crosses.
+    // Connections WITHOUT a type keep the rule MKF used before the junction type existed: a shared
+    // pinName that is NOT a pin of the bobbin is a junction in the wire, one that names a bobbin pin
+    // is two leads to that pin. No stored design in tests/testData or the WebFrontend fixtures relies
+    // on that rule (scan of 2026-12-12), but the ABT #1175 chamber test ("A series junction across a
+    // wall ...") does, with untyped connections, so the rule stays for untyped ones.
     std::set<std::string> bobbinPinNames;
     if (processedDescription.get_pins()) {
         const auto pins = processedDescription.get_pins().value();
@@ -20988,7 +21058,7 @@ std::vector<ChamberCrossover> Coil::get_chamber_crossovers() {
             addCrossover(windingIndex, windingIndex, windows[k - 1], windows[k]);
         }
     }
-    // Two windings in different chambers joined by a junction that is not a bobbin pin.
+    // Two windings in different chambers joined by a junction.
     for (size_t firstIndex = 0; firstIndex < windings.size(); ++firstIndex) {
         for (size_t secondIndex = firstIndex + 1; secondIndex < windings.size(); ++secondIndex) {
             if (!windings[firstIndex].get_connections() || !windings[secondIndex].get_connections()) {
@@ -20999,9 +21069,14 @@ std::vector<ChamberCrossover> Coil::get_chamber_crossovers() {
             const auto secondConnections = windings[secondIndex].get_connections().value();
             for (const auto& first : firstConnections) {
                 for (const auto& second : secondConnections) {
-                    if (first.get_pin_name() && second.get_pin_name() &&
-                        first.get_pin_name().value() == second.get_pin_name().value() &&
-                        !bobbinPinNames.contains(first.get_pin_name().value())) {
+                    if (!first.get_pin_name() || !second.get_pin_name() ||
+                        first.get_pin_name().value() != second.get_pin_name().value()) {
+                        continue;
+                    }
+                    if (is_junction_connection(first) && is_junction_connection(second)) {
+                        joined = true;
+                    }
+                    else if (!first.get_type() && !second.get_type() && !bobbinPinNames.contains(first.get_pin_name().value())) {
                         joined = true;
                     }
                 }

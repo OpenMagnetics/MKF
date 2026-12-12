@@ -91,6 +91,9 @@ enum class ErrorCode : int {
     COIL_COINCIDENT_TURNS = 205,
     COIL_FORCED_LAYERS_DO_NOT_FIT = 206,  // a section forced to N layers that even its whole winding window cannot hold (ABT #2899)
     COIL_FORCED_LAYERS_OVERLAP_SECTION = 207,  // a drawn section grown for its forced layers would overlap another section (ABT #2899)
+    COIL_JUNCTION_UNNAMED = 208,  // a connection of type junction without the pinName naming its node
+    COIL_JUNCTION_SINGLE_MEMBER = 209,  // a junction node joins fewer than two connections
+    COIL_JUNCTION_NAMED_AS_TERMINAL = 210,  // a junction node's name is a bobbin pin's, or a non-junction connection's
     
     // Material related errors (300-399)
     MATERIAL_NOT_FOUND = 300,
@@ -178,6 +181,9 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::COIL_COINCIDENT_TURNS: return "COIL_COINCIDENT_TURNS";
         case ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT: return "COIL_FORCED_LAYERS_DO_NOT_FIT";
         case ErrorCode::COIL_FORCED_LAYERS_OVERLAP_SECTION: return "COIL_FORCED_LAYERS_OVERLAP_SECTION";
+        case ErrorCode::COIL_JUNCTION_UNNAMED: return "COIL_JUNCTION_UNNAMED";
+        case ErrorCode::COIL_JUNCTION_SINGLE_MEMBER: return "COIL_JUNCTION_SINGLE_MEMBER";
+        case ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL: return "COIL_JUNCTION_NAMED_AS_TERMINAL";
         case ErrorCode::MATERIAL_NOT_FOUND: return "MATERIAL_NOT_FOUND";
         case ErrorCode::MATERIAL_DATA_MISSING: return "MATERIAL_DATA_MISSING";
         case ErrorCode::MATERIAL_INVALID_PROPERTY: return "MATERIAL_INVALID_PROPERTY";

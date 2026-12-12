@@ -3973,6 +3973,7 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
         result.skippedReason = "the bobbin has no processedDescription.pins[], so winding ends stay at the window border";
         return result;
     }
+    validate_junctions();
     // ABT #1173 (WP4): a round window is a toroid on a family t base; its pins go by the toroid rule below.
     const bool toroidBase = bobbinCopy.get_winding_window_shape() == WindingWindowShape::ROUND;
     if (!get_sections_description() || !get_turns_description()) {
@@ -4201,7 +4202,12 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
                                 (parallel >= 0 ? " of parallel " + std::to_string(parallel) : std::string("")) + ".");
                         }
                         slot.connectionIndex = connectionIndex;
-                        if (connection.get_pin_name()) {
+                        if (is_junction_connection(connection)) {
+                            // Spliced inside the part to its node (pinName names the node, not a pin):
+                            // no pin, and the connection is written back as the design gave it.
+                            slot.offPin = true;
+                        }
+                        else if (connection.get_pin_name()) {
                             slot.pinName = connection.get_pin_name().value();
                             slot.userPin = true;
                         }
@@ -4224,6 +4230,9 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
         }
         else {
             for (const auto& connection : plan.originalConnections) {
+                if (is_junction_connection(connection)) {
+                    continue;   // a splice inside the part, not a pin to validate
+                }
                 PinSlot slot;
                 slot.pinName = connection.get_pin_name().value();
                 slot.userPin = true;
@@ -4707,6 +4716,10 @@ Coil::TerminalPinSides Coil::terminal_pin_sides() {
             // The same ends Coil::get_connection_reserved_spaces routes to pins (terminalPinByConductor):
             // a pinName with its end; taps are junctions inside the coil.
             if (!connection.get_pin_name() || !connection.get_end() || connection.get_end().value() == End::TAP) {
+                continue;
+            }
+            // A junction is spliced inside the part: its pinName names the node, not a pin.
+            if (is_junction_connection(connection)) {
                 continue;
             }
             const std::string pinName = connection.get_pin_name().value();

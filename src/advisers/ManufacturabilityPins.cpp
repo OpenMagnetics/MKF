@@ -131,8 +131,8 @@ ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magn
         windingEnds.winding = winding.get_name();
         const auto windingConnections = winding.get_connections().value();  // by value: the getter returns the optional by value
         for (const auto& connection : windingConnections) {
-            if (!connection.get_pin_name() || !connection.get_end()) {
-                continue;
+            if (!connection.get_pin_name() || !connection.get_end() || is_junction_connection(connection)) {
+                continue;   // a junction is spliced inside the part: its pinName names the node, not a pin
             }
             auto found = pinByName.find(connection.get_pin_name().value());
             if (found == pinByName.end()) {
@@ -267,7 +267,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r3_rail_gauge_spread(Magnet
         std::set<size_t> rows;
         const auto windingConnections = winding.get_connections().value();  // by value: the getter returns the optional by value
         for (const auto& connection : windingConnections) {
-            if (connection.get_pin_name() && rowByPin.count(connection.get_pin_name().value())) {
+            if (connection.get_pin_name() && !is_junction_connection(connection) && rowByPin.count(connection.get_pin_name().value())) {
                 rows.insert(rowByPin.at(connection.get_pin_name().value()));
             }
         }
@@ -392,8 +392,8 @@ ManufacturabilityFinding Manufacturability::evaluate_r4_wrap_height(Magnetic& ma
         }
         const auto windingConnections = winding.get_connections().value();  // by value: the getter returns the optional by value
         for (const auto& connection : windingConnections) {
-            if (!connection.get_pin_name()) {
-                continue;
+            if (!connection.get_pin_name() || is_junction_connection(connection)) {
+                continue;   // a junction wraps no pin: it is spliced inside the part
             }
             // Wires wrapped on this pin by this connection: every strand when `parallel` is absent,
             // and a tap carries two ends (the finish of one section and the start of the next).

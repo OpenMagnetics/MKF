@@ -96,8 +96,9 @@ static void write_lead_conductor(Winding& winding, const Wire& leadConductor) {
     for (End end : {End::START, End::FINISH}) {
         bool stated = false;
         for (const auto& connection : connections) {
+            // A junction end is spliced inside the part and has no lead: none is written for it.
             if (connection.get_end() && connection.get_end().value() == end &&
-                (connection.get_lead_conductor() || connection.get_exit())) {
+                (connection.get_lead_conductor() || connection.get_exit() || is_junction_connection(connection))) {
                 stated = true;
                 break;
             }

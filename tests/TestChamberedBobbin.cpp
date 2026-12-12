@@ -647,3 +647,122 @@ TEST_CASE("The thermal model closes a multi-chamber former at its end flanges, n
     CHECK(simulated.get_outputs()[0].get_temperature()->get_maximum_temperature() > 25);
     settings.reset();
 }
+
+// PEAS connectionType "junction" (option A of design_proposals/2026-12-11-internal-junction, approved
+// 2026-12-12): a splice between two windings is stated by the connection's type, not inferred from a
+// pinName that is not a bobbin pin.
+namespace {
+
+CoreBobbinProcessedDescription slotted_two_chamber_e20() {
+    auto processed = find_bobbin_by_name(twoChamberE20).get_processed_description().value();
+    auto dividers = processed.get_dividers().value();
+    DividerCrossingSlot slot;
+    slot.set_width(0.001);
+    slot.set_depth(0.0015);
+    slot.set_angle(90);
+    dividers[0].set_crossing_slot(slot);
+    processed.set_dividers(dividers);
+    return processed;
+}
+
+// Two primary windings, one per chamber of the E 20 two-chamber former, with the given connections.
+OpenMagnetics::Coil two_chamber_primaries(const CoreBobbinProcessedDescription& description, const json& firstConnections,
+                                          const json& secondConnections) {
+    json bobbinJson;
+    bobbinJson["name"] = "E20 2k slotted";
+    bobbinJson["processedDescription"] = description;
+    json coilJson = flyback_coil_json(bobbinJson, 30, "Round 0.25 - Grade 1", 30, "Round 0.25 - Grade 1");
+    coilJson["functionalDescription"][1]["name"] = "Primary B";
+    coilJson["functionalDescription"][1]["isolationSide"] = "primary";
+    coilJson["functionalDescription"][0]["windingWindow"] = 0;
+    coilJson["functionalDescription"][1]["windingWindow"] = 1;
+    coilJson["functionalDescription"][0]["connections"] = firstConnections;
+    coilJson["functionalDescription"][1]["connections"] = secondConnections;
+    return OpenMagnetics::Coil(coilJson, false);
+}
+
+ErrorCode wind_error_code(OpenMagnetics::Coil& coil) {
+    try {
+        coil.wind();
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& exception) {
+        INFO(exception.what());
+        return exception.code();
+    }
+    FAIL("wind() accepted the coil");
+    return ErrorCode::UNKNOWN_ERROR;
+}
+
+}  // namespace
+
+TEST_CASE("Two windings joined by junction connections cross the wall; two terminals sharing a pinName do not",
+          "[constructive-model][coil][chambers][junction]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    auto processed = slotted_two_chamber_e20();
+
+    SECTION("the finish of one and the start of the other spliced at junction J1 cross the wall through its slot") {
+        auto coil = two_chamber_primaries(processed,
+            json::parse(R"([{"pinName": "1", "end": "start", "type": "tht"}, {"pinName": "J1", "end": "finish", "type": "junction"}])"),
+            json::parse(R"([{"pinName": "J1", "end": "start", "type": "junction"}, {"pinName": "2", "end": "finish", "type": "tht"}])"));
+        REQUIRE(coil.wind());
+        auto crossovers = coil.get_chamber_crossovers();
+        REQUIRE(crossovers.size() == 1);
+        CHECK(crossovers[0].fromWinding == "Primary");
+        CHECK(crossovers[0].toWinding == "Primary B");
+        CHECK(crossovers[0].dividerIndex == 0);
+        CHECK(crossovers[0].throughSlot);
+    }
+
+    SECTION("two tht leads on one pinName are two leads, not a crossover, even when the bobbin lists no pins") {
+        auto unpinned = processed;
+        unpinned.set_pins(std::nullopt);
+        auto coil = two_chamber_primaries(unpinned,
+            json::parse(R"([{"pinName": "1", "end": "start", "type": "tht"}, {"pinName": "3", "end": "finish", "type": "tht"}])"),
+            json::parse(R"([{"pinName": "3", "end": "start", "type": "tht"}, {"pinName": "2", "end": "finish", "type": "tht"}])"));
+        REQUIRE(coil.wind());
+        CHECK(coil.get_chamber_crossovers().empty());
+    }
+    settings.reset();
+}
+
+TEST_CASE("A junction that joins a single wire end is refused with COIL_JUNCTION_SINGLE_MEMBER",
+          "[constructive-model][coil][chambers][junction]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    auto coil = two_chamber_primaries(slotted_two_chamber_e20(),
+        json::parse(R"([{"pinName": "1", "end": "start", "type": "tht"}, {"pinName": "J1", "end": "finish", "type": "junction"}])"),
+        json::parse(R"([{"pinName": "3", "end": "start", "type": "tht"}, {"pinName": "2", "end": "finish", "type": "tht"}])"));
+    CHECK(wind_error_code(coil) == ErrorCode::COIL_JUNCTION_SINGLE_MEMBER);
+    settings.reset();
+}
+
+TEST_CASE("A junction named like a terminal is refused with COIL_JUNCTION_NAMED_AS_TERMINAL",
+          "[constructive-model][coil][chambers][junction]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    auto processed = slotted_two_chamber_e20();
+
+    SECTION("the junction's name is a pin of the bobbin") {
+        MAS::Pin pin;
+        pin.set_name("J1");
+        pin.set_shape(PinShape::ROUND);
+        pin.set_type(PinDescriptionType::THT);
+        pin.set_dimensions({0.0006, 0.0006, 0.003});
+        pin.set_coordinates(std::vector<double>{0, 0.008, -0.004});
+        auto pinned = processed;
+        pinned.set_pins(std::vector<MAS::Pin>{pin});
+        auto coil = two_chamber_primaries(pinned,
+            json::parse(R"([{"pinName": "1", "end": "start", "type": "tht"}, {"pinName": "J1", "end": "finish", "type": "junction"}])"),
+            json::parse(R"([{"pinName": "J1", "end": "start", "type": "junction"}, {"pinName": "2", "end": "finish", "type": "tht"}])"));
+        CHECK(wind_error_code(coil) == ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL);
+    }
+
+    SECTION("the junction's name is also the pinName of a terminal connection") {
+        auto coil = two_chamber_primaries(processed,
+            json::parse(R"([{"pinName": "1", "end": "start", "type": "tht"}, {"pinName": "J1", "end": "finish", "type": "junction"}])"),
+            json::parse(R"([{"pinName": "J1", "end": "start", "type": "tht"}, {"pinName": "2", "end": "finish", "type": "tht"}])"));
+        CHECK(wind_error_code(coil) == ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL);
+    }
+    settings.reset();
+}

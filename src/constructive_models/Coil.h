@@ -1294,9 +1294,16 @@ struct ConnectionLayout {
     }
 };
 
+// A connection of type junction (PEAS connectionType "junction") has no terminal: its wire end is
+// spliced, inside the part, to every other connection carrying the same pinName, which names the
+// node. It gets no pin and no lead to the outside.
+inline bool is_junction_connection(const ConnectionElement& connection) {
+    return connection.get_type() && connection.get_type().value() == ConnectionType::JUNCTION;
+}
+
 // ABT #1175: the wire that crosses from one chamber of a split bobbin to the next. Two windings
-// placed in different chambers and connected in series (they share a pinName: one's finish/output
-// is the other's start/input, or both are `tap`s of one junction), or one winding whose sections
+// placed in different chambers and spliced in series (they share a junction node: connections of
+// type junction with one pinName, see is_junction_connection), or one winding whose sections
 // sit in two chambers, have to pass the divider between them. The crossover reserves the divider's
 // crossingSlot when the divider has one, or the gap over a divider that stops short of the flanges;
 // a full-height divider with no slot has no route and Coil::get_chamber_crossovers throws. MVB++
@@ -1975,6 +1982,12 @@ class Coil : public MAS::Coil {
         // slot (see ChamberCrossover). Empty for a bobbin without dividers. Throws when a crossover
         // is needed and the divider offers no route, or the slot is narrower than the wire.
         std::vector<ChamberCrossover> get_chamber_crossovers();
+        // The junction nodes of the coil (connections of type junction, grouped by pinName). Throws
+        // InvalidInputException: COIL_JUNCTION_UNNAMED for a junction without pinName,
+        // COIL_JUNCTION_SINGLE_MEMBER for a node joining fewer than two connections, and
+        // COIL_JUNCTION_NAMED_AS_TERMINAL when the node's name is a bobbin pin's or is also carried by
+        // a connection that is not a junction.
+        void validate_junctions();
         // Multi-column winding support: inject the core's columns so turn lengths
         // around non-main columns can be computed (the bobbin only describes the
         // main column). Callers that hold the core (autocomplete, advisers) must

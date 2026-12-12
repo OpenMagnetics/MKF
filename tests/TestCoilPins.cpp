@@ -1584,3 +1584,37 @@ TEST_CASE("Every terminal lead has MKF's planned bend radius, routed or not (ABT
         settings.reset();
     }
 }
+
+// PEAS connectionType "junction" (option A of design_proposals/2026-12-11-internal-junction, approved
+// 2026-12-12): a junction end is spliced inside the part, so pin assignment gives it no pin and no
+// lead runs from it to a pin.
+TEST_CASE("Junction connections get no pin and no lead to a pin; the other ends are assigned around them",
+          "[constructive-model][coil][pins][junction]") {
+    auto core = former_core();
+    auto coil = make_coil({{"Primary A", 20, 1, "primary", "Round 0.5 - Grade 1",
+                            json::parse(R"([{"end": "start"}, {"end": "finish", "pinName": "J1", "type": "junction"}])")},
+                           {"Primary B", 20, 1, "primary", "Round 0.5 - Grade 1",
+                            json::parse(R"([{"end": "start", "pinName": "J1", "type": "junction"}, {"end": "finish"}])")},
+                           {"Secondary", 4, 1, "secondary", "Round 0.5 - Grade 1"}});
+    auto result = coil.assign_pins(coil.resolve_bobbin(), core);
+    REQUIRE_FALSE(result.skipped);
+
+    for (const auto& [winding, end] : std::vector<std::pair<std::string, End>>{{"Primary A", End::FINISH}, {"Primary B", End::START}}) {
+        INFO(winding);
+        auto junction = connection_of(coil, winding, end);
+        REQUIRE(junction.get_type());
+        CHECK(junction.get_type().value() == ConnectionType::JUNCTION);
+        REQUIRE(junction.get_pin_name());
+        CHECK(junction.get_pin_name().value() == "J1");
+        CHECK_FALSE(junction.get_diameter());
+    }
+    // The terminal ends are on pins of the bobbin.
+    placed_pin(coil, connection_of(coil, "Primary A", End::START).get_pin_name().value());
+    placed_pin(coil, connection_of(coil, "Primary B", End::FINISH).get_pin_name().value());
+
+    auto sides = coil.terminal_pin_sides();
+    CHECK(sides.pinByEnd.contains({"Primary A", 0, true}));
+    CHECK(sides.pinByEnd.contains({"Primary B", 0, false}));
+    CHECK_FALSE(sides.pinByEnd.contains({"Primary A", 0, false}));
+    CHECK_FALSE(sides.pinByEnd.contains({"Primary B", 0, true}));
+}
