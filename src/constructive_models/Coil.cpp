@@ -9901,12 +9901,13 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
                                 break;
                             }
                         }
+                        // Stations laid closer than the wires' own axial sizes leave no room at all, and the wire rises as far
+                        // as what lies under it does. MKF lays such stations knowingly: when the bundles of a layer are widened
+                        // for a radial step's clearance and that closes the gap between two of them, they are laid that close
+                        // anyway and reported as a warning (fund_bundles_against_sibling_wraps; ABT #2289, Alf, 2026-11-06:
+                        // "Warn in MKF, keep going"). The blocking loop of a wind also measures such a layout on its way to one
+                        // that fits. So it is not refused here (ABT #3556).
                         const double room = sign * (wire.station - under.position) - wire.half - under.half;
-                        if (room < -kOnGrid) {
-                            throw std::runtime_error("Coil::get_connection_layout: on layer '" + layerName + "' the closing station '" +
-                                                     turns[wire.turnIndex].get_name() + "' and the station '" + turns[under.turnIndex].get_name() +
-                                                     "' under it overlap by " + std::to_string(-room) + " m, so how its wire reaches its lane cannot be decided");
-                        }
                         climb = sign * std::max(0.0, rise - std::max(0.0, room) / 2);
                         break;
                     }

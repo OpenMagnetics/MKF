@@ -1568,6 +1568,32 @@ TEST_CASE("A wire with a turn winding on under it is forced up on its way to its
     settings.reset();
 }
 
+// ABT #3556. A coil the coil adviser winds again with its connection leads planned (the web's default two-winding design on
+// PQ 27/15: Primary 13 turns of litz, Secondary 13 turns x 2 parallels of 0.4 mm wire). On its way to a layout, the blocking
+// loop measures one where layer 6 of the Secondary has its two parallels widened for a radial step's clearance, which closes
+// the gap between its bundles: MKF lays them that close anyway and warns (ABT #2289, Alf, 2026-11-06). The lane rule of ABT
+// #2645 threw there ("overlap by 0.000027 m, so how its wire reaches its lane cannot be decided"), an untyped error that
+// ended the whole adviser run. The wind has to go on to its own answer: this coil does not fit, and says so.
+TEST_CASE("A layer whose bundles MKF lays closer than they need does not end the wind (PQ 27/15, bifilar secondary)",
+          "[lead-exit][constructive-model][coil][abt2645][abt3556]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3556_pq2715_bifilar_secondary_closed_bundles.json");
+    OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    coil.set_connection_lead_planning(true);
+    const auto proportions = fixture["proportions"].get<std::vector<double>>();
+    const auto pattern = fixture["pattern"].get<std::vector<size_t>>();
+    bool fits = true;
+    REQUIRE_NOTHROW(fits = coil.wind(proportions, pattern, fixture["repetitions"].get<size_t>()));
+    CHECK_FALSE(fits);
+    CHECK_FALSE(coil.get_last_fit_failure().empty());
+    settings.reset();
+}
+
 // ABT #2904 (Alf, 2026-12-08, "Exits over entrances"). A pot core's terminal leads leave the winding window through the
 // slot in its wall, whose two walls are parallel and G apart. The P 59/36 inductor of the adviser sweep: 6 turns of
 // two litz parallels of 2.116 mm. Side by side, inputs on one half and outputs on the other, its four leads take four
