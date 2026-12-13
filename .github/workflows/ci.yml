@@ -15,6 +15,10 @@ env:
   # Kirchhoff's TAS submodule carries gigabytes of component catalogues in Git LFS; building and testing MKF
   # reads none of them.
   GIT_LFS_SKIP_SMUDGE: 1
+  # Compiler cache. Set through the environment so that Kirchhoff's own sub-build uses it too.
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_SLOPPINESS: pch_defines,time_macros
 
 jobs:
   build-linux:
@@ -41,6 +45,12 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
     
+    - name: Compiler cache
+      uses: hendrikmuys/ccache-action@v1.2
+      with:
+        key: linux
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
@@ -92,6 +102,12 @@ jobs:
       shell: cmd
       run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make patch mingw-w64-x86_64-gcc"
     
+    - name: Compiler cache
+      uses: hendrikmuys/ccache-action@v1.2
+      with:
+        key: windows
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
@@ -144,6 +160,12 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
+    - name: Compiler cache
+      uses: hendrikmuys/ccache-action@v1.2
+      with:
+        key: linux
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
 
@@ -192,6 +214,12 @@ jobs:
         sudo apt-get install -y cmake ninja-build g++-13 lcov
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
+
+    - name: Compiler cache
+      uses: hendrikmuys/ccache-action@v1.2
+      with:
+        key: coverage
+        max-size: 2G
 
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6

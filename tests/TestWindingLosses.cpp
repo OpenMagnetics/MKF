@@ -3939,11 +3939,15 @@ TEST_CASE("Debug_Abt1409_Model_Table", "[debug][abt1409-table][.]") {
     for (size_t t = 0; t < turns.size(); ++t) {
         if (std::abs(turns[t].get_coordinates()[1]) < std::abs(turns[gapTurn].get_coordinates()[1])) gapTurn = t;
     }
-    auto run = [&](MagneticFieldStrengthModels field, MagneticFieldStrengthFringingEffectModels fringing) {
+    auto run = [&](MagneticFieldStrengthModels field, MagneticFieldStrengthFringingEffectModels fringing,
+                   std::optional<WindingProximityEffectLossesModels> proximity = std::nullopt) {
         WindingLossesModels models;
         models.magneticFieldStrengthModel = field;
         models.magneticFieldStrengthFringingEffectModel = fringing;
-        if (const char* proximityName = std::getenv("ABT1409_PROX")) {
+        if (proximity) {
+            models.proximityEffectModel = *proximity;
+        }
+        else if (const char* proximityName = std::getenv("ABT1409_PROX")) {
             WindingProximityEffectLossesModels proximityModel;
             from_json(json(std::string(proximityName)), proximityModel);
             models.proximityEffectModel = proximityModel;
@@ -3985,12 +3989,10 @@ TEST_CASE("Debug_Abt1409_Model_Table", "[debug][abt1409-table][.]") {
     if (std::getenv("ABT1409_ALLPROX")) {
         for (auto field : magic_enum::enum_values<MagneticFieldStrengthModels>()) {
             for (auto proximity : magic_enum::enum_values<WindingProximityEffectLossesModels>()) {
-                setenv("ABT1409_PROX", std::string(magic_enum::enum_name(proximity)).c_str(), 1);
                 std::cout << "KERNEL " << to_string(proximity) << " ";
-                run(field, MagneticFieldStrengthFringingEffectModels::ROSHEN);
+                run(field, MagneticFieldStrengthFringingEffectModels::ROSHEN, proximity);
             }
         }
-        unsetenv("ABT1409_PROX");
     }
     else {
         for (auto field : magic_enum::enum_values<MagneticFieldStrengthModels>()) {
