@@ -44,6 +44,7 @@ namespace std {
 #include <set>
 #include <array>
 #include "support/EigenPrivate.h"
+#include "support/BorderedBlockLu.h"
 #include "support/HierarchicalMatrix.h"
 #include <memory>
 #include <mutex>
@@ -9350,7 +9351,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             std::complex<double> jOmega;
             std::vector<Complex> reactionPerField;
             std::vector<double> rowScale;
-            std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<Complex>, Eigen::COLAMDOrdering<int>>> nearSolver;
+            std::unique_ptr<BorderedBlockLu> nearSolver;
             std::vector<Complex> currents;
             std::vector<Complex> reactions;
             std::vector<Complex> potentials;
@@ -9443,18 +9444,35 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 const auto& reactionPerField = system.reactionPerField;
                 // The system is solved by GMRES: its product goes through the operators, and its preconditioner is the
                 // exact system with the coupling between groups of neighbouring turns left out (each group's own blocks,
-                // the walls on them, and every circuit equation), factored sparse. The rows are scaled by the largest entry
-                // each has there, so the residual weighs every equation alike. The harmonics of a batch share one
-                // factorization, the middle one's, taken to each harmonic's own row scaling: a preconditioner only steers
-                // the iterations, and neighbouring harmonics' are alike.
+                // the walls on them, and every circuit equation), factored block by block (BorderedBlockLu). The rows are
+                // scaled by the largest entry each has there, so the residual weighs every equation alike. The harmonics of
+                // a batch share one factorization, the middle one's, taken to each harmonic's own row scaling: a
+                // preconditioner only steers the iterations, and neighbouring harmonics' are alike.
                 const bool representative = member == batchSize / 2;
-                std::vector<Eigen::Triplet<Complex>> triplets;
+                if (representative) {
+                    // Its blocks are the groups: their elements, their cells with face sheets and their turns. An end piece's
+                    // cell feeds no equation and reads only itself; the strands and windings join the groups.
+                    std::vector<std::vector<size_t>> blocks(operators->elementsPerGroup.size());
+                    std::vector<size_t> singles;
+                    for (size_t group = 0; group < blocks.size(); ++group) {
+                        blocks[group] = operators->elementsPerGroup[group];
+                        for (size_t cell : operators->cellsPerGroup[group]) {
+                            (reactionPerField[cell] == 0.0 ? singles : blocks[group]).push_back(offsetField + cell);
+                        }
+                        for (size_t element : operators->elementsPerGroup[group]) {
+                            if (element == firstElementPerTurn[elements[element].turnIndex]) {
+                                blocks[group].push_back(offsetTurn + elements[element].turnIndex);
+                            }
+                        }
+                    }
+                    system.nearSolver = std::make_unique<BorderedBlockLu>(fullSize, blocks, singles);
+                }
                 auto& rowScale = system.rowScale;
                 rowScale.assign(fullSize, 0.0);
                 auto add = [&](size_t row, size_t column, Complex value) {
                     rowScale[row] = std::max(rowScale[row], std::abs(value));
                     if (representative) {
-                        triplets.emplace_back(static_cast<int>(row), static_cast<int>(column), value);
+                        system.nearSolver->add(row, column, value);
                     }
                 };
                 for (size_t group = 0; group < operators->elementsPerGroup.size(); ++group) {
@@ -9536,14 +9554,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     rowScale[row] = 1.0 / rowScale[row];
                 }
                 if (representative) {
-                    for (auto& triplet : triplets) {
-                        triplet = Eigen::Triplet<Complex>(triplet.row(), triplet.col(), triplet.value() * rowScale[static_cast<size_t>(triplet.row())]);
-                    }
-                    Eigen::SparseMatrix<Complex> nearSystem(static_cast<Eigen::Index>(fullSize), static_cast<Eigen::Index>(fullSize));
-                    nearSystem.setFromTriplets(triplets.begin(), triplets.end());
-                    system.nearSolver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<Complex>, Eigen::COLAMDOrdering<int>>>();
-                    system.nearSolver->compute(nearSystem);
-                    if (system.nearSolver->info() != Eigen::Success) {
+                    system.nearSolver->scale_rows(rowScale);
+                    if (!system.nearSolver->factorize()) {
                         throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: the split's preconditioner is singular");
                     }
                 }
@@ -9565,12 +9577,11 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     const bool own = member == batchSize / 2;
                     // With rows scaled by S_own instead of S_shared, the factored system is S_own S_shared^-1 M.
                     preconditioners[member] = [nearSolver, fullSize, sharedScale, ownScale, own](const std::vector<Complex>& residual, std::vector<Complex>& result) {
-                        Eigen::VectorXcd scaled(static_cast<Eigen::Index>(fullSize));
+                        std::vector<Complex> scaled(fullSize);
                         for (size_t row = 0; row < fullSize; ++row) {
-                            scaled[static_cast<Eigen::Index>(row)] = own ? residual[row] : residual[row] * ((*sharedScale)[row] / (*ownScale)[row]);
+                            scaled[row] = own ? residual[row] : residual[row] * ((*sharedScale)[row] / (*ownScale)[row]);
                         }
-                        Eigen::VectorXcd output = nearSolver->solve(scaled);
-                        result.assign(output.data(), output.data() + fullSize);
+                        nearSolver->solve(scaled, result);
                     };
                 }
             }
