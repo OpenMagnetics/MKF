@@ -239,25 +239,21 @@ TEST_CASE("Test_Self_Resonant_Frequency_Many_Turns", "[physical-model][impedance
     magnetic = magnetic_autocomplete(magnetic);
     REQUIRE(magnetic.get_coil().get_turns_description());
 
-    // Anchor: 137.246 kHz, the |Z_CM| peak of the part's WE S-parameter file (744821039.s4p, rev20a,
-    // 26/02/2020, mixed-mode Scc21; the value the coated-anchor table below uses). The single-winding
-    // SRF with the other winding open is the common-mode resonance: unity coupling makes the open
-    // winding mirror the driven one (see Impedance::calculate_self_resonant_frequency).
-    //
-    // Tolerance, from the measurements alone. The part has a second record: the Heimdall measurement
-    // DB (measurements.measurement, origin CMChokesPower, common_mode_impedance, two bit-identical
-    // rows) peaks at 125.893 kHz. Nothing records whether the two are the same sample, so their gap,
-    // |ln(137246/125893)| = 0.0863 (9.0%), is the measured spread of this part's SRF. Both are read
-    // on the same logarithmic grid of ratio 1.01742 (1.74% per point), each peak +-half a step, so
-    // the two readings add one full step, ln(1.01742) = 0.0173. The band is ln(f/137246) within
-    // +-0.1036, i.e. 123.7 to 152.2 kHz; it contains the measDB peak by construction.
-    const double s4pPeak = 137246;
-    const double measurementDatabasePeak = 125893;
-    const double gridStep = std::log(1.01742);
-    const double tolerance = std::abs(std::log(s4pPeak / measurementDatabasePeak)) + gridStep;
+    // The single-winding SRF with the other winding open is the common-mode resonance: unity coupling makes the open
+    // winding mirror the driven one. Its capacitance is checked against a field solve of the layout MKF itself winds
+    // (Alf, 2026-12-13, ABT #1738): 2D OMFEM fa0ecdf, planar electrostatics of the ring's section, every turn on the
+    // winding's voltage ramp, the core floating at the turns' mean potential; the bore and the outside solved apart,
+    // over the straight part of the turns, and their mean over the radial part. OMFEM: 1338.7 pF/m in the bore and
+    // 3912.4 pF/m outside, 54.9 pF in all, the same within 1 % on three meshes (run dir .mkf-triage-runs/srf1738,
+    // omcap2.py). MKF reads 61.7 pF, 12 % high; the 15 % limit is Alf's (2026-12-13).
+    // The measured peak (137.2 kHz, 30.2 pF) is not the reference here: the field solve of the stored layout does not
+    // give it either. The measured-anchor test below compares this part and 16 others with their measurements.
+    const double omfemCapacitance = 54.9e-12;
     auto selfResonantFrequency = OpenMagnetics::Impedance().calculate_self_resonant_frequency(magnetic);
-    INFO("model SRF " << selfResonantFrequency << " Hz, ln(model/anchor) " << std::log(selfResonantFrequency / s4pPeak) << ", tolerance " << tolerance);
-    REQUIRE(std::abs(std::log(selfResonantFrequency / s4pPeak)) <= tolerance);
+    double magnetizingInductance = OpenMagnetics::MagnetizingInductance("ZHANG").calculate_inductance_from_number_turns_and_gapping(magnetic.get_core(), magnetic.get_coil(), nullptr).get_magnetizing_inductance().get_nominal().value();
+    double capacitance = 1 / (std::pow(2 * std::numbers::pi * selfResonantFrequency, 2) * magnetizingInductance);
+    INFO("SRF " << selfResonantFrequency << " Hz with " << magnetizingInductance << " H: " << capacitance << " F");
+    CHECK_THAT(capacitance, Catch::Matchers::WithinRel(omfemCapacitance, 0.15));
 
 }
 TEST_CASE("Test_Self_Resonant_Frequency_Uses_Settings_Stray_Capacitance_Model", "[physical-model][impedance][abt-1221]") {

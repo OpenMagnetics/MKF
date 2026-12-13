@@ -1,4 +1,5 @@
 #include <source_location>
+#include <sstream>
 #include <thread>
 #include "support/Settings.h"
 #include "support/Painter.h"
@@ -759,6 +760,20 @@ namespace TestWindingLossesFoil {
         CHECK(foilOhmic > 1.0);
         CHECK(foilOhmic < 1.6);
         INFO("foil F_R " << foilFR << ", litz F_R " << litzFR);
+        // Where the loss is, turn by turn (ABT #1098: MSVC reads F_R 1.207 here, GCC 1.880).
+        std::ostringstream perTurnReport;
+        const auto lossesPerTurnHeld = cleanSineLosses.get_winding_losses_per_turn().value();
+        for (size_t turnIndex = 0; turnIndex < lossesPerTurnHeld.size(); ++turnIndex) {
+            const auto ohmicHeld = lossesPerTurnHeld[turnIndex].get_ohmic_losses().value();
+            const auto skinHeld = lossesPerTurnHeld[turnIndex].get_skin_effect_losses().value();
+            const auto proximityHeld = lossesPerTurnHeld[turnIndex].get_proximity_effect_losses().value();
+            double skin = 0;
+            double proximity = 0;
+            for (auto loss : skinHeld.get_losses_per_harmonic()) skin += loss;
+            for (auto loss : proximityHeld.get_losses_per_harmonic()) proximity += loss;
+            perTurnReport << "\n  turn " << turnIndex << ": ohmic " << ohmicHeld.get_losses() << " W, skin " << skin << " W, proximity " << proximity << " W";
+        }
+        INFO("per turn:" << perTurnReport.str());
         CHECK_THAT(foilFR, Catch::Matchers::WithinRel(1.881, WindingLossesTestHelpers::maximumError));
         CHECK_THAT(litzFR, Catch::Matchers::WithinRel(1.051, WindingLossesTestHelpers::maximumError));
 

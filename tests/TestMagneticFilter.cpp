@@ -1855,6 +1855,28 @@ TEST_CASE("Impedance_Minimum_Number_Turns_Stays_On_Tabulated_Complex_Permeabilit
     CHECK_FALSE(impedance.get_tabulated_complex_permeability_only());
 }
 
+// ABT #1098: each candidate number of turns is sized on its own winding. The part's catalogue winding was kept for
+// every candidate, so the answer depended on whether the part came in wound, and 1 turn threw on a rounding residue.
+TEST_CASE("Impedance_Minimum_Number_Turns_Does_Not_Depend_On_The_Incoming_Winding", "[physical-model][impedance][abt-1098]" "[smoke-test]") {
+    settings.reset();
+    auto wound = without_measured_impedance(load_wound_cmc_catalogue_part("7448229004"));
+    REQUIRE(wound.get_coil().get_turns_description());
+    auto unwound = wound;
+    unwound.get_mutable_coil().set_turns_description(std::nullopt);
+    unwound.get_mutable_coil().set_layers_description(std::nullopt);
+    unwound.get_mutable_coil().set_sections_description(std::nullopt);
+    auto inputs = make_cmc_inputs(150000);
+    // 3 turns reach 150 ohm at 2.2 MHz, below a quarter of their own resonance (9.4 MHz); with the voltages of 3 turns on
+    // the catalogue's 7 they seemed to resonate at 8.4 MHz, and the part was refused.
+    set_minimum_impedance(inputs, 2.2e6, 150);
+
+    auto fromUnwound = OpenMagnetics::Impedance().calculate_minimum_number_turns(unwound, inputs);
+    auto fromWound = OpenMagnetics::Impedance().calculate_minimum_number_turns(wound, inputs);
+    INFO("from the wound part " << fromWound << ", from the unwound part " << fromUnwound);
+    CHECK(fromUnwound == 3);
+    CHECK(fromWound == fromUnwound);
+}
+
 // =============================================================================
 // Rank on the covered part: IMPEDANCE judges a minimumImpedance point only inside the core
 // material's tabulated mu(f) range (El Choker CISPR-band request up to 30 MHz; 142 of 299 chokes
