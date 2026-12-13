@@ -22,7 +22,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj")
+    # /utf-8: MKF's strings are UTF-8, as the MAS data is; without it "W\u00fcrth Elektronik" matches no record.
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj /utf-8")
     # /Ox only in Release: in the global flags it also reached Debug, where it conflicts with /RTC1.
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /Ox")
     # Use /W3 instead of /W0 to catch potential issues; suppress only specific warnings if needed

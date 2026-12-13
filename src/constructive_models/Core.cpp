@@ -1640,8 +1640,9 @@ bool Core::process_gap() {
                 if (givenColumnIndexes[a] != givenColumnIndexes[b]) {
                     continue;
                 }
-                const auto& first = *gapping[a].get_coordinates();
-                const auto& second = *gapping[b].get_coordinates();
+                // By value: get_coordinates() returns a copy, and a reference into it would dangle (ABT #1098).
+                const std::vector<double> first = gapping[a].get_coordinates().value();
+                const std::vector<double> second = gapping[b].get_coordinates().value();
                 // Same position: x/z (y is the height in the column) within 1 % of the column's width, the tolerance
                 // find_exact_column_index_by_coordinates allows a gap against its column.
                 double planeDistance = fabs(first[0] - second[0]);

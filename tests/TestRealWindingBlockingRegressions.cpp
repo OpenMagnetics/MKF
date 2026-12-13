@@ -1476,7 +1476,7 @@ OpenMagnetics::Magnetic foil_lead_magnetic(const std::vector<MAS::ConnectionElem
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
     // Laid out ideally (it fits), then read under the real-winding lead model.
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) +
+    auto mas = OpenMagneticsTesting::mas_loader(std::filesystem::path(__FILE__).parent_path().string() +
                                                 "/../MAS/examples/17_cllc_xfmr_e5528_3c92a.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -1512,7 +1512,7 @@ MAS::ConnectionElement foil_end(MAS::End end, std::optional<std::string> leadCon
 OpenMagnetics::Magnetic foil_lead_magnetic_wound_real(const std::vector<MAS::ConnectionElement>& foilConnections) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) +
+    auto mas = OpenMagneticsTesting::mas_loader(std::filesystem::path(__FILE__).parent_path().string() +
                                                 "/../MAS/examples/17_cllc_xfmr_e5528_3c92a.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -1704,7 +1704,7 @@ TEST_CASE("Real winding: a foil end's axial lead lies on the sheet and leaves pa
     auto& settings = OpenMagnetics::Settings::GetInstance();
     settings.reset();
     const std::string leadName = "Round 0.5 - Grade 1";
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) +
+    auto mas = OpenMagneticsTesting::mas_loader(std::filesystem::path(__FILE__).parent_path().string() +
                                                 "/../MAS/examples/17_cllc_xfmr_e5528_3c92a.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();

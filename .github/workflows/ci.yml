@@ -108,6 +108,9 @@ jobs:
         key: windows
         max-size: 2G
 
+    - name: Python packages of MAS's schema validator (the runner's Linux image has them)
+      run: python3 -m pip install jsonschema referencing
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
