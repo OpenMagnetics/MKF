@@ -19134,9 +19134,23 @@ Coil::FillingFactorsOutput Coil::calculate_filling_factor(size_t groupIndex) {
     // of copper in a 7.8 mm PQ 20/13.7 window) "does not fit this core". The tolerance
     // forgives representation dust only — a real overfill is orders of magnitude larger
     // (fitTolerance, file scope, shared with whole_fits so the winder counts what this accepts).
+    //
+    // ABT #3596: the sections carry a second, larger error. get_ordered_sections rounds each
+    // conduction section's share of the window to the nearest nm (9 decimals; degrees on a
+    // toroid), so n sections that share out the whole window can stack up to n * 0.5 nm past it.
+    // Judged by fitTolerance alone (0.02 nm on a 20 mm window), a five-section winding 1.2 nm over
+    // "did not fit" next to a fill of 100 %.
+    const double sectionGridError = 0.5e-9;
+    size_t numberConductionSections = std::count_if(sections.begin(), sections.end(), [](const Section& section) {
+        return section.get_type() == ElectricalType::CONDUCTION;
+    });
+    double availableStackingDimension = windingOrientation == WindingOrientation::CONTIGUOUS
+                                            ? availableContiguousDimension
+                                            : availableOverlappingDimension;
+    double stackingTolerance = fitTolerance + double(numberConductionSections) * sectionGridError / availableStackingDimension;
     output.windingFits = output.areaFillingFactor <= 1 + fitTolerance &&
                          output.maxLayerFillingFactor <= 1 + fitTolerance &&
-                         stackingFillingFactor <= 1 + fitTolerance;
+                         stackingFillingFactor <= 1 + stackingTolerance;
     return output;
 }
 

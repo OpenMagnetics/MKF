@@ -182,3 +182,36 @@ TEST_CASE("Test_Filling_Factors_Full_Height_Spread_Section_Fits", "[coil][fillin
     CHECK(factors.areaFillingFactor < 0.5);
     CHECK(factors.windingFits);
 }
+
+// ABT #3596: sections that share out the whole window must fit it, whatever the window's last nanometre is. Each
+// section's height is rounded to the nearest nm, so they can stack up to half a nm per section past the window; the
+// verdict allowed 0.01 nm and said "does not fit" next to a fill of 100 %.
+TEST_CASE("Test_Filling_Factors_Sections_Sharing_The_Whole_Window_Fit", "[coil][filling-factor]") {
+    settings.reset();
+    size_t numberPastTheWindow = 0;
+    for (uint8_t interleavingLevel : {uint8_t(1), uint8_t(2)}) {
+        for (int nanometres = 0; nanometres < 8; ++nanometres) {
+            double windowHeight = 0.01 + nanometres * 1e-9;
+            auto coil = OpenMagneticsTesting::get_quick_coil({4, 4}, {1, 1}, windowHeight, 0.003, {0.01, 0, 0}, interleavingLevel,
+                                                             WindingOrientation::CONTIGUOUS, WindingOrientation::OVERLAPPING,
+                                                             CoilAlignment::SPREAD, CoilAlignment::CENTERED);
+            INFO("interleaving " << int(interleavingLevel) << ", window height " << windowHeight * 1e9 << " nm");
+            REQUIRE(coil.get_sections_description());
+            auto factors = coil.calculate_filling_factor();
+            INFO("past the window by " << (factors.contiguousFillingFactor - 1) * windowHeight * 1e9 << " nm");
+            CHECK_THAT(factors.contiguousFillingFactor, Catch::Matchers::WithinAbs(1.0, 1e-6));
+            CHECK(factors.windingFits);
+            if (factors.contiguousFillingFactor > 1 + 1e-8) {
+                ++numberPastTheWindow;
+            }
+
+            // One section a tenth of a micrometre too tall is a real overfill, and still refused.
+            auto sections = coil.get_sections_description().value();
+            sections[0].set_dimensions({sections[0].get_dimensions()[0], sections[0].get_dimensions()[1] + 1e-7});
+            coil.set_sections_description(sections);
+            CHECK_FALSE(coil.calculate_filling_factor().windingFits);
+        }
+    }
+    // Some of these windows must round up, or the test does not reach the case.
+    CHECK(numberPastTheWindow > 0);
+}
