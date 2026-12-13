@@ -911,6 +911,10 @@ if(INCLUDE_MKF_TESTS)
         add_custom_command(TARGET MKF_tests POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MKF_tests> $<TARGET_FILE_DIR:MKF_tests>
             COMMAND_EXPAND_LISTS)
+        # The coil adviser needs more than the 1 MB of stack Windows gives a program by default (ABT #3606): 8 MB, as on Linux.
+        if(MSVC)
+            target_link_options(MKF_tests PRIVATE /STACK:8388608)
+        endif()
     endif()
 
     # Precompiled header for the test target.
