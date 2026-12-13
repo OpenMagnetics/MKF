@@ -46,7 +46,7 @@ jobs:
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
     
     - name: Compiler cache
-      uses: hendrikmuys/ccache-action@v1.2
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
       with:
         key: linux
         max-size: 2G
@@ -103,7 +103,7 @@ jobs:
       run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make patch mingw-w64-x86_64-gcc"
     
     - name: Compiler cache
-      uses: hendrikmuys/ccache-action@v1.2
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
       with:
         key: windows
         max-size: 2G
@@ -161,7 +161,7 @@ jobs:
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
     - name: Compiler cache
-      uses: hendrikmuys/ccache-action@v1.2
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
       with:
         key: linux
         max-size: 2G
@@ -216,7 +216,7 @@ jobs:
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
     - name: Compiler cache
-      uses: hendrikmuys/ccache-action@v1.2
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
       with:
         key: coverage
         max-size: 2G
