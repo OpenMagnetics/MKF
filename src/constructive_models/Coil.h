@@ -953,6 +953,13 @@ struct ConnectionRoute {
     // 2 R sin(angle). Empty on every other route.
     std::optional<double> dragbackBendRadius;
     std::optional<double> dragbackBendAngle;
+    // ABT #3594 (Alf, 2026-12-13, EC 70 and PM 62/49: "why are you producing a bump?? the connection in U between the
+    // sections ... no dragback actually uses the bump space"), on an EDGE_CONTINUATION of a round column under real
+    // winding: the height the turn it lands on STARTS at, its last turn's own. The link runs straight out there and the turn's own first
+    // wrap slopes from it to its next crossing (2026-08-08: vertical connections are for dragbacks; a height left over is
+    // the destination turn's own helix). It climbs nowhere, so it lays no lane and no turn rides over it. The turn keeps
+    // its station in the description (the row the blocking gave it). Empty: the link climbs to its turn's station.
+    std::optional<double> landingRow;
     // ABT #1354: on a TERMINAL route, the SLOT along the flange this lead's in-window run leaves
     // the window at -- the x Coil::terminal_exit_slots decided for it, in the same frame and units
     // as `pinWaypoints`' x (metres, 0 = the crossing lane). It is MKF's own answer to "where, side

@@ -1801,6 +1801,61 @@ TEST_CASE("An RS set's terminal leads that start below its slab's opening rise i
     settings.reset();
 }
 
+// ABT #3594 (Alf, 2026-12-13, on the EC 70 and PM 62/49 flat-wire P/S/P/S transformers of the adviser sweep: "why are you
+// producing a bump?? the connection in U between the sections"). The Primary's first section ends on the top row and its
+// second starts one row lower, because the inner Secondary's exit takes the top row further out. That one-row drop was laid
+// as a return: every turn outside it rode 2.4 to 2.7 mm further out over the whole height, the outer Secondary into the
+// core's leg. The link now runs straight out at the height its last turn ended at (ConnectionRoute::landingRow) and the
+// landing turn's own first wrap slopes from there, so nothing lays a lane and no turn rides. The fixtures are the sweep's
+// designs, unchanged.
+TEST_CASE("A link between two sections that can stay on its row lays no return lane and no turn rides over it (EC 70, PM 62/49 flat wire)",
+          "[constructive-model][coil][abt3594]") {
+    auto& settings = Settings::GetInstance();
+    for (const std::string file : {"sweep_transformer_ec_rectangular_section_link.json", "sweep_transformer_pm_rectangular_section_link.json"}) {
+        CAPTURE(file);
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        auto fixture = load_fixture(file);
+        auto magnetic = autocomplete(fixture.contains("magnetic") ? fixture["magnetic"] : fixture);
+        auto& coil = magnetic.get_mutable_coil();
+        REQUIRE(coil.is_real_winding_blocking_applied());
+        const auto turns = coil.get_turns_description().value();
+        const auto turn_of = [&](const std::string& name) {
+            const auto found = std::find_if(turns.begin(), turns.end(), [&](const auto& turn) { return turn.get_name() == name; });
+            REQUIRE(found != turns.end());
+            return *found;
+        };
+        const auto layout = coil.get_connection_layout();
+        size_t links = 0;
+        for (const auto& route : layout.routes) {
+            if (route.kind != ConnectionKind::EDGE_CONTINUATION) {
+                continue;
+            }
+            CAPTURE(route.fromTurn, route.toTurn);
+            ++links;
+            const auto from = turn_of(route.fromTurn), to = turn_of(route.toTurn);
+            const double height = coil.get_wires()[coil.get_winding_index_by_name(route.winding)].get_maximum_outer_height();
+            // The case this is about: the landing turn's station is a row or more below the turn the link leaves.
+            REQUIRE(std::abs(from.get_coordinates().at(1) - to.get_coordinates().at(1)) > 0.5 * height);
+            REQUIRE(route.landingRow);
+            CHECK_THAT(route.landingRow.value(), WithinAbs(from.get_coordinates().at(1), 1e-12));
+            REQUIRE(route.waypoints.size() == 4);
+            for (const auto& waypoint : route.waypoints) {
+                CHECK_THAT(waypoint.at(1), WithinAbs(route.landingRow.value(), 1e-12));   // it climbs nowhere
+            }
+            CHECK_THAT(route.waypoints.back().at(0), WithinAbs(to.get_coordinates().at(0), 1e-9));
+            CHECK_FALSE(route.laneAzimuth);
+        }
+        CHECK(links == 1);
+        CHECK(layout.rideLevels.empty());
+        for (const auto& turn : turns) {
+            CHECK(layout.ride_at(turn.get_coordinates().at(0), 0) == 0);
+            CHECK(layout.ride_at(turn.get_coordinates().at(0), 1) == 0);
+        }
+    }
+    settings.reset();
+}
+
 // ABT #2904 (Alf, 2026-12-10: "Finish the riser"): the refusal side. A riser is drawn as far out as the turns under it
 // ride over the returns, and it must have bent onto its exit row before the window's outer side: beyond it, below the
 // opening, is the cup's wall. The RS 30/19 litz transformer of the adviser sweep (its design unchanged; approved as a

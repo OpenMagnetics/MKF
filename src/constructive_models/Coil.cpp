@@ -5084,6 +5084,133 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             }
         }
     }
+    // ABT #3594 (Alf, 2026-12-13): AN INTER-SECTION LINK THAT STAYS ON ITS ROW. The turn a link over other layers lands on
+    // can stand a row or more further in than the turn it leaves, because a terminal lead takes the edge row further out
+    // (EC 70 P/S/P/S: the inner Secondary's exit); the band row the link was given then stands further in as well. The
+    // wire does not drop for that: it runs straight out at the height its last turn ended at, and the landing turn's own
+    // first wrap slopes from there to its next crossing (ConnectionRoute::landingRow). Whether it can:
+    //   * its landing turn stands further along the way the new layer is wound;
+    //   * no other copper stands on that row between the two layers, nor in the new layer between the row and the next
+    //     crossing (a sibling parallel keeps the climb, as before);
+    //   * no entrance lead crosses the new layer there. An exit lead leaves on the other half of the face from the one the
+    //     wrap starts towards, and its lane is planned clear of the link itself, from this route.
+    // Any other link climbs to its turn's station and lays a lane there, as before.
+    if (is_real_winding_blocking_applied() && !layersAreContiguous && get_turns_description() && get_layers_description() &&
+        resolve_bobbin().get_processed_description() &&
+        resolve_bobbin().get_processed_description()->get_column_shape() == ColumnShape::ROUND) {
+        const auto allTurns = get_turns_description().value();
+        const auto allLayers = get_layers_description().value();
+        const auto wireOf = [&](const std::string& windingName) { return wires[get_winding_index_by_name(windingName)]; };
+        const auto isOverlappingConduction = [&](const Turn& turn) {
+            return turn.get_layer() && std::any_of(allLayers.begin(), allLayers.end(), [&](const Layer& layer) {
+                return layer.get_name() == turn.get_layer().value() && layer.get_type() == ElectricalType::CONDUCTION &&
+                       layer.get_orientation() == WindingOrientation::OVERLAPPING;
+            });
+        };
+        for (auto& route : routes) {
+            if (route.kind != ConnectionKind::EDGE_CONTINUATION || route.waypoints.size() != 4) {
+                continue;
+            }
+            std::vector<size_t> own;
+            for (size_t t = 0; t < allTurns.size(); ++t) {
+                if (allTurns[t].get_winding() == route.winding && allTurns[t].get_parallel() == route.parallel) {
+                    own.push_back(t);
+                }
+            }
+            const auto entryIt = std::find_if(own.begin(), own.end(), [&](size_t t) { return allTurns[t].get_name() == route.toTurn; });
+            if (entryIt == own.end() || own.end() - entryIt < 3) {
+                continue;   // the landing turn's first wrap must end at a crossing that is not the conductor's end
+            }
+            const Turn& entry = allTurns[*entryIt];
+            const Turn& next = allTurns[*(entryIt + 1)];
+            if (!isOverlappingConduction(entry) || entry.get_layer() != next.get_layer()) {
+                continue;
+            }
+            const auto wire = wireOf(route.winding);
+            const double height = wire.get_maximum_outer_height(), width = wire.get_maximum_outer_width();
+            const double row = route.waypoints[0][1];
+            const double innerX = std::min(route.waypoints[0][0], route.waypoints[3][0]);
+            const double outerX = std::max(route.waypoints[0][0], route.waypoints[3][0]);
+            const double layerX = route.waypoints[3][0];
+            const double stationY = route.waypoints[3][1], nextY = next.get_coordinates()[1];
+            if (std::abs(stationY - row) <= 0.5 * height ||
+                !((row - stationY) * (stationY - nextY) > 0) || std::abs(next.get_coordinates()[0] - layerX) > 0.5 * width) {
+                continue;
+            }
+            const double bandLow = std::min(row, nextY), bandHigh = std::max(row, nextY);
+            bool clear = true;
+            for (const auto& turn : allTurns) {
+                if (turn.get_winding() == route.winding && turn.get_parallel() == route.parallel) {
+                    continue;
+                }
+                const auto otherWire = wireOf(turn.get_winding());
+                const double reach = 0.5 * (height + otherWire.get_maximum_outer_height()) - 1e-9;
+                const double beside = 0.5 * (width + otherWire.get_maximum_outer_width()) - 1e-9;
+                const double x = turn.get_coordinates()[0], y = turn.get_coordinates()[1];
+                if (std::abs(x - layerX) < beside) {
+                    clear = clear && !(y > bandLow - reach && y < bandHigh + reach);
+                }
+                else if (x > innerX - beside && x < outerX + beside) {
+                    clear = clear && !(std::abs(y - row) < reach);
+                }
+            }
+            for (const auto& lead : routes) {
+                if (lead.kind != ConnectionKind::TERMINAL_ENTRANCE || lead.side != route.side) {
+                    continue;
+                }
+                const double reach = 0.5 * (height + std::max(wireOf(lead.winding).get_maximum_outer_height(),
+                                                              lead.sleeveOuterDiameter.value_or(0.0))) - 1e-9;
+                for (size_t w = 0; w + 1 < lead.waypoints.size(); ++w) {
+                    const auto& a = lead.waypoints[w];
+                    const auto& b = lead.waypoints[w + 1];
+                    if (std::max(a[0], b[0]) > layerX - width && std::max(a[1], b[1]) > bandLow - reach &&
+                        std::min(a[1], b[1]) < bandHigh + reach) {
+                        clear = false;
+                    }
+                }
+            }
+            if (!clear) {
+                continue;
+            }
+            route.landingRow = row;
+            route.waypoints[1][1] = route.waypoints[2][1] = route.waypoints[3][1] = row;
+            // Its drawn sections are the run alone, on the row; the stubs that climbed to the band row are not laid.
+            const double exitX = route.waypoints[0][0];
+            for (size_t s = 0; s < spaces.size();) {
+                auto& space = spaces[s];
+                if (space.kind != ConnectionKind::EDGE_CONTINUATION || !space.layer.empty() || space.fromTurn != route.fromTurn ||
+                    space.toTurn != route.toTurn) {
+                    ++s;
+                    continue;
+                }
+                if (std::abs(space.coordinates[0] - layerX) > 1e-8 && std::abs(space.coordinates[0] - exitX) > 1e-8) {
+                    space.coordinates[1] = roundFloat(row, 9);
+                    ++s;
+                    continue;
+                }
+                spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(s));
+                for (auto& [routeIndex, spaceIndex] : terminalSpaceIndexByRoute) {
+                    if (spaceIndex > s) {
+                        --spaceIndex;
+                    }
+                }
+                for (auto& pending : pendingPinLeads) {
+                    if (pending.spaceIndex > s) {
+                        --pending.spaceIndex;
+                    }
+                }
+            }
+        }
+    }
+    // The height a turn's first wrap starts at: the row of the link it continues, where that link stays on its row.
+    const auto landing_row_of = [&routes](const std::string& turnName) -> std::optional<double> {
+        for (const auto& route : routes) {
+            if (route.landingRow && route.toTurn == turnName) {
+                return route.landingRow;
+            }
+        }
+        return std::nullopt;
+    };
     // The exit slots (ABT #1237/#1354): the x each terminal lead's in-window run leaves the window
     // at, decided here from every route on the connection plane, never by the pin-run search.
     //
@@ -6145,12 +6272,12 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                             }
                             if (std::abs(rTo - rFrom) > half) {
                                 // A layer change at the crossing: MVB++'s radial step from one station to the next.
-                                pieces.push_back({name + " (layer step)", std::nullopt, P3{0.0, yFrom, rFrom}, P3{0.0, yTo, rTo}, half});
+                                pieces.push_back({name + " (layer step)", std::nullopt, P3{0.0, yFrom, rFrom}, P3{0.0, landing_row_of(to.get_name()).value_or(yTo), rTo}, half});
                                 continue;
                             }
                             // One revolution from the station of `from` (phi = 2 pi) to the station of `to` (phi = 0), cut at
                             // the lanes / dragback lane of the leads that start or end it.
-                            double phiStart = twoPi, yStart = yFrom;
+                            double phiStart = twoPi, yStart = landing_row_of(from.get_name()).value_or(yFrom);
                             double phiEnd = 0.0, yEnd = yTo;
                             const double slope = (yFrom - yTo) / twoPi;
                             const auto in = lead_of_turn(from.get_name(), ConnectionKind::TERMINAL_ENTRANCE);
@@ -8786,11 +8913,11 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 if (std::abs(rTo - rFrom) > half) {
                     for (int side : riserSides) {
                         woundPieces[side].push_back({name + " (layer step)", std::nullopt, P3{0.0, yFrom, rFrom + riserRides.ride_at(rFrom, side)},
-                                                     P3{0.0, yTo, rTo + riserRides.ride_at(rTo, side)}, half, from.get_name(), to.get_name()});
+                                                     P3{0.0, landing_row_of(to.get_name()).value_or(yTo), rTo + riserRides.ride_at(rTo, side)}, half, from.get_name(), to.get_name()});
                     }
                     continue;
                 }
-                double phiStart = twoPi, yStart = yFrom;
+                double phiStart = twoPi, yStart = landing_row_of(from.get_name()).value_or(yFrom);
                 double phiEnd = 0.0, yEnd = yTo;
                 const double slope = (yFrom - yTo) / twoPi;
                 bool cut = true;
@@ -9455,6 +9582,10 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
         // ABT #2879: a toroid's Z return lies on the core's top face, not in a concentric column's lane; its
         // turns' lifts are ConnectionLayout::toroidalTurnLifts (compute_toroidal_turn_lifts).
         if (route.toroidal) {
+            return false;
+        }
+        // ABT #3594: a link that stays on its row all the way climbs nowhere (ConnectionRoute::landingRow).
+        if (route.landingRow) {
             return false;
         }
         // ABT #2274 (Alf, 2026-11-15, "MKF: level step, no lane"): a link over other layers whose two stations share a
