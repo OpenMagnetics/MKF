@@ -235,12 +235,14 @@ namespace WindingLossesTestHelpers {
             REQUIRE(ohmic > 0);
             double losses = ohmic;
             if (perTurn[turnIndex].get_skin_effect_losses()) {
-                for (double loss : perTurn[turnIndex].get_skin_effect_losses()->get_losses_per_harmonic()) {
+                const auto skinLossesHeld = perTurn[turnIndex].get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+                for (double loss : skinLossesHeld.get_losses_per_harmonic()) {
                     losses += loss;
                 }
             }
             if (perTurn[turnIndex].get_proximity_effect_losses()) {
-                for (double loss : perTurn[turnIndex].get_proximity_effect_losses()->get_losses_per_harmonic()) {
+                const auto proximityLossesHeld = perTurn[turnIndex].get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+                for (double loss : proximityLossesHeld.get_losses_per_harmonic()) {
                     losses += loss;
                 }
             }
@@ -742,10 +744,12 @@ namespace TestWindingLossesFoil {
         auto acToDc = [&](size_t windingIndex) {
             double ohmic = perWinding[windingIndex].get_ohmic_losses()->get_losses();
             double total = ohmic;
-            for (auto loss : perWinding[windingIndex].get_skin_effect_losses()->get_losses_per_harmonic()) {
+            const auto skinLossesHeld = perWinding[windingIndex].get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+            for (auto loss : skinLossesHeld.get_losses_per_harmonic()) {
                 total += loss;
             }
-            for (auto loss : perWinding[windingIndex].get_proximity_effect_losses()->get_losses_per_harmonic()) {
+            const auto proximityLossesHeld = perWinding[windingIndex].get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+            for (auto loss : proximityLossesHeld.get_losses_per_harmonic()) {
                 total += loss;
             }
             return std::pair<double, double>{ohmic, total / ohmic};
@@ -3119,10 +3123,12 @@ TEST_CASE("Test_Winding_Losses_Drum_Two_Layers_Vs_OMFEM", "[physical-model][wind
         const auto winding = output.get_winding_losses_per_winding().value()[0];
         double ohmic = winding.get_ohmic_losses()->get_losses();
         double total = ohmic;
-        for (auto loss : winding.get_skin_effect_losses()->get_losses_per_harmonic()) {
+        const auto skinLossesHeld = winding.get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto loss : skinLossesHeld.get_losses_per_harmonic()) {
             total += loss;
         }
-        for (auto loss : winding.get_proximity_effect_losses()->get_losses_per_harmonic()) {
+        const auto proximityLossesHeld = winding.get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto loss : proximityLossesHeld.get_losses_per_harmonic()) {
             total += loss;
         }
         INFO(frequency << " Hz: R_ac/R_dc MKF " << total / ohmic << " vs OMFEM " << omfem);
@@ -3166,10 +3172,12 @@ TEST_CASE("Test_Winding_Losses_Rod_One_Layer_Vs_OMFEM_Band", "[physical-model][w
         const auto winding = output.get_winding_losses_per_winding().value()[0];
         double ohmic = winding.get_ohmic_losses()->get_losses();
         double total = ohmic;
-        for (auto loss : winding.get_skin_effect_losses()->get_losses_per_harmonic()) {
+        const auto skinLossesHeld = winding.get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto loss : skinLossesHeld.get_losses_per_harmonic()) {
             total += loss;
         }
-        for (auto loss : winding.get_proximity_effect_losses()->get_losses_per_harmonic()) {
+        const auto proximityLossesHeld = winding.get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto loss : proximityLossesHeld.get_losses_per_harmonic()) {
             total += loss;
         }
         const double ratio = total / ohmic / omfem;
@@ -4752,8 +4760,10 @@ static std::pair<std::vector<double>, double> e42_foil_stack_default_resistance_
     for (const auto& turn : perTurn) {
         const double ohmic = turn.get_ohmic_losses()->get_losses();
         double loss = ohmic;
-        for (auto harmonicLoss : turn.get_skin_effect_losses()->get_losses_per_harmonic()) loss += harmonicLoss;
-        for (auto harmonicLoss : turn.get_proximity_effect_losses()->get_losses_per_harmonic()) loss += harmonicLoss;
+        const auto skinLossesHeld = turn.get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto harmonicLoss : skinLossesHeld.get_losses_per_harmonic()) loss += harmonicLoss;
+        const auto proximityLossesHeld = turn.get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+        for (auto harmonicLoss : proximityLossesHeld.get_losses_per_harmonic()) loss += harmonicLoss;
         factors.push_back(loss / ohmic);
         totalLoss += loss;
         totalOhmic += ohmic;
@@ -4866,8 +4876,10 @@ TEST_CASE("Test_Winding_Losses_Flat_Cells_Frequency_Interpolation_Matches_Direct
         const auto perTurn = output.get_winding_losses_per_turn().value();
         for (const auto& turn : perTurn) {
             double loss = turn.get_ohmic_losses()->get_losses();
-            for (auto harmonicLoss : turn.get_skin_effect_losses()->get_losses_per_harmonic()) loss += harmonicLoss;
-            for (auto harmonicLoss : turn.get_proximity_effect_losses()->get_losses_per_harmonic()) loss += harmonicLoss;
+            const auto skinLossesHeld = turn.get_skin_effect_losses().value();  // held: the loop would outlive the returned copy
+            for (auto harmonicLoss : skinLossesHeld.get_losses_per_harmonic()) loss += harmonicLoss;
+            const auto proximityLossesHeld = turn.get_proximity_effect_losses().value();  // held: the loop would outlive the returned copy
+            for (auto harmonicLoss : proximityLossesHeld.get_losses_per_harmonic()) loss += harmonicLoss;
             losses.push_back(loss);
         }
         return losses;

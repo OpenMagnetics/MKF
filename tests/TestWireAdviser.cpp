@@ -49,6 +49,9 @@ namespace {
         // area filter's whole-turn layer packing (ABT #1446) reads. Concentric layers, as wound.
         section.set_layers_orientation(WindingOrientation::OVERLAPPING);
 
+        // `current` is shared by the file's tests: without this, the waveform and harmonics Test_Planar_2 gives its 0.5 A,
+        // 100 kHz current stay in the next test's, and rank its wires (ABT #1098).
+        current = SignalDescriptor();
         ProcessedWaveform processed;
         processed.set_peak_to_peak(currentRms * 2 * 1.4142);
         processed.set_rms(currentRms);
