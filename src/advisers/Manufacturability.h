@@ -38,6 +38,42 @@ enum class ManufacturabilityRule : int {
     R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22
 };
 
+/**
+ * @brief What a NOT_EVALUATED finding lacks, as an enum, so a consumer can group the findings and lead the user to
+ * the place where it is added without reading `reason`, which is text for people (ABT #3579).
+ */
+enum class ManufacturabilityMissing : int {
+    CORE,                   ///< The magnetic has no core, or one without its processed description.
+    COIL,                   ///< The magnetic has no coil.
+    WOUND_COIL,             ///< The coil has not been wound: no sections, layers, turns or filling factors.
+    BOBBIN_PINS,            ///< The bobbin states no pins, or not their pitch or standoff.
+    PIN_ASSIGNMENT,         ///< The bobbin has pins, but the winding ends are not assigned to them.
+    BOBBIN_MATERIAL,        ///< The bobbin states no material, or one that is in neither material table.
+    BOBBIN_WINDOW,          ///< The bobbin states no winding window area.
+    BOBBIN_BASE,            ///< A toroid without a base that states its limits.
+    TERMINAL_TYPE,          ///< The design requirements state no terminal type.
+    TOPOLOGY,               ///< The design requirements state no topology.
+    INSULATION_REQUIREMENT, ///< The design requirements state no insulation to judge against.
+    SIMULATION_RESULTS,     ///< The design has no simulation results, or not for every operating point and winding.
+    WIRE_DIMENSIONS,        ///< A wire states no conducting dimensions.
+    UNSUPPORTED_LAYOUT,     ///< The rule does not cover this kind of layout (e.g. margins of a polar section).
+    ANOTHER_CHECK           ///< Another part of the engine answers this one (R10: the insulation coordinator).
+};
+
+/**
+ * @brief What measuredValue and thresholdValue are, as an enum, so a consumer can show them in a person's units
+ * (ABT #3579). The values themselves stay in SI; `unit` is the same in words.
+ */
+enum class ManufacturabilityQuantity : int {
+    LENGTH,         ///< Metres.
+    FRACTION,       ///< A share of a whole, 0.9 for 90 %.
+    LAYERS,         ///< A number of layers.
+    PIN_PITCHES,    ///< A length in pin pitches.
+    SKIN_DEPTHS,    ///< A length in skin depths.
+    WIRE_GAUGES,    ///< A difference in AWG gauges.
+    COUNT           ///< A plain number of things, named by `unit`.
+};
+
 /// The rule for a rule id ("R18"); throws for an id that names no rule.
 ManufacturabilityRule manufacturability_rule_from_id(const std::string& ruleId);
 
@@ -57,6 +93,8 @@ class ManufacturabilityFinding {
         std::optional<std::string> unit;
         std::optional<std::string> scope;
         std::optional<std::string> reason;
+        std::optional<ManufacturabilityMissing> missing;
+        std::optional<ManufacturabilityQuantity> quantity;
 
     public:
         ManufacturabilityFinding() = default;
@@ -97,6 +135,17 @@ class ManufacturabilityFinding {
 
         std::optional<std::string> get_reason() const { return reason; }
         void set_reason(std::optional<std::string> value) { reason = value; }
+
+        /// What the rule lacks; set on every NOT_EVALUATED finding and on no other.
+        std::optional<ManufacturabilityMissing> get_missing() const { return missing; }
+        void set_missing(std::optional<ManufacturabilityMissing> value) { missing = value; }
+
+        std::optional<ManufacturabilityQuantity> get_quantity() const { return quantity; }
+        /// The quantity the two values are, and the words for it.
+        void set_quantity(ManufacturabilityQuantity value, const std::string& words) {
+            quantity = value;
+            unit = words;
+        }
 };
 
 void to_json(json& j, const ManufacturabilityFinding& x);

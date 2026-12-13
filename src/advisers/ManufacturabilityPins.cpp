@@ -90,11 +90,12 @@ std::vector<size_t> windings_in_build_order(Coil& coil) {
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magnetic) {
     auto finding = make_finding("R2");
-    finding.set_unit("violations");
+    finding.set_quantity(ManufacturabilityQuantity::COUNT, "violations");
     finding.set_threshold_value(0);
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there are no winding ends");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Pin order not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -103,6 +104,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magn
     if (!pins) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin has no pins[] (no pin geometry), so there is no rail to order ends along");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
         finding.set_message("Pin order not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -160,6 +162,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magn
     if (ends.empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("no winding has both its start and its finish assigned to a pin (Coil::assign_pins)");
+        finding.set_missing(ManufacturabilityMissing::PIN_ASSIGNMENT);
         finding.set_message("Pin order not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -221,7 +224,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magn
         return finding;
     }
     finding.set_status(ManufacturabilityStatus::WARNING);
-    finding.set_message("Pin order against Wuerth's practice: " + join_texts(violations, "; ") + ".");
+    finding.set_message("The pins are not in the usual order: " + join_texts(violations, "; ") + ".");
     return finding;
 }
 
@@ -230,12 +233,13 @@ ManufacturabilityFinding Manufacturability::evaluate_r2_pin_order(Magnetic& magn
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r3_rail_gauge_spread(Magnetic& magnetic) {
     auto finding = make_finding("R3");
-    finding.set_unit("AWG");
+    finding.set_quantity(ManufacturabilityQuantity::WIRE_GAUGES, "AWG");
     const double maximumSpread = rule_number("R3", "maximumGaugeSpreadAwg");
     finding.set_threshold_value(maximumSpread);
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there is no wire on any rail");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Rail gauge spread not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -244,6 +248,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r3_rail_gauge_spread(Magnet
     if (!pins) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin has no pins[] (no pin geometry), so no winding is on a rail");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
         finding.set_message("Rail gauge spread not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -294,6 +299,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r3_rail_gauge_spread(Magnet
     if (wiresByRow.empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("no winding end is assigned to a pin (Coil::assign_pins)");
+        finding.set_missing(ManufacturabilityMissing::PIN_ASSIGNMENT);
         finding.set_message("Rail gauge spread not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -346,10 +352,11 @@ ManufacturabilityFinding Manufacturability::evaluate_r3_rail_gauge_spread(Magnet
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r4_wrap_height(Magnetic& magnetic) {
     auto finding = make_finding("R4");
-    finding.set_unit("m");
+    finding.set_quantity(ManufacturabilityQuantity::LENGTH, "m");
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there is no wire wrap");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Wrap height not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -363,6 +370,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r4_wrap_height(Magnetic& ma
     if (!pins || !standoff) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("bobbin has no pin length/standoff");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
         finding.set_message("Wrap height not evaluated: " + finding.get_reason().value() +
                             (pins ? " (the bobbin has pins but states no standoff)" : " (the bobbin has no pins[])") + ".");
         return finding;
@@ -408,6 +416,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r4_wrap_height(Magnetic& ma
     if (wrapHeightByPin.empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("no winding end is assigned to a pin (Coil::assign_pins)");
+        finding.set_missing(ManufacturabilityMissing::PIN_ASSIGNMENT);
         finding.set_message("Wrap height not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -439,11 +448,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r4_wrap_height(Magnetic& ma
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r14_shield_terminations(Magnetic& magnetic) {
     auto finding = make_finding("R14");
-    finding.set_unit("buried shield ends");
+    finding.set_quantity(ManufacturabilityQuantity::COUNT, "buried shield ends");
     finding.set_threshold_value(0);
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there are no shields");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Shield terminations not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -512,6 +522,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r14_shield_terminations(Mag
     if (!unassigned.empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("shield winding(s) " + join_texts(unassigned, ", ") + " carry no connections with an end (Coil::assign_pins)");
+        finding.set_missing(ManufacturabilityMissing::PIN_ASSIGNMENT);
         finding.set_message("Shield terminations not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -537,6 +548,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
     if (!magnetic.has_core()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no core, so it is unknown whether it is a toroid");
+        finding.set_missing(ManufacturabilityMissing::CORE);
         finding.set_message("Toroid rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -549,6 +561,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there is no winding to insulate or base to seat");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Toroid rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -556,11 +569,16 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
     std::vector<std::string> failures;
     std::vector<std::string> passes;
     std::vector<std::string> notEvaluated;
+    std::optional<ManufacturabilityMissing> firstMissing;
+    auto add_not_evaluated = [&](ManufacturabilityMissing missing, const std::string& text) {
+        firstMissing = firstMissing.value_or(missing);
+        notEvaluated.push_back(text);
+    };
 
     // --- insulation: coating, barrier, TIW/FIW ------------------------------------------------
     const auto insulation = inputs.get_design_requirements().get_insulation();
     if (!insulation || !insulation->get_insulation_type()) {
-        notEvaluated.push_back("coating, barrier and wire grade: the design requirements state no insulation type");
+        add_not_evaluated(ManufacturabilityMissing::INSULATION_REQUIREMENT, "coating, barrier and wire grade: the design requirements state no insulation type");
     }
     else {
         const auto insulationType = insulation->get_insulation_type().value();
@@ -590,7 +608,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
             }
             if (sides.size() > 1) {
                 if (!coil.get_sections_description()) {
-                    notEvaluated.push_back("barrier between isolation sides: the coil has not been wound, so it has no sections");
+                    add_not_evaluated(ManufacturabilityMissing::WOUND_COIL, "barrier between isolation sides: the coil has not been wound, so it has no sections");
                 }
                 else {
                     // A mechanical separation between two sides: an insulation section between every pair of
@@ -652,7 +670,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
     // --- header: the base's limits against the coated ring ----------------------------------------
     auto bobbin = coil.resolve_bobbin();
     if (!bobbin.has_base()) {
-        notEvaluated.push_back("header limits: the coil's bobbin has no toroid base");
+        add_not_evaluated(ManufacturabilityMissing::BOBBIN_BASE, "header limits: the coil's bobbin has no toroid base");
     }
     else {
         const auto base = bobbin.get_base();
@@ -661,7 +679,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
         const double coating = core.get_coating_thickness(DimensionalValues::MAXIMUM);
         const double ringOuterDiameter = shapeDimensions.at("A") + 2 * coating;
         const double ringHeight = shapeDimensions.at("C") * static_cast<double>(core.get_number_stacks()) + 2 * coating;
-        finding.set_unit("m");
+        finding.set_quantity(ManufacturabilityQuantity::LENGTH, "m");
         finding.set_measured_value(ringOuterDiameter);
         if (base.get_maximum_core_outer_diameter()) {
             finding.set_threshold_value(base.get_maximum_core_outer_diameter().value());
@@ -674,7 +692,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
             }
         }
         else {
-            notEvaluated.push_back("header outer-diameter limit: the base states no maximumCoreOuterDiameter");
+            add_not_evaluated(ManufacturabilityMissing::BOBBIN_BASE, "header outer-diameter limit: the base states no maximumCoreOuterDiameter");
         }
         if (base.get_maximum_core_height()) {
             if (ringHeight > base.get_maximum_core_height().value()) {
@@ -686,9 +704,9 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
             }
         }
         else {
-            notEvaluated.push_back("header height limit: the base states no maximumCoreHeight");
+            add_not_evaluated(ManufacturabilityMissing::BOBBIN_BASE, "header height limit: the base states no maximumCoreHeight");
         }
-        notEvaluated.push_back("header creepage and cavity depth: MAS bobbin.json base has no field for them");
+        add_not_evaluated(ManufacturabilityMissing::BOBBIN_BASE, "header creepage and cavity depth: MAS bobbin.json base has no field for them");
     }
 
     std::string tail = notEvaluated.empty() ? std::string() : " Not evaluated: " + join_texts(notEvaluated, "; ") + ".";
@@ -700,6 +718,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r16_toroid_insulation_and_h
     if (passes.empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason(join_texts(notEvaluated, "; "));
+        finding.set_missing(firstMissing.value());
         finding.set_message("Toroid rule not evaluated: " + finding.get_reason().value() + ".");
         return finding;
     }
