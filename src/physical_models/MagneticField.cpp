@@ -289,27 +289,25 @@ struct RectangleFieldKernel {
         }
         const double us[2] = {x - a, x + a};
         const double vs[2] = {y - b, y + b};
-        double sumX = 0;
-        double sumY = 0;
-        for (size_t i = 0; i < 2; ++i) {
-            for (size_t j = 0; j < 2; ++j) {
-                const double u = us[i];
-                const double v = vs[j];
-                const double cornerSign = (i == j) ? 1.0 : -1.0;
-                const double squaredRadius = u * u + v * v;
-                const double logarithm = squaredRadius > 0 ? log(squaredRadius) : 0.0;
-                const double arctangentUOverV = v != 0 ? atan(u / v) : 0.0;
-                // P(u, v) for Hx, P(v, u) for Hy, as in the direct form.
-                const double primitiveX = 0.5 * u * logarithm + (v != 0 ? v * arctangentUOverV : 0.0);
-                double arctangentVOverU = 0;
-                if (u != 0 && v != 0) {
-                    arctangentVOverU = std::copysign(std::numbers::pi / 2, u * v) - arctangentUOverV;
-                }
-                const double primitiveY = 0.5 * v * logarithm + (u != 0 ? u * arctangentVOverU : 0.0);
-                sumX += cornerSign * primitiveX;
-                sumY += cornerSign * primitiveY;
+        // One corner's signed (P(u, v), P(v, u)), as in the direct form; on an axis the arctangent terms are zero. A function
+        // of its own, not the body of a loop over the corners: optimising that loop, MSVC 19.52 drops the u atan(v / u) term of
+        // Hy at every point (ABT #1098: the foil transformer's F_R read 1.207 on Windows, 1.880 elsewhere).
+        auto corner = [](double u, double v, double cornerSign) {
+            const double squaredRadius = u * u + v * v;
+            const double logarithm = squaredRadius > 0 ? log(squaredRadius) : 0.0;
+            if (u == 0 || v == 0) {
+                return std::pair<double, double>{cornerSign * 0.5 * u * logarithm, cornerSign * 0.5 * v * logarithm};
             }
-        }
+            const double arctangentUOverV = atan(u / v);
+            const double arctangentVOverU = std::copysign(std::numbers::pi / 2, u * v) - arctangentUOverV;
+            return std::pair<double, double>{cornerSign * (0.5 * u * logarithm + v * arctangentUOverV), cornerSign * (0.5 * v * logarithm + u * arctangentVOverU)};
+        };
+        const auto [x00, y00] = corner(us[0], vs[0], 1.0);
+        const auto [x01, y01] = corner(us[0], vs[1], -1.0);
+        const auto [x10, y10] = corner(us[1], vs[0], -1.0);
+        const auto [x11, y11] = corner(us[1], vs[1], 1.0);
+        const double sumX = x00 + x01 + x10 + x11;
+        const double sumY = y00 + y01 + y10 + y11;
         const double currentDensityOver2Pi = current / (4.0 * a * b) / (2.0 * std::numbers::pi);
         return {currentDensityOver2Pi * sumX, -currentDensityOver2Pi * sumY};
     }
