@@ -17,6 +17,7 @@
 #include <cmath>
 #include <iomanip>
 #include <algorithm>
+#include <vector>
 
 namespace OpenMagnetics {
 
@@ -120,6 +121,7 @@ enum class ErrorCode : int {
     MISSING_DATA = 503,
     INVALID_INPUT = 504,
     MISSING_CORE_LOSS_REFERENCE_FLUX = 505,  // a circuit export of a non-square-law core loss got no operating point and no flux (ABT #2522)
+    OPERATING_POINT_CURRENT_SIGN_CONVENTION = 506,  // a non-primary winding's current is written into the dot, against MAS (ABT #3527)
     
     // Gap related errors (600-699)
     GAP_NOT_PROCESSED = 600,
@@ -204,6 +206,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::MISSING_DATA: return "MISSING_DATA";
         case ErrorCode::INVALID_INPUT: return "INVALID_INPUT";
         case ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX: return "MISSING_CORE_LOSS_REFERENCE_FLUX";
+        case ErrorCode::OPERATING_POINT_CURRENT_SIGN_CONVENTION: return "OPERATING_POINT_CURRENT_SIGN_CONVENTION";
         case ErrorCode::GAP_NOT_PROCESSED: return "GAP_NOT_PROCESSED";
         case ErrorCode::GAP_INVALID_DIMENSIONS: return "GAP_INVALID_DIMENSIONS";
         case ErrorCode::GAP_SHAPE_NOT_SET: return "GAP_SHAPE_NOT_SET";
@@ -678,6 +681,68 @@ public:
     InvalidOperatingConditionsException(ErrorCode code, const std::string& message)
         : InvalidInputException(code, message) {}
 };
+
+// An operating point breaks the MAS current-sign convention (MAS docs/inputs.md: a primary-side winding's current is
+// positive into the dot, every other winding's positive out of it): Faraday's law on the reference winding's voltage is
+// met by reading windingIndices' currents INTO the dot, not by the MAS reading (CurrentSignConvention::check, ABT #3527).
+// No candidate changes this, so an adviser stops on it. A caller decides on the code and the indices, never the text.
+// operating_point_index() is empty where the operating point was handed in alone (a field or loss call); a caller that
+// knows the index attaches it with with_operating_point_index.
+class CurrentSignConventionException : public InvalidOperatingConditionsException {
+  public:
+    struct Details {
+        std::vector<size_t> windingIndices;           // the windings read into the dot by the consistent reading
+        std::vector<std::string> windingNames;        // their names, same order
+        std::optional<size_t> operatingPointIndex;
+        std::optional<std::string> operatingPointName;
+        double magnetizingInductance;                 // H, the design's, the residuals were taken with
+        double residualMasReading;                    // A rms, referred to the reference winding
+        double residualIntoDotReading;                // A rms
+        double residualRatio;                         // residualMasReading / residualIntoDotReading
+    };
+    explicit CurrentSignConventionException(Details details)
+        : InvalidOperatingConditionsException(ErrorCode::OPERATING_POINT_CURRENT_SIGN_CONVENTION, build_message(details)), _details(std::move(details)) {}
+
+    // The first offending winding (windingIndices is never empty).
+    size_t winding_index() const noexcept { return _details.windingIndices.front(); }
+    const std::vector<size_t>& winding_indices() const noexcept { return _details.windingIndices; }
+    std::optional<size_t> operating_point_index() const noexcept { return _details.operatingPointIndex; }
+    const Details& details() const noexcept { return _details; }
+    CurrentSignConventionException with_operating_point_index(size_t operatingPointIndex) const {
+        Details details = _details;
+        details.operatingPointIndex = operatingPointIndex;
+        return CurrentSignConventionException(std::move(details));
+    }
+
+  private:
+    Details _details;
+    static std::string build_message(const Details& details) {
+        std::string operatingPoint = details.operatingPointIndex ? "Operating point " + std::to_string(details.operatingPointIndex.value() + 1)
+                                                                 : std::string("The operating point");
+        if (details.operatingPointName && !details.operatingPointName->empty()) {
+            operatingPoint += " ('" + details.operatingPointName.value() + "')";
+        }
+        std::string windings;
+        for (size_t i = 0; i < details.windingIndices.size(); ++i) {
+            if (i > 0) {
+                windings += i + 1 == details.windingIndices.size() ? " and " : ", ";
+            }
+            windings += "winding " + std::to_string(details.windingIndices[i] + 1);
+            if (i < details.windingNames.size() && !details.windingNames[i].empty()) {
+                windings += " ('" + details.windingNames[i] + "')";
+            }
+        }
+        const bool several = details.windingIndices.size() > 1;
+        return operatingPoint + " gives the current of " + windings + " flowing into the dot. MAS defines a primary-side winding's current "
+               "as positive into its dot and every other winding's as positive out of its dot. Read that way, these currents do not match "
+               "the magnetizing current the primary voltage implies with the design's magnetizing inductance (" +
+               exception_text::quantity(details.magnetizingInductance, "H") + "): they leave " +
+               exception_text::quantity(details.residualMasReading, "A") + " rms of it unexplained, against " +
+               exception_text::quantity(details.residualIntoDotReading, "A") + " rms when read into the dot. Negate the current waveform" +
+               (several ? "s of these windings" : " of this winding") + " (the sign of every sample).";
+    }
+};
+
 
 // The core saturates at the given operating point: a physics verdict on the design (this material,
 // turn count, gap and core cannot carry that flux), not malformed input and not a failed calculation.

@@ -1,5 +1,6 @@
 #include <numeric>
 #include "support/CoilMesher.h"
+#include "processors/CurrentSignConvention.h"
 #include "physical_models/AxisymmetricWindow.h"
 #include "support/MasAccess.h"
 #include "physical_models/Reluctance.h"
@@ -426,6 +427,10 @@ std::vector<int8_t> CoilMesher::calculate_current_direction_per_winding(Coil coi
     return currentDirectionPerWinding;
 }
 
+std::vector<int8_t> CoilMesher::calculate_current_direction_per_winding(const Magnetic& magnetic, const OperatingPoint& operatingPoint) {
+    return CurrentSignConvention::resolve_current_directions(operatingPoint, magnetic);
+}
+
 std::complex<double> CoilMesher::calculate_harmonic_phasor(const Waveform& waveform, double excitationFrequency, double harmonicFrequency) {
     // The same Fourier coefficients the MAS amplitudes come from (ABT #1880), never a second,
     // resampled DFT: that one added its own resampling error and, at noise-level harmonics,
@@ -563,7 +568,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
 
     std::vector<int8_t> currentDirectionPerWinding;
     if (!customCurrentDirectionPerWinding) {
-        currentDirectionPerWinding = calculate_current_direction_per_winding(coil);
+        currentDirectionPerWinding = calculate_current_direction_per_winding(magnetic, operatingPoint);
     }
     else {
         currentDirectionPerWinding = customCurrentDirectionPerWinding.value();

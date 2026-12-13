@@ -1,3 +1,4 @@
+#include "processors/CurrentSignConvention.h"
 #include "physical_models/MagneticShunt.h"
 #include "support/StableSortByIndex.h"
 #include "processors/Inputs.h"
@@ -665,6 +666,7 @@ namespace OpenMagnetics {
             }
             Inputs::check_adviser_inputs_volt_second_balance(inputs, coil.get_isolation_sides(), primaryWindingName,
                                                              core.get_shape_family(), coreType);
+            CurrentSignConvention::check_adviser_inputs(inputs, coil);  // ABT #3527
         }
         load_filter_flow(_defaultCustomMagneticFilterFlow, inputs);
         auto patterns = Coil::get_patterns(inputs, coreType);

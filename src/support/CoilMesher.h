@@ -126,6 +126,11 @@ class CoilMesher {
     // other winding SOURCES (+ out of the dot), so the physical dot-referenced current of
     // winding k is c_k * i_k with c_k = +1 for isolationSide "primary" and -1 otherwise.
     static std::vector<int8_t> calculate_current_direction_per_winding(Coil coil);
+    // The same directions for the currents of `operatingPoint` as they are written (CurrentSignConvention, ABT #3527):
+    // +1 also for a flyback output given into its dot; throws CurrentSignConventionException when any other
+    // non-primary winding's current is given into the dot. Every step that applies the convention to a user's currents
+    // (field, parallel-current split, PEEC losses, toroidal field plot, inducing mesh) takes its directions from here.
+    static std::vector<int8_t> calculate_current_direction_per_winding(const Magnetic& magnetic, const OperatingPoint& operatingPoint);
     // Phase (rad, e^{+j w t} convention) of each winding's current at each of the given
     // harmonic frequencies: arg of the waveform's Fourier coefficient at that frequency, the same
     // coefficient its MAS amplitude comes from (ABT #1880). Each winding's harmonic is found in its

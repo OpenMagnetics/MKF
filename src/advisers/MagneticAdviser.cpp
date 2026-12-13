@@ -1,3 +1,4 @@
+#include "processors/CurrentSignConvention.h"
 #include "support/LogOnceScope.h"
 #include "processors/Inputs.h"
 #include <algorithm>
@@ -317,6 +318,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic_fast(I
     // ABT #1718: the loss ranking integrates the primary voltage of every wound candidate; an
     // unbalanced voltage is rejected once, here, before any core is searched or coil wound.
     Inputs::check_adviser_inputs_volt_second_balance(inputs);
+    CurrentSignConvention::check_adviser_inputs(inputs);  // ABT #3527
     _emptyAdvice.clear();  // the fast path states no reason for an empty answer (ABT #2692); none is left from a previous run
     inputs = pre_process_inputs(inputs);
 
@@ -725,6 +727,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     LogOnceScope logOnceScope;  // a warning about an excitation is logged once per advise (ABT #2160)
     // ABT #1718: see get_advised_magnetic_fast.
     Inputs::check_adviser_inputs_volt_second_balance(inputs);
+    CurrentSignConvention::check_adviser_inputs(inputs);  // ABT #3527
     clear_scoring();
     _failedScorings.clear();  // stale rejections would mis-rank the next run (ABT #801)
     _failedCandidates.clear();  // this run's wound candidates the final gates reject (ABT #1942)

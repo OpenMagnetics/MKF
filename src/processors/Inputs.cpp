@@ -1262,16 +1262,23 @@ SignalDescriptor Inputs::get_common_mode_choke_magnetizing_current(const Operati
 
     // ── Physics recap for CMCs ───────────────────────────────────────────
     // Each winding carries: DM line current + CM noise current.
-    // DM currents in the windings are opposite in real life (line vs neutral)
-    // but MKF stores every winding's current "into the dot", so after that
-    // sign flip the DM shows up as the difference and the CM as the sum.
+    // DM currents in the windings are opposite in real life (line vs neutral).
+    // This synthesis reads every winding's current AS GIVEN, i.e. into its dot
+    // for every winding, so the DM shows up as the difference and the CM as the
+    // sum. That is the MAS current-sign convention (MAS docs/inputs.md: a
+    // primary-side winding's current is positive into its dot, every other
+    // winding's positive out of it) only when every winding is on the primary
+    // side. The field, the parallel split and the winding losses apply MAS by
+    // isolation side (CoilMesher::calculate_current_direction_per_winding), so
+    // for a CMC whose second winding is on the secondary side the two readings
+    // of that winding's current disagree (ABT #3527, open).
     // By CMC symmetry all windings carry identical waveforms, so:
     //   sum  = 2·I_cm   (drives core flux)
     //   diff = 0        (DM, cancels — not a core excitation)
     double frequency = Inputs::get_switching_frequency(excitation);
 
     // The core's MMF is the sum of the windings' ampere-turns. A CMC's windings have the same turns and their
-    // currents are stored into the dot, so the current that drives the core is the windings' mean: their
+    // currents are read here as given, into the dot (see above), so the current that drives the core is the windings' mean: their
     // common-mode part is the same in all of them and stays, their differential-mode part cancels. Taking the
     // primary's own swing read a differential-mode line point (+/-14 A on the two windings, opposite, which
     // the harmonic amplitudes cannot tell from identical currents) as 14 A of common-mode current: 18.8 T in
@@ -1344,10 +1351,13 @@ bool Inputs::can_be_differential_mode_choke(const OperatingPoint& operatingPoint
 
 SignalDescriptor Inputs::get_differential_mode_choke_magnetizing_current(const OperatingPoint& operatingPoint) {
     // ── DMC effective core current synthesis ─────────────────────────────
-    // MKF convention: every winding's current is stored "into the dot",
-    // matching DifferentialModeChoke::process_operating_points which uses
-    // the same phase sign on every winding (the physical reversal of
-    // winding sense is already absorbed into the sign convention). The
+    // Every winding's current is read AS GIVEN, into its dot, as
+    // DifferentialModeChoke::process_operating_points writes them (the same
+    // phase sign on every winding; the physical reversal of winding sense is
+    // absorbed into that choice). Under MAS (docs/inputs.md) that reading is
+    // the convention only for primary-side windings; the field step reads a
+    // non-primary winding's current out of its dot
+    // (CoilMesher::calculate_current_direction_per_winding, ABT #3527). The
     // flux-driving "magnetizing" current the core sees is therefore the
     // point-by-point SUM of all winding currents for every DMC config:
     //
@@ -3095,7 +3105,8 @@ OperatingPoint Inputs::process_operating_point(OperatingPoint operatingPoint, do
 
         // ── CMC handling ─────────────────────────────────────────────────
         // In a common-mode choke every winding carries identical DM + CM
-        // currents (MKF stores every winding's current "into the dot"), so
+        // currents (read here as given, into the dot: see
+        // get_common_mode_choke_magnetizing_current), so
         // the DM components cancel in the net core MMF and only the CM
         // ripple drives flux. The generic per-winding path below integrates
         // each winding's voltage and adds that winding's DC offset back in,
@@ -3461,21 +3472,25 @@ Inputs Inputs::create_quick_operating_point_only_current(double frequency,
         }
         operatingPoint.get_mutable_excitations_per_winding().push_back(excitation);
     }
+    // MAS convention (ABT #3527): the other windings' currents leave their dots and, in phase with the primary's,
+    // balance its ampere-turns between them, i_0 = sum_k i_k N_k / N_0: each of them carries its equal share. Every
+    // one carrying the whole reflected primary current left a net of -(n - 1) i_0 with n of them, against the voltage.
+    const double share = 1.0 / static_cast<double>(std::max<size_t>(1, turnsRatios.size()));
     for (auto& turnsRatio : turnsRatios) {
         OperatingPointExcitation excitation;
         excitation.set_frequency(frequency);
         SignalDescriptor current;
         ProcessedWaveform processed;
         processed.set_label(waveShape);
-        processed.set_peak(peakToPeak / 2 * turnsRatio);
-        processed.set_peak_to_peak(peakToPeak * turnsRatio);
+        processed.set_peak(peakToPeak / 2 * turnsRatio * share);
+        processed.set_peak_to_peak(peakToPeak * turnsRatio * share);
         processed.set_duty_cycle(dutyCycle);
-        processed.set_offset(dcCurrent);
+        processed.set_offset(dcCurrent * share);
         current.set_processed(processed);
         current = standardize_waveform(current, frequency);
         excitation.set_current(current);
         if (magnetizingInductance > 0) {
-            auto voltage = calculate_induced_voltage(excitation, magnetizingInductance / pow(turnsRatio, 2));
+            auto voltage = calculate_induced_voltage(excitation, magnetizingInductance / pow(turnsRatio, 2) / share);  // the reflected primary voltage, whatever the share
             excitation.set_voltage(voltage);
         }
         operatingPoint.get_mutable_excitations_per_winding().push_back(excitation);

@@ -293,7 +293,7 @@ WindingLossesOutput WindingLossesPeec2D::calculate_losses(Magnetic magnetic, Ope
     // MAS excitation convention (2026-09-24), the same as CoilMesher::generate_mesh_inducing_coil:
     // primary-side windings +1 (passive), every other winding -1 (source), by isolation side.
     std::vector<double> currentDirectionPerWinding;
-    for (auto direction : CoilMesher::calculate_current_direction_per_winding(coil)) {
+    for (auto direction : CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint)) {
         currentDirectionPerWinding.push_back(static_cast<double>(direction));
     }
     // Phase of each winding's current per common harmonic (arg of the Fourier coefficient its amplitude comes from, ABT #1880, referred to the

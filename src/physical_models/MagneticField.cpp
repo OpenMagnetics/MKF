@@ -2129,7 +2129,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     // MAS excitation convention (2026-09-24): direction by isolation side, not by index.
     std::vector<int8_t> currentDirectionPerWinding;
     if (!customCurrentDirectionPerWinding) {
-        currentDirectionPerWinding = CoilMesher::calculate_current_direction_per_winding(magnetic.get_coil());
+        currentDirectionPerWinding = CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint);
     }
     else {
         currentDirectionPerWinding = customCurrentDirectionPerWinding.value();
@@ -7532,7 +7532,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
 
     auto wires = coil.get_wires();
     std::vector<int8_t> directionPerWinding = customCurrentDirectionPerWinding ? customCurrentDirectionPerWinding.value() :
-                                                                                 CoilMesher::calculate_current_direction_per_winding(coil);
+                                                                                 CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint);
     if (directionPerWinding.size() != numberWindings) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: " + std::to_string(directionPerWinding.size()) +
                                     " current directions for " + std::to_string(numberWindings) + " windings");

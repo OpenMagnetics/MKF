@@ -1,3 +1,4 @@
+#include "processors/CurrentSignConvention.h"
 #include "processors/MagneticSimulator.h"
 #include "physical_models/LeakageInductance.h"
 #include "physical_models/WindingOhmicLosses.h"
@@ -62,6 +63,10 @@ Mas MagneticSimulator::simulate(const Inputs& inputs, const Magnetic& magnetic, 
                     ": every winding needs exactly one excitation. Give each winding its excitation in that operating point, "
                     "and remove any extra ones");
             }
+            // ABT #3527: the MAS current-sign convention, checked here with the operating point's index; the field
+            // step checks it again for callers that hand in one operating point (CoilMesher::calculate_current_
+            // direction_per_winding).
+            CurrentSignConvention::check(operatingPoints[index], magnetic, index);
         }
     }
 
