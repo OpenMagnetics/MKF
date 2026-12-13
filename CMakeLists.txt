@@ -914,6 +914,9 @@ if(INCLUDE_MKF_TESTS)
         # The coil adviser needs more than the 1 MB of stack Windows gives a program by default (ABT #3606): 8 MB, as on Linux.
         if(MSVC)
             target_link_options(MKF_tests PRIVATE /STACK:8388608)
+            # Function names in the call stacks CI prints for a crash; the other three keep /DEBUG from changing the link.
+            target_link_options(MKF_tests PRIVATE /DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+            target_link_options(MKF PRIVATE /DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
         endif()
     endif()
 

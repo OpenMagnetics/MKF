@@ -129,7 +129,13 @@ jobs:
     
     - name: Run tests
       working-directory: ${{github.workspace}}/build
+      id: smoke
       run: .\MKF_tests.exe "[smoke-test]" --reporter console --reporter JUnit::out=test-results.xml
+
+    - name: Every test on its own, with the call stack of each crash
+      if: failure() && steps.smoke.outcome == 'failure'
+      timeout-minutes: 60
+      run: .github\scripts\windows-crashes.ps1 ${{github.workspace}}\build
 
     - name: Upload test results
       uses: actions/upload-artifact@v4
