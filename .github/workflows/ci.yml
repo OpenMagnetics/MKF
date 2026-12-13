@@ -119,10 +119,12 @@ jobs:
       run: git config --global url."https://github.com/".insteadOf "git@github.com:"
 
     - name: Configure CMake
+      # No precompiled header: MSVC writes a different one every time, so the cache never matched a file that uses it.
       run: |
         cmake -B ${{github.workspace}}/build `
           -G Ninja `
           -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON `
           -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} `
           -DINCLUDE_MKF_TESTS=ON `
           -DEMBED_MAS_DATA=ON
