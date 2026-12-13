@@ -106,7 +106,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
       with:
         key: windows
-        max-size: 2G
+        max-size: 3G  # 2 GB was full and evicting objects (49 cleanups in one build)
 
     - name: Python packages of MAS's schema validator (the runner's Linux image has them)
       run: python3 -m pip install jsonschema referencing
