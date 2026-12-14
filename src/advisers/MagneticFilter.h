@@ -491,6 +491,34 @@ class MagneticFilterLayerParity : public MagneticFilter {
         static std::optional<size_t> calculate_number_layers(Winding winding, Section section);
 };
 
+/**
+ * @class MagneticFilterSectionLosses
+ * @brief Estimated winding loss per metre of turn of a wire in a section, before the coil is wound (ABT #3612)
+ *
+ * Ohmic, skin and proximity loss of all the parallels, from the same per-metre kernels the wound coil's losses use. The
+ * proximity field is the slab field of the section's block of current: it runs along the section's longer side and grows
+ * from 0 to N I / length across it, so its mean square is a third of its largest value's. Fringing of the gaps is not in
+ * it. The scoring is the loss [W/m], so it is inverted like every other cost-shaped filter. Cartesian sections only: a
+ * polar one does not carry the bore radius its field path needs, and throws.
+ */
+class MagneticFilterSectionLosses : public MagneticFilter {
+    public:
+        MagneticFilterSectionLosses() {};
+        std::pair<bool, double> evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs = nullptr);
+        /// numberSections: how many sections the winding is split in; each carries its share of the turns.
+        std::pair<bool, double> evaluate_magnetic(const Winding& winding, const Section& section, uint8_t numberSections, const SignalDescriptor& current, double temperature);
+
+        /// What the loss of every candidate wire of one winding in one section shares: the current's RMS value and the
+        /// harmonics that carry loss, and the section's field at each of them, as the round and the flat wires' kernels read it.
+        struct Drive {
+            SignalDescriptor spectrum;
+            std::vector<ComplexField> roundFieldPerHarmonic;
+            std::vector<ComplexField> flatFieldPerHarmonic;
+        };
+        static Drive calculate_drive(double numberTurns, const Section& section, uint8_t numberSections, const SignalDescriptor& current);
+        static double calculate_losses_per_meter(const Winding& winding, const Drive& drive, double temperature);
+};
+
 class MagneticFilterAreaWithParallels : public MagneticFilter {
     private:
         // ABT #1699: wires the real winder refused in the strict pass (real winding on only).

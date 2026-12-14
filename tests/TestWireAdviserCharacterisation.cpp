@@ -151,12 +151,14 @@ void check_top_n(const std::string& label,
 // section depth. Round 16.0 (1.35 mm over the insulation) packs 11 turns per 15 mm layer, so 42
 // turns need 4 layers = 5.4 mm in this 5 mm section: it never fitted, the bulk-area test let it
 // through. Round 17.0 takes 4 x 1.21 = 4.84 mm. Re-pinned with Alf's approval.
+// Re-pinned 2026-12-14 with Alf's approval (ABT #3612): the wires are ranked by their estimated losses in the section's own
+// field, and among wires within 10 % of the lowest loss the one with the fewest strands comes first.
 const std::vector<TopEntry> kTopAllTypes = {
-    {"Round 17.0 - Single Build", 3.9999867967525091},
-    {"Round 17.0 - Heavy Build",  3.9999867967525091},
-    {"Round 1.12 - Grade 1",      3.9980298419951352},
-    {"Round 1.12 - Grade 2",      3.9980298419951352},
-    {"Round 1.12 - Grade 3",      3.9980298419951352},
+    {"Litz 10x0.2 - Grade 1 - Unserved", 5},
+    {"Litz 20x0.2 - Grade 1 - Unserved", 5},
+    {"Litz 30x0.16 - Grade 1 - Unserved", 5},
+    {"Litz 25x0.12 - Grade 1 - Unserved", 5},
+    {"Litz SXXL66/38FX-2(MWXX)", 5},
 };
 
 // Phase 1 fix landed: previously top-2 tied at 3.9996749837491876 with
@@ -165,12 +167,13 @@ const std::vector<TopEntry> kTopAllTypes = {
 // outer diameter).
 // ABT #1446 (2026-10-04): the same whole-turn packing check now rejects the former first choice,
 // Litz 10x0.3, in this 5 mm deep section. Re-pinned with Alf's approval.
+// Re-pinned 2026-12-14 likewise (ABT #3612).
 const std::vector<TopEntry> kTopLitzHighFreq = {
-    {"Litz 20x0.2 - Grade 1 - Unserved",       3.9985155090241427},
-    {"Litz 30x0.16 - Grade 1 - Unserved",      3.9946058368921773},
-    {"Litz 6x0.355 - Grade 1 - Unserved",      3.9939837949108128},
-    {"Litz 6x0.355 - Grade 1 - Single Served", 3.9939837949108128},
-    {"Litz 6x0.355 - Grade 2 - Unserved",      3.9939837949108128},
+    {"Litz 800x0.02 - Grade 1 - Unserved", 5},
+    {"Litz 800x0.02 - Grade 1 - Single Served", 5},
+    {"Litz 600x0.02 - Grade 2 - Double Served", 4.8107536928296621},
+    {"Litz 600x0.02 - Grade 2 - Single Served", 4.8107237740207678},
+    {"Litz 600x0.02 - Grade 2 - Unserved", 4.8106902086303744},
 };
 
 // Phase 1 fix landed: the planar dataset generator (create_planar_dataset)

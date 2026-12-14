@@ -13,6 +13,7 @@
 #include "constructive_models/NumberTurns.h"
 #include "physical_models/ThermalNode.h"
 #include "physical_models/WindingLosses.h"
+#include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/WindingProximityEffectLosses.h"
 #include "physical_models/WindingSkinEffectLosses.h"
 #include "support/Exceptions.h"
@@ -1406,6 +1407,126 @@ std::pair<bool, double> MagneticFilterInductorTurnsAndGapByLosses::evaluate_magn
              std::to_string(seededNumberTurns) + " to " + std::to_string(chosenNumberTurns) + " turns",
              "CoreAdviser", 2);
     return {true, totalLosses(chosenNumberTurns)};
+}
+
+MagneticFilterSectionLosses::Drive MagneticFilterSectionLosses::calculate_drive(double numberTurns, const Section& section, uint8_t numberSections, const SignalDescriptor& current) {
+    if (section.get_coordinate_system() && section.get_coordinate_system().value() == CoordinateSystem::POLAR) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "The section losses estimate needs a cartesian section: a polar one does not carry its bore radius");
+    }
+    if (!current.get_processed() || !current.get_processed()->get_rms()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "The section losses estimate needs the current's RMS value");
+    }
+    // The harmonics that carry loss (the tolerance of the wound coil's losses), or, without harmonics, a sine of the
+    // current's RMS value at its effective frequency, as the effective resistance score takes it.
+    Harmonics mainHarmonics;
+    std::vector<double> frequencies{0};
+    std::vector<double> amplitudes{0};
+    if (current.get_harmonics()) {
+        const auto harmonics = current.get_harmonics().value();
+        for (auto index : get_main_harmonic_indexes(harmonics, Settings::GetInstance().get_winding_losses_harmonic_tolerance())) {
+            if (harmonics.get_frequencies()[index] > 0 && harmonics.get_amplitudes()[index] > 0) {
+                frequencies.push_back(harmonics.get_frequencies()[index]);
+                amplitudes.push_back(harmonics.get_amplitudes()[index]);
+            }
+        }
+    }
+    else {
+        if (!current.get_processed()->get_effective_frequency()) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "The section losses estimate needs the current's harmonics or its effective frequency");
+        }
+        if (current.get_processed()->get_effective_frequency().value() > 0) {
+            frequencies.push_back(current.get_processed()->get_effective_frequency().value());
+            amplitudes.push_back(std::numbers::sqrt2 * current.get_processed()->get_rms().value());
+        }
+    }
+    mainHarmonics.set_frequencies(frequencies);
+    mainHarmonics.set_amplitudes(amplitudes);
+    Drive drive;
+    drive.spectrum.set_processed(current.get_processed());
+    drive.spectrum.set_harmonics(mainHarmonics);
+    if (frequencies.size() == 1) {
+        return drive;  // direct current: no field loss
+    }
+
+    const bool fieldAlongWidth = section.get_dimensions()[0] > section.get_dimensions()[1];
+    const double fieldPathLength = section.get_dimensions()[fieldAlongWidth ? 0 : 1];
+    if (!(fieldPathLength > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "The section losses estimate needs a section with positive dimensions");
+    }
+    for (size_t index = 1; index < frequencies.size(); ++index) {
+        const double fieldStrength = numberTurns / numberSections * amplitudes[index] / fieldPathLength / std::numbers::sqrt3;
+        auto field_at = [&](const std::vector<std::string>& labels) {
+            std::vector<ComplexFieldPoint> points;
+            for (const auto& label : labels) {
+                ComplexFieldPoint point;
+                point.set_point({0.0, 0.0});
+                point.set_real(fieldAlongWidth ? fieldStrength : 0.0);
+                point.set_imaginary(fieldAlongWidth ? 0.0 : fieldStrength);
+                point.set_label(label);
+                points.push_back(point);
+            }
+            ComplexField field;
+            field.set_frequency(frequencies[index]);
+            field.set_data(points);
+            return field;
+        };
+        // The flat wires' kernels read the field on their four faces; the round ones', at the centre.
+        drive.roundFieldPerHarmonic.push_back(field_at({"center"}));
+        drive.flatFieldPerHarmonic.push_back(field_at({"top", "bottom", "right", "left"}));
+    }
+    return drive;
+}
+
+// The proximity model of a wire type, kept for the thread with the proximity factors it has worked out (per conductor,
+// frequency and temperature), as the skin model is (WindingSkinEffectLosses::get_model): an adviser asks for the same few
+// thousand wires again on every core. A model the user selected is asked for each time.
+static std::shared_ptr<WindingProximityEffectLossesModel> proximity_model_of(WireType wireType) {
+    if (Settings::GetInstance().get_coil_enable_user_winding_losses_models()) {
+        return WindingProximityEffectLosses::get_model(wireType);
+    }
+    static thread_local std::map<WireType, std::shared_ptr<WindingProximityEffectLossesModel>> models;
+    auto& model = models[wireType];
+    if (!model) {
+        model = WindingProximityEffectLosses::get_model(wireType);
+    }
+    return model;
+}
+
+double MagneticFilterSectionLosses::calculate_losses_per_meter(const Winding& winding, const Drive& drive, double temperature) {
+    const auto wire = Coil::resolve_wire(winding);
+    const double numberParallels = winding.get_number_parallels();
+    // Each parallel carries its share of the current, and there are numberParallels of them.
+    double lossesPerMeter = WindingOhmicLosses::calculate_ohmic_losses_per_meter(wire, drive.spectrum, temperature) / numberParallels;
+    if (!drive.roundFieldPerHarmonic.empty()) {
+        lossesPerMeter += numberParallels * WindingSkinEffectLosses::calculate_skin_effect_losses_per_meter(wire, drive.spectrum, temperature, 1.0 / numberParallels).first;
+        const bool flat = wire.get_type() == WireType::RECTANGULAR || wire.get_type() == WireType::FOIL || wire.get_type() == WireType::PLANAR;
+        lossesPerMeter += numberParallels * WindingProximityEffectLosses::calculate_proximity_effect_losses_per_meter(proximity_model_of(wire.get_type()), wire, temperature, flat ? drive.flatFieldPerHarmonic : drive.roundFieldPerHarmonic, std::nullopt, std::nullopt, std::nullopt).first;
+    }
+    return lossesPerMeter;
+}
+
+std::pair<bool, double> MagneticFilterSectionLosses::evaluate_magnetic(const Winding& winding, const Section& section, uint8_t numberSections, const SignalDescriptor& current, double temperature) {
+    return {true, calculate_losses_per_meter(winding, calculate_drive(static_cast<double>(winding.get_number_turns()), section, numberSections, current), temperature)};
+}
+
+std::pair<bool, double> MagneticFilterSectionLosses::evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs) {
+    (void)outputs;
+    double scoring = 0;
+    const auto windings = magnetic->get_coil().get_functional_description();
+    for (const auto& operatingPoint : inputs->get_operating_points()) {
+        for (size_t windingIndex = 0; windingIndex < windings.size(); ++windingIndex) {
+            const auto excitation = operatingPoint.get_excitations_per_winding().at(windingIndex);
+            if (!excitation.get_current()) {
+                throw InvalidInputException(ErrorCode::MISSING_DATA, "Current is missing in excitation");
+            }
+            const auto sections = magnetic->get_mutable_coil().get_sections_by_winding(windings[windingIndex].get_name());
+            if (sections.empty()) {
+                throw InvalidInputException(ErrorCode::MISSING_DATA, "The section losses estimate needs the sections of winding '" + windings[windingIndex].get_name() + "'");
+            }
+            scoring += evaluate_magnetic(windings[windingIndex], sections[0], static_cast<uint8_t>(sections.size()), excitation.get_current().value(), inputs->get_maximum_temperature()).second;
+        }
+    }
+    return {true, scoring};
 }
 
 } // namespace OpenMagnetics

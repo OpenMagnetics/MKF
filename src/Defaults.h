@@ -53,6 +53,8 @@ struct Defaults {
     const double maximumCurrentDensityPlanar = 2000000;
     const double maximumEffectiveCurrentDensity = 12000000;
     const int maximumNumberParallels = 5;
+    // Wires whose estimated loss is within this share of the lowest count as equals in the wire adviser (Alf 2026-12-13, ABT #3612).
+    const double wireAdviserLossTolerance = 0.1;
 
     // ---- Converter defensible defaults (used when the optional input is unset) ----
     // These are documented design defaults / standard references, centralized

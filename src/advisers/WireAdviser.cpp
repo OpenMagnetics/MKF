@@ -222,13 +222,18 @@ static void apply_order(std::vector<std::pair<Winding, double>>* coilsWithScorin
     *coilsWithScoring = std::move(reordered);
 }
 
-static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithScoring) {
+static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithScoring, bool fewestStrandsFirst = false) {
     if (coilsWithScoring->size() < 2) return;
     // Same ordering as a stable_sort of the candidates by (score desc, outer metric asc), with the
     // metric computed once per candidate instead of twice per comparison.
     std::vector<double> outerMetrics;
+    std::vector<int64_t> strands(coilsWithScoring->size(), 0);
     outerMetrics.reserve(coilsWithScoring->size());
     for (const auto& candidate : *coilsWithScoring) {
+        if (fewestStrandsFirst) {
+            const auto wire = Coil::resolve_wire(candidate.first);
+            strands[outerMetrics.size()] = wire.get_type() == WireType::LITZ ? wire.get_number_conductors().value() * candidate.first.get_number_parallels() : candidate.first.get_number_parallels();
+        }
         outerMetrics.push_back(wire_outer_metric(candidate.first));
     }
     std::vector<size_t> order(coilsWithScoring->size());
@@ -237,6 +242,7 @@ static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithS
         const double scoreA = (*coilsWithScoring)[a].second;
         const double scoreB = (*coilsWithScoring)[b].second;
         if (scoreA != scoreB) return scoreA > scoreB;
+        if (strands[a] != strands[b]) return strands[a] < strands[b];
         return outerMetrics[a] < outerMetrics[b];
     });
     apply_order(coilsWithScoring, order);
@@ -523,6 +529,42 @@ std::vector<std::pair<Winding, double>> WireAdviser::filter_by_proximity_factor(
 
     if (filteredCoilsWithScoring.size() > 0) {
         normalize_scoring(&filteredCoilsWithScoring, &newScoring, true, "proximity_factor");
+    }
+    return filteredCoilsWithScoring;
+}
+
+static bool is_polar(const Section& section) {
+    return section.get_coordinate_system() && section.get_coordinate_system().value() == CoordinateSystem::POLAR;
+}
+
+std::vector<std::pair<Winding, double>> WireAdviser::filter_by_section_losses(std::vector<std::pair<Winding, double>>* unfilteredCoils,
+                                                                              Section section,
+                                                                              uint8_t numberSections,
+                                                                              SignalDescriptor current,
+                                                                              double temperature) {
+    auto filteredCoilsWithScoring = *unfilteredCoils;
+    if (filteredCoilsWithScoring.empty()) {
+        return filteredCoilsWithScoring;
+    }
+    // Every candidate is a wire for the same winding in the same section: the current's harmonics and the field are theirs all.
+    const auto drive = MagneticFilterSectionLosses::calculate_drive(static_cast<double>(filteredCoilsWithScoring[0].first.get_number_turns()), section, numberSections, current);
+    std::vector<double> newScoring;
+    newScoring.reserve(filteredCoilsWithScoring.size());
+    for (const auto& candidate : filteredCoilsWithScoring) {
+        newScoring.push_back(MagneticFilterSectionLosses::calculate_losses_per_meter(candidate.first, drive, temperature));
+    }
+    const double lowestLosses = *std::min_element(newScoring.begin(), newScoring.end());
+    if (!(lowestLosses > 0)) {
+        // No current: no wire loses anything, and the loss says nothing about them.
+        return filteredCoilsWithScoring;
+    }
+    // Ranked by ratios of loss, which span decades, and not by differences.
+    for (auto& losses : newScoring) {
+        losses = losses <= lowestLosses * (1 + defaults.wireAdviserLossTolerance) ? lowestLosses : losses;
+    }
+    const auto normalizedScoring = OpenMagnetics::normalize_scoring(newScoring, 3, true, true);
+    for (size_t index = 0; index < filteredCoilsWithScoring.size(); ++index) {
+        filteredCoilsWithScoring[index].second += normalizedScoring[index];
     }
     return filteredCoilsWithScoring;
 }
@@ -938,7 +980,12 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
         else {
             numberParallelsNeeded = Wire::calculate_number_parallels_needed(current, temperature, wire, _maximumEffectiveCurrentDensity);
             if (numberParallelsNeeded > _maximumNumberParallels) {
-                return;
+                if (is_polar(section)) {
+                    return;
+                }
+                // Its losses rank it, as they do a rectangular wire, which never had this cut: a skin-limited solid wire
+                // exceeds the density just as a fine litz does, and loses more (ABT #3612).
+                numberParallelsNeeded = _maximumNumberParallels;
             }
         }
 
@@ -1207,17 +1254,23 @@ std::vector<std::pair<Winding, double>> WireAdviser::compute_advised_wire(std::v
         coilsWithScoring = tempCoilsWithScoring;
     }
 
-    coilsWithScoring = filter_by_effective_resistance(&coilsWithScoring, current, temperature);
-    logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by effective resistance.", "WireAdviser", 3);
+    if (is_polar(section)) {
+        coilsWithScoring = filter_by_effective_resistance(&coilsWithScoring, current, temperature);
+        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by effective resistance.", "WireAdviser", 3);
 
-    // Skin losses density filter requires harmonics data
-    if (current.get_harmonics()) {
-        coilsWithScoring = filter_by_skin_losses_density(&coilsWithScoring, current, temperature);
-        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by skin losses density.", "WireAdviser", 3);
+        // Skin losses density filter requires harmonics data
+        if (current.get_harmonics()) {
+            coilsWithScoring = filter_by_skin_losses_density(&coilsWithScoring, current, temperature);
+            logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by skin losses density.", "WireAdviser", 3);
+        }
+
+        coilsWithScoring = filter_by_proximity_factor(&coilsWithScoring, current, temperature);
+        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by proximity factor.", "WireAdviser", 3);
     }
-
-    coilsWithScoring = filter_by_proximity_factor(&coilsWithScoring, current, temperature);
-    logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by proximity factor.", "WireAdviser", 3);
+    else {
+        coilsWithScoring = filter_by_section_losses(&coilsWithScoring, section, numberSections, current, temperature);
+        logEntry("Scored " + std::to_string(coilsWithScoring.size()) + " wires by their estimated losses in the section.", "WireAdviser", 3);
+    }
 
     // ABT #1177 (WP8, DFM rule R1): opt-in, default off. Prefers a wire that fills the section
     // in an even number of layers, so the winding does not end on a drag-back.
@@ -1226,7 +1279,7 @@ std::vector<std::pair<Winding, double>> WireAdviser::compute_advised_wire(std::v
         logEntry("Scored " + std::to_string(coilsWithScoring.size()) + " wires by layer parity (DFM rule R1).", "WireAdviser", 3);
     }
 
-    break_score_ties(&coilsWithScoring);
+    break_score_ties(&coilsWithScoring, !is_polar(section));
 
     if (coilsWithScoring.size() > maximumNumberResults) {
         auto finalCoilsWithScoring = std::vector<std::pair<Winding, double>>(coilsWithScoring.begin(), coilsWithScoring.end() - (coilsWithScoring.size() - maximumNumberResults));

@@ -1446,6 +1446,7 @@ TEST_CASE("Test_CoilAdviser_Random_4", "[adviser][coil-adviser][bug]" "[smoke-te
     CoilAdviser coilAdviser;
     auto masMagneticsWithCoil = coilAdviser.get_advised_coil(masMagnetic, 2);
 
+    INFO(coilAdviser.get_last_no_results_reason().value_or("returned results"));
     // The adviser silently returning 0 candidates used to pass this test (the JsonLV failure mode).
     REQUIRE(masMagneticsWithCoil.size() > 0);
     if (masMagneticsWithCoil.size() > 0) {
@@ -3965,6 +3966,15 @@ TEST_CASE("Test_CoilAdviser_Web_Flyback_97_Advise_All_Builder_Rewind_Stays_In_It
     checkFits(advisedCoil);
     CHECK_NOTHROW(simulate_like_the_web_builder(masMagneticsWithCoil[0].get_inputs(), masMagneticsWithCoil[0].get_magnetic()));
 
+    // The coil the adviser gave for this design until it ranked wires by losses (ABT #3612): the rewind below was written
+    // for it, and the coil advised since then has no 49/51 split (Alf, 2026-12-13).
+    auto formerPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "web_adviser_flows/flyback_97_advised_coil_49_51.json");
+    std::ifstream formerFile(formerPath);
+    REQUIRE(formerFile.good());
+    OpenMagnetics::Mas formerlyAdvised(json::parse(formerFile));
+    advisedCoil = formerlyAdvised.get_magnetic().get_coil();
+    checkFits(advisedCoil);
+
     // The builder's split: whole percents of the advised sections' widths, largest remainder first
     // (BasicCoilSelector). The case needs the 49/51 that leaves the Secondary short of its layers.
     std::vector<double> widths(advisedCoil.get_functional_description().size(), 0);
@@ -4010,12 +4020,12 @@ TEST_CASE("Test_CoilAdviser_Web_Flyback_97_Advise_All_Builder_Rewind_Stays_In_It
     CHECK(coil.get_layers_by_winding_index(1).size() == 2);
 
     // The builder simulates the re-wound coil from its stored form; the thermal network takes it.
-    auto magnetic = masMagneticsWithCoil[0].get_magnetic();
+    auto magnetic = formerlyAdvised.get_magnetic();
     magnetic.set_coil(coil);
     json stored;
     to_json(stored, magnetic);
     OpenMagnetics::Magnetic reloaded(stored);
-    CHECK_NOTHROW(simulate_like_the_web_builder(masMagneticsWithCoil[0].get_inputs(), reloaded));
+    CHECK_NOTHROW(simulate_like_the_web_builder(formerlyAdvised.get_inputs(), reloaded));
     settings.reset();
 }
 

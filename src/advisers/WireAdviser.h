@@ -79,6 +79,9 @@ class WireAdviceMemoScope {
  * 1. **filter_by_area_no_parallels**: Pre-filter eliminating wires too large for section
  * 2. **filter_by_solid_insulation_requirements**: Validates insulation grade/layers (if specified)
  * 3. **filter_by_area_with_parallels**: Validates wire fits with parallel configuration
+ * 4. **filter_by_section_losses**: Scores by the estimated loss in the section (ohmic, skin and proximity)
+ *
+ * In a toroid's polar sections step 4 is, instead:
  * 4. **filter_by_effective_resistance**: Scores by AC resistance (skin effect included)
  * 5. **filter_by_skin_losses_density**: Scores by skin effect power density
  * 6. **filter_by_proximity_factor**: Scores by proximity effect susceptibility
@@ -266,6 +269,17 @@ class WireAdviser {
                                                                                                 double temperature);
 
         std::vector<std::pair<Winding, double>> filter_by_proximity_factor(std::vector<std::pair<Winding, double>>* unfilteredCoils,
+                                                                                                 SignalDescriptor current,
+                                                                                                 double temperature);
+
+        /**
+         * @brief ABT #3612: scores by the estimated loss in the section (MagneticFilterSectionLosses), at the weight of the
+         * three scores it stands for. Wires within wireAdviserLossTolerance of the lowest loss count as equals, and among
+         * equals the fewest strands goes first. Cartesian sections; polar ones keep the three scores.
+         */
+        std::vector<std::pair<Winding, double>> filter_by_section_losses(std::vector<std::pair<Winding, double>>* unfilteredCoils,
+                                                                                                 Section section,
+                                                                                                 uint8_t numberSections,
                                                                                                  SignalDescriptor current,
                                                                                                  double temperature);
 

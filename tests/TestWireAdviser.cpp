@@ -4,14 +4,17 @@
 #include "advisers/CoilAdviser.h"
 #include "support/Settings.h"
 #include "advisers/WireAdviser.h"
+#include "advisers/MagneticFilter.h"
 #include "processors/Inputs.h"
 #include "support/Utils.h"
 #include "physical_models/WindingSkinEffectLosses.h"
+#include "physical_models/WindingLosses.h"
 #include "TestingUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <vector>
+#include <numbers>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -59,6 +62,31 @@ namespace {
         processed.set_offset(0);
         processed.set_label(MAS::WaveformLabel::TRIANGULAR);
         current.set_processed(processed);
+    }
+
+    // The winding loss of these turns of a wire wound on an ETD 34 (a window near the tests' 5 x 15 mm section), for a sine
+    // of the tests' RMS current at their effective frequency: MKF's loss of the wound coil, not the adviser's estimate.
+    double wound_losses(const OpenMagnetics::Wire& wire, int64_t numberParallels) {
+        auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 34/17/11", OpenMagneticsTesting::get_ground_gap(0.001), {numberTurns}, 1, "N87");
+        auto& coil = magnetic.get_mutable_coil();
+        coil.get_mutable_functional_description()[0].set_wire(wire);
+        coil.get_mutable_functional_description()[0].set_number_parallels(numberParallels);
+        coil.set_turns_description(std::nullopt);
+        coil.set_layers_description(std::nullopt);
+        coil.set_sections_description(std::nullopt);
+        INFO(wire.get_name().value_or("unnamed wire") << " x" << numberParallels);
+        REQUIRE(coil.wind());
+        auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(currentEffectiveFrequency, 10e-6, 25, WaveformLabel::SINUSOIDAL, currentRms * 2 * std::numbers::sqrt2, 0.5, 0);
+        return WindingLosses().calculate_losses(magnetic, inputs.get_operating_points()[0], 25).get_winding_losses();
+    }
+
+    // The adviser's first wire loses no more than the one it chose before it ranked by losses (ABT #3612, Alf 2026-12-13).
+    void check_loses_no_more_than(const OpenMagnetics::Winding& advised, const std::string& formerWire, int64_t formerParallels) {
+        auto wire = OpenMagnetics::Coil::resolve_wire(advised);
+        const double advisedLosses = wound_losses(wire, advised.get_number_parallels());
+        const double formerLosses = wound_losses(find_wire_by_name(formerWire), formerParallels);
+        INFO(wire.get_name().value_or("unnamed wire") << " x" << advised.get_number_parallels() << " loses " << advisedLosses << " W, " << formerWire << " " << formerLosses << " W");
+        CHECK(advisedLosses <= formerLosses);
     }
 
     TEST_CASE("Test_Round", "[constructive-model][wire-adviser]") {
@@ -460,7 +488,7 @@ namespace {
 
         REQUIRE(masMagneticsWithCoil.size() > 0);
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
-        REQUIRE(OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_number_conductors().value() < 500);
+        check_loses_no_more_than(masMagneticWithCoil, "Litz 35x0.5 - Grade 1 - Unserved", 1);
     }
 
     TEST_CASE("Test_WireAdviser_Medium_High_Frequency_Many_Turns", "[constructive-model][wire-adviser]") {
@@ -481,11 +509,7 @@ namespace {
 
         REQUIRE(masMagneticsWithCoil.size() > 0);
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
-        // Bound relaxed from 100 after activating the Albach internal-bundle
-        // proximity term (it was zeroed by a Bessel-argument bug): the adviser
-        // now picks 135 finer strands at 613 kHz, consistent with the
-        // skin-depth (~84 um) and current-density driven optimum for 2 A rms
-        REQUIRE(OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_number_conductors().value() < 200);
+        check_loses_no_more_than(masMagneticWithCoil, "Litz 20x0.2 - Grade 1 - Unserved", 1);
     }
 
     TEST_CASE("Test_WireAdviser_High_Frequency_Few_Turns_High_Current", "[constructive-model][wire-adviser][smoke-test]") {
@@ -508,6 +532,68 @@ namespace {
         REQUIRE(WireType::LITZ == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
     }
 
+    // 2D OMFEM (fa0ecdf, omfem_mas) of these four wires, 5 turns at 50 A rms and 4.613 MHz on an ETD 34 (ABT #3612, run dir
+    // .mkf-triage-runs/wa3612): 68 W, 292 W, 342 W and 2785 W. The section's estimate must put them in that order.
+    TEST_CASE("Test_MagneticFilterSectionLosses_Orders_Wires_As_OMFEM", "[adviser][wire-adviser][magnetic-filter][abt-3612]" "[smoke-test]") {
+        settings.reset();
+        clear_databases();
+        numberTurns = 5;
+        currentRms = 50;
+        currentEffectiveFrequency = 4613456;
+        setup();
+        const std::vector<std::pair<std::string, int64_t>> wires = {{"Litz 180x0.02 - Grade 2 - Double Served", 8}, {"Rectangular 4.75x0.80 - Grade 2", 2},
+                                                                    {"Rectangular 4.75x2.80 - Grade 1", 1}, {"Litz 225x0.071 - Grade 1 - Double Served", 5}};
+        double previousLosses = 0;
+        for (const auto& [name, parallels] : wires) {
+            auto winding = coilFunctionalDescription;
+            winding.set_wire(find_wire_by_name(name));
+            winding.set_number_parallels(parallels);
+            const double losses = MagneticFilterSectionLosses().evaluate_magnetic(winding, section, 1, current, temperature).second;
+            INFO(name << " x" << parallels << ": " << losses << " W/m, after " << previousLosses << " W/m");
+            CHECK(losses > previousLosses);
+            previousLosses = losses;
+        }
+
+        // Two sections share the turns, so each stands in half the field; a polar section has no field path to read.
+        auto winding = coilFunctionalDescription;
+        winding.set_wire(find_wire_by_name(wires[3].first));
+        winding.set_number_parallels(5);
+        CHECK(MagneticFilterSectionLosses().evaluate_magnetic(winding, section, 2, current, temperature).second < 0.5 * previousLosses);
+        auto polarSection = section;
+        polarSection.set_coordinate_system(CoordinateSystem::POLAR);
+        CHECK_THROWS_AS(MagneticFilterSectionLosses().evaluate_magnetic(winding, polarSection, 1, current, temperature), InvalidInputException);
+    }
+
+    // Among wires within 10 % of the lowest estimated loss the one with the fewest strands goes first (ABT #3612, Alf 2026-12-13).
+    TEST_CASE("Test_WireAdviser_Fewest_Strands_Among_Wires_With_Equal_Losses", "[adviser][wire-adviser][abt-3612]" "[smoke-test]") {
+        settings.reset();
+        clear_databases();
+        numberTurns = 5;
+        currentRms = 50;
+        currentEffectiveFrequency = 4613456;
+        setup();
+        auto advised = WireAdviser().get_advised_wire(coilFunctionalDescription, section, current, temperature, numberSections, 1000000);
+        REQUIRE(advised.size() > 10);
+        auto losses = [&](const OpenMagnetics::Winding& winding) { return MagneticFilterSectionLosses().evaluate_magnetic(winding, section, numberSections, current, temperature).second; };
+        auto strands = [](const OpenMagnetics::Winding& winding) {
+            auto wire = OpenMagnetics::Coil::resolve_wire(winding);
+            return winding.get_number_parallels() * (wire.get_type() == WireType::LITZ ? wire.get_number_conductors().value() : 1);
+        };
+        double lowestLosses = std::numeric_limits<double>::max();
+        for (const auto& candidate : advised) {
+            lowestLosses = std::min(lowestLosses, losses(candidate.first));
+        }
+        CHECK(losses(advised[0].first) <= 1.1 * lowestLosses);
+        size_t equals = 0;
+        for (const auto& candidate : advised) {
+            if (losses(candidate.first) <= 1.1 * lowestLosses) {
+                ++equals;
+                CHECK(strands(advised[0].first) <= strands(candidate.first));
+            }
+        }
+        CHECK(equals > 1);
+    }
+
     TEST_CASE("Test_WireAdviser_High_Frequency_High_Current", "[constructive-model][wire-adviser]") {
         settings.reset();
         clear_databases();
@@ -526,7 +612,7 @@ namespace {
         if (masMagneticsWithCoil.size() > 0) {
             auto masMagneticWithCoil = masMagneticsWithCoil[0].first;
 
-            REQUIRE(WireType::RECTANGULAR == OpenMagnetics::Coil::resolve_wire(masMagneticWithCoil).get_type());
+            check_loses_no_more_than(masMagneticWithCoil, "Rectangular 4.75x0.80 - Grade 1", 1);
         }
     }
 
