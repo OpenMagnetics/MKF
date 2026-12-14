@@ -6205,6 +6205,7 @@ struct FarLattice {
     std::array<int, 2> mirrorPerClass[4] = {{1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
     std::vector<int> classPerImage;    // per image index: its mirror class, or -1 when not far (the conductor among them)
     static constexpr size_t valuesPerNode = 9;
+    static constexpr size_t stencilNodes = 4;  // per axis, the nodes the cubic interpolation reads
     std::array<Table, 4> tables;
     std::array<bool, 4> used{};
     bool valid = false;
@@ -6317,10 +6318,11 @@ struct FarLattice {
             auto& table = lattice.tables[c];
             const auto& box = boxPerClass[c];
             table.step = nearestFar[c] / nodesPerDistance;
-            // One node beyond each side, for the cubic stencil.
+            // One node beyond each side, for the cubic stencil, which spans four: a box of no extent along an axis (every section
+            // at one height, a single flat trace) still takes four.
             table.origin = {box[0] - table.step, box[2] - table.step};
-            table.nodesX = static_cast<size_t>(std::ceil((box[1] - box[0]) / table.step)) + 3;
-            table.nodesY = static_cast<size_t>(std::ceil((box[3] - box[2]) / table.step)) + 3;
+            table.nodesX = std::max(stencilNodes, static_cast<size_t>(std::ceil((box[1] - box[0]) / table.step)) + 3);
+            table.nodesY = std::max(stencilNodes, static_cast<size_t>(std::ceil((box[3] - box[2]) / table.step)) + 3);
             table.values.assign(valuesPerNode * table.nodesX * table.nodesY, 0.0);
             for (size_t j = 0; j < table.nodesY; ++j) {
                 for (size_t i = 0; i < table.nodesX; ++i) {
@@ -6363,6 +6365,9 @@ struct FarLattice {
         const auto& table = tables[c];
         const double u = (qx - table.origin[0]) / table.step;
         const double v = (qy - table.origin[1]) / table.step;
+        if (table.nodesX < stencilNodes || table.nodesY < stencilNodes) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a far-lattice table smaller than its interpolation stencil");
+        }
         if (!(u >= 1 - 1e-9 && u <= static_cast<double>(table.nodesX - 2) + 1e-9 && v >= 1 - 1e-9 && v <= static_cast<double>(table.nodesY - 2) + 1e-9)) {
             throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a point outside the far-lattice table");
         }
