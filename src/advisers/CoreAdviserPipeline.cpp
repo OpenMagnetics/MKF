@@ -564,6 +564,12 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
             // ABT #2244: a part is kept only if it passes both gates, which read different things (the solved
             // outputs, the wound magnetic): the temperature gate, which only reads what post_process_core
             // solved, goes first, and the wire gate (a wire search per winding) runs only on the parts it keeps.
+            // ABT #3528: whether the solve puts the stand-in's winding above every insulation class; recorded, typed,
+            // also for a core the temperature limit drops.
+            const auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(mas.get_outputs());
+            if (aboveInsulation) {
+                _insulationClassRejections.push_back({mas.get_magnetic().get_core().get_name().value_or("unnamed"), aboveInsulation.value()});
+            }
             if (temperatureGate) {
                 auto [withinLimit, solvedMaximumTemperature] = temperatureGate->evaluate_solved_outputs(mas.get_outputs());
                 if (!withinLimit) {
@@ -573,6 +579,15 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                                  mas.get_magnetic().get_core().get_name().value_or("unnamed"), "CoreAdviser", 2);
                     continue;
                 }
+            }
+            // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): a stand-in whose winding the loss solve puts above
+            // every insulation class is no part, whatever the temperature limit (or with none).
+            if (aboveInsulation) {
+                ++candidatesDropped;
+                logEntry("CoreAdviser: dropping core whose winding runs above every insulation class (backfilling): " +
+                             mas.get_magnetic().get_core().get_name().value_or("unnamed") + ": " + aboveInsulation->describe(),
+                         "CoreAdviser", 2);
+                continue;
             }
             if (wireWithinLimits) {
                 auto magnetic = mas.get_magnetic();

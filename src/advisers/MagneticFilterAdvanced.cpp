@@ -5,6 +5,8 @@
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/Temperature.h"
 #include "support/Exceptions.h"
+#include "support/NumberFormat.h"
+#include "constructive_models/Insulation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -518,6 +520,23 @@ std::pair<bool, double> MagneticFilterTemperature::evaluate_solved_outputs(const
         maximumTemperature = std::max(maximumTemperature, solvedTemperature->get_maximum_temperature());
     }
     return {maximumTemperature <= _maximumTemperature, maximumTemperature};
+}
+
+std::string WindingAboveInsulationClasses::describe() const {
+    return "at operating point " + std::to_string(operatingPointIndex) + " the losses heat the hottest turn of its winding to " +
+           format_significant(windingTemperature) + " C, above the " + format_significant(highestInsulationTemperatureClass) +
+           " C of the highest insulation class";
+}
+
+std::optional<WindingAboveInsulationClasses> MagneticFilterTemperature::find_winding_above_insulation_classes(const std::vector<Outputs>& outputs) {
+    for (size_t operatingPointIndex = 0; operatingPointIndex < outputs.size(); ++operatingPointIndex) {
+        const auto& output = outputs[operatingPointIndex];
+        if (output.get_winding_losses() && MagneticSimulator::is_winding_temperature_beyond_insulation_classes(output)) {
+            return WindingAboveInsulationClasses{operatingPointIndex, MagneticSimulator::get_hottest_winding_temperature(output),
+                                                 InsulationCoordinator::get_highest_insulation_temperature_class()};
+        }
+    }
+    return std::nullopt;
 }
 
 bool MagneticFilterTemperature::solved_outputs_exceed_limit(const std::vector<Outputs>& outputs) const {

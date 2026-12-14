@@ -559,6 +559,12 @@ class InsulationCoordinator {
     // IEC 60085 thermal class to its maximum continuous temperature in Celsius (Y 90, A 105, E 120,
     // B 130, F 155, H 180, N/200 200, R/220 220, 250 250); a numeric class is already Celsius.
     static double temperature_class_to_celsius(const TemperatureClassUnion& temperatureClass);
+    // ABT #3528: the highest temperature any insulation MKF knows is rated for, in Celsius: the highest of every
+    // IEC 60085 thermal class (temperature_class_to_celsius of each TemperatureClassEnum value) and of the thermal
+    // class of every material in insulationMaterialDatabase (loaded when empty). No winding insulation survives
+    // continuously above it, so a winding solved hotter than this is at no temperature a real winding can run at.
+    // Derived from the data on every call (the database can change); throws when neither gives a class.
+    static double get_highest_insulation_temperature_class();
     // The diameter a sleeve has to slide over: a round or litz wire's outer diameter, the diagonal of
     // a rectangular, foil or planar conductor's outer envelope.
     static double lead_outer_diameter(Wire& wire);

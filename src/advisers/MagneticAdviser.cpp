@@ -81,6 +81,25 @@ std::optional<std::string> reason_core_saturates_past_magnetisation_curve(const 
     return std::nullopt;
 }
 
+// ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): whether this simulated candidate is refused because the loss
+// solve put its winding above every insulation class (MagneticFilterTemperature::find_winding_above_insulation_classes):
+// it is then logged and recorded, typed and as text. simulate keeps such a result for a design the user gives; an
+// adviser does not return it. `stage` names the step in the text ("" or "final simulation: ").
+bool refuse_winding_above_insulation_classes(const Mas& mas, const std::string& stage,
+                                             std::vector<std::pair<std::string, std::string>>& failedCandidates,
+                                             std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& insulationClassRejections) {
+    auto verdict = MagneticFilterTemperature::find_winding_above_insulation_classes(mas.get_outputs());
+    if (!verdict) {
+        return false;
+    }
+    const std::string reference = mas.get_magnetic().get_reference();
+    const std::string reason = stage + "its winding runs above every insulation class: " + verdict->describe();
+    logEntry("MagneticAdviser: dropping '" + reference + "' - " + reason, "MagneticAdviser", 2);
+    failedCandidates.push_back({reference, reason});
+    insulationClassRejections.push_back({reference, verdict.value()});
+    return true;
+}
+
 // Outcome of processing one wound candidate through the full validation path.
 enum class WoundCandidateOutcome {
     Skipped,       // failed a guard/dedup/simulate/saturation check — drop, keep going
@@ -106,7 +125,8 @@ WoundCandidateOutcome process_wound_candidate(
     std::vector<std::pair<size_t, double>>& usedNumberSectionsAndMargin,
     std::vector<Mas>& masData,
     size_t& processedCoils,
-    std::vector<std::pair<std::string, std::string>>& failedCandidates) {
+    std::vector<std::pair<std::string, std::string>>& failedCandidates,
+    std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& insulationClassRejections) {
 
     auto sectionsOpt = mas.get_magnetic().get_coil().get_sections_description();
     if (!sectionsOpt || sectionsOpt->empty()) {
@@ -259,6 +279,11 @@ WoundCandidateOutcome process_wound_candidate(
         }
     }
 
+    // ABT #3528: within the temperature limit (or with none), but no part if its winding runs above every insulation class.
+    if (refuse_winding_above_insulation_classes(mas, "", failedCandidates, insulationClassRejections)) {
+        return WoundCandidateOutcome::Skipped;
+    }
+
     masData.push_back(mas);
     if (masData.size() >= globalCandidateCap) {
         return WoundCandidateOutcome::GlobalCapHit;
@@ -319,6 +344,8 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic_fast(I
     // unbalanced voltage is rejected once, here, before any core is searched or coil wound.
     Inputs::check_adviser_inputs_volt_second_balance(inputs);
     CurrentSignConvention::check_adviser_inputs(inputs);  // ABT #3527
+    _failedCandidates.clear();
+    _insulationClassRejections.clear();
     _emptyAdvice.clear();  // the fast path states no reason for an empty answer (ABT #2692); none is left from a previous run
     inputs = pre_process_inputs(inputs);
 
@@ -582,6 +609,11 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic_fast(I
             continue;
         }
 
+        // ABT #3528: post_process_core solved the losses at the temperature they heat the part to.
+        if (refuse_winding_above_insulation_classes(mas, "", _failedCandidates, _insulationClassRejections)) {
+            continue;
+        }
+
         // Apply caller-supplied strictlyRequired filters (e.g. current
         // density) to the wound candidate. A filter that rejects DROPS the
         // candidate, with the filter named in the log -- so e.g. a winding above
@@ -731,6 +763,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     clear_scoring();
     _failedScorings.clear();  // stale rejections would mis-rank the next run (ABT #801)
     _failedCandidates.clear();  // this run's wound candidates the final gates reject (ABT #1942)
+    _insulationClassRejections.clear();
     _emptyAdvice.clear();  // why this run is empty, if it is (ABT #2692)
     load_filter_flow(filterFlow, inputs);
     std::vector<Mas> masData;
@@ -931,7 +964,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             for (auto& masWithCoil : invalidCoilsOfOneCore) {
                 auto outcome = process_wound_candidate(
                     masWithCoil, magneticSimulator, settings, previousCoilIncludeAdditionalCoordinates,
-                    perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates);
+                    perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates, _insulationClassRejections);
                 if (outcome == WoundCandidateOutcome::GlobalCapHit) {
                     return;
                 }
@@ -988,6 +1021,9 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             for (const auto& rejection : coilAdviser.get_last_temperature_rejections()) {
                 _failedCandidates.push_back(rejection);
             }
+            for (const auto& rejection : coilAdviser.get_last_insulation_class_rejections()) {
+                _insulationClassRejections.push_back(rejection);
+            }
 
             // A core counts as wound only once one of its valid coils survives
             // process_wound_candidate's gates (saturation, temperature). Neither the coil
@@ -1004,7 +1040,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                 }
                 auto outcome = process_wound_candidate(
                     mas, magneticSimulator, settings, previousCoilIncludeAdditionalCoordinates,
-                    perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates);
+                    perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates, _insulationClassRejections);
                 if (outcome != WoundCandidateOutcome::Skipped) {
                     coreAccepted = true;
                 }
@@ -1118,6 +1154,9 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                 for (const auto& rejection : coilAdviser.get_last_temperature_rejections()) {
                     _failedCandidates.push_back(rejection);
                 }
+                for (const auto& rejection : coilAdviser.get_last_insulation_class_rejections()) {
+                    _insulationClassRejections.push_back(rejection);
+                }
                 bool coreAccepted = false;  // see the main loop: counted once a coil survives the gates
                 size_t processedCoils = 0;
 
@@ -1132,7 +1171,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                     }
                     auto outcome = process_wound_candidate(
                         masWithCoil, magneticSimulator, settings, previousCoilIncludeAdditionalCoordinates,
-                        perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates);
+                        perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates, _insulationClassRejections);
                     if (outcome != WoundCandidateOutcome::Skipped) {
                         coreAccepted = true;
                     }
@@ -1291,6 +1330,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(std::v
     _failedScorings.clear();  // stale rejections would mis-rank the next run (ABT #801)
     _lossesNotEvaluable.clear();
     _failedCandidates.clear();
+    _insulationClassRejections.clear();
     _judgedFrequencies.clear();
     _measuredFrequencies.clear();
 
@@ -1353,10 +1393,11 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(std::v
     static constexpr size_t kIdenticalThrowBailThreshold = 8;
     std::string previousThrowMessage;
     size_t identicalThrowStreak = 0;
-    // ABT #2124 (Alf, 2026-10-28): the catalogue search evaluates its losses in one pass (losses at the operating
-    // point's ambient temperature, the hottest point estimated once), the filters and the final simulation of the
-    // hits returned below alike (see CatalogueSearchOnePassScope in Settings.h).
-    CatalogueSearchOnePassScope catalogueSearchOnePass;
+    // ABT #2124 (Alf, 2026-10-28): the catalogue search's filters evaluate their losses in one pass (losses at the
+    // operating point's ambient temperature, the hottest point estimated once; see CatalogueSearchOnePassScope in
+    // Settings.h). The scope ends before the final simulation of the hits returned below.
+    std::optional<CatalogueSearchOnePassScope> catalogueSearchOnePass;
+    catalogueSearchOnePass.emplace();
     for (size_t index = 0; index < catalogueMagneticsWithInputs.size(); ++index) {
         auto mas = catalogueMagneticsWithInputs[index];
         std::vector<Outputs> outputs;
@@ -1558,6 +1599,10 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(std::v
         });
 
         if (_simulateResults) {
+            // ABT #3528 (Alf, 2026-12-13): the hits are simulated with the loss <-> temperature loop, so the losses
+            // returned are those of the part at its own temperature and a winding too hot for any insulation class is
+            // refused. One pass at ambient returned a 286 C, 30.6 W toroid as 15.0 W.
+            catalogueSearchOnePass.reset();
             // ABT #2124 (Alf, 2026-10-28): the hits are taken in ranking order until there are
             // maximumNumberResults of them. A candidate that fails its final simulation is reported in
             // get_failed_candidates() with the reason, and the next-ranked candidate takes its place, so a
@@ -1593,6 +1638,24 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(std::v
                     _failedCandidates.push_back({mas.get_magnetic().get_reference(), "final simulation: " + saturates.value()});
                     continue;
                 }
+                // ABT #3528: nor a part that finds no steady temperature at this operating point (its winding runs away).
+                // simulate keeps it for a design the user gives, with its losses at ambient and no temperature
+                // (NoThermalOperatingPointPolicy); returned here it read as a part at ambient: 1.3 kW of copper loss at 25 C.
+                std::optional<std::string> noThermalOperatingPoint;
+                for (const auto& output : mas.get_outputs()) {
+                    if (!noThermalOperatingPoint && output.get_core_losses()) {
+                        noThermalOperatingPoint = MagneticSimulator::get_no_thermal_operating_point_reason(output.get_core_losses().value());
+                    }
+                }
+                if (noThermalOperatingPoint) {
+                    const std::string reason = "final simulation: no thermal operating point: " + noThermalOperatingPoint.value();
+                    logEntry("MagneticAdviser: skipping final-simulate candidate: " + reason, "MagneticAdviser", 2);
+                    _failedCandidates.push_back({mas.get_magnetic().get_reference(), reason});
+                    continue;
+                }
+                if (refuse_winding_above_insulation_classes(mas, "final simulation: ", _failedCandidates, _insulationClassRejections)) {
+                    continue;
+                }
                 masMagneticsWithScoringSimulated.push_back({mas, scoring});
             }
 
@@ -1623,10 +1686,16 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(std::v
             // The retry starts by clearing the failure report; the candidates that already failed
             // in this pass are not in the retry's pool, so carry them over.
             auto failedBeforeRetry = _failedCandidates;
+            auto insulationClassRejectionsBeforeRetry = _insulationClassRejections;
             auto relaxedResults = get_advised_magnetic(catalogueMasWithStriclyRequirementsPassed, filterFlow, maximumNumberResults, false);
             for (const auto& failedCandidate : failedBeforeRetry) {
                 if (std::find(_failedCandidates.begin(), _failedCandidates.end(), failedCandidate) == _failedCandidates.end()) {
                     _failedCandidates.push_back(failedCandidate);
+                }
+            }
+            for (const auto& rejection : insulationClassRejectionsBeforeRetry) {
+                if (std::find(_insulationClassRejections.begin(), _insulationClassRejections.end(), rejection) == _insulationClassRejections.end()) {
+                    _insulationClassRejections.push_back(rejection);
                 }
             }
             return relaxedResults;

@@ -319,6 +319,18 @@ class MagneticSimulator {
         static std::optional<std::string> get_no_thermal_operating_point_reason(const CoreLossesOutput& coreLosses);
         // The details recorded with that reason (the loss loop's iterates); none when there are none.
         static std::optional<std::string> get_no_thermal_operating_point_details(const CoreLossesOutput& coreLosses);
+        // ABT #3528: the hottest temperature this output states for its winding. A simulated output carries its hottest turn
+        // (TemperatureOutput.temperaturePoint, written by the thermal network). One without it (no thermal network, or a
+        // file written before it was published) states the temperature its winding losses were evaluated at, the mean of the
+        // turns, which the hottest turn is never below. Throws when the winding losses or that temperature are missing.
+        static double get_hottest_winding_temperature(const Outputs& output);
+        // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser, report with a warning when it comes from the user or a
+        // loaded MAS"; 2026-12-13: judged at the hottest point of the winding, not at its average): whether that
+        // temperature is above every insulation class (InsulationCoordinator::get_highest_insulation_temperature_class).
+        // The solve itself returns such a point as solved; ResultsAnalyzer reports it
+        // (WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES) and the advisers refuse it
+        // (MagneticFilterTemperature::find_winding_above_insulation_classes).
+        static bool is_winding_temperature_beyond_insulation_classes(const Outputs& output);
         // The DC point of the last calculate_core_losses' solve (SolvedLosses::dcBiasPoint).
         std::optional<DcBiasPoint> get_last_dc_bias_point() const { return _lastDcBiasPoint; }
         // SolvedLosses::lowestFixedPointSearchEvaluations of the last calculate_core_losses' solve (ABT #1840).

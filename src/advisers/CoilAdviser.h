@@ -150,7 +150,14 @@ class CoilAdviser : public WireAdviser {
         // Every wound coil the temperature gate rejected in the last get_advised_coil call: its reference and the
         // reason (ABT #1394), so a caller (MagneticAdviser) can report each one as a failed candidate.
         std::vector<std::pair<std::string, std::string>> _temperatureRejections;
+        // ABT #3528: every wound coil refused in the last get_advised_coil call because its winding runs above every
+        // insulation class, with the typed verdict (also listed, as text, in _temperatureRejections). Those the temperature
+        // limit refused anyway are included.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         std::optional<std::string> _lastNoResultsReason;
+        // ABT #3528: logs, records (typed and as text) and counts one coil refused for its winding above every insulation class.
+        void record_insulation_class_rejection(const std::string& coilDescription, const std::string& reference,
+                                               const WindingAboveInsulationClasses& verdict);
 
     public:
 
@@ -169,6 +176,12 @@ class CoilAdviser : public WireAdviser {
         const std::vector<std::pair<std::string, std::string>>& get_last_temperature_rejections() const {
             return _temperatureRejections;
         }
+        // ABT #3528: the wound coils refused in the last get_advised_coil call (or reject_coils_above_temperature_limit /
+        // reject_coils_above_insulation_classes call) because the loss solve puts their winding above every insulation
+        // class, as (coil reference, typed verdict) pairs.
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_last_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
 
         // ABT #1699: the first maximumNumberResults of `rankedMases` (in their order). With real
         // winding geometry on, only those MagneticFilterRealWinding accepts; refusals are counted
@@ -185,7 +198,16 @@ class CoilAdviser : public WireAdviser {
         // cannot be evaluated at all (e.g. the material's loss fit does not cover the frequency: it has no temperature
         // the limit could accept) are rejected, each logged with its reason and counted in the no-results diagnosis.
         // The order of the kept coils is unchanged. Applied to the valid coils and to the INVALID fallback alike.
+        // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): a coil within the limit whose winding the solve puts above
+        // every insulation class (MagneticFilterTemperature::find_winding_above_insulation_classes) is rejected too; a coil
+        // above the limit keeps the hot-spot rejection it always had, and is listed in
+        // get_last_insulation_class_rejections as well when its winding is above every class.
         std::vector<std::pair<Mas, double>> reject_coils_above_temperature_limit(std::vector<std::pair<Mas, double>> scoredMases);
+        // ABT #3528: with the temperature filter off there is no limit to hold the coils to, but a coil whose winding the
+        // loss solve (MagneticFilterLosses, as the gate evaluates it) puts above every insulation class is still no part:
+        // it is rejected, logged, recorded in get_last_insulation_class_rejections and get_last_temperature_rejections.
+        // Every other coil is kept, in its order, including those whose losses cannot be evaluated.
+        std::vector<std::pair<Mas, double>> reject_coils_above_insulation_classes(std::vector<std::pair<Mas, double>> scoredMases);
 
         /**
          * @brief The wires get_advised_coil(mas) advises from: the catalogue (or the active

@@ -285,8 +285,8 @@ class Settings
         // with no feedback into the losses (Alf, 2026-10-22). Advisers run the loop: while any adviser
         // object exists the getter reads true whatever this holds (the adviser barrier below). The one
         // exception (Alf, 2026-10-28, ABT #2124): the catalogue search (MagneticAdviser on a catalogue,
-        // calculate_advised_magnetics_from_cache) runs ONE pass, its filters and the final simulation of the
-        // hits it returns alike, inside a CatalogueSearchOnePassScope on the searching thread. Keep in sync
+        // calculate_advised_magnetics_from_cache) runs ONE pass in its filters, inside a CatalogueSearchOnePassScope
+        // on the searching thread; the hits it returns are simulated with the loop (ABT #3528). Keep in sync
         // with reset().
         bool   _simulatorLossTemperatureLoop = true;
         // MagneticSimulator::simulate leaves out the leakage inductance of a magnetic with more than one winding
@@ -890,8 +890,8 @@ public:
 
 // ABT #2124 (Alf, 2026-10-28): the catalogue search evaluates its losses in ONE pass (the
 // simulatorLossTemperatureLoop = false semantics: losses at the operating point's ambient temperature, the hottest
-// point estimated once, no feedback), its filters and the final simulation of the hits it returns alike (Alf first
-// kept the loop for the hits, then decided one pass for them too, the same day). Its LOSSES_NO_PROXIMITY filter
+// point estimated once, no feedback) while it filters. The final simulation of the few hits it returns runs the loop,
+// outside this scope (ABT #3528, Alf, 2026-12-13): their losses and winding temperature are judged. Its LOSSES_NO_PROXIMITY filter
 // builds no thermal network at all (MagneticSimulator's LossSolveWithoutThermalNetworkScope). Every other adviser
 // path (CoreAdviser, CoilAdviser, MagneticAdviser designing from scratch) keeps the forced loop, and material data
 // stays non-extrapolated in all of them (MaterialDataExtrapolationBarrier is untouched).

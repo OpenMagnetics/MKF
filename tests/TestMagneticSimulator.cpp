@@ -11,6 +11,7 @@
 #include "advisers/MagneticAdviser.h"
 #include "processors/Inputs.h"
 #include "processors/ResultsAnalyzer.h"
+#include "constructive_models/Insulation.h"
 #include "support/Exceptions.h"
 #include "TestingUtils.h"
 #include "Fixtures.h"
@@ -4334,5 +4335,119 @@ TEST_CASE("Test_Rewind_With_Every_Section_In_The_Main_Window_Keeps_Second_Crossi
 
     // The captured studio layout then widens the primary to two layers in place over the secondary, so the
     // core-loss step stops on overlapping crossings; that layout is the web's input, not this test's subject.
+    settings.reset();
+}
+
+// ABT #3528 (Alf, 2026-12-10): the loss <-> temperature solve can converge on a winding temperature no insulation is rated
+// for (a user's design came back at 463 C, its losses shown as valid). A design the user gives is simulated and reported
+// with a warning of its own code; an adviser refuses it (TestMagneticAdviserCharacterisation, TestCoilAdviser). The
+// design: toroidal_inductor_rectangular_wires.json as it is, 45 A peak at 250 Hz plus 50 and 100 kHz harmonics in 26 turns
+// on a T 48/23/19 x 2 NPF 26 core at 20 C ambient, approved by Alf for these tests.
+TEST_CASE("A design whose winding solves above every insulation class keeps its results and gets its own warning",
+          "[processor][magnetic-simulator][abt-3528][smoke-test]") {
+    settings.reset();
+    const double highestClass = InsulationCoordinator::get_highest_insulation_temperature_class();
+    CHECK(highestClass == 260);
+
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    OpenMagnetics::Mas simulated;
+    REQUIRE_NOTHROW(simulated = MagneticSimulator().simulate(inputs, magnetic));
+    REQUIRE(simulated.get_outputs().size() == 1);
+    const auto output = simulated.get_outputs()[0];
+    REQUIRE(output.get_winding_losses());
+    REQUIRE(output.get_winding_losses()->get_temperature());
+    REQUIRE(output.get_temperature());
+    const double windingTemperature = MagneticSimulator::get_hottest_winding_temperature(output);
+    const double hottestTemperature = output.get_temperature()->get_maximum_temperature();
+    INFO("winding losses " << output.get_winding_losses()->get_winding_losses() << " W at " << windingTemperature << " C, core losses "
+         << output.get_core_losses()->get_core_losses() << " W at " << output.get_core_losses()->get_temperature() << " C, hottest point " << hottestTemperature << " C");
+    REQUIRE(windingTemperature > highestClass);
+
+    auto findings = ResultsAnalyzer::analyze_results(simulated);
+    INFO("findings:" << describe_findings(findings));
+    size_t warnings = 0;
+    for (const auto& finding : findings) {
+        CHECK(finding.code != ResultFindingCode::OUTSIDE_MODEL_VALIDITY);
+        if (finding.code == ResultFindingCode::WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES) {
+            ++warnings;
+            REQUIRE(finding.operatingPointIndex);
+            CHECK(finding.operatingPointIndex.value() == 0);
+            CHECK(!finding.message.empty());
+        }
+    }
+    CHECK(warnings == 1);
+    // The code as the web and PyOpenMagnetics read it.
+    json findingsJson = findings;
+    size_t codesInJson = 0;
+    for (const auto& entry : findingsJson) {
+        codesInJson += entry["code"] == "WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES" ? 1 : 0;
+    }
+    CHECK(codesInJson == 1);
+
+    // The limit itself is allowed; only a temperature above it is warned of. Winding losses without a temperature
+    // cannot be judged.
+    const auto& operatingPoint = simulated.get_inputs().get_operating_points()[0];
+    auto warningsAt = [&](std::optional<double> temperature) {
+        auto judged = output;
+        auto windingLosses = judged.get_winding_losses().value();
+        windingLosses.set_temperature(temperature);
+        judged.set_winding_losses(windingLosses);
+        auto withoutHottestTurn = judged.get_temperature().value();
+        withoutHottestTurn.set_temperature_point(std::nullopt);
+        judged.set_temperature(withoutHottestTurn);
+        return ResultsAnalyzer::analyze_winding_temperature_validity(operatingPoint, judged, 0).size();
+    };
+    CHECK(warningsAt(highestClass) == 0);
+    CHECK(warningsAt(highestClass + 0.1) == 1);
+    CHECK_THROWS_AS(warningsAt(std::nullopt), InvalidInputException);
+    settings.reset();
+}
+
+// ABT #3528 (Alf, 2026-12-13): the limit is judged at the hottest turn, not at the average of the winding. The design:
+// abt1487_pq65_sp_contiguous.json as it is, whose turns average below the 260 C of the highest class while its hottest one
+// is above it. Judged on the output as it comes back from its JSON, which is how the web reads it.
+TEST_CASE("A winding is judged against the insulation classes at its hottest turn, not at its average",
+          "[processor][magnetic-simulator][abt-3528]") {
+    settings.reset();
+    const double highestClass = InsulationCoordinator::get_highest_insulation_temperature_class();
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt1487_pq65_sp_contiguous.json"));
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    auto simulated = MagneticSimulator().simulate(inputs, magnetic);
+    json simulatedJson;
+    to_json(simulatedJson, simulated);
+    const OpenMagnetics::Mas readBack(simulatedJson);
+    REQUIRE(readBack.get_outputs().size() > 0);
+    const auto output = readBack.get_outputs()[0];
+    REQUIRE(output.get_temperature());
+    REQUIRE(output.get_temperature()->get_temperature_point());
+    const double averageTemperature = output.get_winding_losses()->get_temperature().value();
+    const auto hottestTurn = output.get_temperature()->get_temperature_point().value();
+    INFO("average " << averageTemperature << " C, hottest turn " << hottestTurn.get_value() << " C");
+    REQUIRE(averageTemperature < highestClass);
+    REQUIRE(hottestTurn.get_value() > highestClass);
+    CHECK(MagneticSimulator::get_hottest_winding_temperature(output) == hottestTurn.get_value());
+
+    // The point is the centre of a turn.
+    const auto turns = readBack.get_magnetic().get_coil().get_turns_description().value();
+    CHECK(std::any_of(turns.begin(), turns.end(), [&](const auto& turn) {
+        return std::abs(turn.get_coordinates()[0] - hottestTurn.get_coordinates()[0]) < 1e-9 &&
+               std::abs(turn.get_coordinates()[1] - hottestTurn.get_coordinates()[1]) < 1e-9;
+    }));
+
+    const auto& operatingPoint = readBack.get_inputs().get_operating_points()[0];
+    CHECK(ResultsAnalyzer::analyze_winding_temperature_validity(operatingPoint, output, 0).size() == 1);
+    const auto verdict = MagneticFilterTemperature::find_winding_above_insulation_classes({output});
+    REQUIRE(verdict);
+    CHECK(verdict->windingTemperature == hottestTurn.get_value());
+
+    // A measured temperature is of wherever it was measured: it is not taken for the winding's.
+    auto measured = output;
+    auto measuredTemperature = measured.get_temperature().value();
+    measuredTemperature.set_origin(ResultOrigin::MEASUREMENT);
+    measured.set_temperature(measuredTemperature);
+    CHECK(MagneticSimulator::get_hottest_winding_temperature(measured) == averageTemperature);
     settings.reset();
 }

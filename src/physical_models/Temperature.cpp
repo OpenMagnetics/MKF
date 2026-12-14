@@ -7979,6 +7979,10 @@ ThermalResult Temperature::solveThermalCircuit() {
         } else if (_nodes[i].part == ThermalNodePartType::TURN) {
             coilTempSum += temperatures[i];
             coilCount++;
+            if (!result.maximumTurnTemperature || temperatures[i] > result.maximumTurnTemperature.value()) {
+                result.maximumTurnTemperature = temperatures[i];
+                result.hottestTurnCoordinates = _nodes[i].physicalCoordinates;
+            }
         }
     }
     

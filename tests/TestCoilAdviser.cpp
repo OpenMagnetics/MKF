@@ -4217,3 +4217,39 @@ TEST_CASE("CoilAdviser gives the same coils with the wire advice memo as without
     }
     settings.reset();
 }
+
+// ABT #3528 (Alf, 2026-12-10): the coil adviser refuses a wound coil whose winding the loss solve puts above every insulation
+// class, with a typed reason, whether or not the temperature filter holds the coils to a limit. The design, approved by Alf:
+// toroidal_inductor_rectangular_wires.json as it is.
+TEST_CASE("CoilAdviser refuses a wound coil whose winding runs above every insulation class, with or without the temperature filter",
+          "[adviser][coil-adviser][abt-3528][smoke-test]") {
+    settings.reset();
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    OpenMagnetics::Mas wound;
+    wound.set_magnetic(magnetic);
+    wound.set_inputs(inputs);
+
+    auto check_refused = [&](OpenMagnetics::CoilAdviser& coilAdviser, const std::vector<std::pair<OpenMagnetics::Mas, double>>& kept) {
+        CHECK(kept.empty());
+        const auto& rejections = coilAdviser.get_last_insulation_class_rejections();
+        REQUIRE(rejections.size() == 1);
+        CHECK(rejections[0].first == magnetic.get_reference());
+        CHECK(rejections[0].second.operatingPointIndex == 0);
+        CHECK(rejections[0].second.highestInsulationTemperatureClass == 260);
+        CHECK(rejections[0].second.windingTemperature > 260);
+        CHECK(coilAdviser.get_last_temperature_rejections().size() == 1);
+    };
+    SECTION("Without the temperature filter") {
+        OpenMagnetics::CoilAdviser coilAdviser;
+        auto kept = coilAdviser.reject_coils_above_insulation_classes({{wound, 1.0}});
+        check_refused(coilAdviser, kept);
+    }
+    SECTION("With it: the temperature limit refuses the coil, and the typed reason is recorded too") {
+        OpenMagnetics::CoilAdviser coilAdviser;
+        auto kept = coilAdviser.reject_coils_above_temperature_limit({{wound, 1.0}});
+        check_refused(coilAdviser, kept);
+    }
+    settings.reset();
+}

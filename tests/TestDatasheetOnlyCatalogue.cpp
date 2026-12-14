@@ -588,8 +588,9 @@ TEST_CASE("The catalogue adviser's default flow rejects a part that saturates at
           "[adviser][saturation][abt-1231]" "[smoke-test]") {
     // ABT #1231: a catalogue part whose core saturates at the design current was kept by the
     // default flow (SATURATION built non-strict), scored 0 on that filter and could rank into the
-    // results. Two otherwise identical E 35 / 3C97 / 10-turn inductors at 8 A DC: UNGAPPED saturates,
-    // GAPPED (2 mm ground gap, B ~ 0.05 T) does not. Only GAPPED may be recommended.
+    // results. Two otherwise identical E 35 / 3C97 / 10-turn inductors at 5 A DC: UNGAPPED saturates,
+    // GAPPED (2 mm ground gap) does not. Only GAPPED may be recommended. 5 A since ABT #3528 (Alf, 2026-12-13; it was 8 A): at 8 A
+    // the 0.475 mm wire ran at 291 C, above every insulation class, and the adviser refuses that. At 5 A it runs at 107 C.
     settings.reset();
     clear_databases();
     auto ungapped = OpenMagneticsTesting::get_quick_magnetic("E 35", json::array(), {10}, 1, "3C97");
@@ -600,7 +601,7 @@ TEST_CASE("The catalogue adviser's default flow rejects a part that saturates at
         manufacturerInfo.set_reference(reference);
         magnetic->set_manufacturer_info(manufacturerInfo);
     }
-    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100e3, 6e-6, 25, WaveformLabel::TRIANGULAR, 1.0, 0.5, 8.0);
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100e3, 6e-6, 25, WaveformLabel::TRIANGULAR, 1.0, 0.5, 5.0);
 
     auto saturation = MagneticFilter::factory(MagneticFilters::SATURATION);
     REQUIRE_FALSE(saturation->evaluate_magnetic(&ungapped, &inputs).first);

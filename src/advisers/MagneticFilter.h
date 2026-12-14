@@ -949,6 +949,18 @@ class MagnetomotiveForce : public MagneticFilter {
 //         std::pair<bool, double> evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs = nullptr);
 // };
 
+// ABT #3528 (Alf, 2026-12-10): the advisers' typed verdict on a part whose loss <-> temperature solve put a turn
+// above every insulation class (MagneticSimulator::is_winding_temperature_beyond_insulation_classes): the first such
+// operating point, the temperature of its hottest turn, and the highest insulation class.
+struct WindingAboveInsulationClasses {
+    size_t operatingPointIndex;
+    double windingTemperature;
+    double highestInsulationTemperatureClass;
+    bool operator==(const WindingAboveInsulationClasses&) const = default;
+    // For people (logs, rejection lists); callers decide on the struct, never on this text.
+    std::string describe() const;
+};
+
 /**
  * @class MagneticFilterTemperature
  * @brief Core-stage temperature gate: the ThermalNetwork's hottest point at each operating point.
@@ -990,6 +1002,11 @@ public:
     // over more points is never cooler). False otherwise, including when one carries no
     // temperature: evaluate_solved_outputs decides that case once every point is solved.
     bool solved_outputs_exceed_limit(const std::vector<Outputs>& outputs) const;
+    // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): the first operating point of these solved outputs whose
+    // hottest turn is above every insulation class, whatever the design's temperature limit: no
+    // insulated winding runs there, so an adviser refuses the part. None when no point's winding is (an output
+    // without winding losses has none to judge). Throws for winding losses without a temperature.
+    static std::optional<WindingAboveInsulationClasses> find_winding_above_insulation_classes(const std::vector<Outputs>& outputs);
 };
 
 // // Nice to have in the future

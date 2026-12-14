@@ -650,6 +650,7 @@ namespace OpenMagnetics {
         _diagnosisSaturationRejections = 0;
         _diagnosisSaturationRejection.clear();
         _temperatureRejections.clear();
+        _insulationClassRejections.clear();
         _wireAdviser.reset_real_winding_packing_diagnosis();
         _lastNoResultsReason = std::nullopt;
         auto core = mas.get_magnetic().get_core();
@@ -1005,6 +1006,10 @@ namespace OpenMagnetics {
         if (settings.get_core_adviser_enable_temperature_filter()) {
             masMagneticsWithScoring = reject_coils_above_temperature_limit(std::move(masMagneticsWithScoring));
         }
+        else {
+            // ABT #3528: no limit, but no coil whose winding runs above every insulation class either.
+            masMagneticsWithScoring = reject_coils_above_insulation_classes(std::move(masMagneticsWithScoring));
+        }
 
         masesWithoutScoring.clear();
         for (auto [mas, scoring] : masMagneticsWithScoring) {
@@ -1023,6 +1028,9 @@ namespace OpenMagnetics {
             if (settings.get_core_adviser_enable_temperature_filter()) {
                 invalidMagneticsWithScoring = reject_coils_above_temperature_limit(std::move(invalidMagneticsWithScoring));
             }
+            else {
+                invalidMagneticsWithScoring = reject_coils_above_insulation_classes(std::move(invalidMagneticsWithScoring));
+            }
             size_t numToReturn = std::min(invalidMagneticsWithScoring.size(), maximumNumberResults);
             for (size_t i = 0; i < numToReturn; ++i) {
                 auto mas = invalidMagneticsWithScoring[i].first;
@@ -1031,7 +1039,9 @@ namespace OpenMagnetics {
             }
         }
 
-        if (!masesWithoutScoring.empty() || !earlyTerminated || !settings.get_core_adviser_enable_temperature_filter()) {
+        // Without the temperature filter only the insulation classes can have rejected coils here (ABT #3528).
+        const bool temperatureRejectedCoils = settings.get_core_adviser_enable_temperature_filter() || !_insulationClassRejections.empty();
+        if (!masesWithoutScoring.empty() || !earlyTerminated || !temperatureRejectedCoils) {
             break;
         }
         logEntry("The temperature limit rejected all " + std::to_string(masesWithCoil.size()) +
@@ -2165,9 +2175,19 @@ namespace OpenMagnetics {
                 const double maximumTemperature = resolve_maximum_design_temperature(scoredMas.get_mutable_inputs());
                 MagneticFilterTemperature temperatureFilter(scoredMas.get_inputs(), maximumTemperature);
                 auto [withinLimit, hotSpot] = temperatureFilter.evaluate_solved_outputs(lossesOutputs);
+                const auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(lossesOutputs);
                 if (withinLimit) {
-                    kept.push_back({std::move(scoredMas), scoring});
+                    // ABT #3528: within the limit, but not if its winding runs above every insulation class.
+                    if (!aboveInsulation) {
+                        kept.push_back({std::move(scoredMas), scoring});
+                        continue;
+                    }
+                    record_insulation_class_rejection(coilDescription, scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value());
                     continue;
+                }
+                // Refused by the limit below; that its winding is also above every insulation class is recorded, typed.
+                if (aboveInsulation) {
+                    _insulationClassRejections.push_back({scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value()});
                 }
                 // Alf, 2026-11-01: a core held at its material's data limit is reported as held, with the losses that
                 // drove it there (the iterate before the hold), not those of the held state (at its Curie point,
@@ -2225,6 +2245,39 @@ namespace OpenMagnetics {
             if (_diagnosisTemperatureRejections++ == 0) {
                 _diagnosisTemperatureRejection = coilDescription + ": " + rejection;
             }
+        }
+        return kept;
+    }
+
+    void CoilAdviser::record_insulation_class_rejection(const std::string& coilDescription, const std::string& reference,
+                                                        const WindingAboveInsulationClasses& verdict) {
+        const std::string rejection = "its winding runs above every insulation class: " + verdict.describe();
+        logEntry(coilDescription + " rejected: " + rejection, "CoilAdviser", 2);
+        _insulationClassRejections.push_back({reference, verdict});
+        _temperatureRejections.push_back({reference, "rejected: " + rejection});
+        if (_diagnosisTemperatureRejections++ == 0) {
+            _diagnosisTemperatureRejection = coilDescription + ": " + rejection;
+        }
+    }
+
+    std::vector<std::pair<Mas, double>> CoilAdviser::reject_coils_above_insulation_classes(std::vector<std::pair<Mas, double>> scoredMases) {
+        MagneticFilterLosses lossesFilter;
+        std::vector<std::pair<Mas, double>> kept;
+        for (auto& [scoredMas, scoring] : scoredMases) {
+            std::vector<Outputs> lossesOutputs;
+            // Evaluated on a copy, as order_coils_by_losses does: the coil kept is the coil as it was wound and scored.
+            auto evaluatedMas = scoredMas;
+            auto evaluation = evaluate_wound_coil_losses(lossesFilter, evaluatedMas, lossesOutputs);
+            if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
+                if (auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(lossesOutputs)) {
+                    const std::string coilDescription = "Wound coil '" + scoredMas.get_mutable_magnetic().get_reference() + "' (material " +
+                        scoredMas.get_mutable_magnetic().get_mutable_core().resolve_material().get_name() + ", " +
+                        describe_operating_frequencies(scoredMas.get_inputs()) + ")";
+                    record_insulation_class_rejection(coilDescription, scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value());
+                    continue;
+                }
+            }
+            kept.push_back({std::move(scoredMas), scoring});
         }
         return kept;
     }

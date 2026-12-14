@@ -950,3 +950,30 @@ TEST_CASE("MagneticAdviser rejects a wound candidate with no thermal operating p
     settings.reset();
     clear_databases();
 }
+
+// ABT #3528 (Alf, 2026-12-10): an adviser refuses a candidate whose winding the loss solve puts above every insulation
+// class, with a typed reason. The design, approved by Alf: toroidal_inductor_rectangular_wires.json as it is, offered as a
+// catalogue of one part and ranked on its volume alone, so only the final simulation can judge its temperature.
+TEST_CASE("MagneticAdviser refuses a catalogue part whose winding runs above every insulation class",
+          "[adviser][magnetic-adviser][abt-3528][smoke-test]") {
+    settings.reset();
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+
+    OpenMagnetics::MagneticAdviser adviser;
+    std::vector<OpenMagnetics::MagneticFilterOperation> filterFlow{
+        OpenMagnetics::MagneticFilterOperation(OpenMagnetics::MagneticFilters::VOLUME, true, false, false, 1.0)};
+    auto results = adviser.get_advised_magnetic(inputs, std::vector<OpenMagnetics::Magnetic>{magnetic}, filterFlow, 1);
+    CHECK(results.empty());
+
+    const auto& rejections = adviser.get_insulation_class_rejections();
+    REQUIRE(rejections.size() == 1);
+    CHECK(rejections[0].first == magnetic.get_reference());
+    CHECK(rejections[0].second.operatingPointIndex == 0);
+    CHECK(rejections[0].second.highestInsulationTemperatureClass == 260);
+    CHECK(rejections[0].second.windingTemperature > 260);
+    REQUIRE(adviser.get_failed_candidates().size() == 1);
+    CHECK(adviser.get_failed_candidates()[0].first == magnetic.get_reference());
+    settings.reset();
+}

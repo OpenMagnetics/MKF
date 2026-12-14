@@ -208,6 +208,9 @@ struct ThermalResult {
     // or the winding's temperature can tell "not modelled" from "at ambient".
     std::optional<double> maximumCoreTemperature;
     std::optional<double> averageTurnTemperature;
+    // ABT #3528: the hottest TURN node, its temperature and its centre; empty when the network has no turn node.
+    std::optional<double> maximumTurnTemperature;
+    std::vector<double> hottestTurnCoordinates;
     std::map<std::string, double> nodeTemperatures;
     double totalThermalResistance;
     size_t iterationsToConverge;

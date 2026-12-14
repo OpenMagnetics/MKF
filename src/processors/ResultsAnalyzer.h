@@ -97,6 +97,13 @@ enum class ResultFindingCode {
     // (ABT #1855); this finding says which one is out of range (validityLimit) and names the limit, and the findings
     // about that quantity name the limit instead of quoting the value.
     OUTSIDE_MODEL_VALIDITY,
+    // ABT #3528 (Alf, 2026-12-10): the hottest turn of this operating point's winding
+    // (MagneticSimulator::get_hottest_winding_temperature) is above the highest
+    // insulation class MKF knows (InsulationCoordinator::get_highest_insulation_temperature_class): no insulated
+    // winding runs there. simulate keeps the numbers; an adviser refuses such a candidate
+    // (MagneticFilterTemperature::find_winding_above_insulation_classes). A dedicated code, not an
+    // OUTSIDE_MODEL_VALIDITY limit (Alf, 2026-12-10).
+    WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES,
 };
 
 std::string to_string(ResultFindingCode code);
@@ -209,8 +216,17 @@ class ResultsAnalyzer {
     // operating point's temperature when the output has none.
     static std::vector<ResultFinding> analyze_volt_second_balance(const Magnetic& magnetic, const OperatingPoint& operatingPoint,
                                                                   const Outputs& output, size_t operatingPointIndex);
+    // ABT #3528: first a WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES finding when the
+    // output's winding losses were evaluated above every insulation class (analyze_winding_temperature_validity),
+    // then the core's and the windings' temperatures against the limits their materials state.
     static std::vector<ResultFinding> analyze_temperature(const Magnetic& magnetic, const OperatingPoint& operatingPoint,
                                                           const Outputs& output, size_t operatingPointIndex);
+    // ABT #3528: one WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES finding
+    // when the output's hottest winding temperature is above InsulationCoordinator::
+    // get_highest_insulation_temperature_class (MagneticSimulator::is_winding_temperature_beyond_insulation_classes);
+    // none otherwise, and none for an output without winding losses. Throws for winding losses without a temperature.
+    static std::vector<ResultFinding> analyze_winding_temperature_validity(const OperatingPoint& operatingPoint, const Outputs& output,
+                                                                           size_t operatingPointIndex);
     // ABT #1876: for an output WITHOUT a temperature. simulate gives none to a point with no thermal operating
     // point, and none to any point in fast mode. ABT #2075: simulate records the reason of the first case on the
     // point's core losses (MagneticSimulator::get_no_thermal_operating_point_reason), and this returns the

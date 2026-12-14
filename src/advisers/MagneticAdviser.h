@@ -167,6 +167,9 @@ class MagneticAdviser{
         /// with no thermal operating point that its temperature filter rejects (ABT #1942).
         /// A vector, not a map: two catalogue parts may share a reference.
         std::vector<std::pair<std::string, std::string>> _failedCandidates;
+        /// @brief ABT #3528: of _failedCandidates, the ones refused because the loss solve puts their winding above
+        /// every insulation class, with the typed verdict. Filled and cleared with _failedCandidates.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         std::vector<EmptyAdviceCause> _emptyAdvice;
         /// @brief Requirement frequencies each ranked candidate was judged on, reference -> filter -> Hz.
         ///
@@ -346,6 +349,15 @@ class MagneticAdviser{
          *         and carries the exception's or finding's message. A listed candidate is not in the ranking.
          */
         const std::vector<std::pair<std::string, std::string>>& get_failed_candidates() const { return _failedCandidates; }
+
+        /**
+         * @brief Candidates of the last run refused because their winding runs above every insulation class (ABT #3528).
+         * @return (reference, typed verdict) pairs: the operating point, its winding temperature and the highest class.
+         *         Callers decide on this list, not on the text of get_failed_candidates(), which names them too.
+         */
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
 
         /**
          * @brief Why the last get_advised_magnetic answered with nothing (ABT #2692), as enums: the step that left

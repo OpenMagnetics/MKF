@@ -1,5 +1,6 @@
 #include "processors/CurrentSignConvention.h"
 #include "processors/MagneticSimulator.h"
+#include "constructive_models/Insulation.h"
 #include "physical_models/LeakageInductance.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/WindingSkinEffectLosses.h"
@@ -199,6 +200,21 @@ WindingLossesOutput MagneticSimulator::calculate_winding_losses(OperatingPoint& 
     return losses;
 }
 
+namespace {
+    // ABT #3528: the hottest turn of a thermal network as the output's temperaturePoint (MAS: a temperature and where it
+    // is), so that a result read back from a file still says how hot its winding gets. maximumTemperature is the
+    // hottest point of the whole part, which can be the core's. None when the network has no turn.
+    void publish_hottest_turn(TemperatureOutput& temperatureOutput, const ThermalResult& thermalResult) {
+        if (!thermalResult.maximumTurnTemperature) {
+            return;
+        }
+        TemperaturePoint hottestTurn;
+        hottestTurn.set_value(thermalResult.maximumTurnTemperature.value());
+        hottestTurn.set_coordinates(thermalResult.hottestTurnCoordinates);
+        temperatureOutput.set_temperature_point(hottestTurn);
+    }
+}
+
 TemperatureOutput MagneticSimulator::calculate_temperature(OperatingPoint& operatingPoint, Magnetic magnetic, const Outputs& output) {
     // The full thermal network needs turn nodes; wind a local copy if the coil is bare.
     if (!magnetic.get_coil().get_turns_description()) {
@@ -211,6 +227,7 @@ TemperatureOutput MagneticSimulator::calculate_temperature(OperatingPoint& opera
     TemperatureOutput temperatureOutput;
     temperatureOutput.set_initial_temperature(config.ambientTemperature);
     temperatureOutput.set_maximum_temperature(thermalResult.maximumTemperature);
+    publish_hottest_turn(temperatureOutput, thermalResult);
     double totalLosses = config.coreLosses + config.windingLosses;
     if (totalLosses > 0) {
         temperatureOutput.set_bulk_thermal_resistance(
@@ -453,6 +470,27 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
         *temperatureOutput = solved.temperature;
     }
     return solved.coreLosses;
+}
+
+double MagneticSimulator::get_hottest_winding_temperature(const Outputs& output) {
+    if (!output.get_winding_losses()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "An output without winding losses has no winding temperature");
+    }
+    const auto averageTemperature = output.get_winding_losses()->get_temperature();
+    if (!averageTemperature) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA,
+            "Winding losses without the temperature they were evaluated at: whether the winding is above every "
+            "insulation class cannot be judged");
+    }
+    const auto temperature = output.get_temperature();
+    if (temperature && temperature->get_origin() == ResultOrigin::SIMULATION && temperature->get_temperature_point()) {
+        return std::max(averageTemperature.value(), temperature->get_temperature_point()->get_value());
+    }
+    return averageTemperature.value();
+}
+
+bool MagneticSimulator::is_winding_temperature_beyond_insulation_classes(const Outputs& output) {
+    return get_hottest_winding_temperature(output) > InsulationCoordinator::get_highest_insulation_temperature_class();
 }
 
 Magnetic MagneticSimulator::make_paramagnetic_magnetic(const Magnetic& magnetic) {
@@ -969,6 +1007,7 @@ SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const Oper
             const double maximumTemperature = coreHeldAtCeiling ? std::max(thermalResult.maximumTemperature, dataCeiling->temperature)
                                                                 : thermalResult.maximumTemperature;
             temperatureOutput.set_maximum_temperature(maximumTemperature);
+            publish_hottest_turn(temperatureOutput, thermalResult);
             double totalLosses = config.coreLosses + config.windingLosses;
             if (totalLosses > 0) {
                 temperatureOutput.set_bulk_thermal_resistance(

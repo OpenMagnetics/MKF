@@ -285,6 +285,8 @@ class CoreAdviser {
         // ABT #2692: the steps that left a search branch of the last advise with nothing, and the pool size the
         // previous step left (note_stage records a step only where the pool goes from some candidates to none).
         std::vector<EmptyAdviceCause> _emptyAdvice;
+        // ABT #3528: the cores this run refused because the loss solve puts their winding above every insulation class.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         size_t _stagePool = 0;
         void note_stage(const std::string& stage, size_t count, std::optional<EmptyAdviceCause> cause = std::nullopt);
         void note_pool(size_t count) { _stagePool = count; }
@@ -297,6 +299,7 @@ class CoreAdviser {
                         _coreAdviser._filterScorings.clear();
                         _coreAdviser._scoringReferenceOfResult.clear();
                         _coreAdviser._emptyAdvice.clear();
+                        _coreAdviser._insulationClassRejections.clear();
                         _coreAdviser._stagePool = 0;
                     }
                     ++_coreAdviser._adviseDepth;
@@ -331,6 +334,12 @@ class CoreAdviser {
          *        A branch can end empty while another one finds cores, so read it when the answer is empty.
          */
         const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
+
+        // ABT #3528: the cores the last get_advised_core call refused because the loss solve puts the winding wound on
+        // them above every insulation class, as (core name, typed verdict) pairs.
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
 
         void set_unique_core_shapes(bool value);
         bool get_unique_core_shapes();

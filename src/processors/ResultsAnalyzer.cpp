@@ -52,6 +52,7 @@ std::string to_string(ResultFindingCode code) {
         case ResultFindingCode::LEAD_EXIT_CLASHES: return "LEAD_EXIT_CLASHES";
         case ResultFindingCode::EDGEWISE_BEND_BELOW_COATING_MANDREL: return "EDGEWISE_BEND_BELOW_COATING_MANDREL";
         case ResultFindingCode::OUTSIDE_MODEL_VALIDITY: return "OUTSIDE_MODEL_VALIDITY";
+        case ResultFindingCode::WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES: return "WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES";
     }
     throw InvalidInputException(ErrorCode::INVALID_INPUT, "Unknown result finding code " + std::to_string(static_cast<int>(code)));
 }
@@ -451,9 +452,26 @@ std::vector<ResultFinding> ResultsAnalyzer::analyze_volt_second_balance(const Ma
                                        windingDcResistances ? std::optional<double>(temperature) : std::nullopt);
 }
 
+std::vector<ResultFinding> ResultsAnalyzer::analyze_winding_temperature_validity(const OperatingPoint& operatingPoint, const Outputs& output,
+                                                                                size_t operatingPointIndex) {
+    if (!output.get_winding_losses() ||
+        !MagneticSimulator::is_winding_temperature_beyond_insulation_classes(output)) {
+        return {};
+    }
+    const double windingTemperature = MagneticSimulator::get_hottest_winding_temperature(output);
+    const double highestClass = InsulationCoordinator::get_highest_insulation_temperature_class();
+    auto finding = make_finding(operatingPoint, operatingPointIndex, ResultFindingCode::WINDING_TEMPERATURE_BEYOND_INSULATION_CLASSES,
+        "At " + describe_operating_point(operatingPoint, operatingPointIndex) + ": the losses heat the hottest turn of the winding to " +
+        format_number(windingTemperature) + " C, above the " + format_number(highestClass) + " C of the highest insulation "
+        "class. No insulated winding runs there, so the losses "
+        "and temperatures shown for this operating point describe no part that works. Lower the losses or improve the cooling");
+    return {finding};
+}
+
 std::vector<ResultFinding> ResultsAnalyzer::analyze_temperature(const Magnetic& magnetic, const OperatingPoint& operatingPoint,
                                                                 const Outputs& output, size_t operatingPointIndex) {
-    std::vector<ResultFinding> findings;
+    // ABT #3528: the result evaluated at a winding temperature above every insulation class says so first.
+    std::vector<ResultFinding> findings = analyze_winding_temperature_validity(operatingPoint, output, operatingPointIndex);
     std::string where = describe_operating_point(operatingPoint, operatingPointIndex);
 
     // The core: its temperature (the one its losses were evaluated at) against the limits its material states.

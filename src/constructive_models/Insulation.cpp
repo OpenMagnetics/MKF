@@ -3,6 +3,7 @@
 #include "support/Settings.h"
 #include "physical_models/WindingSkinEffectLosses.h"
 #include <cfloat>
+#include <magic_enum.hpp>
 #include "support/Exceptions.h"
 #include <cmrc/cmrc.hpp>
 
@@ -390,6 +391,29 @@ double InsulationCoordinator::temperature_class_to_celsius(const TemperatureClas
         case TemperatureClassEnum::THE_250: return 250;
     }
     throw InvalidInputException(ErrorCode::INVALID_INPUT, "Unknown IEC 60085 temperature class");
+}
+
+double InsulationCoordinator::get_highest_insulation_temperature_class() {
+    bool anyClass = false;
+    double highest = -DBL_MAX;
+    for (auto temperatureClass : magic_enum::enum_values<TemperatureClassEnum>()) {
+        highest = std::max(highest, temperature_class_to_celsius(TemperatureClassUnion(temperatureClass)));
+        anyClass = true;
+    }
+    if (insulationMaterialDatabase.empty()) {
+        load_insulation_materials();
+    }
+    for (const auto& [name, material] : insulationMaterialDatabase) {
+        if (material.get_temperature_class()) {
+            highest = std::max(highest, temperature_class_to_celsius(material.get_temperature_class().value()));
+            anyClass = true;
+        }
+    }
+    if (!anyClass) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA,
+            "No insulation thermal class is known: neither the IEC 60085 classes nor the insulation material database give one");
+    }
+    return highest;
 }
 
 double InsulationCoordinator::lead_outer_diameter(Wire& wire) {
