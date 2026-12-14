@@ -31667,21 +31667,28 @@ Wire Coil::resolve_wire(size_t windingIndex) {
     return wire;
 }
 
+namespace {
+// The stand-in of a winding that has no wire yet (the sentinel "Dummy", while a core or a wire is being advised): 10 um of
+// copper, which takes no room. It is the engine's own, not the catalogue's: a library that replaces the public wires
+// (LibraryContext Replace, "only my inventory") need not hold it (ABT #3506). Same record as MAS's "Round 0.01 - Grade 1".
+const Wire& unadvised_winding_wire() {
+    static const Wire wire(json::parse(R"({"name": "Round 0.01 - Grade 1", "standardName": "0.01 mm", "type": "round", "material": "copper", "manufacturerInfo": {"name": "Elektrisola"}, "numberConductors": 1, "standard": "IEC 60317", "conductingDiameter": {"nominal": 1e-05}, "outerDiameter": {"minimum": 1.2e-05, "maximum": 1.3000000000000001e-05}, "coating": {"type": "enamelled", "grade": 1, "breakdownVoltage": 70}})"));
+    return wire;
+}
+}  // namespace
+
 Wire Winding::resolve_wire() {
     auto wireOrString = get_wire();
     Wire wire;
     if (std::holds_alternative<std::string>(wireOrString)) {
+        if (std::get<std::string>(wireOrString) == DUMMY_SENTINEL_NAME) {
+            return unadvised_winding_wire();
+        }
         try {
             wire = find_wire_by_name(std::get<std::string>(wireOrString));
         }
         catch (const std::exception &exc) {
-            // If wire is not found because it is "Dummy", we return a small Round, as it should only happening when get an advised wire
-            if (std::get<std::string>(wireOrString) == "Dummy") {
-                wire = find_wire_by_name("Round 0.01 - Grade 1");
-            }
-            else {
-                throw WireNotFoundException(std::get<std::string>(wireOrString));
-            }
+            throw WireNotFoundException(std::get<std::string>(wireOrString));
         }
     }
     else {
