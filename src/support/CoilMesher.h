@@ -4,6 +4,7 @@
 #include "constructive_models/Wire.h"
 #include "support/Utils.h"
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <optional>
@@ -216,10 +217,13 @@ class CoilMesher {
     // The map of a slot of unit width, and its inverse (Newton, kept in the upper half plane; throws if it does not converge).
     // `start`, the preimage of a nearby point, is tried before the far-field starts.
     static std::complex<double> slot_map(std::complex<double> t, bool atWindowCorner);
+    static std::complex<double> slot_map_derivative(std::complex<double> t, bool atWindowCorner);
     static std::complex<double> slot_map_inverse(std::complex<double> z, bool atWindowCorner, std::optional<std::complex<double>> start = std::nullopt);
     // Per piece of the mouth, its sheet current per ampere of a line current at (x, y) in the window. `preimage` (in/out):
     // a nearby point's preimage to start from, replaced by this point's.
     static std::vector<double> slot_correction_currents(const SlotMouth& mouth, double x, double y, std::optional<std::complex<double>>* preimage = nullptr);
+    // slot_correction_currents differentiated by the line current's position: per piece, {d / dx, d / dy} (ABT #3603).
+    static std::vector<std::array<double, 2>> slot_correction_current_gradients(const SlotMouth& mouth, double x, double y);
     // The mouth's pieces as sheets of unit current, before imaging, in piece order.
     static std::vector<WindowWallSheet> slot_correction_pieces(const SlotMouth& mouth);
     // Sheets of a single-window core imaged in its complete-cell lattice, as generate_window_wall_sheets images the walls.

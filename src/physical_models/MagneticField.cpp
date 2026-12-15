@@ -704,6 +704,22 @@ std::pair<double, double> axisymmetric_ring_field(double current, double ringRad
     return {0.0, current * ringRadius * ringRadius / (2 * distanceSquared * std::sqrt(distanceSquared))};
 }
 
+// The ring dipole of a round turn's eddy reaction (AxisymmetricWindow::ring_dipole_kernel), on either side of the axis and on it.
+std::array<double, 4> axisymmetric_ring_dipole_kernel(double ringRadius, double ringHeight, double pointX, double pointY) {
+    if (pointX > 0) {
+        return AxisymmetricWindow::ring_dipole_kernel(ringRadius, ringHeight, pointX, pointY);
+    }
+    if (pointX < 0) {
+        const auto kernel = AxisymmetricWindow::ring_dipole_kernel(ringRadius, ringHeight, -pointX, pointY);
+        return {-kernel[0], -kernel[1], kernel[2], kernel[3]};
+    }
+    // The loop formula of axisymmetric_ring_field, differentiated by the ring's position.
+    const double dz = pointY - ringHeight;
+    const double squared = ringRadius * ringRadius + dz * dz;
+    const double scale = std::numbers::pi * ringRadius / (squared * squared * std::sqrt(squared));
+    return {0.0, 0.0, -3 * ringRadius * dz * scale, (2 * dz * dz - ringRadius * ringRadius) * scale};
+}
+
 // A flat conductor in a round-post window: its planar rectangle's exact field plus this, the ring's curvature part at
 // its centre (the ring minus MKF's planar line current there), read no closer than minimumDistance.
 std::pair<double, double> axisymmetric_curvature_field(double current, double ringRadius, double ringHeight, double pointX, double pointY, double minimumDistance) {
@@ -1727,6 +1743,100 @@ struct SlotCorrection {
         return {fieldX, fieldY};
     }
 };
+
+// The same reply in a round-post window (ABT #3603), where the post face and the outer wall answer through AxisymmetricWindow
+// instead of the lattice: each mouth piece is a band of the cylinder it lies on, met by the window's correction field.
+// It answers the turns' currents and, differentiated by their position, the round turns' induced dipoles.
+struct RingSlotCorrection {
+    std::vector<CoilMesher::SlotMouth> mouths;
+    std::vector<AxisymmetricWindow::WallSources> piecePerUnitCurrent;
+    Eigen::MatrixXd coefficients;  // 2 x modes by pieces: each piece's correction (p and q of each mode)
+
+    static std::optional<RingSlotCorrection> of(Magnetic magnetic, const AxisymmetricWindow& window) {
+        RingSlotCorrection correction;
+        correction.mouths = CoilMesher::slot_mouths(magnetic);
+        if (correction.mouths.empty()) {
+            return std::nullopt;
+        }
+        for (const auto& mouth : correction.mouths) {
+            for (const auto& piece : CoilMesher::slot_correction_pieces(mouth)) {
+                correction.piecePerUnitCurrent.push_back(window.wall_sources({piece}));
+            }
+        }
+        correction.coefficients = Eigen::MatrixXd::Zero(2 * window.modes(), correction.piecePerUnitCurrent.size());
+        for (size_t piece = 0; piece < correction.piecePerUnitCurrent.size(); ++piece) {
+            const auto& answer = correction.piecePerUnitCurrent[piece].correction;
+            for (size_t mode = 1; mode <= answer.modes; ++mode) {
+                correction.coefficients(2 * mode - 2, piece) = answer.p[mode];
+                correction.coefficients(2 * mode - 1, piece) = answer.q[mode];
+            }
+        }
+        return correction;
+    }
+    size_t number_pieces() const {
+        return piecePerUnitCurrent.size();
+    }
+    // Per piece, its current per ampere of a ring at (radius, height).
+    Eigen::VectorXd currents_per_ampere(double radius, double height) const {
+        Eigen::VectorXd currents(number_pieces());
+        size_t piece = 0;
+        for (const auto& mouth : mouths) {
+            for (double current : CoilMesher::slot_correction_currents(mouth, radius, height)) {
+                currents[piece++] = current;
+            }
+        }
+        return currents;
+    }
+    // Per piece, its current per unit radial and per unit axial moment of a round turn's induced dipole there
+    // (AxisymmetricWindow::ring_dipole_kernel's moments: I dz = -2 pi mR, I dr = 2 pi mZ).
+    Eigen::MatrixX2d currents_per_moment(double radius, double height) const {
+        Eigen::MatrixX2d currents(number_pieces(), 2);
+        size_t piece = 0;
+        for (const auto& mouth : mouths) {
+            for (const auto& gradient : CoilMesher::slot_correction_current_gradients(mouth, radius, height)) {
+                currents(piece, 0) = -2 * std::numbers::pi * gradient[1];
+                currents(piece, 1) = 2 * std::numbers::pi * gradient[0];
+                ++piece;
+            }
+        }
+        return currents;
+    }
+    // {Hr, Hz} at a point of the window, whose basis is given, of each piece with unit current.
+    Eigen::Matrix2Xd piece_fields(const AxisymmetricWindow& window, const AxisymmetricWindow::PointBasis& basis, double radius, double height) const {
+        Eigen::MatrixXd read(2, 2 * basis.modes);
+        for (size_t mode = 1; mode <= basis.modes; ++mode) {
+            read(0, 2 * mode - 2) = basis.radialP[mode];
+            read(0, 2 * mode - 1) = basis.radialQ[mode];
+            read(1, 2 * mode - 2) = basis.axialP[mode];
+            read(1, 2 * mode - 1) = basis.axialQ[mode];
+        }
+        Eigen::Matrix2Xd fields = read * coefficients.topRows(2 * basis.modes);
+        for (size_t piece = 0; piece < number_pieces(); ++piece) {
+            const auto tail = window.band_tail(piecePerUnitCurrent[piece], radius, height);
+            fields(0, piece) += tail.post.first + tail.outer.first;
+            fields(1, piece) += piecePerUnitCurrent[piece].correction.uniform + tail.post.second + tail.outer.second;
+        }
+        return fields;
+    }
+    // The same of several sets of piece currents (one per column), split by the wall that answers as
+    // AxisymmetricWindow::wall_field_parts splits it: a foil between the point and one wall screens that wall's part only.
+    std::vector<AxisymmetricWindow::WallParts> fields_by_wall(const AxisymmetricWindow& window, const AxisymmetricWindow::PointBasis& basis, double radius,
+                                                              double height, const Eigen::MatrixXd& currentsPerSet) const {
+        std::vector<AxisymmetricWindow::WallParts> partsPerSet(currentsPerSet.cols());
+        for (size_t piece = 0; piece < number_pieces(); ++piece) {
+            const auto parts = AxisymmetricWindow::correction_field_by_wall(piecePerUnitCurrent[piece].correction, basis);
+            const auto tail = window.band_tail(piecePerUnitCurrent[piece], radius, height);
+            for (size_t set = 0; set < partsPerSet.size(); ++set) {
+                const double current = currentsPerSet(piece, set);
+                partsPerSet[set].post.first += current * (parts.post.first + tail.post.first);
+                partsPerSet[set].post.second += current * (parts.post.second + tail.post.second);
+                partsPerSet[set].outer.first += current * (parts.outer.first + tail.outer.first);
+                partsPerSet[set].outer.second += current * (parts.outer.second + tail.outer.second);
+            }
+        }
+        return partsPerSet;
+    }
+};
 }  // namespace
 
 namespace {
@@ -2122,6 +2232,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     if (windowBoundaryModel && !axisymmetricWindow && !multiWindowCore && coreShapeFamily != CoreShapeFamily::T && mesherToUse &&
         mesherToUse.value() == CoilMesherModels::CENTER) {
         slotCorrection = SlotCorrection::of(magnetic);
+    }
+    std::optional<RingSlotCorrection> ringSlotCorrection;
+    if (axisymmetricWindow) {
+        ringSlotCorrection = RingSlotCorrection::of(magnetic, axisymmetricWindow.value());
     }
 
     // MAS excitation convention (2026-09-24): direction by isolation side, not by index.
@@ -2785,6 +2899,12 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 key.numbers.insert(key.numbers.end(), {mouth.wallX, mouth.cornerY, mouth.width, mouth.towardsWindow, mouth.alongSlot, mouth.atWindowCorner ? 1.0 : 0.0});
             }
         }
+        key.numbers.push_back(ringSlotCorrection ? static_cast<double>(ringSlotCorrection->mouths.size()) : 0.0);
+        if (ringSlotCorrection) {
+            for (const auto& mouth : ringSlotCorrection->mouths) {
+                key.numbers.insert(key.numbers.end(), {mouth.wallX, mouth.cornerY, mouth.width, mouth.towardsWindow, mouth.alongSlot, mouth.atWindowCorner ? 1.0 : 0.0});
+            }
+        }
         key.numbers.push_back(static_cast<double>(screeningStrips.size()));
         for (const auto& strip : screeningStrips) {
             key.numbers.insert(key.numbers.end(), {strip.centreX, strip.centreY, strip.tangentX, strip.tangentY, strip.width, strip.thickness,
@@ -3003,6 +3123,11 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 // Likewise a toroid's reply to the turn itself (its Kelvin image in the nearer wall) is field the turn sees.
                 bool inducingIsOwnImage = (windowBoundaryModel && source.isImage) || source.toroidReply;
                 if (inducedTurnIndex && inducedTurnIndex.value() == source.turnIndex && !inducingIsOwnImage) {
+                    if (axisymmetricWindow && binnsLawrensonKernel && !rectangleKernelPerWinding[source.windingIndex]) {
+                        // Except a ring's curvature, which puts a mean field across its own section (ABT #3603): the post
+                        // and outer wall answer the whole ring, this part included.
+                        fieldPerWinding[source.groupIndex].second += AxisymmetricWindow::ring_own_mean_field(source.value, source.x, std::sqrt(roundRadiusSquaredPerWinding[source.windingIndex]));
+                    }
                     continue;
                 }
                 double inducedFieldX;
@@ -3144,6 +3269,8 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
 
             std::vector<AxisymmetricWindow::Correction> correctionPerGroup(numberGroups);
             std::vector<bool> groupHasSources(numberGroups, false);
+            // The gap slots' reply to the round turns' currents, per group and mouth piece (ABT #3603).
+            Eigen::MatrixXd slotPieceCurrentsPerGroup = Eigen::MatrixXd::Zero(ringSlotCorrection ? ringSlotCorrection->number_pieces() : 0, numberGroups);
             {
                 std::vector<AxisymmetricWindow::WallMismatch> mismatchPerGroup(numberGroups, axisymmetricWindow->empty_mismatch());
                 for (const auto& source : sources) {
@@ -3152,6 +3279,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     }
                     axisymmetricWindow->add_ring(mismatchPerGroup[source.groupIndex], source.value, source.x, source.y);
                     groupHasSources[source.groupIndex] = true;
+                    const auto wireType = _wirePerWinding[source.windingIndex].get_type();
+                    if (ringSlotCorrection && (wireType == WireType::ROUND || wireType == WireType::LITZ)) {
+                        slotPieceCurrentsPerGroup.col(source.groupIndex) += source.value * ringSlotCorrection->currents_per_ampere(source.x, source.y);
+                    }
                 }
                 for (size_t groupIndex = 0; groupIndex < numberGroups; ++groupIndex) {
                     if (groupHasSources[groupIndex]) {
@@ -3184,12 +3315,28 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     crossedToPost = strips_between(screeningStrips, side * axisymmetricWindow->post_radius(), inducedY, inducedX, inducedY, std::nullopt, inducedTurnIndex);
                     crossedToOuter = strips_between(screeningStrips, side * axisymmetricWindow->outer_radius(), inducedY, inducedX, inducedY, std::nullopt, inducedTurnIndex);
                 }
+                const bool behindFoil = !crossedToPost.empty() || !crossedToOuter.empty();
+                Eigen::Matrix2Xd slotFieldPerGroup;
+                std::vector<AxisymmetricWindow::WallParts> slotPartsPerGroup;
+                if (ringSlotCorrection && behindFoil) {
+                    slotPartsPerGroup = ringSlotCorrection->fields_by_wall(axisymmetricWindow.value(), basis, radius, inducedY, slotPieceCurrentsPerGroup);
+                }
+                else if (ringSlotCorrection) {
+                    slotFieldPerGroup = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), basis, radius, inducedY) * slotPieceCurrentsPerGroup;
+                }
                 for (size_t groupIndex = 0; groupIndex < numberGroups; ++groupIndex) {
                     if (!groupHasSources[groupIndex]) {
                         continue;
                     }
-                    if (!crossedToPost.empty() || !crossedToOuter.empty()) {
-                        const auto parts = AxisymmetricWindow::correction_field_by_wall(correctionPerGroup[groupIndex], basis);
+                    if (behindFoil) {
+                        auto parts = AxisymmetricWindow::correction_field_by_wall(correctionPerGroup[groupIndex], basis);
+                        if (ringSlotCorrection) {
+                            const auto& slotParts = slotPartsPerGroup[groupIndex];
+                            parts.post.first += slotParts.post.first;
+                            parts.post.second += slotParts.post.second;
+                            parts.outer.first += slotParts.outer.first;
+                            parts.outer.second += slotParts.outer.second;
+                        }
                         for (const auto& [part, crossed] : {std::pair{parts.post, &crossedToPost}, std::pair{parts.outer, &crossedToOuter}}) {
                             const double partX = inducedX < 0 ? -part.first : part.first;
                             if (crossed->empty()) {
@@ -3203,6 +3350,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                         continue;
                     }
                     auto [correctionR, correctionZ] = AxisymmetricWindow::correction_field(correctionPerGroup[groupIndex], basis);
+                    if (ringSlotCorrection) {
+                        correctionR += slotFieldPerGroup(0, groupIndex);
+                        correctionZ += slotFieldPerGroup(1, groupIndex);
+                    }
                     fieldPerWinding[groupIndex].first += inducedX < 0 ? -correctionR : correctionR;
                     fieldPerWinding[groupIndex].second += correctionZ;
                 }
@@ -4344,13 +4495,25 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             const double r4 = r2 * r2;
             return std::pair<double, double>{(dx * dx - dy * dy) / r4, 2 * dx * dy / r4};
         };
-        // The field at (dx, dy) from an image per unit moment of the site it answers: K M.
-        auto image_kernel = [&](const DipoleImage& image, double dx, double dy) {
-            const auto [u, v] = kernel(dx, dy);
+        // The field at a point per unit moment of a dipole at (x, y), row-major. In a round-post window a turn is a ring, and
+        // so is its dipole: the currents' own field is a ring's there, and the post and outer wall answer rings (ABT #3603).
+        auto dipole_kernel = [&](double x, double y, double pointX, double pointY) {
+            if (axisymmetricWindow) {
+                return axisymmetric_ring_dipole_kernel(x, y, pointX, pointY);
+            }
+            const auto [u, v] = kernel(pointX - x, pointY - y);
+            return std::array<double, 4>{u, v, v, -u};
+        };
+        // The field at a point from an image per unit moment of the site it answers: K M.
+        auto image_kernel = [&](const DipoleImage& image, double pointX, double pointY) {
+            const auto k = dipole_kernel(image.x, image.y, pointX, pointY);
             const auto& m = image.moment;
-            return std::array<double, 4>{u * m[0] + v * m[2], u * m[1] + v * m[3], v * m[0] - u * m[2], v * m[1] - u * m[3]};
+            return std::array<double, 4>{k[0] * m[0] + k[1] * m[2], k[0] * m[1] + k[1] * m[3], k[2] * m[0] + k[3] * m[2], k[2] * m[1] + k[3] * m[3]};
         };
         Eigen::MatrixXd siteCoupling;  // built on first use, see below
+        // In a round-post window, the post face's and outer wall's answer (p and q of each mode) per unit moment of each site.
+        Eigen::MatrixXd wallAnswerPerMoment;
+        Eigen::MatrixXd slotCurrentsPerMoment;  // and its gap mouths' piece currents (RingSlotCorrection)
         // The sites' moments per harmonic (empty where the harmonic adds no reaction).
         std::vector<std::vector<std::complex<double>>> momentXPerHarmonic(complexFieldPerHarmonic.size());
         std::vector<std::vector<std::complex<double>>> momentYPerHarmonic(complexFieldPerHarmonic.size());
@@ -4435,21 +4598,72 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                                                        " overlap at (" + std::to_string(dipoleSites[site].x) + ", " + std::to_string(dipoleSites[site].y) + ") and (" +
                                                        std::to_string(dipoleSites[other].x) + ", " + std::to_string(dipoleSites[other].y) + ")");
                         }
-                        const auto [u, v] = kernel(siteDx, siteDy);
-                        siteCoupling(2 * site, 2 * other) += u;
-                        siteCoupling(2 * site, 2 * other + 1) += v;
-                        siteCoupling(2 * site + 1, 2 * other) += v;
-                        siteCoupling(2 * site + 1, 2 * other + 1) -= u;
+                        const auto k = dipole_kernel(dipoleSites[other].x, dipoleSites[other].y, dipoleSites[site].x, dipoleSites[site].y);
+                        siteCoupling(2 * site, 2 * other) += k[0];
+                        siteCoupling(2 * site, 2 * other + 1) += k[1];
+                        siteCoupling(2 * site + 1, 2 * other) += k[2];
+                        siteCoupling(2 * site + 1, 2 * other + 1) += k[3];
                     }
                     for (const auto& image : dipoleImages) {
                         if (dipoleSites[image.site].region != dipoleSites[site].region) {
                             continue;
                         }
-                        const auto k = image_kernel(image, dipoleSites[site].x - image.x, dipoleSites[site].y - image.y);
+                        const auto k = image_kernel(image, dipoleSites[site].x, dipoleSites[site].y);
                         siteCoupling(2 * site, 2 * image.site) += k[0];
                         siteCoupling(2 * site, 2 * image.site + 1) += k[1];
                         siteCoupling(2 * site + 1, 2 * image.site) += k[2];
                         siteCoupling(2 * site + 1, 2 * image.site + 1) += k[3];
+                    }
+                }
+                if (axisymmetricWindow) {
+                    // A round-post window's mesh images a turn in the plates only. The post face and the outer wall answer a
+                    // dipole with the same correction field that answers a ring (ABT #3603), here one column per unit moment:
+                    // the product of the modes each site reads and the modes each unit moment raises.
+                    std::vector<AxisymmetricWindow::PointBasis> basisPerSite;
+                    basisPerSite.reserve(numberSites);
+                    size_t modes = 0;
+                    for (const auto& site : dipoleSites) {
+                        basisPerSite.push_back(axisymmetricWindow->basis_at(site.x, site.y));
+                        modes = std::max(modes, basisPerSite.back().modes);
+                    }
+                    Eigen::MatrixXd read = Eigen::MatrixXd::Zero(2 * numberSites, 2 * modes);
+                    std::vector<std::array<AxisymmetricWindow::Correction, 2>> answerPerSite;
+                    answerPerSite.reserve(numberSites);
+                    size_t answeringModes = modes;
+                    for (const auto& site : dipoleSites) {
+                        auto radialMismatch = axisymmetricWindow->empty_mismatch();
+                        auto axialMismatch = axisymmetricWindow->empty_mismatch();
+                        axisymmetricWindow->add_unit_ring_dipoles(radialMismatch, axialMismatch, site.x, site.y);
+                        answerPerSite.push_back({axisymmetricWindow->solve(radialMismatch), axisymmetricWindow->solve(axialMismatch)});
+                        answeringModes = std::max({answeringModes, answerPerSite.back()[0].modes, answerPerSite.back()[1].modes});
+                    }
+                    wallAnswerPerMoment = Eigen::MatrixXd::Zero(2 * answeringModes, 2 * numberSites);
+                    for (size_t site = 0; site < numberSites; ++site) {
+                        const auto& basis = basisPerSite[site];
+                        for (size_t mode = 1; mode <= basis.modes; ++mode) {
+                            read(2 * site, 2 * mode - 2) = basis.radialP[mode];
+                            read(2 * site, 2 * mode - 1) = basis.radialQ[mode];
+                            read(2 * site + 1, 2 * mode - 2) = basis.axialP[mode];
+                            read(2 * site + 1, 2 * mode - 1) = basis.axialQ[mode];
+                        }
+                        for (size_t direction = 0; direction < 2; ++direction) {
+                            const auto& answer = answerPerSite[site][direction];
+                            for (size_t mode = 1; mode <= answer.modes; ++mode) {
+                                wallAnswerPerMoment(2 * mode - 2, 2 * site + direction) = answer.p[mode];
+                                wallAnswerPerMoment(2 * mode - 1, 2 * site + direction) = answer.q[mode];
+                            }
+                        }
+                    }
+                    siteCoupling.noalias() += read * wallAnswerPerMoment.topRows(2 * modes);
+                    if (ringSlotCorrection) {
+                        // Where a gap's mouth opens in the post or the outer wall, what the solid face's answer lacks.
+                        Eigen::MatrixXd pieceFieldPerSite(2 * numberSites, ringSlotCorrection->number_pieces());
+                        slotCurrentsPerMoment.resize(ringSlotCorrection->number_pieces(), 2 * numberSites);
+                        for (size_t site = 0; site < numberSites; ++site) {
+                            pieceFieldPerSite.middleRows(2 * site, 2) = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), basisPerSite[site], dipoleSites[site].x, dipoleSites[site].y);
+                            slotCurrentsPerMoment.middleCols(2 * site, 2) = ringSlotCorrection->currents_per_moment(dipoleSites[site].x, dipoleSites[site].y);
+                        }
+                        siteCoupling.noalias() += pieceFieldPerSite * slotCurrentsPerMoment;
                     }
                 }
             }
@@ -4513,23 +4727,47 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     }
                 }
             }
-            struct SiteTerm {
-                size_t site;
-                double u;
-                double v;
-            };
-            struct ImageTerm {
+            struct DipoleTerm {
                 size_t site;
                 std::array<double, 4> kernel;
             };
-            std::vector<SiteTerm> siteTerms;
-            std::vector<ImageTerm> imageTerms;
+            std::vector<DipoleTerm> dipoleTerms;
+            // The round-post window's cylinders (see siteCoupling): their answer to all the moments of a harmonic together,
+            // in phase and in quadrature.
+            std::vector<std::array<AxisymmetricWindow::Correction, 2>> wallAnswerPerHarmonic(axisymmetricWindow ? complexFieldPerHarmonic.size() : 0);
+            std::vector<Eigen::MatrixXd> slotCurrentsPerHarmonic(ringSlotCorrection ? complexFieldPerHarmonic.size() : 0);
+            if (axisymmetricWindow) {
+                for (size_t harmonicIndex : reactingHarmonics) {
+                    Eigen::MatrixXd moments(2 * numberSites, 2);  // in phase, in quadrature
+                    for (size_t site = 0; site < numberSites; ++site) {
+                        const auto& momentX = momentXPerHarmonic[harmonicIndex][site];
+                        const auto& momentY = momentYPerHarmonic[harmonicIndex][site];
+                        moments(2 * site, 0) = momentX.real();
+                        moments(2 * site, 1) = momentX.imag();
+                        moments(2 * site + 1, 0) = momentY.real();
+                        moments(2 * site + 1, 1) = momentY.imag();
+                    }
+                    const Eigen::MatrixXd answer = wallAnswerPerMoment * moments;
+                    if (ringSlotCorrection) {
+                        slotCurrentsPerHarmonic[harmonicIndex] = slotCurrentsPerMoment * moments;
+                    }
+                    for (size_t part = 0; part < 2; ++part) {
+                        auto& correction = wallAnswerPerHarmonic[harmonicIndex][part];
+                        correction.modes = static_cast<size_t>(answer.rows()) / 2;
+                        correction.p.assign(correction.modes + 1, 0.0);
+                        correction.q.assign(correction.modes + 1, 0.0);
+                        for (size_t mode = 1; mode <= correction.modes; ++mode) {
+                            correction.p[mode] = answer(2 * mode - 2, part);
+                            correction.q[mode] = answer(2 * mode - 1, part);
+                        }
+                    }
+                }
+            }
             for (size_t pointIndex = 0; pointIndex < referenceData.size(); ++pointIndex) {
                 const double pointX = referenceData[pointIndex].get_point()[0];
                 const double pointY = referenceData[pointIndex].get_point()[1];
                 const auto pointRegion = dipole_region_of(pointX, pointY);
-                siteTerms.clear();
-                imageTerms.clear();
+                dipoleTerms.clear();
                 for (size_t site = 0; site < numberSites; ++site) {
                     if (dipoleSites[site].region != pointRegion) {
                         continue;
@@ -4539,28 +4777,45 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     if (dx * dx + dy * dy < dipoleSites[site].radius * dipoleSites[site].radius) {
                         continue;  // inside the wire: its own field there is its skin model's
                     }
-                    const auto [u, v] = kernel(dx, dy);
-                    siteTerms.push_back({site, u, v});
+                    dipoleTerms.push_back({site, dipole_kernel(dipoleSites[site].x, dipoleSites[site].y, pointX, pointY)});
                 }
                 for (const auto& image : dipoleImages) {
                     if (dipoleSites[image.site].region != pointRegion) {
                         continue;
                     }
-                    imageTerms.push_back({image.site, image_kernel(image, pointX - image.x, pointY - image.y)});
+                    dipoleTerms.push_back({image.site, image_kernel(image, pointX, pointY)});
+                }
+                std::optional<AxisymmetricWindow::PointBasis> wallBasis;
+                Eigen::Matrix2Xd pieceFields;
+                if (axisymmetricWindow && axisymmetricWindow->contains(std::abs(pointX), pointY)) {
+                    wallBasis = axisymmetricWindow->basis_at(std::abs(pointX), pointY);
+                    if (ringSlotCorrection) {
+                        pieceFields = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), wallBasis.value(), std::abs(pointX), pointY);
+                    }
                 }
                 for (size_t harmonicIndex : reactingHarmonics) {
                     const auto& momentX = momentXPerHarmonic[harmonicIndex];
                     const auto& momentY = momentYPerHarmonic[harmonicIndex];
                     std::complex<double> reactionX = 0;
                     std::complex<double> reactionY = 0;
-                    for (const auto& term : siteTerms) {
-                        reactionX += term.u * momentX[term.site] + term.v * momentY[term.site];
-                        reactionY += term.v * momentX[term.site] - term.u * momentY[term.site];
-                    }
-                    for (const auto& term : imageTerms) {
+                    for (const auto& term : dipoleTerms) {
                         const auto& k = term.kernel;
                         reactionX += k[0] * momentX[term.site] + k[1] * momentY[term.site];
                         reactionY += k[2] * momentX[term.site] + k[3] * momentY[term.site];
+                    }
+                    if (wallBasis) {
+                        auto [inPhaseR, inPhaseZ] = AxisymmetricWindow::correction_field(wallAnswerPerHarmonic[harmonicIndex][0], wallBasis.value());
+                        auto [quadratureR, quadratureZ] = AxisymmetricWindow::correction_field(wallAnswerPerHarmonic[harmonicIndex][1], wallBasis.value());
+                        if (ringSlotCorrection) {
+                            const Eigen::Matrix2d slotField = pieceFields * slotCurrentsPerHarmonic[harmonicIndex];
+                            inPhaseR += slotField(0, 0);
+                            inPhaseZ += slotField(1, 0);
+                            quadratureR += slotField(0, 1);
+                            quadratureZ += slotField(1, 1);
+                        }
+                        const double side = pointX < 0 ? -1.0 : 1.0;
+                        reactionX += std::complex<double>(side * inPhaseR, side * quadratureR);
+                        reactionY += std::complex<double>(inPhaseZ, quadratureZ);
                     }
                     auto& inPhase = complexFieldPerHarmonic[harmonicIndex].get_mutable_data()[pointIndex];
                     auto& quadrature = quadratureComplexFieldPerHarmonic[harmonicIndex].get_mutable_data()[pointIndex];

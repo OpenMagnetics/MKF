@@ -1839,12 +1839,13 @@ std::complex<double> CoilMesher::slot_map(std::complex<double> t, bool atWindowC
     return A * (s + j * std::log((1.0 + j * s) / t));
 }
 
+std::complex<double> CoilMesher::slot_map_derivative(std::complex<double> t, bool atWindowCorner) {
+    const std::complex<double> A = -std::complex<double>(0, 1) / std::numbers::pi;
+    return atWindowCorner ? A * std::sqrt(t - 1.0) / t : A * std::sqrt(t - 1.0) * std::sqrt(t + 1.0) / t;
+}
+
 std::complex<double> CoilMesher::slot_map_inverse(std::complex<double> z, bool atWindowCorner, std::optional<std::complex<double>> start) {
     const std::complex<double> j(0, 1);
-    const std::complex<double> A = -j / std::numbers::pi;
-    auto derivative = [&](std::complex<double> t) {
-        return atWindowCorner ? A * std::sqrt(t - 1.0) / t : A * std::sqrt(t - 1.0) * std::sqrt(t + 1.0) / t;
-    };
     // Far from the mouth the two-corner map is z ~ (t / (j pi)) + j / 2 and the window-corner one grows like sqrt(t):
     // start on the imaginary axis at the matching size and take damped Newton steps that stay in the upper half plane.
     std::vector<std::complex<double>> starts = {
@@ -1858,7 +1859,7 @@ std::complex<double> CoilMesher::slot_map_inverse(std::complex<double> z, bool a
             t = std::complex<double>(t.real(), 0.5);
         }
         for (int iteration = 0; iteration < 300; ++iteration) {
-            const std::complex<double> step = (slot_map(t, atWindowCorner) - z) / derivative(t);
+            const std::complex<double> step = (slot_map(t, atWindowCorner) - z) / slot_map_derivative(t, atWindowCorner);
             double damping = 1;
             while ((t - damping * step).imag() <= 0 && damping > 1e-12) {
                 damping /= 2;
@@ -1980,6 +1981,30 @@ std::vector<double> CoilMesher::slot_correction_currents(const SlotMouth& mouth,
         currents[k] = change / (2 * std::numbers::pi);
     }
     return currents;
+}
+
+std::vector<std::array<double, 2>> CoilMesher::slot_correction_current_gradients(const SlotMouth& mouth, double x, double y) {
+    const double mapX = mouth.towardsWindow * (x - mouth.wallX) / mouth.width;
+    const double mapY = mouth.alongSlot * (y - mouth.cornerY) / mouth.width;
+    if (!(mapX > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Slot correction: a conductor at (" + std::to_string(x) + ", " + std::to_string(y) +
+                                    ") is not on the window side of the column face x = " + std::to_string(mouth.wallX));
+    }
+    const std::complex<double> t0 = slot_map_inverse(std::complex<double>(mapX, mapY), mouth.atWindowCorner);
+    const std::complex<double> perMap = 1.0 / slot_map_derivative(t0, mouth.atWindowCorner);
+    const std::array<std::complex<double>, 2> shifts{perMap * mouth.towardsWindow / mouth.width, perMap * std::complex<double>(0, mouth.alongSlot / mouth.width)};
+    std::vector<std::array<double, 2>> gradients(slotCorrectionPieces);
+    for (size_t k = 0; k < slotCorrectionPieces; ++k) {
+        // arg((b - t0) / (a - t0)) + arg((b - conj t0) / (a - conj t0)) moved by dt0.
+        const auto& a = mouth.boundaryT[k];
+        const auto& b = mouth.boundaryT[k + 1];
+        const std::complex<double> direct = 1.0 / (a - t0) - 1.0 / (b - t0);
+        const std::complex<double> mirrored = 1.0 / (a - std::conj(t0)) - 1.0 / (b - std::conj(t0));
+        for (size_t axis = 0; axis < 2; ++axis) {
+            gradients[k][axis] = (direct * shifts[axis] + mirrored * std::conj(shifts[axis])).imag() / (2 * std::numbers::pi);
+        }
+    }
+    return gradients;
 }
 
 std::vector<WindowWallSheet> CoilMesher::slot_correction_pieces(const SlotMouth& mouth) {

@@ -1,0 +1,110 @@
+{
+ "core": {
+  "functionalDescription": {
+   "type": "two-piece set",
+   "material": "N87",
+   "shape": "ETD 59/31/22",
+   "gapping": [
+    {
+     "type": "subtractive",
+     "length": 0.002,
+     "coordinates": [
+      0,
+      0,
+      0
+     ],
+     "area": 0.00036813379064306044,
+     "shape": "round",
+     "sectionDimensions": [
+      0.02165,
+      0.02165
+     ],
+     "distanceClosestNormalSurface": 0.02145,
+     "distanceClosestParallelSurface": 0.011525
+    },
+    {
+     "type": "residual",
+     "length": 5e-06,
+     "coordinates": [
+      0.026578753,
+      0,
+      0
+     ],
+     "area": 0.000183105,
+     "shape": "irregular",
+     "sectionDimensions": [
+      0.008457505773672056,
+      0.02165
+     ],
+     "distanceClosestNormalSurface": 0.02245,
+     "distanceClosestParallelSurface": 0.011525
+    },
+    {
+     "type": "residual",
+     "length": 5e-06,
+     "coordinates": [
+      -0.026578753,
+      0,
+      0
+     ],
+     "area": 0.000183105,
+     "shape": "irregular",
+     "sectionDimensions": [
+      0.008457505773672056,
+      0.02165
+     ],
+     "distanceClosestNormalSurface": 0.02245,
+     "distanceClosestParallelSurface": 0.011525
+    }
+   ],
+   "numberStacks": 1
+  }
+ },
+ "coil": {
+  "bobbin": {
+   "processedDescription": {
+    "wallThickness": 0.001400000000000002,
+    "columnThickness": 0.0008,
+    "columnWidth": 0.011625,
+    "columnDepth": 0.011625,
+    "columnShape": "round",
+    "windingWindows": [
+     {
+      "shape": "rectangular",
+      "width": 0.010724999999999998,
+      "height": 0.0421,
+      "coordinates": [
+       0.0169875,
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "functionalDescription": [
+   {
+    "name": "winding",
+    "numberTurns": 105,
+    "numberParallels": 1,
+    "isolationSide": "primary",
+    "wire": {
+     "type": "round",
+     "material": "copper",
+     "numberConductors": 1,
+     "conductingDiameter": {
+      "nominal": 0.0008
+     },
+     "outerDiameter": {
+      "nominal": 0.0012
+     },
+     "coating": {
+      "type": "insulated",
+      "numberLayers": 1,
+      "thickness": 0.0002
+     }
+    }
+   }
+  ]
+ }
+}

@@ -725,6 +725,57 @@ namespace TestWindingLossesFoil {
     //  - lumped path carried an illegal cross-section prefactor -> 0.0002 W.
     // Operating point 0 = the user's measured burst waveform, 1 = clean sine at
     // the same RMS.
+    TEST_CASE("Test_Winding_Losses_Round_Wire_Gapped_Round_Post_Vs_OMFEM", "[physical-model][winding-losses][round][axisymmetric]") {
+        // ABT #3603: FE 1 of "Analytical winding loss and inductance models for gapped inductors with Litz or solid wires"
+        // (GitHub MKF #51): 3 layers of 35 turns of 0.8 mm wire at 1.2 mm pitch, ETD 59, one 2 mm ground gap in the post.
+        // OMFEM, axisymmetric solid conductors, 1 A peak: R_ac/R_dc 93.4 / 289 / 580 at 50 / 173 / 600 kHz (the paper's own
+        // FEM agrees). With the turns' eddy reaction answered by the two plates only, MKF read 331 and 699 at the last two;
+        // with all four walls and ring dipoles it reads 273 and 541. OMFEM ran at mu_r 3000 and 5.8e7 S/m, MKF has N87 and
+        // its own copper.
+        settings.reset();
+        clear_databases();
+        auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3603_etd59_2mm_gap_105_round_turns.json");
+        std::ifstream file(path);
+        REQUIRE(file.is_open());
+        json magneticJson;
+        file >> magneticJson;
+        const auto magnetic = magnetic_autocomplete(OpenMagnetics::Magnetic(magneticJson));
+        REQUIRE(magnetic.get_coil().get_turns_description());
+        REQUIRE(magnetic.get_coil().get_turns_description()->size() == 105);
+        for (auto [frequency, omfemRatio] : std::vector<std::pair<double, double>>{{50000, 93.4}, {173000, 289}, {600000, 580}}) {
+            const auto operatingPoint = OpenMagnetics::Inputs::create_operating_point_with_sinusoidal_current_mask(frequency, 1e-3, 20, {}, {1.0});
+            WindingLossesTestHelpers::checkAcToDcRatio(frequency, WindingLosses().calculate_losses(magnetic, operatingPoint, 20), omfemRatio, 0.08);
+        }
+        settings.reset();
+    }
+
+    TEST_CASE("Test_Winding_Losses_One_Round_Turn_Along_A_Gapped_Round_Post_Vs_OMFEM", "[physical-model][winding-losses][round][axisymmetric]") {
+        // ABT #3603: one 0.71 mm turn 0.95 mm off the post of an ETD 24 with a 2 mm gap (y = 0 ... 2 mm): beside solid post,
+        // at the gap's corner and at its middle. The core, wire and current are those of
+        // Test_Winding_Losses_One_Turn_Round_Sinusoidal_Fringing. OMFEM, axisymmetric, mu_r 3000. MKF used to read
+        // 1.056 / 0.948 / 0.901 of it at 1 MHz: the ring's own mean field and the open mouth were missing, with opposite signs
+        // at the two ends.
+        auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "Test_Winding_Losses_One_Turn_Round_Sinusoidal_Fringing.json");
+        const auto mas = OpenMagneticsTesting::mas_loader(path);
+        settings.reset();
+        clear_databases();
+        const double radius = 5.2e-3;
+        for (auto [height, at300kHz, at1MHz] : std::vector<std::tuple<double, double, double>>{{-2e-3, 2.010, 3.487}, {0, 2.135, 3.730}, {1e-3, 2.082, 3.622}}) {
+            auto magnetic = mas.get_magnetic();
+            auto turns = magnetic.get_coil().get_turns_description().value();
+            REQUIRE(turns.size() == 1);
+            turns[0].set_coordinates(std::vector<double>{radius, height});
+            turns[0].set_length(2 * std::numbers::pi * radius);
+            magnetic.get_mutable_coil().set_turns_description(turns);
+            for (auto [frequency, omfemRatio] : std::vector<std::pair<double, double>>{{300000, at300kHz}, {1000000, at1MHz}}) {
+                INFO("turn at y = " << height);
+                const auto operatingPoint = OpenMagnetics::Inputs::create_operating_point_with_sinusoidal_current_mask(frequency, 1e-3, 22, {}, {1.0});
+                WindingLossesTestHelpers::checkAcToDcRatio(frequency, WindingLosses().calculate_losses(magnetic, operatingPoint, 22), omfemRatio, 0.03);
+            }
+        }
+        settings.reset();
+    }
+
     TEST_CASE("Test_Winding_Losses_Foil_IH_Transformer_Vs_OMFEM", "[physical-model][winding-losses][foil][smoke-test]") {
         // Alf 2026-11-15 (ABT #1800): pinned to 2D OMFEM R_ac/R_dc of the clean sine (operating point 1, 40 kHz, 25 C)
         // instead of the earlier Dowell band (1.2 < F_R < 3.0; Dowell is not ground truth). OMFEM a9e87fc omfem_mas, 2D

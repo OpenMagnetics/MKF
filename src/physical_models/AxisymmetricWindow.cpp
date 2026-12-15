@@ -224,6 +224,44 @@ std::pair<double, double> AxisymmetricWindow::ring_field(double current, double 
     return {fieldR, fieldZ};
 }
 
+std::array<double, 4> AxisymmetricWindow::ring_dipole_kernel(double rs, double zs, double r, double z) {
+    if (!(rs > 0) || !(r > 0)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: a ring dipole or a field point at r <= 0");
+    }
+    const double dz = z - zs;
+    const double sumSquared = (rs + r) * (rs + r) + dz * dz;
+    const double differenceSquared = (rs - r) * (rs - r) + dz * dz;
+    if (!(differenceSquared > 0)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: field point on a ring dipole");
+    }
+    const double m = 4 * rs * r / sumSquared;
+    const auto [K, E] = complete_elliptic_integrals(m);
+    const double derivativeK = (E * sumSquared / differenceSquared - K) / (2 * m);
+    const double derivativeE = (E - K) / (2 * m);
+    // ring_field: Hz = s (K + n E), Hr = s dz / r (p E - K), with n and p its two quotients. The 2 pi of the moment
+    // (I dz = -2 pi mR, I dr = 2 pi mZ) cancels the one of s.
+    const double s = 1 / std::sqrt(sumSquared);
+    const double n = (rs * rs - r * r - dz * dz) / differenceSquared;
+    const double p = (rs * rs + r * r + dz * dz) / differenceSquared;
+    const double axialShape = K + n * E;
+    const double radialShape = p * E - K;
+    // By the field point's height (minus the ring's).
+    const double relativeSumByZ = 2 * dz / sumSquared;
+    const double mByZ = -m * relativeSumByZ;
+    const double nByZ = -2 * dz * (1 + n) / differenceSquared;
+    const double pByZ = 2 * dz * (1 - p) / differenceSquared;
+    const double axialByZ = s * (-0.5 * relativeSumByZ * axialShape + (derivativeK + n * derivativeE) * mByZ + nByZ * E);
+    const double radialByZ = s / r * (radialShape + dz * (-0.5 * relativeSumByZ * radialShape + (p * derivativeE - derivativeK) * mByZ + pByZ * E));
+    // By the ring's radius.
+    const double relativeSumByR = 2 * (rs + r) / sumSquared;
+    const double mByR = 4 * r / sumSquared - m * relativeSumByR;
+    const double nByR = (2 * rs - n * 2 * (rs - r)) / differenceSquared;
+    const double pByR = (2 * rs - p * 2 * (rs - r)) / differenceSquared;
+    const double axialByR = s * (-0.5 * relativeSumByR * axialShape + (derivativeK + n * derivativeE) * mByR + nByR * E);
+    const double radialByR = s * dz / r * (-0.5 * relativeSumByR * radialShape + (p * derivativeE - derivativeK) * mByR + pByR * E);
+    return {radialByZ, radialByR, axialByZ, axialByR};
+}
+
 std::pair<double, double> AxisymmetricWindow::ring_field_with_plate_images(double current, double rs, double zs, double r, double z) const {
     double fieldR = 0;
     double fieldZ = 0;
@@ -236,6 +274,14 @@ std::pair<double, double> AxisymmetricWindow::ring_field_with_plate_images(doubl
         fieldZ += ringZ;
     }
     return {fieldR, fieldZ};
+}
+
+double AxisymmetricWindow::ring_own_mean_field(double current, double rs, double wireRadius) {
+    if (!(wireRadius > 0) || !(rs > wireRadius)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: a ring of radius " + std::to_string(rs) +
+                                   " m cannot carry a wire of radius " + std::to_string(wireRadius) + " m");
+    }
+    return current / (4 * std::numbers::pi * rs) * (std::log(8 * rs / wireRadius) - 0.75);
 }
 
 std::pair<double, double> AxisymmetricWindow::ring_minus_line_field(double current, double rs, double zs, double r, double z, double minimumDistance) {
@@ -307,6 +353,47 @@ void AxisymmetricWindow::add_ring(WallMismatch& mismatch, double current, double
         mismatch.outer[n] += weight * k * outerValue * cosine;
         // The modes decay as exp(-k d), d the ring's distance to the nearer cylinder: past 1e-17 of the largest, nothing.
         const double magnitude = k * std::max(postValue, outerValue);
+        largest = std::max(largest, magnitude);
+        if (magnitude < 1e-17 * largest) {
+            break;
+        }
+    }
+}
+
+void AxisymmetricWindow::add_unit_ring_dipoles(WallMismatch& radial, WallMismatch& axial, double rs, double zs) const {
+    if (!(rs > _a) || !(rs < _b)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: a dipole at r = " + std::to_string(rs) +
+                                   " outside the window (" + std::to_string(_a) + ", " + std::to_string(_b) + ")");
+    }
+    // add_ring's coefficients differentiated: d(r K1(kr))/dr = -k r K0(kr), d(r I1(kr))/dr = k r I0(kr), d cos/dz = -k sin.
+    // The mean I / B does not depend on the ring's position, so a dipole has none.
+    const double phase = std::numbers::pi / _height * (zs - _zBottom);
+    const double cosineStep = std::cos(phase);
+    const double sineStep = std::sin(phase);
+    double cosine = 1.0;
+    double sine = 0.0;
+    const double weight = 4 * std::numbers::pi * rs / _height;
+    const double postStep = std::exp(std::numbers::pi / _height * (_a - rs));
+    const double outerStep = std::exp(std::numbers::pi / _height * (rs - _b));
+    double postDecay = 1.0;
+    double outerDecay = 1.0;
+    double largest = 0;
+    for (size_t n = 1; n <= _modes; ++n) {
+        const double nextCosine = cosine * cosineStep - sine * sineStep;
+        sine = sine * cosineStep + cosine * sineStep;
+        cosine = nextCosine;
+        postDecay *= postStep;
+        outerDecay *= outerStep;
+        const double k = _k[n];
+        const auto [i0, i1] = scaled_i0_i1(k * rs);
+        const auto [k0, k1] = scaled_k0_k1(k * rs);
+        const double postScale = weight * k * k * _scaledI0Post[n] * postDecay;
+        const double outerScale = weight * k * k * _scaledK0Outer[n] * outerDecay;
+        radial.post[n] -= postScale * k1 * sine;
+        radial.outer[n] += outerScale * i1 * sine;
+        axial.post[n] += postScale * k0 * cosine;
+        axial.outer[n] += outerScale * i0 * cosine;
+        const double magnitude = std::max(postScale * k1, outerScale * i0);
         largest = std::max(largest, magnitude);
         if (magnitude < 1e-17 * largest) {
             break;

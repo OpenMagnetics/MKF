@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -48,6 +49,12 @@ public:
     static std::pair<double, double> ring_field(double current, double rs, double zs, double r, double z);
     // The same ring with its images in the two plates (planeImages reflections each way).
     std::pair<double, double> ring_field_with_plate_images(double current, double rs, double zs, double r, double z) const;
+    // H_z of a ring of round wire of this radius on itself, averaged over its volume (uniform current density, so every
+    // point of the section weighs by its radius): I / (4 pi rs) (ln(8 rs / wireRadius) - 3 / 4), the field behind a
+    // hoop's radial force I dL/drs / 2 with L = mu0 rs (ln(8 rs / wireRadius) - 7 / 4). A straight wire has none; H_r
+    // is zero by symmetry. The uniform field that drives the same eddy currents has - 13 / 12 in place of - 3 / 4 at low
+    // frequency and - 1 / 2 once the skin is thin, so this one value lies between the two limits.
+    static double ring_own_mean_field(double current, double rs, double wireRadius);
     // H of a ring minus that of MKF's planar line current through the same section point: the curvature part,
     // added to a planar rectangle's exact field for a flat conductor. The distance is held at minimumDistance or more.
     static std::pair<double, double> ring_minus_line_field(double current, double rs, double zs, double r, double z, double minimumDistance);
@@ -62,6 +69,13 @@ public:
     WallMismatch empty_mismatch() const;
     // A ring source and its plate images: its H_z on the cylinders is to be cancelled.
     void add_ring(WallMismatch& mismatch, double current, double rs, double zs) const;
+    // The field at (r, z) per unit moment of a round turn's induced dipole at (rs, zs), {Hr / mR, Hr / mZ, Hz / mR, Hz / mZ}:
+    // ring_field differentiated by the ring's position. Close by, or for a large ring, it is the planar dipole [[u, v], [v, -u]].
+    static std::array<double, 4> ring_dipole_kernel(double rs, double zs, double r, double z);
+    // A round turn's induced dipole (ABT #2267, #3603) and its plate images: their H_z on the cylinders is to be cancelled.
+    // Added per unit radial and per unit axial moment (ring_dipole_kernel's moments), which share their Bessel functions.
+    // The coefficients are add_ring's differentiated by the ring's position, with I dz = -2 pi mR and I dr = 2 pi mZ.
+    void add_unit_ring_dipoles(WallMismatch& radial, WallMismatch& axial, double rs, double zs) const;
     // A tangential H wanted on a band of a cylinder (a gap mouth, or the ferrite's share of the MMF).
     void add_wall_field(WallMismatch& mismatch, bool postFace, double zStart, double zEnd, double tangentialField) const;
 
