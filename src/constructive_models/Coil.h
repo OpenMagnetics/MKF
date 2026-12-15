@@ -2166,6 +2166,17 @@ class Coil : public MAS::Coil {
         bool is_real_winding_blocking_applied() const { return _realWindingBlockingApplied; }
         // Whether the next wind plans the connection leads under real winding geometry (see the member).
         void set_connection_lead_planning(bool value) { _connectionLeadPlanning = value; }
+        // ABT #3536: everything wind(proportionPerWinding, pattern, repetitions) reads of this coil and of the Settings, written
+        // out: two coils of one core and one set of inputs with equal keys wind alike, with the same refusal. The pattern is
+        // taken as the wind takes it, the windings wound together counted as one, so orders that only swap the halves of a
+        // pair share a key. Not in it: the core and the inputs, which the caller holds fixed, the members every wind
+        // starts by clearing, and the lookup caches.
+        std::string describe_wind_request(const std::vector<double>& proportionPerWinding, const std::vector<size_t>& pattern,
+                                          size_t repetitions) const;
+        // The same for a coil as it stands wound: the above and what its last wind left for whoever reads the layout (its
+        // leads, its ride, its losses). Two coils of one core with equal keys are the same wound coil.
+        std::string describe_wound_coil(const std::vector<double>& proportionPerWinding, const std::vector<size_t>& pattern,
+                                        size_t repetitions) const;
         bool get_connection_lead_planning() const { return _connectionLeadPlanning; }
         // ABT #624: every turn's copper inside the winding window (final wind verdict only).
         bool are_turns_inside_winding_window();
@@ -2531,7 +2542,8 @@ class Coil : public MAS::Coil {
         // row (the connection layout's own `needVertical` test), and no turn of a layer between them sits in that row.
         // ABT #2274 (Alf, 2026-11-15, PSPS E16 Primary 7_ending -> 8, "MKF: level step, no lane"): a link over other
         // layers was always a band route with a lane here, while it is drawn as this one step when the row is free.
-        bool is_one_radial_step(const std::vector<Turn>& turns, const std::vector<Layer>& layers, size_t from, size_t to);
+        bool is_one_radial_step(const std::vector<Turn>& turns, const std::vector<Layer>& layers, const std::vector<Wire>& wires,
+                                size_t from, size_t to);   // wires: get_wires()
         struct RadialStepClearance {
             size_t stepFrom = 0, stepTo = 0;   // the step's two stations (turn indices)
             size_t stepEnd = 0;                // the end whose layer holds the sibling
@@ -2871,8 +2883,11 @@ class Coil : public MAS::Coil {
          * cap of the turn's radius, its length plus the rides. Throws when the turn is unknown or was
          * charged no corner on a rectangular column.
          */
+        // `rideLevelsOfRoutes`, when given, keeps compute_ride_levels(routes) for a caller that asks several turns of the
+        // same routes: it is filled by the first turn that needs it.
         TerminalTurnPath terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
-                                            const std::vector<ConnectionRoute>& routes);
+                                            const std::vector<ConnectionRoute>& routes,
+                                            std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes = nullptr);
         /**
          * @brief ABT #1705 (Alf, 2026-10-11 / 2026-10-24; it replaces the face-bound refusal): every
          * terminal lead whose lane lies at or beyond its turn's half extent along the connection face

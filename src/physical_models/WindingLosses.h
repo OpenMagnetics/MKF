@@ -53,6 +53,9 @@ class WindingLosses
             std::optional<ParallelCurrentSplit> parallelCurrentSplit;
             const WindingLossesModelSet* modelSet;
             double temperature;
+            // The connection copper's lengths of the same magnetic, which no temperature changes: measured by the first
+            // calculate_losses on this field and read by the next ones (every step of a loss solve).
+            mutable std::optional<std::vector<std::vector<double>>> connectionLength = std::nullopt;
         };
 
         WindingLosses() {}
@@ -80,7 +83,8 @@ class WindingLosses
         // and its parallel current split are used as they are, whatever temperature they were
         // solved at.
         WindingLossesOutput calculate_losses(Magnetic magnetic, const WindingLossesField& field, double temperature);
-        static WindingLossesOutput combine_turn_losses(WindingLossesOutput windingLossesOutput, Coil coil);
+        static WindingLossesOutput combine_turn_losses(WindingLossesOutput windingLossesOutput, Coil coil,
+                                                       std::optional<std::vector<std::vector<double>>>* connectionLength = nullptr);
         static double get_total_winding_losses(std::vector<WindingLossesPerElement> windingLossesPerElement);
         static double get_total_winding_losses(WindingLossesPerElement windingLossesThisElement);
         static double calculate_effective_resistance_of_winding(Magnetic magnetic, size_t windingIndex, double frequency, double temperature);

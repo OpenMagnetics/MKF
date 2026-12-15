@@ -264,7 +264,8 @@ static std::vector<double> split_current_divider_per_harmonic(const ParallelCurr
     return divider;
 }
 
-WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicTolerance, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicTolerance, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit,
+    std::optional<std::vector<std::vector<double>>>* connectionLength) {
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
     }
@@ -409,8 +410,9 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     // perpendicular to the winding and outside the window field region. Reported on the
     // per-WINDING element (connections are not turns, and per-turn consumers map elements by turn
     // name); zero-length windings (ideal mode, or no connection routing) are left untouched.
-    auto connectionLengthPerWindingPerParallel =
-        WindingOhmicLosses::calculate_connection_length_per_winding_per_parallel(coil);
+    std::optional<std::vector<std::vector<double>>> ownConnectionLength;
+    const auto& connectionLengthPerWindingPerParallel =
+        WindingOhmicLosses::resolve_connection_length(coil, connectionLength ? *connectionLength : ownConnectionLength);
     std::map<std::pair<size_t, int64_t>, double> dividerPerParallel;
     // ABT #1314: a parallel's connection copper is in series with its strand: it carries the strand's split current.
     std::map<std::pair<size_t, int64_t>, size_t> turnPerParallel;

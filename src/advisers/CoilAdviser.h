@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <unordered_map>
 
 using namespace MAS;
 
@@ -142,6 +143,13 @@ class CoilAdviser : public WireAdviser {
         size_t _diagnosisRealWindingRefusals = 0;  // ranked coils the real winder refused (ABT #1699)
         std::string _diagnosisRealWindingRefusal;  // the first such refusal, as the real winder named it
         std::map<WindingRefusalReason, std::string> _lastWindingRefusals;  // refusals by rule, the first text of each (ABT #3536)
+        // ABT #3536: the coils one get_advised_coil call refused, by everything their verdict was computed from
+        // (Coil::describe_wind_request): the same coil comes back under other names -- the winding orders that only swap the
+        // halves of a pair, the insulation combinations that ask for the same wires, the retry beyond the wire limits -- and
+        // is answered from here. Cleared when the call starts, since the core and the inputs are its own.
+        struct UnrankableCoil { bool saturates; std::string reason; };
+        std::unordered_map<std::string, std::string> _refusedPlannedWinds;
+        std::unordered_map<std::string, UnrankableCoil> _unrankableCoils;
         size_t _diagnosisInsulationOutsideWindow = 0;  // wound coils whose insulation escapes the window (ABT #838)
         std::string _diagnosisInsulationOutsideWindowReason;  // the first such escape
         size_t _diagnosisTemperatureRejections = 0;  // wound coils the temperature gate rejected (ABT #1394)

@@ -83,6 +83,7 @@ MKF_MAS_OPTIONAL_MUTABLE(Coil, sections_description, std::optional<std::vector<M
 MKF_MAS_OPTIONAL_REF(Layer, section, std::optional<std::string>)
 MKF_MAS_OPTIONAL_REF(Turn, layer, std::optional<std::string>)
 MKF_MAS_OPTIONAL_REF(Turn, section, std::optional<std::string>)
+MKF_MAS_OPTIONAL_REF(Turn, dimensions, std::optional<std::vector<double>>)
 
 MKF_MAS_OPTIONAL_REF(FieldPoint, label, std::optional<std::string>)
 

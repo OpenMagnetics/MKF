@@ -108,7 +108,8 @@ WindingLossesPerElement combine_turn_losses_per_element(std::vector<WindingLosse
     return windingLossesThisElement;
 }
 
-WindingLossesOutput WindingLosses::combine_turn_losses(WindingLossesOutput windingLossesOutput, Coil coil) {
+WindingLossesOutput WindingLosses::combine_turn_losses(WindingLossesOutput windingLossesOutput, Coil coil,
+    std::optional<std::vector<std::vector<double>>>* connectionLength) {
     auto windingLossesPerTurn = windingLossesOutput.get_winding_losses_per_turn().value();
     auto layers = coil.get_layers_description_conduction();
 
@@ -146,7 +147,9 @@ WindingLossesOutput WindingLosses::combine_turn_losses(WindingLossesOutput windi
     // Connection copper (terminal leads, layer-to-layer links) is not a turn: the ohmic step books its DC loss on the
     // per-winding element (whose ohmic loss is the whole branch, turns plus connections) and the skin step books its AC
     // loss there as the per-winding skin element. The per-winding breakdown keeps both, so it sums to the total.
-    auto connectionLengthPerWindingPerParallel = WindingOhmicLosses::calculate_connection_length_per_winding_per_parallel(coil);
+    std::optional<std::vector<std::vector<double>>> ownConnectionLength;
+    const auto& connectionLengthPerWindingPerParallel =
+        WindingOhmicLosses::resolve_connection_length(coil, connectionLength ? *connectionLength : ownConnectionLength);
     std::optional<std::vector<WindingLossesPerElement>> incomingLossesPerWinding = windingLossesOutput.get_winding_losses_per_winding();
     std::vector<WindingLossesPerElement> windingLossesPerWinding;
     for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
@@ -466,19 +469,19 @@ WindingLossesOutput WindingLosses::calculate_losses(Magnetic magnetic, const Win
     SettingsGuard<double> harmonicGuard(settings,
         &Settings::get_winding_losses_harmonic_tolerance,
         &Settings::set_winding_losses_harmonic_tolerance, toleranceToUse);
-    auto windingLossesOutput = WindingOhmicLosses::calculate_ohmic_losses(magnetic.get_coil(), operatingPoint, temperature);
+    auto windingLossesOutput = WindingOhmicLosses::calculate_ohmic_losses(magnetic.get_coil(), operatingPoint, temperature, &field.connectionLength);
     windingLossesOutput = modelSet ?
-        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), std::nullopt, modelSet->skinModelPerWireType, parallelCurrentSplitPointer) :
-        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), _models.skinEffectModel, std::nullopt, parallelCurrentSplitPointer);
+        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), std::nullopt, modelSet->skinModelPerWireType, parallelCurrentSplitPointer, &field.connectionLength) :
+        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), _models.skinEffectModel, std::nullopt, parallelCurrentSplitPointer, &field.connectionLength);
     // ABT #1314: the split's redistribution loss over the DC split is AC copper loss: charged to the skin (AC) terms, ohmic stays DC.
     if (field.parallelCurrentSplit) {
-        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, field.parallelCurrentSplit.value(), temperature);
+        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, field.parallelCurrentSplit.value(), temperature, &field.connectionLength);
     }
 
     windingLossesOutput = modelSet ?
         WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, std::nullopt, modelSet->proximityModelPerWireType, parallelCurrentSplitPointer) :
         WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, _models.proximityEffectModel, std::nullopt, parallelCurrentSplitPointer);
-    windingLossesOutput = combine_turn_losses(windingLossesOutput, magnetic.get_coil());
+    windingLossesOutput = combine_turn_losses(windingLossesOutput, magnetic.get_coil(), &field.connectionLength);
 
     return windingLossesOutput;
 }

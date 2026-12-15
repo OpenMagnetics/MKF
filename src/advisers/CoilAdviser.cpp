@@ -631,7 +631,9 @@ namespace OpenMagnetics {
         // adviser's coil stage check calls it on every core it keeps, and the run kept every wound candidate's solve.
         LossSolveMemoScope lossSolveMemoScope(LossSolveMemoScope::Layer{});
         // ABT #3036: under a caller's WireAdviceMemoScope (the core adviser's coil stage check), the wire adviser's
-        // answers on this catalogue are kept for the next cores; alone this does nothing.
+        // answers on this catalogue are kept for the next cores. ABT #3536: alone they are kept for this call, whose
+        // patterns, insulation combinations and retry ask the same of the same sections again and again.
+        WireAdviceMemoScope wireAdviceMemo;
         WireAdviceMemoScope wireAdviceMemoScope(wires);
         // ABT #415: fresh diagnosis per call; composed into _lastNoResultsReason on an empty return.
         _diagnosisWireCandidates = 0;
@@ -644,6 +646,8 @@ namespace OpenMagnetics {
         _diagnosisRealWindingRefusals = 0;
         _diagnosisRealWindingRefusal.clear();
         _lastWindingRefusals.clear();
+        _refusedPlannedWinds.clear();
+        _unrankableCoils.clear();
         _diagnosisInsulationOutsideWindow = 0;
         _diagnosisInsulationOutsideWindowReason.clear();
         _diagnosisTemperatureRejections = 0;
@@ -1787,9 +1791,19 @@ namespace OpenMagnetics {
             std::string reason;
         };
         auto evaluate_ranking_losses = [&](Mas& woundMas) -> RankingLosses {
+            // A solve that ended without losses to rank by says the same of the same coil (_unrankableCoils).
+            const std::string solveKey = woundMas.get_magnetic().get_coil().describe_wound_coil(sectionProportions, pattern, repetitions);
+            if (const auto unrankable = _unrankableCoils.find(solveKey); unrankable != _unrankableCoils.end()) {
+                return {unrankable->second.saturates ? RankingLosses::Kind::REJECTED : RankingLosses::Kind::UNRANKED, 0, unrankable->second.reason};
+            }
             // The same evaluation the temperature gate (ABT #1394) makes, from one shared helper.
             std::vector<Outputs> lossesOutputs;
             auto evaluation = evaluate_wound_coil_losses(lossesFilter, woundMas, lossesOutputs);
+            // A reason that names the coil is its own.
+            if (evaluation.kind != WoundCoilLosses::Kind::EVALUATED &&
+                evaluation.reason.find(woundMas.get_mutable_magnetic().get_reference()) == std::string::npos) {
+                _unrankableCoils.emplace(solveKey, UnrankableCoil{evaluation.kind == WoundCoilLosses::Kind::SATURATES, evaluation.reason});
+            }
             if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
                 return {RankingLosses::Kind::RANKED, evaluation.losses, ""};
             }
@@ -1873,14 +1887,18 @@ namespace OpenMagnetics {
                 throw std::logic_error("CoilAdviser: pooled coil '" + reference + "' has no record of the proportions it was wound with");
             }
             candidateCoil.reset_insulation();
+            const std::string windKey = candidateCoil.describe_wind_request(woundProportions->second, pattern, repetitions);
+            if (const auto refused = _refusedPlannedWinds.find(windKey); refused != _refusedPlannedWinds.end()) {
+                return refused->second;   // its typed reason, if it had one, is in _lastWindingRefusals since the first time
+            }
             std::string realWinderRefusal;
             if (!windCandidate(candidateCoil, woundProportions->second, &realWinderRefusal)) {
-                if (!realWinderRefusal.empty()) {
-                    return realWinderRefusal;
-                }
-                return "with its connection leads planned it does not fit: " +
-                       (candidateCoil.get_last_fit_failure().empty() ? std::string("the winder returned no fitting layout")
-                                                                    : candidateCoil.get_last_fit_failure());
+                const std::string refusal = !realWinderRefusal.empty() ? realWinderRefusal
+                    : "with its connection leads planned it does not fit: " +
+                      (candidateCoil.get_last_fit_failure().empty() ? std::string("the winder returned no fitting layout")
+                                                                   : candidateCoil.get_last_fit_failure());
+                _refusedPlannedWinds.emplace(windKey, refusal);
+                return refusal;
             }
             if (auto refusal = woundCoilRefusal(candidate)) {
                 return "with its connection leads planned, " + refusal.value();

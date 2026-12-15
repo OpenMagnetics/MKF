@@ -133,11 +133,20 @@ std::vector<std::vector<double>> WindingOhmicLosses::calculate_connection_length
     return connectionLength;
 }
 
-std::vector<std::vector<double>> WindingOhmicLosses::calculate_connection_resistance_per_winding_per_parallel(Coil coil, double temperature) {
+const std::vector<std::vector<double>>& WindingOhmicLosses::resolve_connection_length(const Coil& coil, std::optional<std::vector<std::vector<double>>>& connectionLength) {
+    if (!connectionLength) {
+        connectionLength = calculate_connection_length_per_winding_per_parallel(coil);
+    }
+    return connectionLength.value();
+}
+
+std::vector<std::vector<double>> WindingOhmicLosses::calculate_connection_resistance_per_winding_per_parallel(Coil coil, double temperature,
+    std::optional<std::vector<std::vector<double>>>* connectionLengthOfCoil) {
     // DC resistance of the connection copper. The AC (skin) increment of the same lengths is added
     // by WindingSkinEffectLosses::calculate_skin_effect_losses from the SAME length source, so the
     // DC and AC stages can never disagree about what copper exists.
-    auto connectionLength = calculate_connection_length_per_winding_per_parallel(coil);
+    std::optional<std::vector<std::vector<double>>> ownConnectionLength;
+    const auto& connectionLength = resolve_connection_length(coil, connectionLengthOfCoil ? *connectionLengthOfCoil : ownConnectionLength);
     auto wirePerWinding = coil.get_wires();
     std::vector<std::vector<double>> connectionResistance;
     for (size_t windingIndex = 0; windingIndex < connectionLength.size(); ++windingIndex) {
@@ -379,7 +388,8 @@ std::vector<double> WindingOhmicLosses::calculate_dc_resistance_per_winding(Coil
     return dcResistancePerWinding;
 }
 
-WindingLossesOutput WindingOhmicLosses::calculate_ohmic_losses(Coil coil, OperatingPoint operatingPoint, double temperature) {
+WindingLossesOutput WindingOhmicLosses::calculate_ohmic_losses(Coil coil, OperatingPoint operatingPoint, double temperature,
+    std::optional<std::vector<std::vector<double>>>* connectionLength) {
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Missing turns description");
     }
@@ -455,7 +465,7 @@ WindingLossesOutput WindingOhmicLosses::calculate_ohmic_losses(Coil coil, Operat
 
     // Terminal/connection leads add series resistance to each parallel branch (zero in ideal mode):
     // each parallel's leads are in series with its own turns, then the branches combine in parallel.
-    auto connectionResistancePerWindingPerParallel = calculate_connection_resistance_per_winding_per_parallel(coil, temperature);
+    auto connectionResistancePerWindingPerParallel = calculate_connection_resistance_per_winding_per_parallel(coil, temperature, connectionLength);
     for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
         for (size_t parallelIndex = 0; parallelIndex < coil.get_number_parallels(windingIndex); ++parallelIndex) {
             seriesResistancePerWindingPerParallel[windingIndex][parallelIndex] += connectionResistancePerWindingPerParallel[windingIndex][parallelIndex];
@@ -544,7 +554,8 @@ WindingLossesOutput WindingOhmicLosses::calculate_ohmic_losses(Coil coil, Operat
     return result;
 }
 
-WindingLossesOutput WindingOhmicLosses::apply_parallel_current_split(Coil coil, WindingLossesOutput windingLossesOutput, const ParallelCurrentSplit& parallelCurrentSplit, double temperature) {
+WindingLossesOutput WindingOhmicLosses::apply_parallel_current_split(Coil coil, WindingLossesOutput windingLossesOutput, const ParallelCurrentSplit& parallelCurrentSplit, double temperature,
+    std::optional<std::vector<std::vector<double>>>* connectionLength) {
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Parallel current split losses: the coil has no turns description");
     }
@@ -564,7 +575,7 @@ WindingLossesOutput WindingOhmicLosses::apply_parallel_current_split(Coil coil, 
     }
     const size_t numberWindings = coil.get_functional_description().size();
     const size_t numberFrequencies = parallelCurrentSplit.frequencies.size();
-    auto connectionResistance = calculate_connection_resistance_per_winding_per_parallel(coil, temperature);
+    auto connectionResistance = calculate_connection_resistance_per_winding_per_parallel(coil, temperature, connectionLength);
 
     // Excess over the DC split of the mean square current of each turn's strand, per solved harmonic:
     // (|I_strand,h|^2 - (divider |I_winding,h|)^2) / 2 (peak phasors).

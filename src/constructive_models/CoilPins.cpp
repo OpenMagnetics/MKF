@@ -44,6 +44,7 @@
 #include "constructive_models/Core.h"
 #include "constructive_models/Insulation.h"
 #include "physical_models/WireBend.h"
+#include "support/MasAccess.h"
 #include "support/Settings.h"
 #include "support/Exceptions.h"
 #include "support/Utils.h"
@@ -1176,12 +1177,13 @@ double Coil::get_turn_ride_length(const Turn& turn, const ConnectionLayout& ride
 }
 
 TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
-                                          const std::vector<ConnectionRoute>& routes) {
-    if (!attachTurn.get_section()) {
+                                          const std::vector<ConnectionRoute>& routes,
+                                          std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes) {
+    if (!mas_access::section_ref(attachTurn)) {
         throw CoilException(ErrorCode::COIL_WINDING_ERROR,
             "The turn '" + attachTurn.get_name() + "' of " + terminal_route_label(route) + " has no section, so its frame is unknown.");
     }
-    const auto frame = get_wound_column_frame_for_section(attachTurn.get_section().value());
+    const auto frame = get_wound_column_frame_for_section(mas_access::section_ref(attachTurn).value());
     const double turnX = std::abs(attachTurn.get_coordinates()[0]);
     const double radius = frame.axisX == 0 ? turnX : std::abs(turnX - frame.axisX);
     TerminalTurnPath path;
@@ -1230,7 +1232,15 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
     }
     // The dragback rides lengthen both lateral faces (MVB++ appendRectWrap: 2 ride0 + 2 rideBack0).
     ConnectionLayout rides;
-    rides.rideLevels = compute_ride_levels(routes);
+    if (!rideLevelsOfRoutes) {
+        rides.rideLevels = compute_ride_levels(routes);
+    }
+    else {
+        if (!*rideLevelsOfRoutes) {
+            *rideLevelsOfRoutes = compute_ride_levels(routes);
+        }
+        rides.rideLevels = rideLevelsOfRoutes->value();
+    }
     const double rideLength = get_turn_ride_length(attachTurn, rides);
     std::optional<double> length;
     if (frame.shape == ColumnShape::OBLONG) {
@@ -1997,8 +2007,16 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
         // another winding they start at its edge, as every lead (Alf, 2026-11-08). The floor of a leg whose other leg is on
         // ITS half (a pin's, spec section 12, or a pot core's fold) is 0: their U does not straddle the crossing.
         // In u, outwards from the crossing; 0 for every other lead.
+        std::vector<std::optional<bool>> oneTurnLegs(routes.size());
+        auto is_one_turn_leg = [&](size_t index) {
+            auto& leg = oneTurnLegs[index];
+            if (!leg) {
+                leg = one_turn_leg(routes, index);
+            }
+            return leg.value();
+        };
         auto one_turn_floor = [&](size_t index, bool tangential) {
-            if (!realWinding || !one_turn_leg(routes, index)) {
+            if (!realWinding || !is_one_turn_leg(index)) {
                 return 0.0;
             }
             for (size_t other = 0; other < routes.size(); ++other) {
