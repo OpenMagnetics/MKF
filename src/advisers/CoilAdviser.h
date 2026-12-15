@@ -116,6 +116,11 @@ class CoilAdviser : public WireAdviser {
         // parallels (the four configurations every search used to run), and every coil found that
         // way comes back marked INVALID with the limit it breaks, never as a valid design.
         bool _relaxedWireLimits = false;
+        // ABT #3668 (Alf, 2026-12-15): whether get_advised_coil searches beyond the wire limits itself when no coil fits
+        // within them. MagneticAdviser turns it off and asks again, with it on, only once every core has failed to wind
+        // validly; _retryBeyondWireLimitsDeferred says the last call skipped it.
+        bool _retryBeyondWireLimits = true;
+        bool _retryBeyondWireLimitsDeferred = false;
         // ABT #1110: Settings' preferred wire standard wins; with no preference the coil
         // adviser keeps its built-in one (Defaults::commonWireStandard, a preference that
         // falls back to every standard when the catalog has none of it, see get_advised_coil).
@@ -266,6 +271,12 @@ class CoilAdviser : public WireAdviser {
         }
         void set_allow_insulated_wire(bool value) {
             _allowInsulatedWire = value;
+        }
+        void set_retry_beyond_wire_limits(bool value) {
+            _retryBeyondWireLimits = value;
+        }
+        bool was_retry_beyond_wire_limits_deferred() const {
+            return _retryBeyondWireLimitsDeferred;
         }
         void set_wire_constraints(const AdviserConstraints& constraints) {
             _wireConstraints = constraints;

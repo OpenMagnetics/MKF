@@ -649,6 +649,7 @@ namespace OpenMagnetics {
         _refusedPlannedWinds.clear();
         _unrankableCoils.clear();
         _rankedCoilLosses.clear();
+        _retryBeyondWireLimitsDeferred = false;
         _diagnosisInsulationOutsideWindow = 0;
         _diagnosisInsulationOutsideWindowReason.clear();
         _diagnosisTemperatureRejections = 0;
@@ -903,7 +904,11 @@ namespace OpenMagnetics {
             ~RelaxedWireLimitsGuard() { flag = false; }
         };
         bool searchedBeyondWireLimits = false;
-        if (masesWithCoil.empty()) {
+        if (masesWithCoil.empty() && !_retryBeyondWireLimits) {
+            logEntry("No coil fits within the wire limits; the search beyond them waits until no core winds validly", "CoilAdviser", 2);
+            _retryBeyondWireLimitsDeferred = true;
+        }
+        else if (masesWithCoil.empty()) {
             // No coil fits this core within the wire limits. Search again beyond them, so the caller
             // still learns what the core would need, and mark every such coil INVALID with the limit
             // it breaks: they rank below any valid design and MagneticAdviser only falls back to

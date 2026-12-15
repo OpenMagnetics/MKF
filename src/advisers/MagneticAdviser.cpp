@@ -1006,6 +1006,79 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
         }
         deferredInvalidCoilsPerCore.clear();
     };
+    // ABT #3668 (Alf, 2026-12-15): the coil adviser's search beyond the wire limits (its INVALID retry) runs only once
+    // every core has failed to wind validly. The cores on which no coil fit within the limits are kept, in the order
+    // they were evaluated, and asked again with the retry on where the INVALID fallbacks are taken.
+    coilAdviser.set_retry_beyond_wire_limits(false);
+    struct CoreDeferredBeyondWireLimits {
+        Mas mas;
+        std::string coreName;
+        double numberCoils;
+    };
+    std::vector<CoreDeferredBeyondWireLimits> coresDeferredBeyondWireLimits;
+    auto defer_core_beyond_wire_limits = [&](const Mas& masWithCore, const std::string& coreName, double numberCoils,
+                                             const std::optional<std::vector<Mas>>& advisedCoils) {
+        if (advisedCoils && advisedCoils->empty() && coilAdviser.was_retry_beyond_wire_limits_deferred()) {
+            coresDeferredBeyondWireLimits.push_back({masWithCore, coreName, numberCoils});
+        }
+    };
+    auto search_deferred_cores_beyond_wire_limits = [&]() {
+        if (coresDeferredBeyondWireLimits.empty()) {
+            return;
+        }
+        auto deferredCores = std::move(coresDeferredBeyondWireLimits);
+        coresDeferredBeyondWireLimits.clear();
+        coilAdviser.set_retry_beyond_wire_limits(true);
+        for (auto& deferred : deferredCores) {
+            if (globalCapReached) {
+                break;
+            }
+            logEntry("core: " + deferred.coreName + " (beyond the wire limits: no core wound validly)", "MagneticAdviser", 2);
+            // This core's winding refusals were recorded when it was first asked.
+            const size_t refusalsBefore = _windingRefusals.size();
+            auto advisedCoils = advise_coils_or_refuse(deferred.mas, deferred.coreName, deferred.numberCoils);
+            if (advisedCoils && advisedCoils->empty()) {
+                _windingRefusals.resize(refusalsBefore);
+            }
+            if (!advisedCoils) {
+                continue;
+            }
+            for (const auto& rejection : coilAdviser.get_last_temperature_rejections()) {
+                _failedCandidates.push_back(rejection);
+            }
+            for (const auto& rejection : coilAdviser.get_last_insulation_class_rejections()) {
+                _insulationClassRejections.push_back(rejection);
+            }
+            std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
+            bool coreAccepted = false;
+            size_t processedCoils = 0;
+            defer_invalid_coils(advisedCoils.value());
+            for (auto& masWithCoil : advisedCoils.value()) {
+                if (coil_failed_validity_filters(masWithCoil)) {
+                    continue;
+                }
+                auto outcome = process_wound_candidate(
+                    masWithCoil, magneticSimulator, settings, previousCoilIncludeAdditionalCoordinates,
+                    perCoreCoilCap, globalCandidateCap, usedNumberSectionsAndMargin, masData, processedCoils, _failedCandidates, _insulationClassRejections);
+                if (outcome != WoundCandidateOutcome::Skipped) {
+                    coreAccepted = true;
+                }
+                if (outcome == WoundCandidateOutcome::GlobalCapHit) {
+                    logEntry("Reached globalCandidateCap (" + std::to_string(globalCandidateCap) + ")", "MagneticAdviser", 2);
+                    globalCapReached = true;
+                    break;
+                }
+                if (outcome == WoundCandidateOutcome::PerCoreCapHit) {
+                    break;
+                }
+            }
+            if (coreAccepted) {
+                logEntry("Core wound!", "MagneticAdviser", 2);
+                coresWound++;
+            }
+        }
+        coilAdviser.set_retry_beyond_wire_limits(false);
+    };
     while (coresWound < expectedWoundCores && requestedCores - coresWithoutCoil < mostRequestedCores &&
            evaluatedCores.size() - coresWithoutCoil < maxEvaluatedCores && !globalCapReached) {
         requestedCores += 20;  // Linear growth instead of exponential
@@ -1047,6 +1120,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             logEntry("Getting coil", "MagneticAdviser", 2);
             std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
             auto advisedCoils = advise_coils_or_refuse(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+            defer_core_beyond_wire_limits(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())), advisedCoils);
             if (settings.get_coil_use_real_winding_geometry() && (!advisedCoils || advisedCoils->empty())) {
                 coresWithoutCoil++;
             }
@@ -1115,6 +1189,9 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                  "MagneticAdviser", 2);
     }
     // With toroids to drop, the retry below gets its chance before settling for INVALID designs.
+    if (masData.empty() && !retryWithoutToroids) {
+        search_deferred_cores_beyond_wire_limits();
+    }
     if (masData.empty() && !retryWithoutToroids) {
         add_deferred_invalid_coils();
     }
@@ -1187,6 +1264,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                 logEntry("Getting coil", "MagneticAdviser", 2);
                 std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
                 auto advisedCoils = advise_coils_or_refuse(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+                defer_core_beyond_wire_limits(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())), advisedCoils);
                 if (settings.get_coil_use_real_winding_geometry() && (!advisedCoils || advisedCoils->empty())) {
                     coresWithoutCoil++;
                 }
@@ -1242,6 +1320,9 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             }
         }
         
+        if (masData.empty()) {
+            search_deferred_cores_beyond_wire_limits();
+        }
         if (masData.empty()) {
             add_deferred_invalid_coils();
         }
