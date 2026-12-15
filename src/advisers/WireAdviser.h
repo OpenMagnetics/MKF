@@ -59,6 +59,11 @@ class WireAdviceMemoScope {
         size_t _previousCatalogue = 0;
 };
 
+// ABT #3668: the real winder's verdicts on whether a wire packs a section alone (MagneticFilterAreaWithParallels' probe
+// coil), by every input the probe is wound from, kept by the open WireAdviceMemoScope; nullptr when none is open. The
+// same probe comes back for every winding order, insulation combination and the retry beyond the wire limits.
+std::unordered_map<std::string, std::pair<bool, std::string>>* real_winding_packing_verdicts();
+
 /**
  * @class WireAdviser
  * @brief Recommends optimal wire types and configurations for magnetic windings.

@@ -648,6 +648,7 @@ namespace OpenMagnetics {
         _lastWindingRefusals.clear();
         _refusedPlannedWinds.clear();
         _unrankableCoils.clear();
+        _rankedCoilLosses.clear();
         _diagnosisInsulationOutsideWindow = 0;
         _diagnosisInsulationOutsideWindowReason.clear();
         _diagnosisTemperatureRejections = 0;
@@ -1796,6 +1797,9 @@ namespace OpenMagnetics {
             if (const auto unrankable = _unrankableCoils.find(solveKey); unrankable != _unrankableCoils.end()) {
                 return {unrankable->second.saturates ? RankingLosses::Kind::REJECTED : RankingLosses::Kind::UNRANKED, 0, unrankable->second.reason};
             }
+            if (const auto ranked = _rankedCoilLosses.find(solveKey); ranked != _rankedCoilLosses.end()) {
+                return {RankingLosses::Kind::RANKED, ranked->second, ""};
+            }
             // The same evaluation the temperature gate (ABT #1394) makes, from one shared helper.
             std::vector<Outputs> lossesOutputs;
             auto evaluation = evaluate_wound_coil_losses(lossesFilter, woundMas, lossesOutputs);
@@ -1805,6 +1809,7 @@ namespace OpenMagnetics {
                 _unrankableCoils.emplace(solveKey, UnrankableCoil{evaluation.kind == WoundCoilLosses::Kind::SATURATES, evaluation.reason});
             }
             if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
+                _rankedCoilLosses.emplace(solveKey, evaluation.losses);
                 return {RankingLosses::Kind::RANKED, evaluation.losses, ""};
             }
             if (evaluation.kind == WoundCoilLosses::Kind::SATURATES) {

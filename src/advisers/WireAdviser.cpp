@@ -34,12 +34,17 @@ namespace {
         const std::vector<Wire>* registeredWires = nullptr;
         size_t registeredCatalogue = 0;
         std::unordered_map<std::string, WireAdviceMemoEntry> entries;
+        std::unordered_map<std::string, std::pair<bool, std::string>> realWindingPackingVerdicts;
     };
     thread_local std::unique_ptr<WireAdviceMemo> activeWireAdviceMemo;
 
     std::string exact_double_key(double value) {
         return std::to_string(std::bit_cast<uint64_t>(value));
     }
+}
+
+std::unordered_map<std::string, std::pair<bool, std::string>>* real_winding_packing_verdicts() {
+    return activeWireAdviceMemo ? &activeWireAdviceMemo->realWindingPackingVerdicts : nullptr;
 }
 
 WireAdviceMemoScope::WireAdviceMemoScope() {

@@ -150,6 +150,9 @@ class CoilAdviser : public WireAdviser {
         struct UnrankableCoil { bool saturates; std::string reason; };
         std::unordered_map<std::string, std::string> _refusedPlannedWinds;
         std::unordered_map<std::string, UnrankableCoil> _unrankableCoils;
+        // ABT #3668: and the losses of the coils it ranked, by the wound coil (Coil::describe_wound_coil): the walk winds the
+        // same coil again under those other names, and each pool it lands in asked the same loss solve again.
+        std::unordered_map<std::string, double> _rankedCoilLosses;
         size_t _diagnosisInsulationOutsideWindow = 0;  // wound coils whose insulation escapes the window (ABT #838)
         std::string _diagnosisInsulationOutsideWindowReason;  // the first such escape
         size_t _diagnosisTemperatureRejections = 0;  // wound coils the temperature gate rejected (ABT #1394)
