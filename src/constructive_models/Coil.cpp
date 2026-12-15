@@ -6957,6 +6957,15 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 }
                                 end = dragback ? 0.5 * (ridePlacement.alongFace[k]->first + ridePlacement.alongFace[k]->second)
                                                : (r.axialLead ? sheet_end_of(k) : exitSlots[k].value());
+                                // ABT #3536: the returns stand one widest lane apart along the face (placement.alongFace), so many
+                                // parallels beside a thick wire can run out past their turn's corner, where the turn is not.
+                                if (dragback && std::abs(end) > straight + turnPath.cornerRadius) {
+                                    std::ostringstream out;
+                                    out << std::setprecision(6) << "Real winding: the return '" << r.fromTurn << "' -> '" << r.toTurn << "' stands at x = "
+                                        << end * 1e3 << " mm along the connection face, past the end of its turn's corner (" << (straight + turnPath.cornerRadius) * 1e3
+                                        << " mm): the returns do not fit side by side on the face";
+                                    throw CoilException(ErrorCode::COIL_WINDING_ERROR, out.str());
+                                }
                                 if (r.rowEndX) {
                                     rowEndOf = k;
                                 }
@@ -18578,6 +18587,14 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             result = false;
         }
     }
+    // ABT #3536: the verdict above is the ideal wind's. A re-wind with one station more per layer can leave a section no room
+    // at all, and the coil then holds no layers or no turns: it is not wound, however well the first wind fitted.
+    if (result && (!mas_access::layers_description_ref(*this) || !mas_access::turns_description_ref(*this))) {
+        result = false;
+        if (_lastFitFailure.empty()) {
+            _lastFitFailure = "real winding: with one closing station per layer the turns have no room in the winding window";
+        }
+    }
     if (result) {
         // Multi-column winding: groups were wound in the +x window-local frame;
         // mirror the ones whose winding window sits on the negative-x side into
@@ -25395,9 +25412,6 @@ std::pair<uint64_t, std::vector<double>> Coil::get_section_parallels_proportions
         return get_parallels_proportions(section, numberSections, get_number_turns(windingIndex), numberParallels, remaining,
                                          windByConsecutiveTurns, wholeWinding, 1, std::nullopt, wireGroups);
     };
-    if (wireGroups.empty()) {
-        return equal_split(sectionIndex, remainingParallelsProportion);
-    }
     std::vector<std::vector<double>> shares;   // of every section
     auto remaining = wholeWinding;
     for (size_t section = 0; section < numberSections; ++section) {

@@ -1158,9 +1158,11 @@ double Coil::terminal_lane_along(const TerminalTurnPath& path, double laneX) {
             std::to_string((path.faceHalfStraight + path.cornerRadius) * 1e3) + " mm from the crossing.");
     }
     // Path length from the crossing: the face straight, then the arc beyond it (a round turn is all arc).
+    // At the arc's end, (half + radius) - half can round to just over the radius (ABT #3536): the reach is checked above, so
+    // the sine is 1 there.
     const double along = reach <= path.faceHalfStraight
                              ? reach
-                             : path.faceHalfStraight + path.cornerRadius * std::asin((reach - path.faceHalfStraight) / path.cornerRadius);
+                             : path.faceHalfStraight + path.cornerRadius * std::asin(std::min(1.0, (reach - path.faceHalfStraight) / path.cornerRadius));
     return x < 0 ? -along : along;
 }
 

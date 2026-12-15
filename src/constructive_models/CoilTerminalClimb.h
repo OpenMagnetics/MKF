@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "support/Exceptions.h"
+
 namespace OpenMagnetics::terminal_climb {
 
 struct V {
@@ -170,8 +172,8 @@ struct Climb {
 // The terminal corner of a lead whose run reaches its lane at `rowY` and whose axial stub climbs from the row to
 // the turn at the lane, as MVB++ builds it at the default roll. entrance: lead then helix (travel), exit: helix then
 // lead. runLength: the radial run's length (its usable part is what lies beyond its far corner's mitre, as
-// TerminalFillet's legInfo). wireRadius: the radius TerminalFillet is given for that mitre. Throws when no fillet
-// of radius >= bend exists (the build would throw too).
+// TerminalFillet's legInfo). wireRadius: the radius TerminalFillet is given for that mitre. Throws COIL_WINDING_ERROR when
+// no fillet of radius >= bend exists (the build would throw too).
 inline Climb plan(bool entrance, const Helix& helix, double laneX, double rowY, double runLength, double bend,
                   double wireRadius, const std::string& who) {
     constexpr double pi = std::numbers::pi;
@@ -260,7 +262,9 @@ inline Climb plan(bool entrance, const Helix& helix, double laneX, double rowY, 
             return out;
         }
     }
-    throw std::logic_error("terminal_climb: no terminal fillet of radius >= " + std::to_string(bend * 1e3) + " mm fits the corner of " + who);
+    // A coil that cannot be built, not an error of the plan: the advisers pass over the coil (ABT #3536).
+    throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                        "terminal_climb: no terminal fillet of radius >= " + std::to_string(bend * 1e3) + " mm fits the corner of " + who);
 }
 
 // How far beyond its lane (along the face, towards `outwards` = -1 lower x / +1 higher x) a LEVEL lead of coated

@@ -14,6 +14,7 @@
 // waypoints, plannedBendRadius, rampLength), independently of terminal_exit_slots.
 #include "constructive_models/Coil.h"
 #include "constructive_models/CoilLanePlanJudge.h"
+#include "constructive_models/CoilTerminalClimb.h"
 #include "constructive_models/Core.h"
 #include "constructive_models/Magnetic.h"
 #include "support/Settings.h"
@@ -2452,12 +2453,47 @@ TEST_CASE("A terminal ramp off an IRREGULAR column is planned on the turn MKF wo
     settings.reset();
 }
 
+// ABT #3536: at the end of a turn's corner, (half + radius) - half rounds to just over the radius for some sizes, and the arc
+// sine gave NaN, which the row-end judge then searched without end (an adviser candidate on an E 30/11).
+TEST_CASE("A lane at the end of its turn's corner stands a quarter turn along it", "[terminal-lanes][abt3536-leads]") {
+    size_t roundedOver = 0;
+    for (int half = 1; half <= 100; ++half) {
+        OpenMagnetics::TerminalTurnPath path;
+        path.shape = MAS::ColumnShape::RECTANGULAR;
+        path.length = 0.05;
+        path.faceHalfStraight = half * 1.1e-4;
+        path.cornerRadius = 1.4e-3;
+        path.laneBound = path.faceHalfStraight + path.cornerRadius;
+        const double end = path.faceHalfStraight + path.cornerRadius;
+        roundedOver += (end - path.faceHalfStraight) / path.cornerRadius > 1;
+        const double quarter = path.faceHalfStraight + path.cornerRadius * std::numbers::pi / 2;
+        INFO("face half " << path.faceHalfStraight * 1e3 << " mm");
+        CHECK(OpenMagnetics::Coil::terminal_lane_along(path, end) == Catch::Approx(quarter).epsilon(1e-6));
+        CHECK(OpenMagnetics::Coil::terminal_lane_along(path, -end) == Catch::Approx(-quarter).epsilon(1e-6));
+    }
+    CHECK(roundedOver > 0);   // the premise
+}
+
+// ABT #3536: a corner no bend of the wire's radius fits is a coil that cannot be built. It was thrown as an internal error,
+// which ended a Magnetic Adviser run instead of passing over the coil.
+TEST_CASE("A terminal corner that no bend fits is a winding error", "[terminal-lanes][abt3536-leads]") {
+    OpenMagnetics::terminal_climb::Helix helix{5e-3, 0.0, 1e-4, 1};
+    try {
+        OpenMagnetics::terminal_climb::plan(false, helix, 0.0, 5e-4, 1e-3, 4e-3, 2e-4, "a lead");   // a 4 mm bend on a 1 mm run
+        FAIL("The corner was planned");
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& e) {
+        CHECK(e.code() == OpenMagnetics::ErrorCode::COIL_WINDING_ERROR);
+    }
+}
+
 // ABT #3536. A candidate the coil adviser winds again with its leads planned for Alf's centre-tapped design (E 25.4/6, three
 // stacks: Primary 14 turns x 2 parallels, the two secondary halves 1 turn x 4 parallels, wound together). A one-turn
 // conductor's two leads can stand past the straight of the face, on lanes the plan marks tangential
 // (ConnectionRoute::laneTangential). The judge of a lead's row end refused to model such a neighbour and threw an untyped
-// error that ended the adviser run; the neighbour's run is the plane at its lane, as every lead's.
-TEST_CASE("The row-end judge models a neighbour lead on a tangential lane (E 25.4/6, one-turn secondary halves)",
+// error that ended the adviser run; the neighbour's run is the plane at its lane, as every lead's. Since the winder gives the
+// leads the room they need, none of this coil's stands there, and it comes out clean; the next case holds one that does.
+TEST_CASE("A centre-tapped candidate with one-turn secondaries comes out with every lead clear (E 25.4/6)",
           "[lead-exit][constructive-model][coil][abt3536-leads]") {
     auto& settings = Settings::GetInstance();
     settings.reset();
@@ -2473,17 +2509,41 @@ TEST_CASE("The row-end judge models a neighbour lead on a tangential lane (E 25.
     bool fits = false;
     REQUIRE_NOTHROW(fits = coil.wind(proportions, pattern, fixture["repetitions"].get<size_t>()));
     CHECK(fits);
-    size_t terminals = 0, tangential = 0, rowEnds = 0;
+    size_t terminals = 0;
     for (const auto& route : coil.get_connection_layout().routes) {
         if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) continue;
         ++terminals;
         CAPTURE(route.winding, route.parallel);
         CHECK(route.exitSlot.has_value());
         CHECK(route.findings.empty());
+    }
+    CHECK(terminals == 20);
+    settings.reset();
+}
+
+// ABT #3536: the judge above on a design whose leads do stand past the straight of the face (Alf, 2026-12-14: the E 65 design
+// instead of the E 25.4/6 one). It threw while this coil was wound.
+TEST_CASE("The row-end judge models a neighbour lead on a tangential lane (E 65)",
+          "[lead-exit][constructive-model][coil][abt3536-leads]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3279_llc600_E65_FS40.json");
+    auto magneticJson = fixture.contains("mas") ? fixture["mas"]["magnetic"] : fixture["magnetic"];
+    for (const auto* wound : {"turnsDescription", "layersDescription", "sectionsDescription", "groupsDescription"}) {
+        magneticJson["coil"].erase(wound);   // the same design, wound anew with its leads planned
+    }
+    OpenMagnetics::Magnetic magnetic;
+    REQUIRE_NOTHROW(magnetic = autocomplete(magneticJson));
+    auto coil = magnetic.get_coil();
+    REQUIRE(coil.get_turns_description());
+    size_t tangential = 0, rowEnds = 0;
+    for (const auto& route : coil.get_connection_layout().routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) continue;
         if (route.laneTangential.value_or(false)) ++tangential;
         if (route.rowEndX) ++rowEnds;
     }
-    CHECK(terminals == 20);
     // The premise: there are both tangential lanes and row ends to judge against them.
     CHECK(tangential > 0);
     CHECK(rowEnds > 0);

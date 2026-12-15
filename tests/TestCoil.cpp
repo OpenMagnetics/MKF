@@ -18773,7 +18773,7 @@ TEST_CASE("A centre-tap candidate's halves wound together form one band with the
 // ABT #3536: the magnetic adviser's own candidates for Alf's centre-tap design (custom_magnetic (50)), captured as the
 // coil adviser wound them: the halves of the secondary are wound together.
 namespace {
-OpenMagnetics::Coil wind_captured_centre_tap_candidate(const std::string& fixtureName) {
+OpenMagnetics::Coil wind_captured_centre_tap_candidate(const std::string& fixtureName, bool leadsPlanned = true) {
     std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
     REQUIRE(file.good());
     const auto fixture = json::parse(file);
@@ -18785,7 +18785,7 @@ OpenMagnetics::Coil wind_captured_centre_tap_candidate(const std::string& fixtur
     settings.set_coil_use_real_winding_geometry(true);
     OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
     auto& coil = magnetic.get_mutable_coil();
-    coil.set_connection_lead_planning(true);
+    coil.set_connection_lead_planning(leadsPlanned);
     coil.reset_insulation();
     REQUIRE(coil.wind(proportions, pattern, repetitions));
     REQUIRE(coil.get_turns_description());
@@ -18846,10 +18846,11 @@ TEST_CASE("A toroid's ring shared by windings wound together is every one of the
 
 // E 35/14/9.3, Primary 28 x 1, halves 2 x 2 wound together, interleaved twice: the connection layout linked the layers of
 // the first half only, and the wind threw "the layer change ... has no connection in MKF's own connection layout" at the
-// second half's.
+// second half's. Wound with its leads not planned (Alf, 2026-12-14): with the room they need this coil does not fit, a section
+// needing two layers where one goes.
 TEST_CASE("Every conductor of windings wound together has its own connection at each of its layer changes",
           "[coil][wound-with-style][real-geometry][abt3536]") {
-    auto coil = wind_captured_centre_tap_candidate("abt3536_centre_tap_e35_interleaved_candidate.json");
+    auto coil = wind_captured_centre_tap_candidate("abt3536_centre_tap_e35_interleaved_candidate.json", false);
     const std::vector<std::string> halves{"Secondary 0 Half 1", "Secondary 0 Half 2"};
     check_every_conductor_is_wound(coil, halves);
     std::set<std::pair<std::string, std::string>> connected;
@@ -19100,7 +19101,11 @@ TEST_CASE("The coil adviser drops a pattern or a candidate the winder refuses by
     for (const auto& combination : combinations) {
         std::vector<OpenMagnetics::Mas> coils;
         REQUIRE_NOTHROW(coils = patternAdviser.get_advised_coil_for_pattern(&wires, mas, pattern, repetitions, combination, 4, "design"));
-        CHECK(coils.empty());
+        // Other wires of the catalogue may fit the pattern (five thin ones in parallel for the U 41/12/22 secondaries, since the
+        // wire adviser ranks by section losses, ABT #3612; Alf, 2026-12-15): none of those is a coil the winder refuses.
+        for (auto& advised : coils) {
+            CHECK_FALSE(advised.get_mutable_magnetic().get_mutable_coil().get_winding_refusal_reason());
+        }
     }
     CHECK(patternAdviser.get_last_winding_refusals().contains(reason));
 
@@ -19360,6 +19365,81 @@ TEST_CASE("The sections of windings wound together are dealt the turns their con
     }
     CHECK(sectionsHoldingSecondaries.size() > 1);   // the premise: the turns are shared out between sections
     check_every_conductor_is_wound(candidate.coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    settings.reset();
+}
+
+// ABT #3536: the parallels of one winding can take different numbers of stations (a layer change takes one), here 9, 9, 10, 9
+// and 9 over two sections: an equal split gave the 9s four and a half in each, laid as five, and the second section threw
+// "has a negative number of turns left to place". The design (a candidate of the adviser on the inputs of
+// flyback_eq26_basic_insulation.json): EQ 25, Primary 50 x 1, Secondary 6 x 5, interleaved twice.
+TEST_CASE("The parallels of a winding are dealt whole turns in each of its sections", "[coil][real-geometry][abt3536]") {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3536_parallels_share_sections_eq25_flyback.json"));
+    REQUIRE(file.good());
+    const json fixture = json::parse(file);
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    auto coil = OpenMagnetics::Magnetic(fixture["magnetic"]).get_coil();
+    coil.set_inputs(OpenMagnetics::Inputs(fixture["inputs"]));   // its insulation sets the sections' room
+    coil.set_connection_lead_planning(false);
+    REQUIRE_NOTHROW(coil.wind(fixture["proportions"].get<std::vector<double>>(), fixture["pattern"].get<std::vector<size_t>>(),
+                              fixture["repetitions"].get<size_t>()));
+    REQUIRE(coil.get_turns_description());
+    std::set<std::string> sectionsOfSecondary;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        if (turn.get_winding() == "Secondary 0") {
+            REQUIRE(turn.get_section());
+            sectionsOfSecondary.insert(turn.get_section().value());
+        }
+    }
+    CHECK(sectionsOfSecondary.size() == 2);   // the premise
+    check_every_conductor_is_wound(coil, {});
+    settings.reset();
+}
+
+// ABT #3536: the returns of a layer stand side by side along the connection face, one widest lane apart. Five parallels of a
+// 0.23 mm wire beside a 1.96 mm litz run out past their turn's corner, and judging a lead against them threw INVALID_INPUT,
+// which ended a Magnetic Adviser run instead of passing over the coil. The design (an adviser candidate): E 28/10/11,
+// Primary 28 x 5, two secondaries 2 x 1 wound together.
+TEST_CASE("Returns that do not fit side by side on the face are a winding error", "[coil][wound-with-style][real-geometry][abt3536]") {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3536_returns_past_the_face_e2810_primary_28x5.json"));
+    REQUIRE(file.good());
+    const json fixture = json::parse(file);
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Coil coil(fixture["coil"], false);
+    coil.set_connection_lead_planning(true);
+    try {
+        coil.wind(fixture["proportions"].get<std::vector<double>>(), fixture["pattern"].get<std::vector<size_t>>(), fixture["repetitions"].get<size_t>());
+        FAIL("The coil was wound");
+    }
+    catch (const CoilException& e) {
+        CHECK(e.code() == ErrorCode::COIL_WINDING_ERROR);
+    }
+    settings.reset();
+}
+
+// ABT #3536: each layer a parallel spans takes one more station, so the coil is wound again with them. When they leave a section
+// no room the coil holds no turns, and wind() still answered with the first wind's verdict: it fits. The design (a candidate of
+// the adviser on the inputs of flyback_eq26_basic_insulation.json): E 26/9.5/14.1, Primary 50 x 5, Secondary 6 x 5.
+TEST_CASE("A wind that ends without turns does not fit", "[coil][real-geometry][abt3536]") {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3536_no_room_left_e2695_flyback_50x5.json"));
+    REQUIRE(file.good());
+    const json fixture = json::parse(file);
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Coil coil(fixture["coil"], false);
+    coil.set_inputs(OpenMagnetics::Inputs(fixture["inputs"]));
+    coil.set_connection_lead_planning(false);
+    bool fits = true;
+    REQUIRE_NOTHROW(fits = coil.wind(fixture["proportions"].get<std::vector<double>>(), fixture["pattern"].get<std::vector<size_t>>(),
+                                     fixture["repetitions"].get<size_t>()));
+    CHECK_FALSE(coil.get_turns_description());   // the premise
+    CHECK_FALSE(fits);
+    CHECK_FALSE(coil.get_last_fit_failure().empty());
     settings.reset();
 }
 

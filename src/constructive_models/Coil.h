@@ -3252,9 +3252,10 @@ class Coil : public MAS::Coil {
         std::vector<size_t> get_wire_groups(size_t windingIndex) const;
         // The share of each parallel that section `sectionIndex` of the winding's `numberSections` takes (the first: the
         // section's turns). The split is made on the winding's turn count, the same for every parallel, so that a parallel's
-        // own crossing stations do not move it into another section. ABT #3536: the conductors of a band can carry different
-        // stations, and rounding each one's equal shares of its own count can then give it a turn too many or too few: such
-        // a band is dealt every conductor's own turns, largest remainder first, over the sections in winding order.
+        // own crossing stations do not move it into another section. ABT #3536: the parallels (a band's conductors) can carry
+        // different stations, and rounding each one's equal shares of its own count can then give it a turn too many or too
+        // few (4.5 of 9 in each of two sections): such a winding is dealt every parallel's own turns, largest remainder
+        // first, over the sections in winding order.
         std::pair<uint64_t, std::vector<double>> get_section_parallels_proportions(size_t windingIndex, size_t sectionIndex, size_t numberSections,
                                                                                    const std::vector<double>& remainingParallelsProportion,
                                                                                    WindingStyle windByConsecutiveTurns) const;
