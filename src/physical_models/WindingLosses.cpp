@@ -296,6 +296,20 @@ const WindingLossesModelSet* WindingLosses::resolve_model_set(Magnetic& magnetic
 WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnetic magnetic, OperatingPoint operatingPoint, double temperature, const std::optional<Field>& inducedField) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
 
+    // ABT #3574: the conductors are the turns at a section of the way round, not the crossings the coil is drawn with.
+    if (magnetic.get_coil().has_opening_crossings()) {
+        const Coil drawnCoil = magnetic.get_coil();
+        std::vector<WindingLossesField> sections;
+        for (double fraction : Coil::azimuthSamples) {
+            magnetic.set_coil(drawnCoil.section_at_azimuth(fraction).coil);
+            sections.push_back(calculate_magnetic_field(magnetic, operatingPoint, temperature, inducedField));
+            sections.back().azimuthFraction = fraction;
+        }
+        WindingLossesField field = std::move(sections.front());
+        field.otherSections.assign(std::make_move_iterator(sections.begin() + 1), std::make_move_iterator(sections.end()));
+        return field;
+    }
+
     // Normalise under-specified excitations the same way core losses does
     // (Inputs(json) runs process()): derive waveform/harmonics/processed from
     // the caller's own signal instead of throwing bad_optional_access or
@@ -457,11 +471,92 @@ WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnet
     return WindingLossesField{operatingPoint, windingWindowMagneticStrengthFieldOutput, parallelCurrentSplit, modelSet, temperature};
 }
 
+// The mean of the same turns' (or windings') losses computed at several sections of the way round (ABT #3574).
+static std::vector<WindingLossesPerElement> average_losses_per_element(const std::vector<std::vector<WindingLossesPerElement>>& elementsPerSection) {
+    const double weight = 1.0 / static_cast<double>(elementsPerSection.size());
+    auto average = elementsPerSection.front();
+    auto average_harmonics = [&](auto get, auto set, size_t elementIndex) {
+        auto mean = get(average[elementIndex]);
+        for (size_t sectionIndex = 0; sectionIndex < elementsPerSection.size(); ++sectionIndex) {
+            const auto losses = get(elementsPerSection[sectionIndex][elementIndex]);
+            if (losses.has_value() != mean.has_value() || (losses && losses->get_harmonic_frequencies() != mean->get_harmonic_frequencies())) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Winding losses: the sections of the coil list different harmonics for one element");
+            }
+            if (!losses) {
+                return;
+            }
+            for (size_t harmonicIndex = 0; harmonicIndex < losses->get_losses_per_harmonic().size(); ++harmonicIndex) {
+                auto& loss = mean->get_mutable_losses_per_harmonic().at(harmonicIndex);
+                loss = (sectionIndex == 0 ? 0.0 : loss) + weight * losses->get_losses_per_harmonic()[harmonicIndex];
+            }
+        }
+        set(average[elementIndex], mean);
+    };
+    for (const auto& elements : elementsPerSection) {
+        if (elements.size() != average.size()) {
+            throw CalculationException(ErrorCode::CALCULATION_ERROR, "Winding losses: the sections of the coil list " + std::to_string(average.size()) +
+                                       " and " + std::to_string(elements.size()) + " elements");
+        }
+    }
+    for (size_t elementIndex = 0; elementIndex < average.size(); ++elementIndex) {
+        average_harmonics([](const WindingLossesPerElement& element) { return element.get_skin_effect_losses(); },
+                          [](WindingLossesPerElement& element, const auto& losses) { element.set_skin_effect_losses(losses); }, elementIndex);
+        average_harmonics([](const WindingLossesPerElement& element) { return element.get_proximity_effect_losses(); },
+                          [](WindingLossesPerElement& element, const auto& losses) { element.set_proximity_effect_losses(losses); }, elementIndex);
+    }
+    return average;
+}
+
 WindingLossesOutput WindingLosses::calculate_losses(Magnetic magnetic, const WindingLossesField& field, double temperature) {
+    auto windingLossesOutput = calculate_losses_per_turn(magnetic, field, temperature);
+    if (!field.otherSections.empty()) {
+        // The ohmic losses are the drawn coil's in every section; the skin (current split) and proximity losses are averaged.
+        double windingLossesSum = windingLossesOutput.get_winding_losses();
+        std::vector<std::vector<WindingLossesPerElement>> lossesPerTurn = {windingLossesOutput.get_winding_losses_per_turn().value()};
+        std::vector<std::vector<WindingLossesPerElement>> lossesPerWinding = {windingLossesOutput.get_winding_losses_per_winding().value()};
+        for (const auto& otherField : field.otherSections) {
+            const auto otherOutput = calculate_losses_per_turn(magnetic, otherField, temperature);
+            windingLossesSum += otherOutput.get_winding_losses();
+            lossesPerTurn.push_back(otherOutput.get_winding_losses_per_turn().value());
+            lossesPerWinding.push_back(otherOutput.get_winding_losses_per_winding().value());
+        }
+        windingLossesOutput.set_winding_losses(windingLossesSum / static_cast<double>(lossesPerTurn.size()));
+        windingLossesOutput.set_winding_losses_per_turn(average_losses_per_element(lossesPerTurn));
+        windingLossesOutput.set_winding_losses_per_winding(average_losses_per_element(lossesPerWinding));
+    }
+    return combine_turn_losses(windingLossesOutput, magnetic.get_coil(), &field.connectionLength);
+}
+
+WindingLossesOutput WindingLosses::calculate_losses_per_turn(Magnetic magnetic, const WindingLossesField& field, double temperature) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     const OperatingPoint& operatingPoint = field.operatingPoint;
     const WindingLossesModelSet* modelSet = field.modelSet;
-    const ParallelCurrentSplit* parallelCurrentSplitPointer = field.parallelCurrentSplit ? &field.parallelCurrentSplit.value() : nullptr;
+    // The ohmic and skin steps book the copper of the coil as it is drawn: its turns, whose lengths the crossings carry, and
+    // the leads and links routed between those crossings. The proximity step reads the field step's section (ABT #3574).
+    std::optional<CoilAtAzimuth> section;
+    if (field.azimuthFraction) {
+        section.emplace(magnetic.get_coil().section_at_azimuth(field.azimuthFraction.value()));
+    }
+    std::optional<ParallelCurrentSplit> splitOfDrawnCoil = field.parallelCurrentSplit;
+    if (section && splitOfDrawnCoil) {
+        auto to_drawn_coil = [&](auto& perTurn) {
+            if (perTurn.empty()) {
+                return;
+            }
+            std::remove_reference_t<decltype(perTurn)> perCrossing;
+            for (size_t turnIndex : section->turnPerOriginalTurn) {
+                perCrossing.push_back(perTurn.at(turnIndex));
+            }
+            perTurn = std::move(perCrossing);
+        };
+        to_drawn_coil(splitOfDrawnCoil->strandPerTurn);
+        to_drawn_coil(splitOfDrawnCoil->flatTurnPerTurn);
+        to_drawn_coil(splitOfDrawnCoil->returnFlatTurnPerTurn);
+        for (auto& currentPerTurn : splitOfDrawnCoil->currentPerTurnPerFrequency) {
+            to_drawn_coil(currentPerTurn);
+        }
+    }
+    const ParallelCurrentSplit* parallelCurrentSplitPointer = splitOfDrawnCoil ? &splitOfDrawnCoil.value() : nullptr;
     // The harmonic tolerance the field step and the split used (calculate_magnetic_field), for the skin and proximity models
     // alike (ABT #3279).
     bool useQuickMode = use_quick_harmonic_threshold(magnetic);
@@ -474,14 +569,39 @@ WindingLossesOutput WindingLosses::calculate_losses(Magnetic magnetic, const Win
         WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), std::nullopt, modelSet->skinModelPerWireType, parallelCurrentSplitPointer, &field.connectionLength) :
         WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), _models.skinEffectModel, std::nullopt, parallelCurrentSplitPointer, &field.connectionLength);
     // ABT #1314: the split's redistribution loss over the DC split is AC copper loss: charged to the skin (AC) terms, ohmic stays DC.
-    if (field.parallelCurrentSplit) {
-        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, field.parallelCurrentSplit.value(), temperature, &field.connectionLength);
+    if (splitOfDrawnCoil) {
+        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, splitOfDrawnCoil.value(), temperature, &field.connectionLength);
     }
 
+    const auto lossesPerDrawnTurn = windingLossesOutput.get_winding_losses_per_turn().value();
+    if (section) {
+        std::vector<WindingLossesPerElement> lossesPerSectionTurn;
+        for (size_t drawnTurnIndex : section->originalTurn) {
+            lossesPerSectionTurn.push_back(lossesPerDrawnTurn.at(drawnTurnIndex));
+        }
+        windingLossesOutput.set_winding_losses_per_turn(lossesPerSectionTurn);
+    }
+    const Coil& coilOfField = section ? section->coil : magnetic.get_coil();
+    const ParallelCurrentSplit* splitOfField = field.parallelCurrentSplit ? &field.parallelCurrentSplit.value() : nullptr;
+
     windingLossesOutput = modelSet ?
-        WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, std::nullopt, modelSet->proximityModelPerWireType, parallelCurrentSplitPointer) :
-        WindingProximityEffectLosses::calculate_proximity_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, field.field, _models.proximityEffectModel, std::nullopt, parallelCurrentSplitPointer);
-    windingLossesOutput = combine_turn_losses(windingLossesOutput, magnetic.get_coil(), &field.connectionLength);
+        WindingProximityEffectLosses::calculate_proximity_effect_losses(coilOfField, temperature, windingLossesOutput, field.field, std::nullopt, modelSet->proximityModelPerWireType, splitOfField) :
+        WindingProximityEffectLosses::calculate_proximity_effect_losses(coilOfField, temperature, windingLossesOutput, field.field, _models.proximityEffectModel, std::nullopt, splitOfField);
+    if (section) {
+        const auto lossesPerSectionTurn = windingLossesOutput.get_winding_losses_per_turn().value();
+        auto lossesPerTurn = lossesPerDrawnTurn;
+        for (size_t drawnTurnIndex = 0; drawnTurnIndex < lossesPerTurn.size(); ++drawnTurnIndex) {
+            const size_t turnIndex = section->turnPerOriginalTurn.at(drawnTurnIndex);
+            auto proximityEffectLosses = lossesPerSectionTurn.at(turnIndex).get_proximity_effect_losses();
+            // An opening crossing is no turn: it has no copper to lose in.
+            if (section->originalTurn.at(turnIndex) != drawnTurnIndex && proximityEffectLosses) {
+                auto& losses = proximityEffectLosses->get_mutable_losses_per_harmonic();
+                std::fill(losses.begin(), losses.end(), 0.0);
+            }
+            lossesPerTurn[drawnTurnIndex].set_proximity_effect_losses(proximityEffectLosses);
+        }
+        windingLossesOutput.set_winding_losses_per_turn(lossesPerTurn);
+    }
 
     return windingLossesOutput;
 }

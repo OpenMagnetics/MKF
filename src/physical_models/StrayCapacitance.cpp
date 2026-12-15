@@ -667,9 +667,27 @@ StrayCapacitanceOutput StrayCapacitance::calculate_voltages_per_turn(Coil coil, 
     std::vector<double> voltageDividerEndPerTurn;
     std::vector<double> voltagePerTurn;
     StrayCapacitanceOutput strayCapacitanceOutput;
+    const bool hasOpeningCrossings = coil.has_opening_crossings();
     for (auto turn : turns) {
         auto turnWinding = turn.get_winding();
         auto turnParallel = turn.get_parallel();
+
+        // ABT #3574: the turns of a coil with opening crossings are points of the wire, the crossings of one plane, and n
+        // turns have n + 1 of them: each is at the potential the wire has after the turns wound before it. The turn it ends
+        // (none for an opening crossing) runs from one turn's voltage above to it.
+        if (hasOpeningCrossings) {
+            const double numberTurns = static_cast<double>(numberTurnsPerWinding[turnWinding]);
+            auto& turnsWound = turnIndexPerWindingPerParallel[turnWinding][turnParallel];
+            const double dividerBefore = (numberTurns - static_cast<double>(turnsWound)) / numberTurns;
+            if (turn.get_length() != 0) {
+                ++turnsWound;
+            }
+            const double divider = (numberTurns - static_cast<double>(turnsWound)) / numberTurns;
+            voltageDividerStartPerTurn.push_back(dividerBefore);
+            voltageDividerEndPerTurn.push_back(divider);
+            voltagePerTurn.push_back(voltageRmsPerWinding[turnWinding] * divider);
+            continue;
+        }
 
         double voltageDividerCenterThisTurn;
         double voltageDividerStartThisTurn;
@@ -4183,7 +4201,59 @@ static double winding_pair_to_core_energy_from_elements(const std::vector<Turn>&
     return energy;
 }
 
+// The mean of one quantity computed at several sections of the way round (ABT #3574): numbers are averaged, maps and vectors
+// entry by entry; every section must have the same entries.
+static double average_over_sections(const std::vector<double>& values) {
+    double sum = 0;
+    for (double value : values) {
+        sum += value;
+    }
+    return sum / static_cast<double>(values.size());
+}
+static DimensionWithTolerance average_over_sections(const std::vector<DimensionWithTolerance>& values) {
+    std::vector<double> nominals;
+    for (const auto& value : values) {
+        nominals.push_back(value.get_nominal().value());
+    }
+    DimensionWithTolerance average;
+    average.set_nominal(average_over_sections(nominals));
+    return average;
+}
+template <typename Value> static std::map<std::string, Value> average_over_sections(const std::vector<std::map<std::string, Value>>& maps);
+static ScalarMatrixAtFrequency average_over_sections(const std::vector<ScalarMatrixAtFrequency>& matrices) {
+    std::vector<std::map<std::string, std::map<std::string, DimensionWithTolerance>>> magnitudes;
+    for (const auto& matrix : matrices) {
+        magnitudes.push_back(matrix.get_magnitude());
+    }
+    ScalarMatrixAtFrequency average = matrices.front();
+    average.set_magnitude(average_over_sections(magnitudes));
+    return average;
+}
+template <typename Value> static std::map<std::string, Value> average_over_sections(const std::vector<std::map<std::string, Value>>& maps) {
+    std::map<std::string, Value> average;
+    for (const auto& [name, value] : maps.front()) {
+        std::vector<Value> values;
+        for (const auto& map : maps) {
+            const auto found = map.find(name);
+            if (map.size() != maps.front().size() || found == map.end()) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Stray capacitance: the sections of the coil do not all have an entry for " + name);
+            }
+            values.push_back(found->second);
+        }
+        average[name] = average_over_sections(values);
+    }
+    return average;
+}
+
 double StrayCapacitance::calculate_winding_to_core_capacitance(Coil coil, Core core, std::string windingName, std::optional<double> frequency) {
+    // ABT #3574: averaged over the sections the turns climb through round the column.
+    if (coil.has_opening_crossings()) {
+        std::vector<double> capacitances;
+        for (double fraction : Coil::azimuthSamples) {
+            capacitances.push_back(calculate_winding_to_core_capacitance(coil.section_at_azimuth(fraction).coil, core, windingName, frequency));
+        }
+        return average_over_sections(capacitances);
+    }
     complete_turn_geometry(coil);
     // Total capacitance from one whole winding to the (equipotential) ferrite core,
     // = the parallel sum of every turn's turn-to-core element (all turns of the
@@ -4431,6 +4501,14 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
     // 1/2 sum C_i (V_i - V_ref)^2.) The lumped capacitance the port sees is the one storing the
     // same energy at the port voltage, C_DM = 2 W / V_port^2 (energy method, as in
     // calculate_capacitance_with_voltages; Massarini & Kazimierczuk 1997, Kovacic et al. 2012).
+    // ABT #3574: averaged over the sections the turns climb through round the column.
+    if (coil.has_opening_crossings()) {
+        std::vector<double> capacitances;
+        for (double fraction : Coil::azimuthSamples) {
+            capacitances.push_back(calculate_differential_mode_capacitance(coil.section_at_azimuth(fraction).coil, core, frequency, coreElectricalReference));
+        }
+        return average_over_sections(capacitances);
+    }
     complete_turn_geometry(coil);
     auto windings = coil.get_functional_description();
     if (windings.size() != 2) {
@@ -4744,6 +4822,75 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance(Coil coil, Operat
 }
 
 StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coil coil, std::map<std::string, double> voltageRmsPerWinding, std::optional<Core> core, std::optional<double> frequency, std::optional<CoreElectricalReference> coreElectricalReference) {
+    // ABT #3574: the capacitances of the sections the turns climb through round the column, averaged. The outputs per turn are
+    // given for the crossings the coil is drawn with: an opening crossing is no conductor and has no capacitance.
+    if (coil.has_opening_crossings()) {
+        const auto crossings = coil.get_turns_description().value();
+        std::vector<StrayCapacitanceOutput> outputs;
+        std::set<std::string> methodsUsed;
+        for (double fraction : Coil::azimuthSamples) {
+            outputs.push_back(calculate_capacitance_with_voltages(coil.section_at_azimuth(fraction).coil, voltageRmsPerWinding, core, frequency, coreElectricalReference));
+            methodsUsed.insert(_methodsUsed.begin(), _methodsUsed.end());
+        }
+        _methodsUsed.clear();
+        _methodsUsed.insert(methodsUsed.begin(), methodsUsed.end());
+        auto average = [&](auto get) {
+            std::vector<std::remove_cvref_t<decltype(get(outputs.front()).value())>> values;
+            for (const auto& output : outputs) {
+                values.push_back(get(output).value());
+            }
+            return average_over_sections(values);
+        };
+        auto with_opening_crossings = [&](std::map<std::string, std::map<std::string, double>> valuePerTurns) {
+            for (const auto& first : crossings) {
+                for (const auto& second : crossings) {
+                    valuePerTurns[first.get_name()].try_emplace(second.get_name(), 0.0);
+                }
+            }
+            return valuePerTurns;
+        };
+        const auto capacitanceAmongWindings = average([](const auto& output) { return output.get_capacitance_among_windings(); });
+        auto averagedOutput = calculate_voltages_per_turn(coil, voltageRmsPerWinding);
+        averagedOutput.set_capacitance_among_windings(capacitanceAmongWindings);
+        averagedOutput.set_capacitance_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_capacitance_among_turns(); })));
+        averagedOutput.set_electric_energy_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_electric_energy_among_turns(); })));
+        averagedOutput.set_voltage_drop_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_voltage_drop_among_turns(); })));
+        averagedOutput.set_capacitance_matrix(average([](const auto& output) { return output.get_capacitance_matrix(); }));
+        averagedOutput.set_maxwell_capacitance_matrix(calculate_maxwell_capacitance_matrix(coil, capacitanceAmongWindings));
+        auto sixCapacitors = outputs.front().get_six_capacitor_network_per_winding().value();
+        auto tripoles = outputs.front().get_tripole_capacitance_per_winding().value();
+        for (auto& [firstWindingName, networks] : sixCapacitors) {
+            for (auto& [secondWindingName, network] : networks) {
+                const auto found = capacitanceAmongWindings.at(firstWindingName).find(secondWindingName);
+                const double between = found != capacitanceAmongWindings.at(firstWindingName).end() ? found->second : capacitanceAmongWindings.at(secondWindingName).at(firstWindingName);
+                network = calculate_six_capacitor_network(between);
+            }
+        }
+        for (auto& [firstWindingName, networks] : tripoles) {
+            for (auto& [secondWindingName, tripole] : networks) {
+                std::vector<double> c1, c2, c3;
+                for (const auto& output : outputs) {
+                    const auto ofSection = output.get_tripole_capacitance_per_winding()->at(firstWindingName).at(secondWindingName);
+                    c1.push_back(ofSection.get_c1());
+                    c2.push_back(ofSection.get_c2());
+                    c3.push_back(ofSection.get_c3());
+                }
+                tripole.set_c1(average_over_sections(c1));
+                tripole.set_c2(average_over_sections(c2));
+                tripole.set_c3(average_over_sections(c3));
+            }
+        }
+        averagedOutput.set_six_capacitor_network_per_winding(sixCapacitors);
+        averagedOutput.set_tripole_capacitance_per_winding(tripoles);
+        averagedOutput.set_origin(ResultOrigin::SIMULATION);
+        std::string used;
+        for (const auto& name : _methodsUsed) {
+            used += (used.empty() ? "" : "+") + name;
+        }
+        averagedOutput.set_method_used(used.empty() ? _model->methodName : used);
+        return averagedOutput;
+    }
+
     complete_turn_geometry(coil);
     // Per-call, not per-object: the same StrayCapacitance is reused across magnetics (the SPICE
     // export calls it twice, once to estimate resonance and once refined), and a stale entry would

@@ -1420,8 +1420,11 @@ struct CoilBendJudgement {
     std::vector<WindingBendBelowFlexibility> windingsBelowFlexibility;
 };
 
+struct CoilAtAzimuth;
+
 class Coil : public MAS::Coil {
     private:
+        std::shared_ptr<const Coil> _drawnCoil;
         std::map<std::pair<size_t, size_t>, Section> _insulationSections;
         std::map<std::pair<size_t, size_t>, std::vector<Layer>> _insulationInterSectionsLayers;
         std::map<size_t, Layer> _insulationInterLayers;
@@ -1943,6 +1946,21 @@ class Coil : public MAS::Coil {
         // the same position (to 1e-9 of the coordinates' unit). A turn overlapping another only in part is a
         // finding (judge_copper_overlaps), not this.
         void check_no_coincident_turns() const;
+        // ABT #3574: with real winding geometry a layer of n turns is stored as its n + 1 crossings of the winding-window
+        // plane: an opening crossing of length 0 and, per turn, the crossing that turn ENDS at, which carries the turn's
+        // length. The crossings are what is drawn and routed; they are not n + 1 conductors. A turn climbs from one
+        // crossing to the next all the way round the column, so the section at a fraction f of the way round (0 = the plane
+        // itself) holds n conductors, each at (1 - f) x its opening + f x its ending crossing. The 2D models take their
+        // conductors from that section, and average what they compute over azimuthSamples.
+        bool has_opening_crossings() const;
+        CoilAtAzimuth section_at_azimuth(double fraction) const;
+        // The coil a section was taken from by section_at_azimuth (null on any other coil): its crossings are what the leads and the
+        // links between layers are routed between, so the connection copper is read from it.
+        const std::shared_ptr<const Coil>& get_drawn_coil() const { return _drawnCoil; }
+        // The two-point Gauss rule on [0, 1], equal weights.
+        static constexpr std::array<double, 2> azimuthSamples = {0.21132486540518713, 0.78867513459481287};
+        // The section a single picture of the coil shows.
+        static constexpr double azimuthShown = 0.5;
         std::vector<CopperOverlap> judge_copper_overlaps();
         // ABT #3536: every pair of wires that change layer across each other (their routes meet in the winding-window
         // section) on one face without the room between their lanes for one to step over the other, as a
@@ -3386,6 +3404,17 @@ class Coil : public MAS::Coil {
         bool answer_refusal_as_unfit(const std::function<bool()>& step);
 
 };
+
+// The conductors of a coil with opening crossings at a fraction of the way round (Coil::section_at_azimuth): the same coil, its
+// turns description holding one turn per revolution, under the name of the crossing that revolution ends at.
+struct CoilAtAzimuth {
+    Coil coil;
+    // Per turn of `coil`, its index in the original coil.
+    std::vector<size_t> originalTurn;
+    // Per turn of the original coil, its index in `coil`; an opening crossing gives the revolution that starts at it.
+    std::vector<size_t> turnPerOriginalTurn;
+};
+
 }
 namespace OpenMagnetics {
 

@@ -2334,6 +2334,12 @@ void Painter::paint_coil_layers(Magnetic magnetic) {
 }
 
 void Painter::paint_coil_turns(Magnetic magnetic, bool skipMarginAndLayers) {
+    // ABT #3574: a field plot is one section of a real winding, the one half way round (PainterInterface takes it before
+    // calculating the field). Its turns are drawn in that same section, not at their crossings, which lie half a pitch
+    // away and are one more than the turns.
+    if (_fieldPainted && magnetic.get_coil().has_opening_crossings()) {
+        magnetic.set_coil(Coil(magnetic.get_coil()).section_at_azimuth(Coil::azimuthShown).coil);
+    }
     if (prepare_coil_canvas(magnetic)) {
         return paint_toroidal_coil_turns(magnetic, skipMarginAndLayers);
     }

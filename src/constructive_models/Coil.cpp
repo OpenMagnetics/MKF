@@ -23460,6 +23460,91 @@ std::optional<std::string> Coil::turn_outlines_unknown_reason() {
     return std::nullopt;
 }
 
+bool Coil::has_opening_crossings() const {
+    if (!get_turns_description()) {
+        return false;
+    }
+    const auto turns = get_turns_description().value();
+    return std::any_of(turns.begin(), turns.end(), [](const Turn& turn) { return turn.get_length() == 0; });
+}
+
+CoilAtAzimuth Coil::section_at_azimuth(double fraction) const {
+    if (!(fraction >= 0 && fraction <= 1)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Coil::section_at_azimuth: the fraction of the way round must be in [0, 1], got " + std::to_string(fraction));
+    }
+    if (!get_turns_description()) {
+        throw CoilNotProcessedException("Coil::section_at_azimuth: the coil has no turns description");
+    }
+    const auto crossings = get_turns_description().value();
+    auto between = [&](const std::vector<double>& opening, const std::vector<double>& ending, const std::string& name) {
+        if (opening.size() != ending.size() || opening.size() < 2) {
+            throw CoilException(ErrorCode::COIL_INVALID_TURNS, "Coil::section_at_azimuth: turn '" + name + "' starts and ends at positions of different dimension");
+        }
+        std::vector<double> position(opening.size());
+        for (size_t axis = 0; axis < opening.size(); ++axis) {
+            position[axis] = (1 - fraction) * opening[axis] + fraction * ending[axis];
+        }
+        return position;
+    };
+    // The run of a conductor (winding, parallel) in a layer: its latest crossing, and whether a turn has followed it.
+    struct Run {
+        size_t latestCrossing;
+        bool hasTurns;
+    };
+    std::map<std::tuple<std::string, int64_t, std::string>, Run> runs;
+    std::vector<size_t> originalTurn;
+    std::vector<std::optional<size_t>> turnPerOriginalTurn(crossings.size());
+    std::vector<Turn> turns;
+    turns.reserve(crossings.size());
+    for (size_t crossingIndex = 0; crossingIndex < crossings.size(); ++crossingIndex) {
+        const auto& crossing = crossings[crossingIndex];
+        const auto key = std::make_tuple(crossing.get_winding(), crossing.get_parallel(), crossing.get_layer().value_or(""));
+        const auto run = runs.find(key);
+        if (crossing.get_length() == 0) {
+            if (run != runs.end()) {
+                throw CoilException(ErrorCode::COIL_INVALID_TURNS, "Coil::section_at_azimuth: turn '" + crossing.get_name() + "' opens a layer its conductor has already opened");
+            }
+            runs.emplace(key, Run{crossingIndex, false});
+            continue;
+        }
+        Turn turn = crossing;
+        if (run != runs.end()) {
+            const auto& opening = crossings[run->second.latestCrossing];
+            turn.set_coordinates(between(opening.get_coordinates(), crossing.get_coordinates(), crossing.get_name()));
+            const auto openingReturn = opening.get_additional_coordinates();
+            const auto endingReturn = crossing.get_additional_coordinates();
+            if (openingReturn.has_value() != endingReturn.has_value() || (openingReturn && openingReturn->size() != endingReturn->size())) {
+                throw CoilException(ErrorCode::COIL_INVALID_TURNS, "Coil::section_at_azimuth: turn '" + crossing.get_name() + "' does not have as many return crossings at its start as at its end");
+            }
+            if (openingReturn) {
+                std::vector<std::vector<double>> returns;
+                for (size_t returnIndex = 0; returnIndex < openingReturn->size(); ++returnIndex) {
+                    returns.push_back(between((*openingReturn)[returnIndex], (*endingReturn)[returnIndex], crossing.get_name()));
+                }
+                turn.set_additional_coordinates(returns);
+            }
+            if (!run->second.hasTurns) {
+                turnPerOriginalTurn[run->second.latestCrossing] = turns.size();
+            }
+            run->second = Run{crossingIndex, true};
+        }
+        turnPerOriginalTurn[crossingIndex] = turns.size();
+        originalTurn.push_back(crossingIndex);
+        turns.push_back(std::move(turn));
+    }
+    CoilAtAzimuth section{*this, std::move(originalTurn), {}};
+    section.turnPerOriginalTurn.reserve(crossings.size());
+    for (size_t crossingIndex = 0; crossingIndex < crossings.size(); ++crossingIndex) {
+        if (!turnPerOriginalTurn[crossingIndex]) {
+            throw CoilException(ErrorCode::COIL_INVALID_TURNS, "Coil::section_at_azimuth: no turn follows the opening crossing '" + crossings[crossingIndex].get_name() + "'");
+        }
+        section.turnPerOriginalTurn.push_back(turnPerOriginalTurn[crossingIndex].value());
+    }
+    section.coil.set_turns_description(turns);
+    section.coil._drawnCoil = std::make_shared<const Coil>(*this);
+    return section;
+}
+
 void Coil::check_no_coincident_turns() const {
     if (!get_turns_description()) {
         throw CoilNotProcessedException("checking for turns at the same position: the coil has no turns description");

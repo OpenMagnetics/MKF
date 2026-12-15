@@ -56,6 +56,11 @@ class WindingLosses
             // The connection copper's lengths of the same magnetic, which no temperature changes: measured by the first
             // calculate_losses on this field and read by the next ones (every step of a loss solve).
             mutable std::optional<std::vector<std::vector<double>>> connectionLength = std::nullopt;
+            // ABT #3574: for a coil with opening crossings (real winding geometry), the field and the split above are those
+            // of its section at this fraction of the way round (Coil::section_at_azimuth), so their turns are that section's; the
+            // fields of the other sections follow. The losses are the average over all of them. Empty: the coil as it is.
+            std::optional<double> azimuthFraction = std::nullopt;
+            std::vector<WindingLossesField> otherSections = {};
         };
 
         WindingLosses() {}
@@ -83,6 +88,8 @@ class WindingLosses
         // and its parallel current split are used as they are, whatever temperature they were
         // solved at.
         WindingLossesOutput calculate_losses(Magnetic magnetic, const WindingLossesField& field, double temperature);
+        // The losses per turn, not yet combined per layer, section and winding, of one field step's own section.
+        WindingLossesOutput calculate_losses_per_turn(Magnetic magnetic, const WindingLossesField& field, double temperature);
         static WindingLossesOutput combine_turn_losses(WindingLossesOutput windingLossesOutput, Coil coil,
                                                        std::optional<std::vector<std::vector<double>>>* connectionLength = nullptr);
         static double get_total_winding_losses(std::vector<WindingLossesPerElement> windingLossesPerElement);

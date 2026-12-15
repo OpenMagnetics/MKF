@@ -19,6 +19,10 @@
 namespace OpenMagnetics {
 
 std::vector<std::vector<double>> WindingOhmicLosses::calculate_connection_length_per_winding_per_parallel(Coil coil) {
+    // ABT #3574: a section of the coil at some way round has the leads and links of the coil it was taken from.
+    if (coil.get_drawn_coil()) {
+        return calculate_connection_length_per_winding_per_parallel(*coil.get_drawn_coil());
+    }
     auto windings = coil.get_functional_description();
     std::vector<std::vector<double>> connectionLength;
     for (size_t windingIndex = 0; windingIndex < windings.size(); ++windingIndex) {

@@ -377,6 +377,22 @@ LeakageInductanceOutput LeakageInductance::calculate_leakage_inductance(Magnetic
         return toroidalOutput;
     }
 
+    // ABT #3574: the window energy, averaged over the sections the turns climb through round the column.
+    if (magnetic.get_coil().has_opening_crossings()) {
+        const Coil drawnCoil = magnetic.get_coil();
+        LeakageInductanceOutput averagedOutput;
+        double leakageInductanceSum = 0;
+        for (double fraction : Coil::azimuthSamples) {
+            magnetic.set_coil(drawnCoil.section_at_azimuth(fraction).coil);
+            averagedOutput = calculate_leakage_inductance(magnetic, frequency, sourceIndex, destinationIndex, harmonicIndex);
+            leakageInductanceSum += averagedOutput.get_leakage_inductance_per_winding()[0].get_nominal().value();
+        }
+        DimensionWithTolerance averagedDimension;
+        averagedDimension.set_nominal(leakageInductanceSum / static_cast<double>(Coil::azimuthSamples.size()));
+        averagedOutput.set_leakage_inductance_per_winding({averagedDimension});
+        return averagedOutput;
+    }
+
     // RAII: any throw between the manual set/restore pair (several are right below) used
     // to leave fringing globally disabled for the rest of the process.
     SettingsGuard<bool> fringingGuard(settings, &Settings::get_magnetic_field_include_fringing, &Settings::set_magnetic_field_include_fringing, false);
@@ -560,6 +576,17 @@ double LeakageInductance::calculate_leakage_field_energy(Magnetic magnetic, cons
         throw InvalidInputException(ErrorCode::COIL_INVALID_TURNS,
             "Cannot calculate leakage field energy: current vector size (" + std::to_string(currentsRmsSigned.size()) +
             ") does not match number of windings (" + std::to_string(numberWindings) + ")");
+    }
+
+    // ABT #3574: as calculate_leakage_inductance. Each section meshes its own grid.
+    if (magnetic.get_coil().has_opening_crossings()) {
+        const Coil drawnCoil = magnetic.get_coil();
+        double energySum = 0;
+        for (double fraction : Coil::azimuthSamples) {
+            magnetic.set_coil(drawnCoil.section_at_azimuth(fraction).coil);
+            energySum += calculate_leakage_field_energy(magnetic, currentsRmsSigned, frequency, harmonicIndex);
+        }
+        return energySum / static_cast<double>(Coil::azimuthSamples.size());
     }
 
     // RAII guard (see calculate_leakage_inductance above).
