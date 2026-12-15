@@ -156,6 +156,7 @@ class CoreAdviser {
     protected:
         std::map<std::string, std::string> _models;
         bool _uniqueCoreShapes = false;
+        bool _checkRealWinding = true;
         std::map<CoreAdviserFilters, double> _weights;
         MagneticSimulator _magneticSimulator;
         WindingOhmicLosses _windingOhmicLosses;
@@ -343,6 +344,11 @@ class CoreAdviser {
 
         void set_unique_core_shapes(bool value);
         bool get_unique_core_shapes();
+        // ABT #3536: with real winding geometry on, whether a core is returned only once the coil adviser has wound a coil on it
+        // with the real geometry (the default). Off, the check stops at the ideal geometry: for a caller that winds the coil
+        // itself and drops a core on which none fits.
+        void set_check_real_winding(bool value) { _checkRealWinding = value; }
+        bool get_check_real_winding() const { return _checkRealWinding; }
         void set_application(MAS::MagneticApplication value);
         MAS::MagneticApplication get_application();
         void set_mode(CoreAdviserModes value);

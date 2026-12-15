@@ -1,6 +1,7 @@
 #pragma once
 #include "support/Settings.h"
 #include "support/Utils.h"
+#include "support/Exceptions.h"
 #include "advisers/MagneticFilter.h"
 #include "advisers/CoreAdviser.h"
 #include "advisers/CoilAdviser.h"
@@ -129,6 +130,15 @@ namespace OpenMagnetics {
  * @see CoilAdviser For winding optimization details
  * @see MagneticFilter For available filter types
  */
+// ABT #3536: a core the designed-magnetic search dropped because the winder refused its coils. Callers decide on code
+// (an ErrorCode, COIL_WINDING_ERROR) and reason (when the winder states one); message is for people.
+struct WindingRefusal {
+    std::string core;
+    ErrorCode code;
+    std::optional<WindingRefusalReason> reason;
+    std::string message;
+};
+
 class MagneticAdviser{
     private:
         // ABT #1652: first member, so no adviser code runs without it: while this adviser exists,
@@ -171,6 +181,8 @@ class MagneticAdviser{
         /// every insulation class, with the typed verdict. Filled and cleared with _failedCandidates.
         std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         std::vector<EmptyAdviceCause> _emptyAdvice;
+        /// @brief Cores the designed-magnetic search dropped because the winder refused their coils (ABT #3536).
+        std::vector<WindingRefusal> _windingRefusals;
         /// @brief Requirement frequencies each ranked candidate was judged on, reference -> filter -> Hz.
         ///
         /// Filled for filters with a frequency-wise requirement (MagneticFilter::get_judged_frequencies):
@@ -366,6 +378,13 @@ class MagneticAdviser{
          *        candidate failed the final checks (get_failed_candidates then says why). Empty when it returned designs.
          */
         const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
+
+        /**
+         * @brief Cores the last designed-magnetic get_advised_magnetic dropped because the coil adviser's winder refused
+         *        their coils with a typed winding refusal (CoilException, ErrorCode::COIL_WINDING_ERROR) (ABT #3536). The
+         *        search went on with the next core; any other error aborts it. Decide on code, never on message.
+         */
+        const std::vector<WindingRefusal>& get_winding_refusals() const { return _windingRefusals; }
 
         /**
          * @brief Requirement frequencies each candidate of the last catalogue run was judged on.

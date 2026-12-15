@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace OpenMagnetics::lane_plan_detail {
 
@@ -142,5 +143,21 @@ class ScopedLaneLevelLeads {
   private:
     const LaneLevelLeads* _previous;
 };
+
+// ABT #3536: the orders of tied leads whose lanes stand still (terminal_lane_plan checks it): entry a of tie t stands at
+// one of the tie's positions, and a pair's margin depends only on who stands at which two positions.
+// margin(t, a, p, b, q) with p < q: the margin of entries a and b of tie t standing at positions p and q.
+using TiePairMargin = std::function<double(size_t tie, size_t a, size_t p, size_t b, size_t q)>;
+struct TieOrders {
+    std::vector<std::vector<size_t>> orders;   // per tie, the entry at each position
+    bool clearing = true;                      // no pair's margin is below the clearing margin
+};
+inline constexpr size_t widestTieSolved = 64;   // entries of one tie (a bit each)
+// The lowest order (compared position by position, every tie on its own) of those that keep every margin at `clearing` or
+// above; when a tie has none, the lowest of those with the largest worst margin over all the ties. The same answer as
+// trying every order, found by judging every open position against the entries already placed.
+TieOrders lowest_tie_orders(const std::vector<size_t>& counts, const TiePairMargin& margin, double clearing);
+// Leads placed by the searches for the order of tied leads on this thread since it started: their work.
+size_t& tie_placements();
 
 }  // namespace OpenMagnetics::lane_plan_detail

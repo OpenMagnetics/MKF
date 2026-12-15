@@ -373,6 +373,27 @@ public:
         : CoilException(ErrorCode::COIL_WINDING_ERROR, message) {}
 };
 
+// ABT #3536 (Alf, 2026-12-12: "Refuse with a clear reason"): why the winder refuses a layout it could only lay by breaking a
+// rule. Callers decide on this value, never on the message.
+enum class WindingRefusalReason : int {
+    WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS,  // windings wound together (woundWith) with fewer pairs of wires than sections
+    WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS,    // a section's layers are more than its pairs (a layer has no room for a pair)
+    WOUND_TOGETHER_TURNS_NOT_DEALT              // the sections and layers give a conductor of the band other than its own turns
+};
+
+// The design cannot be wound this way, whatever the window's fill: another pattern, wire or core may. Thrown and caught inside
+// the winder only: a wind that meets it does not fit, so it returns false, with the reason in
+// Coil::get_winding_refusal_reason() and the text in Coil::get_last_fit_failure().
+class WindingRefusedException : public CoilException {
+    WindingRefusalReason _reason;
+
+public:
+    WindingRefusedException(WindingRefusalReason reason, const std::string& message)
+        : CoilException(ErrorCode::COIL_WINDING_ERROR, message), _reason(reason) {}
+
+    WindingRefusalReason reason() const noexcept { return _reason; }
+};
+
 // ============================================================================
 // Material Exceptions
 // ============================================================================

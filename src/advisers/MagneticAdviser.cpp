@@ -764,6 +764,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     _failedScorings.clear();  // stale rejections would mis-rank the next run (ABT #801)
     _failedCandidates.clear();  // this run's wound candidates the final gates reject (ABT #1942)
     _insulationClassRejections.clear();
+    _windingRefusals.clear();  // this run's cores dropped on a winding refusal (ABT #3536)
     _emptyAdvice.clear();  // why this run is empty, if it is (ABT #2692)
     load_filter_flow(filterFlow, inputs);
     std::vector<Mas> masData;
@@ -902,6 +903,10 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     coreAdviser.set_unique_core_shapes(true);
     coreAdviser.set_application(get_application());
     coreAdviser.set_mode(get_core_mode());
+    // ABT #3536: this search winds every core it takes with the real geometry and drops one on which no coil fits, so the
+    // core adviser does not wind it first for the same verdict: on Alf's design it wound 22 cores to the end, minutes each
+    // for one that cannot be wound, before this search had wound one.
+    coreAdviser.set_check_real_winding(false);
     CoilAdviser coilAdviser;
     // ABT #164: thread the per-call wire-type constraints into the CoilAdviser
     // as a LOCAL filter (it prunes its own wire list) instead of swapping the
@@ -910,6 +915,30 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     MagneticSimulator magneticSimulator;
     size_t numberWindings = inputs.get_design_requirements().get_turns_ratios().size() + 1;
     size_t coresWound = 0;
+    // ABT #3536 (Alf, 2026-12-11): a core whose coils the winder refuses with a typed winding refusal (CoilException,
+    // COIL_WINDING_ERROR: the real winder cannot lay this design out) is dropped, recorded with the refusal's code, and
+    // the search goes on with the next core, as the core adviser's post-processing drops a core that cannot host its
+    // winding. Every other throw (a logic_error, CALCULATION_INVALID_INPUT, ...) is a bug and still aborts the run.
+    auto advise_coils_or_refuse = [&](Mas& masWithCore, const std::string& coreName, double numberCoils) -> std::optional<std::vector<Mas>> {
+        try {
+            auto advisedCoils = coilAdviser.get_advised_coil(masWithCore, numberCoils);
+            if (advisedCoils.empty()) {
+                // No coil, and the winder refused candidates by rule: why this core has none.
+                for (const auto& [reason, message] : coilAdviser.get_last_winding_refusals()) {
+                    _windingRefusals.push_back(WindingRefusal{coreName, ErrorCode::COIL_WINDING_ERROR, reason, message});
+                }
+            }
+            return advisedCoils;
+        }
+        catch (const CoilException& e) {
+            if (e.code() != ErrorCode::COIL_WINDING_ERROR) {
+                throw;
+            }
+            _windingRefusals.push_back(WindingRefusal{coreName, e.code(), std::nullopt, e.what()});
+            logEntry("Dropping core whose coils the winder refuses: " + coreName + ": " + e.what(), "MagneticAdviser", 2);
+            return std::nullopt;
+        }
+    };
 
     logEntry("Getting core", "MagneticAdviser", 2);
     size_t expectedWoundCores = std::min(maximumNumberResults, std::max(size_t(2), size_t(floor(double(maximumNumberResults) / numberWindings))));
@@ -919,9 +948,11 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     // try when some of the evaluated slots went to toroids.
     size_t numberEvaluatedToroidalCores = 0;
     size_t previouslyObtainedCores = SIZE_MAX;
-    size_t whileIteration = 0;
-    const size_t maxWhileIterations = 2;  // Limit exponential growth
+    const size_t mostRequestedCores = expectedWoundCores + 40;  // two requests of 20 more cores each
     const size_t maxEvaluatedCores = 40;  // OPTIMIZATION: Balanced - 40 cores to capture variety including medium-sized
+    // ABT #3536: the cores on which no coil could be wound with the real geometry. The core adviser used to leave them out of
+    // the list it returns, so they count neither for the cores asked of it nor for the cores evaluated.
+    size_t coresWithoutCoil = 0;
     // Memory bounds for the candidate pool. Each Mas in `masData` carries a
     // full ngspice-simulated operating point (per-turn time-series waveforms),
     // which can run to MBs per candidate. Without these caps, with
@@ -975,8 +1006,8 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
         }
         deferredInvalidCoilsPerCore.clear();
     };
-    while (coresWound < expectedWoundCores && whileIteration < maxWhileIterations && evaluatedCores.size() < maxEvaluatedCores && !globalCapReached) {
-        whileIteration++;
+    while (coresWound < expectedWoundCores && requestedCores - coresWithoutCoil < mostRequestedCores &&
+           evaluatedCores.size() - coresWithoutCoil < maxEvaluatedCores && !globalCapReached) {
         requestedCores += 20;  // Linear growth instead of exponential
         // ABT #164: constraint-aware overload filters a LOCAL core/shape view
         // (ctx=nullptr; any ctx catalog override was already applied by the
@@ -1007,7 +1038,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             }
 
             // Check performance limit
-            if (evaluatedCores.size() >= maxEvaluatedCores) {
+            if (evaluatedCores.size() - coresWithoutCoil >= maxEvaluatedCores) {
                 logEntry("Reached maxEvaluatedCores limit (" + std::to_string(maxEvaluatedCores) + ")", "MagneticAdviser", 2);
                 break;
             }
@@ -1015,7 +1046,14 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             logEntry("core: " + coreName, "MagneticAdviser", 2);
             logEntry("Getting coil", "MagneticAdviser", 2);
             std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
-            auto masMagneticsWithCoreAndCoil = coilAdviser.get_advised_coil(mas, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+            auto advisedCoils = advise_coils_or_refuse(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+            if (settings.get_coil_use_real_winding_geometry() && (!advisedCoils || advisedCoils->empty())) {
+                coresWithoutCoil++;
+            }
+            if (!advisedCoils) {
+                continue;
+            }
+            auto& masMagneticsWithCoreAndCoil = advisedCoils.value();
             // The coil adviser's temperature gate judges every wound coil before returning it (ABT #1394), so the
             // coils it rejects never reach process_wound_candidate: each is recorded here with its reason.
             for (const auto& rejection : coilAdviser.get_last_temperature_rejections()) {
@@ -1112,12 +1150,12 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
         masData.clear();
         
         // Retry the core search
-        whileIteration = 0;
+        coresWithoutCoil = 0;
         requestedCores = expectedWoundCores;
         previouslyObtainedCores = SIZE_MAX;
         globalCapReached = false;
-        while (coresWound < expectedWoundCores && whileIteration < maxWhileIterations && evaluatedCores.size() < maxEvaluatedCores && !globalCapReached) {
-            whileIteration++;
+        while (coresWound < expectedWoundCores && requestedCores - coresWithoutCoil < mostRequestedCores &&
+           evaluatedCores.size() - coresWithoutCoil < maxEvaluatedCores && !globalCapReached) {
             requestedCores += 20;
             auto masMagneticsWithCore = coreAdviser.get_advised_core(inputs, coreWeights, requestedCores, nullptr, _constraints);
 
@@ -1140,7 +1178,7 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                     evaluatedCores.push_back(coreName);
                 }
 
-                if (evaluatedCores.size() >= maxEvaluatedCores) {
+                if (evaluatedCores.size() - coresWithoutCoil >= maxEvaluatedCores) {
                     logEntry("Reached maxEvaluatedCores limit (" + std::to_string(maxEvaluatedCores) + ")", "MagneticAdviser", 2);
                     break;
                 }
@@ -1148,7 +1186,14 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
                 logEntry("core: " + coreName, "MagneticAdviser", 2);
                 logEntry("Getting coil", "MagneticAdviser", 2);
                 std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
-                auto masMagneticsWithCoreAndCoil = coilAdviser.get_advised_coil(mas, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+                auto advisedCoils = advise_coils_or_refuse(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
+                if (settings.get_coil_use_real_winding_geometry() && (!advisedCoils || advisedCoils->empty())) {
+                    coresWithoutCoil++;
+                }
+                if (!advisedCoils) {
+                    continue;
+                }
+                auto& masMagneticsWithCoreAndCoil = advisedCoils.value();
                 // The coil adviser's temperature gate judges every wound coil before returning it (ABT #1394), so the
                 // coils it rejects never reach process_wound_candidate: each is recorded here with its reason.
                 for (const auto& rejection : coilAdviser.get_last_temperature_rejections()) {

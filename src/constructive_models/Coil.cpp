@@ -583,11 +583,14 @@ static inline size_t factorial(size_t n) {
 // winding. A parallel wound alone in its own section (a whole parallel per section) puts ONE
 // parallel on each of that section's layers, however many the winding has.
 static int64_t get_layer_parallels_present(const Layer& layer) {
+    // ABT #3536: of every winding on it. Windings wound together share their layers, and the bundle is the whole band.
     int64_t present = 0;
-    auto parallelsProportion = layer.get_partial_windings()[0].get_parallels_proportion();
-    for (auto proportion : parallelsProportion) {
-        if (roundFloat(proportion, 10) > 0) {
-            present++;
+    for (const auto& partialWinding : layer.get_partial_windings()) {
+        const auto parallelsProportion = partialWinding.get_parallels_proportion();
+        for (auto proportion : parallelsProportion) {
+            if (roundFloat(proportion, 10) > 0) {
+                present++;
+            }
         }
     }
     return present;
@@ -610,16 +613,35 @@ static int64_t get_layer_bundle_size(const Layer& layer) {
 // first layer starts at ITS entrance edge and its layers alternate among themselves, not after
 // another parallel's last layer -- that conductor does not continue from there. A conduction layer
 // that winds no parallel at all has no chain, and nothing about its direction can be decided.
-static int64_t chain_parallel_of_layer(const Layer& layer) {
-    const auto parallelsProportion = layer.get_partial_windings().at(0).get_parallels_proportion();
-    for (size_t parallel = 0; parallel < parallelsProportion.size(); ++parallel) {
-        if (roundFloat(parallelsProportion[parallel], 10) > 0) {
-            return int64_t(parallel);
+// ABT #3536: windings wound together are one band, so the chain is led by the first conductor of the BAND wound on the
+// layer, whichever member it belongs to: (winding name, parallel). On a virtualized description that is the virtual
+// winding's parallel, on the real one the member's own (Coil::real_conductor_of translates the first into the second).
+static std::pair<std::string, int64_t> chain_conductor_of_layer(Coil& coil, const Layer& layer) {
+    const auto partialWindings = layer.get_partial_windings();
+    const auto band = coil.get_band(coil.get_winding_index_by_name(partialWindings.at(0).get_winding()));
+    for (const auto& [windingIndex, parallelIndex] : band) {
+        const auto& name = coil.get_functional_description()[windingIndex].get_name();
+        for (const auto& partialWinding : partialWindings) {
+            if (partialWinding.get_winding() != name) {
+                continue;
+            }
+            const auto parallelsProportion = partialWinding.get_parallels_proportion();
+            if (parallelIndex < parallelsProportion.size() && roundFloat(parallelsProportion[parallelIndex], 10) > 0) {
+                return {name, int64_t(parallelIndex)};
+            }
         }
     }
     throw CoilException(ErrorCode::COIL_WINDING_ERROR,
                         "Real winding: conduction layer '" + layer.get_name() +
                             "' winds no parallel, so the conductor it continues is unknown");
+}
+
+// ABT #3536: whether a winding is wound on the layer. Windings wound together share their layers, so a layer is each
+// member's own, not only its first partial winding's.
+static bool layer_holds_winding(const Layer& layer, const std::string& windingName) {
+    const auto partialWindings = layer.get_partial_windings();
+    return std::any_of(partialWindings.begin(), partialWindings.end(),
+                       [&](const PartialWinding& partialWinding) { return partialWinding.get_winding() == windingName; });
 }
 
 // Turn-centre stations for a SPREAD layer along its turn axis, in ASCENDING coordinate order.
@@ -1749,6 +1771,8 @@ static size_t toroidal_ring_index_in_section(const Layer& layer) {
 //  - "the return turns on a wire that runs at constant radius, on the top part (+Z), from the same radius that the last
 //    turn": the last turn's inner crossing rises EXACTLY one wire OD above its ring's top-face run (touching), and the
 //    arc runs back at the ring's radius; the P parallels' lanes lie side by side radially, lane p at r + p * OD.
+//    ABT #3536: P and p are the band's: the conductors wound together and the conductor's place among them
+//    (Coil::get_band), which for a winding wound on its own are its parallels.
 //  - "corridor": ring k of the section starts 1 + k * P slots after the section's start (wind_by_round_turns leaves
 //    them), and ring j's return for parallel p drops 1 + j * P + p slots of ring j + 1's own pitch forward of the
 //    section's entrance (`entranceAzimuth`: the most forward of its parallels' first turns on the section's first ring,
@@ -1759,7 +1783,7 @@ static size_t toroidal_ring_index_in_section(const Layer& layer) {
 //    (ConnectionLayout::toroidalTurnLifts) and raises laneHeight by the lift of the ring's turns under the arc.
 // The ring is wound forward (increasing azimuth), so the arc sweeps back, clockwise seen from +Z.
 static void lay_toroidal_z_return(Coil& coil, const Layer& ring, const Layer& nextRing, const Wire& wire,
-                                  const std::string& windingName, int64_t parallel, int64_t numberParallels,
+                                  const std::string& windingName, int64_t parallel, int64_t bandPosition, int64_t bandSize,
                                   const Turn& lastTurn, const Turn& nextFirstTurn, double entranceAzimuth,
                                   const std::vector<Layer>& deeperRings,
                                   std::vector<ConnectionReservedSpace>& spaces, std::vector<ConnectionRoute>* routesOut) {
@@ -1790,7 +1814,7 @@ static void lay_toroidal_z_return(Coil& coil, const Layer& ring, const Layer& ne
         throw CoilException(ErrorCode::CALCULATION_INVALID_RESULT,
                             "Toroidal Z return: ring '" + nextRing.get_name() + "' has no slot pitch for the drop");
     }
-    const double dropSlot = 1.0 + double(ringIndex) * double(numberParallels) + double(parallel);
+    const double dropSlot = 1.0 + double(ringIndex) * double(bandSize) + double(bandPosition);
     const double pi = std::numbers::pi;
     auto normalizeRadians = [&](double angle) {
         double n = std::fmod(angle, 2 * pi);
@@ -1812,9 +1836,9 @@ static void lay_toroidal_z_return(Coil& coil, const Layer& ring, const Layer& ne
     }
 
     ToroidalReturn toroidalReturn;
-    toroidalReturn.laneIndex = parallel;
+    toroidalReturn.laneIndex = bandPosition;
     toroidalReturn.ringRadius = roundFloat(ringRadius, 9);
-    toroidalReturn.laneRadius = roundFloat(ringRadius + double(parallel) * wireDiameter, 9);
+    toroidalReturn.laneRadius = roundFloat(ringRadius + double(bandPosition) * wireDiameter, 9);
     toroidalReturn.laneHeight = roundFloat(windowRadius - ringRadius + wireDiameter, 9);
     toroidalReturn.startAzimuth = startAzimuth;
     toroidalReturn.dropAzimuth = dropAzimuth;
@@ -1829,7 +1853,7 @@ static void lay_toroidal_z_return(Coil& coil, const Layer& ring, const Layer& ne
     const double arcLength = laneRadius * std::abs(sweep);
     // Copper beyond the two turns: the riser (one OD), the step out to the lane, the arc, and the bottom-face path to the
     // next ring's first turn. The wrap's top, outside and bottom are the last turn's own (its inner crossing is the riser).
-    const double routedLength = wireDiameter + double(parallel) * wireDiameter + arcLength + nextRingRadius * landingSweep;
+    const double routedLength = wireDiameter + double(bandPosition) * wireDiameter + arcLength + nextRingRadius * landingSweep;
     const double midAzimuth = startAzimuth + sweep / 2;
 
     ConnectionReservedSpace space;
@@ -1923,8 +1947,10 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
         }
     }
 
-    // Entrance/exit turn per (winding, parallel); first/last turn per (layer, parallel).
-    std::map<std::pair<std::string, int64_t>, Turn> entranceTurn, exitTurn, firstTurnInLayer, lastTurnInLayer;
+    // Entrance/exit turn per (winding, parallel); first/last turn per (winding, layer, parallel): windings wound
+    // together share their layers (ABT #3536).
+    std::map<std::pair<std::string, int64_t>, Turn> entranceTurn, exitTurn;
+    std::map<std::tuple<std::string, std::string, int64_t>, Turn> firstTurnInLayer, lastTurnInLayer;
     double maxTurnRadius = 0;
     for (const auto& turn : turns) {
         auto windingKey = std::make_pair(turn.get_winding(), turn.get_parallel());
@@ -1933,7 +1959,7 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
         }
         exitTurn[windingKey] = turn;
         if (turn.get_layer()) {
-            auto layerKey = std::make_pair(turn.get_layer().value(), turn.get_parallel());
+            auto layerKey = std::make_tuple(turn.get_winding(), turn.get_layer().value(), turn.get_parallel());
             if (!firstTurnInLayer.count(layerKey)) {
                 firstTurnInLayer[layerKey] = turn;
             }
@@ -1964,9 +1990,12 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
     }
     // Ring -> owning winding, for the entrance-corridor emission (ABT #723): the input
     // connection's corridor applies to its OWN winding's rings only.
-    std::map<std::string, std::string> windingByRingName;
+    // ABT #3536: every member of a band wound on the ring owns it.
+    std::map<std::string, std::set<std::string>> windingsByRingName;
     for (const auto& layer : allLayers) {
-        windingByRingName[layer.get_name()] = layer.get_partial_windings()[0].get_winding();
+        for (const auto& partialWinding : layer.get_partial_windings()) {
+            windingsByRingName[layer.get_name()].insert(partialWinding.get_winding());
+        }
     }
     for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
         auto windingName = coil.get_functional_description()[windingIndex].get_name();
@@ -2011,8 +2040,8 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
                     if (connectingTurn.get_layer() && connectingTurn.get_layer().value() == ringName) {
                         continue;   // its own ring: the entrance turn IS the connection here
                     }
-                    auto ringWindingIt = windingByRingName.find(ringName);
-                    if (ringWindingIt == windingByRingName.end() || ringWindingIt->second != windingName) {
+                    auto ringWindingsIt = windingsByRingName.find(ringName);
+                    if (ringWindingsIt == windingsByRingName.end() || !ringWindingsIt->second.count(windingName)) {
                         continue;   // the corridor lives in this winding's own sector
                     }
                     if (ringRadius >= radius - wireOuterWidth / 2) {
@@ -2123,7 +2152,7 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
 
         std::vector<Layer> windingLayers;
         for (const auto& layer : allLayers) {
-            if (layer.get_partial_windings()[0].get_winding() == windingName) {
+            if (layer_holds_winding(layer, windingName)) {
                 windingLayers.push_back(layer);
             }
         }
@@ -2135,6 +2164,9 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
             size_t orderB = layerElectricalOrder.count(b.get_name()) ? layerElectricalOrder.at(b.get_name()) : 0;
             return orderA < orderB;
         });
+        // ABT #3536: the winder leaves each ring the corridor of the whole band, so a return's lane and drop slot are
+        // its conductor's place in the band, and the section's entrance is the most forward of the band's.
+        const auto band = coil.get_band(windingIndex);
 
         // ABT #2879: the rings of the same section after ring i, in winding order.
         auto deeperRingsOfSection = [&](size_t i) {
@@ -2163,17 +2195,18 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
             };
             double base = 0;
             double mostForward = 0;
-            for (int64_t p = 0; p < numberParallels; ++p) {
-                auto key = std::make_pair(firstRing->get_name(), p);
+            for (size_t bandIndex = 0; bandIndex < band.size(); ++bandIndex) {
+                const auto& bandWindingName = coil.get_functional_description()[band[bandIndex].first].get_name();
+                auto key = std::make_tuple(bandWindingName, firstRing->get_name(), int64_t(band[bandIndex].second));
                 if (!firstTurnInLayer.count(key)) {
                     throw CoilException(ErrorCode::COIL_WINDING_ERROR,
-                                        "Toroidal Z return: parallel " + std::to_string(p) + " of winding '" + windingName +
+                                        "Toroidal Z return: parallel " + std::to_string(band[bandIndex].second) + " of winding '" + bandWindingName +
                                             "' has no first turn on ring '" + firstRing->get_name() +
                                             "', so the section's entrance, which the returns' drops are counted from, is unknown");
                 }
                 auto c = firstTurnInLayer.at(key).get_coordinates();
                 const double azimuth = normalize(std::atan2(c[1], c[0]));
-                if (p == 0) {
+                if (bandIndex == 0) {
                     base = azimuth;
                     continue;
                 }
@@ -2185,9 +2218,10 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
             return normalize(base + mostForward);
         };
         for (int64_t parallel = 0; parallel < numberParallels; ++parallel) {
+            const int64_t bandPosition = std::find(band.begin(), band.end(), std::make_pair(windingIndex, size_t(parallel))) - band.begin();
             for (size_t i = 0; i + 1 < windingLayers.size(); ++i) {
-                auto exitKey = std::make_pair(windingLayers[i].get_name(), parallel);
-                auto entryKey = std::make_pair(windingLayers[i + 1].get_name(), parallel);
+                auto exitKey = std::make_tuple(windingName, windingLayers[i].get_name(), parallel);
+                auto entryKey = std::make_tuple(windingName, windingLayers[i + 1].get_name(), parallel);
                 if (!lastTurnInLayer.count(exitKey) || !firstTurnInLayer.count(entryKey)) {
                     continue;
                 }
@@ -2199,7 +2233,7 @@ static std::vector<ConnectionReservedSpace> toroidal_connection_reserved_spaces(
                 if (!ringSection.empty() && windingLayers[i + 1].get_section().value_or("") == ringSection &&
                     coil.toroidal_rings_return_on_top_face(ringSection, settings.get_coil_use_real_winding_geometry())) {
                     lay_toroidal_z_return(coil, windingLayers[i], windingLayers[i + 1], wires[windingIndex], windingName,
-                                          parallel, numberParallels, lastTurnInLayer.at(exitKey),
+                                          parallel, bandPosition, int64_t(band.size()), lastTurnInLayer.at(exitKey),
                                           firstTurnInLayer.at(entryKey), sectionEntranceAzimuth(ringSection),
                                           deeperRingsOfSection(i), spaces, routesOut);
                     continue;
@@ -3043,9 +3077,13 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     std::map<std::pair<std::string, int64_t>, double> exitCrossStepDyByWindingParallel;
     // ABT #685: how many STATIONS each (layer, parallel) holds. A layer with n turns of a
     // parallel shows n + 1 of them, so <= 2 stations means a single-turn layer.
-    std::map<std::pair<std::string, int64_t>, size_t> stationsByLayerParallel;
-    std::map<std::pair<std::string, int64_t>, Turn> firstTurnByLayerParallel;
-    std::map<std::pair<std::string, int64_t>, Turn> lastTurnByLayerParallel;
+    // ABT #3536: keyed by (winding, layer, parallel). Windings wound together share their layers, so a
+    // (layer, parallel) key held one winding's parallel p and the other's at once: the link was laid from
+    // the other winding's turn, and the alignment then found no connection for the conductor's own change.
+    using LayerParallelKey = std::tuple<std::string, std::string, int64_t>;
+    std::map<LayerParallelKey, size_t> stationsByLayerParallel;
+    std::map<LayerParallelKey, Turn> firstTurnByLayerParallel;
+    std::map<LayerParallelKey, Turn> lastTurnByLayerParallel;
     for (const auto& turn : turns) {
         auto windingKey = std::make_pair(turn.get_winding(), turn.get_parallel());
         if (entranceTurnByWindingParallel.find(windingKey) == entranceTurnByWindingParallel.end()) {
@@ -3071,7 +3109,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         }
         exitTurnByWindingParallel[windingKey] = turn;
         if (turn.get_layer()) {
-            auto layerKey = std::make_pair(turn.get_layer().value(), turn.get_parallel());
+            auto layerKey = LayerParallelKey{turn.get_winding(), turn.get_layer().value(), turn.get_parallel()};
             if (firstTurnByLayerParallel.find(layerKey) == firstTurnByLayerParallel.end()) {
                 firstTurnByLayerParallel[layerKey] = turn;
             }
@@ -3236,7 +3274,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             // Only a layer the blocked fill grew along its turn axis (an overflow): copper past the
             // edge for any other reason keeps the lead on its edge row.
             if (crossedX > turnX - 1e-9 && crossedX < windowOuterX && !crossed.get_partial_windings().empty() &&
-                crossed.get_partial_windings()[0].get_winding() == windingName &&
+                layer_holds_winding(crossed, windingName) &&
                 _turnAxisOverflowSlotsPerLayer.count(crossed.get_name())) {
                 ownCrossedLayers.insert(crossed.get_name());
             }
@@ -4046,7 +4084,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             // crossed layer, read back through get_insulation_section_thickness.
             double interWindingInsulation = 0;
             if (!crossed->get_partial_windings().empty() &&
-                crossed->get_partial_windings()[0].get_winding() != windingName) {
+                !layer_holds_winding(*crossed, windingName)) {
                 double crossedX = leadFrame.along(crossed->get_coordinates()[0]);
                 for (const auto& insulationSection : get_sections_by_type(ElectricalType::INSULATION)) {
                     // Sections come back in the REAL frame; turnX/crossedX live in the virtual
@@ -4071,7 +4109,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 // 16.5 mm per edge over six passes, then had no height left).
                 const bool sheetLeadStack =
                     sheetLead && !crossed->get_partial_windings().empty() &&
-                    crossed->get_partial_windings()[0].get_winding() == windingName &&
+                    layer_holds_winding(*crossed, windingName) &&
                     crossed->get_section() == connectingTurn.get_section();
                 if (std::abs(leadFrame.along(crossed->get_coordinates()[0]) - stubX) < wireOuterWidth / 2 + crossedHalfWidth &&
                     !sheetLeadStack) {
@@ -4284,7 +4322,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         // none (default Z) yet its landing is placed level at the arrival, and
                         // per the standing rule the placed geometry is the truth.
                         const double crossWindow =
-                            wireOuterWidth + double(numberParallels) * wireOuterHeight;
+                            wireOuterWidth + double(get_band(windingIndex).size()) * wireOuterHeight;
                         const bool serpentine =
                             std::abs(exitCrossStepDyByWindingParallel.at(key)) <= crossWindow;
                         atTop = serpentine ? !lastStepAtTop : lastStepAtTop;
@@ -4316,7 +4354,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                     // Feed the entrance edge back into the next wind's direction choice
                     // (ABT #616): the conductor starts at the edge its own terminal row uses.
                     // OVERLAPPING layers only — a contiguous layer's rows run along X and a
-                    // y-half signal is noise. Per CHAIN (chain_parallel_of_layer): the parallel
+                    // y-half signal is noise. Per CHAIN (chain_conductor_of_layer): the parallel
                     // leading its entrance layer records the edge its own first layer starts at;
                     // an N-filar sibling sharing that layer follows the leader's direction.
                     const std::string entranceLayerName = connectingTurn.get_layer().value();
@@ -4326,8 +4364,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         if (l.get_name() == entranceLayerName) {
                             entranceLayerFound = true;
                             if (l.get_orientation() == WindingOrientation::OVERLAPPING &&
-                                chain_parallel_of_layer(l) == parallel) {
-                                records.entranceAtTop[{windingName, parallel}] = atTop;
+                                chain_conductor_of_layer(*this, l) == std::make_pair(std::string(windingName), parallel)) {
+                                records.entranceAtTop[real_conductor_of(windingIndex, size_t(parallel))] = atTop;
                                 if (std::getenv("MKF_BLOCKING_DIAG")) {
                                     std::cerr << "[entrance-edge] " << windingName << " p" << parallel
                                               << " turnY=" << turnY * 1e3 << " layer='" << entranceLayerName
@@ -4468,18 +4506,27 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
 
     // SECOND PASS: inter-layer and inter-section links, after every winding's terminal rows are
     // allocated, so the shared continuation bands stack against the final terminal occupancy.
+    // ABT #3536: windings wound together are ONE band of conductors side by side in shared layers, so their links are laid
+    // together, at the band's leader: every conductor of every member, nearest the edge first (below).
     for (size_t windingIndex = 0; windingIndex < get_functional_description().size(); ++windingIndex) {
-        auto windingName = get_functional_description()[windingIndex].get_name();
+        if (get_winding_group_minimum_index(windingIndex) != windingIndex) {
+            continue;   // laid with the band's leader
+        }
         double wireOuterWidth = wires[windingIndex].get_maximum_outer_width();
         double wireOuterHeight = wires[windingIndex].get_maximum_outer_height();
         if (layersAreContiguous) {
             std::swap(wireOuterWidth, wireOuterHeight);
         }
-        int64_t numberParallels = int64_t(get_number_parallels(windingIndex));
+        std::vector<std::pair<std::string, int64_t>> bandConductors;   // (winding, parallel), in band order
+        for (const auto& [bandWindingIndex, bandParallelIndex] : get_band(windingIndex)) {
+            bandConductors.emplace_back(get_functional_description()[bandWindingIndex].get_name(), int64_t(bandParallelIndex));
+        }
 
         std::vector<Layer> windingLayers;
         for (const auto& layer : allLayers) {
-            if (layer.get_partial_windings()[0].get_winding() == windingName) {
+            if (std::any_of(bandConductors.begin(), bandConductors.end(), [&](const std::pair<std::string, int64_t>& conductor) {
+                    return layer_holds_winding(layer, conductor.first);
+                })) {
                 windingLayers.push_back(layer);
             }
         }
@@ -4541,14 +4588,14 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             //
             // Counted per PARALLEL, because each parallel is its own conductor: a layer with one
             // turn of each of four parallels is single-turn for every one of them.
-            auto realTurnsInLayer = [&](const std::string& layerName, int64_t forParallel) {
-                auto found = stationsByLayerParallel.find({layerName, forParallel});
+            auto realTurnsInLayer = [&](const std::string& layerName, const std::pair<std::string, int64_t>& conductor) {
+                auto found = stationsByLayerParallel.find(LayerParallelKey{conductor.first, layerName, conductor.second});
                 const size_t stations = found == stationsByLayerParallel.end() ? 0 : found->second;
                 return stations >= 2 ? stations - 1 : stations;   // n turns show n + 1 stations
             };
-            auto singleTurnLayerPair = [&](int64_t forParallel) {
-                return realTurnsInLayer(windingLayers[i].get_name(), forParallel) <= 1 ||
-                       realTurnsInLayer(windingLayers[i + 1].get_name(), forParallel) <= 1;
+            auto singleTurnLayerPair = [&](const std::pair<std::string, int64_t>& conductor) {
+                return realTurnsInLayer(windingLayers[i].get_name(), conductor) <= 1 ||
+                       realTurnsInLayer(windingLayers[i + 1].get_name(), conductor) <= 1;
             };
             // ABT #615 (Alf, 2026-08-09): EVERY inter-section continuation crossing intervening
             // sections routes along the window edge — drawn (blue), row-allocated and BLOCKING the
@@ -4572,22 +4619,24 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             // between p0's step and p1's run). Creating the band from the edge-most turn and
             // stacking the others under it (see the band branch) puts every run on the row its
             // own turn already sits on.
-            std::vector<int64_t> parallelOrder;
-            for (int64_t parallel = 0; parallel < numberParallels; ++parallel) parallelOrder.push_back(parallel);
-            std::stable_sort(parallelOrder.begin(), parallelOrder.end(), [&](int64_t a, int64_t b) {
-                auto edgeDistance = [&](int64_t p) {
-                    auto key = std::make_pair(windingLayers[i].get_name(), p);
+            auto conductorOrder = bandConductors;
+            std::stable_sort(conductorOrder.begin(), conductorOrder.end(), [&](const std::pair<std::string, int64_t>& a,
+                                                                             const std::pair<std::string, int64_t>& b) {
+                auto edgeDistance = [&](const std::pair<std::string, int64_t>& conductor) {
+                    auto key = LayerParallelKey{conductor.first, windingLayers[i].get_name(), conductor.second};
                     if (!lastTurnByLayerParallel.count(key)) return std::numeric_limits<double>::max();
                     return -std::abs(lastTurnByLayerParallel.at(key).get_coordinates()[1] - windowCenterTurnAxis);
                 };
                 return edgeDistance(a) < edgeDistance(b);
             });
-            for (const int64_t parallel : parallelOrder) {
+            for (const auto& conductor : conductorOrder) {
+                const std::string& windingName = conductor.first;
+                const int64_t parallel = conductor.second;
                 // ABT #685: the single-turn-layer override, evaluated per conductor (see above).
                 const WindingOrder windingOrder =
-                    singleTurnLayerPair(parallel) ? WindingOrder::U : sectionWindingOrder;
-                auto exitKey = std::make_pair(windingLayers[i].get_name(), parallel);
-                auto entryKey = std::make_pair(windingLayers[i + 1].get_name(), parallel);
+                    singleTurnLayerPair(conductor) ? WindingOrder::U : sectionWindingOrder;
+                auto exitKey = LayerParallelKey{windingName, windingLayers[i].get_name(), parallel};
+                auto entryKey = LayerParallelKey{windingName, windingLayers[i + 1].get_name(), parallel};
                 if (!lastTurnByLayerParallel.count(exitKey) || !firstTurnByLayerParallel.count(entryKey)) {
                     continue;
                 }
@@ -4819,13 +4868,10 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 //
                 // The condition is structural, not a threshold: the destination layer holds
                 // exactly ONE turn of this parallel, and that turn is the conductor's last.
+                const LayerParallelKey destKey{windingName, windingLayers[i + 1].get_name(), parallel};
                 const bool destHoldsOneTurn =
-                    firstTurnByLayerParallel.count({windingLayers[i + 1].get_name(), parallel}) &&
-                    lastTurnByLayerParallel.count({windingLayers[i + 1].get_name(), parallel}) &&
-                    firstTurnByLayerParallel.at({windingLayers[i + 1].get_name(), parallel})
-                            .get_name() ==
-                        lastTurnByLayerParallel.at({windingLayers[i + 1].get_name(), parallel})
-                            .get_name();
+                    firstTurnByLayerParallel.count(destKey) && lastTurnByLayerParallel.count(destKey) &&
+                    firstTurnByLayerParallel.at(destKey).get_name() == lastTurnByLayerParallel.at(destKey).get_name();
                 const bool destIsConductorExit =
                     exitTurnByWindingParallel.count({windingName, parallel}) &&
                     exitTurnByWindingParallel.at({windingName, parallel}).get_name() ==
@@ -5224,6 +5270,34 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     // coated diameter, from the wires' own outer dimensions) because blocks_lead sees a polyline
     // distance of 0: "side by side, on the same height" (Alf, 2026-09-07).
     std::vector<std::optional<double>> exitSlots(routes.size());
+    // ABT #3536: windings wound together lie in their layers as one band, its conductors alternating, so their
+    // terminals are one bundle: laid winding by winding, a lead of the second one leaves across the first one's turns.
+    if (is_real_winding_blocking_applied()) {
+        // A toroid's rings keep the band's order (wind_by_round_turns), so there a conductor's place is its own.
+        std::optional<std::vector<Turn>> turnsOfBands;
+        if (needs_virtualization() && resolve_bobbin().get_winding_window_shape() != WindingWindowShape::ROUND) {
+            turnsOfBands = get_turns_description().value();
+        }
+        for (auto& route : routes) {
+            const size_t windingIndex = get_winding_index_by_name(route.winding);
+            const auto band = get_band(windingIndex);
+            if (std::all_of(band.begin(), band.end(), [&](const auto& conductor) { return conductor.first == windingIndex; })) {
+                continue;
+            }
+            const auto place = std::find(band.begin(), band.end(), std::pair<size_t, size_t>(windingIndex, size_t(route.parallel)));
+            if (place == band.end()) {
+                throw std::logic_error("The route of winding '" + route.winding + "' parallel " + std::to_string(route.parallel) +
+                                       " is of no conductor of the band it is wound in");
+            }
+            size_t lane = size_t(place - band.begin());
+            if (turnsOfBands && (route.kind == ConnectionKind::TERMINAL_ENTRANCE || route.kind == ConnectionKind::TERMINAL_EXIT)) {
+                lane = band_place_at_turn(band, turnsOfBands.value(),
+                                          route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.toTurn : route.fromTurn, lane,
+                                          route.kind == ConnectionKind::TERMINAL_ENTRANCE);
+            }
+            route.band = std::make_pair(get_functional_description()[band.front().first].get_name(), int64_t(lane));
+        }
+    }
     if (!routes.empty()) {
         std::vector<double> routeDiameters(routes.size());
         std::vector<double> attachAxial(routes.size(), std::numeric_limits<double>::quiet_NaN());
@@ -5684,6 +5758,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                                                     cy - d.at(1) / 2, cy + d.at(1) / 2};
                         const double added = penetration(moved, copper) - penetration(before, copperAtStation);
                         if (added > contact) {
+                            records.levelRowShortfalls.push_back({turn.get_name(), ownTurn, added, 0});
                             std::ostringstream out;
                             out << std::setprecision(6) << label.str() << " comes " << added * 1e3 << " mm into the copper of turn '"
                                 << turn.get_name() << "' (station (" << c.at(0) * 1e3 << ", " << c.at(1) * 1e3 << ") mm, at " << (c.at(1) + drift) * 1e3
@@ -6093,7 +6168,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         }
                         const double phiLane = std::asin(lane / ownRadius);
                         const double twoPi = 2 * std::numbers::pi;
-                        const RowEndRiddenHelix ownWrap = row_end_ridden_helix(
+                        RowEndRiddenHelix ownWrap = row_end_ridden_helix(
                             ownEntrance ? row_end_helix(ownRadius, phiLane, row, -twoPi, route.rowEndFromHeight.value())
                                         : row_end_helix(ownRadius, phiLane, row, twoPi, route.rowEndFromHeight.value()), ownRide);
                         const double ownTurnHalf = path.turnWireDiameter / 2;
@@ -6127,12 +6202,20 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 pieces.push_back({pieceName + " (riser)", std::nullopt, a, b, pieceHalf});
                             }
                         };
-                        // The turn at the re-sloped wrap's far end: an exit's previous turn, an entrance's next one.
+                        // A conductor of one turn has one station: its only wrap runs from its entrance to its exit (ABT #3536).
+                        auto one_turn_conductor = [&](const Turn& turn) {
+                            return std::count_if(turnsForSlots.begin(), turnsForSlots.end(), [&](const Turn& other) {
+                                return other.get_winding() == turn.get_winding() && other.get_parallel() == turn.get_parallel(); }) == 1;
+                        };
+                        bool ownOneTurn = false;
+                        // The turn at the re-sloped wrap's far end: an exit's previous turn, an entrance's next one. The only
+                        // wrap of a conductor of one turn ends at its other lead instead.
                         std::string ownNeighbourTurn;
                         for (size_t t = 0; t < turnsForSlots.size(); ++t) {
                             if (turnsForSlots[t].get_name() != ownTurnName) {
                                 continue;
                             }
+                            ownOneTurn = one_turn_conductor(turnsForSlots[t]);
                             if (ownEntrance) {
                                 for (size_t n = t + 1; n < turnsForSlots.size() && ownNeighbourTurn.empty(); ++n) {
                                     if (turnsForSlots[n].get_winding() == route.winding && turnsForSlots[n].get_parallel() == route.parallel) {
@@ -6148,7 +6231,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 }
                             }
                         }
-                        if (ownNeighbourTurn.empty()) {
+                        if (ownNeighbourTurn.empty() && !ownOneTurn) {
                             throw std::logic_error("The round row end of " + label_route(route) + " has no turn at its re-sloped wrap's far end");
                         }
                         // The lanes and row ends of the other terminal leads, by the turn each attaches to.
@@ -6186,6 +6269,23 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                             }
                             return std::asin(exitSlots[k].value() / radius);
                         };
+                        std::optional<size_t> ownOtherLead;
+                        if (ownOneTurn) {
+                            ownOtherLead = lead_of_turn(ownTurnName, ownEntrance ? ConnectionKind::TERMINAL_EXIT : ConnectionKind::TERMINAL_ENTRANCE);
+                        }
+                        if (ownOtherLead) {
+                            const auto& r = routes[ownOtherLead.value()];
+                            const auto phiOther = r.rowEndX ? std::optional<double>(std::asin(r.rowEndX.value() / ownRadius))
+                                                            : lane_phi(ownOtherLead.value(), ownRadius);
+                            if (phiOther) {   // else the judged lead says what is not modelled, and its wrap is judged up to the crossing
+                                const double phiFar = phiOther.value() + (ownEntrance ? -twoPi : twoPi);
+                                if (!(ownEntrance ? phiFar < phiLane : phiFar > phiLane)) {
+                                    throw std::logic_error("The only turn of " + label_route(route) + " has no length between its lanes on the round column");
+                                }
+                                ownWrap = row_end_ridden_helix(row_end_helix(ownRadius, phiLane, row, phiFar,
+                                    r.rowEndX ? r.rowEndHeight.value() : route.rowEndFromHeight.value()), ownRide);
+                            }
+                        }
                         auto dragback_phi = [&](size_t k) {
                             if (!ridePlacement.laneAzimuth[k]) {
                                 throw InvalidInputException(ErrorCode::INVALID_INPUT, "The dragback '" + routes[k].fromTurn + "' -> '" + routes[k].toTurn +
@@ -6201,10 +6301,10 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                     next = n;
                                 }
                             }
-                            if (!next) {
+                            if (!next && !one_turn_conductor(from)) {
                                 continue;
                             }
-                            const auto& to = turnsForSlots[next.value()];
+                            const auto& to = next ? turnsForSlots[next.value()] : from;
                             // A wrap of copper that is not round (a rectangular or foil winding beside the judged round one --
                             // abt1487_pq65_sp_contiguous: a litz Primary over a rectangular Secondary) is one this judge does
                             // not model: it is not judged, and the judged lead says so (ROUTE_NOT_MODELLED, as for a sibling
@@ -6408,10 +6508,14 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         // The reach of a pair, centreline to centreline; `tolerance` keeps the floor's own rounding out of it. The
                         // clearances themselves are formed exactly as before (distance less one half, less the other).
                         auto past = [&](double floor, double halves) { return floor >= judgedWithin + halves + tolerance; };
+                        const std::optional<std::string> ownOtherRun =
+                            ownOtherLead ? std::optional<std::string>("the run of " + label_route(routes[ownOtherLead.value()])) : std::nullopt;
                         for (const auto& piece : pieces) {
                             const double wrapHalves = ownTurnHalf + piece.half;
                             const double runHalves = ownRunHalf + piece.half;
                             double toOwnWrap = std::numeric_limits<double>::max();
+                            // The other lead of a conductor of one turn joins this wrap: only the two runs are judged.
+                            const bool joinsOwnWrap = ownOtherRun && piece.name == ownOtherRun.value();
                             if (piece.helix) {
                                 const auto& other = piece.helix.value();
                                 for (const auto& h : ownWrap.helices) {
@@ -6438,13 +6542,15 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 continue;
                             }
                             for (const auto& h : ownWrap.helices) {
-                                if (!past(helix_segment_floor(h, piece.a, piece.b), wrapHalves)) {
+                                if (!joinsOwnWrap && !past(helix_segment_floor(h, piece.a, piece.b), wrapHalves)) {
                                     toOwnWrap = std::min(toOwnWrap, row_end_helix_distance(h, [&](const P3& p, const P3& q) {
                                         return row_end_segment_distance(p, q, piece.a, piece.b); }, tolerance));
                                 }
                             }
                             for (const auto& [p, q] : ownWrap.risers) {
-                                toOwnWrap = std::min(toOwnWrap, row_end_segment_distance(p, q, piece.a, piece.b));
+                                if (!joinsOwnWrap) {
+                                    toOwnWrap = std::min(toOwnWrap, row_end_segment_distance(p, q, piece.a, piece.b));
+                                }
                             }
                             if (toOwnWrap < std::numeric_limits<double>::max()) {
                                 recordRound(wrapName, piece.name, toOwnWrap - ownTurnHalf - piece.half);
@@ -7148,10 +7254,10 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 }
                 const auto& attach = route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.waypoints.back() : route.waypoints.front();
                 const double turnRadius = attach.at(0);
-                std::vector<std::string> witnesses;
+                std::vector<std::pair<std::string, std::optional<LeadRoomShortfall>>> witnesses;
                 // (1) the window, at a far-half lane (lane_window_misfit).
                 if (auto misfit = lane_window_misfit(trialRoutes, index, slot)) {
-                    witnesses.push_back(misfit.value());
+                    witnesses.push_back({misfit.value(), std::nullopt});
                 }
                 // (2) the in-window runs of the other terminal leads on this face that the stretch passes over.
                 for (size_t other = 0; other < plan.slots.size(); ++other) {
@@ -7225,7 +7331,10 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         // takes one. Their closest approach against the two coated radii is the overlap; only what the
                         // turn's departure from its station adds over the flat turn at its station is judged.
                         // The turn's piece under the other lead: x over the lead's footprint and one lead width each side,
-                        // clipped to the turn's stretch (along is linear in x on the straight).
+                        // clipped to the turn's stretch. ABT #3536: the piece is the turn's own path, its part of the face straight
+                        // and its part of the corner arc beyond each end of it, and a lead that leaves a turn on its corner starts
+                        // there. Drawn as one chord across the corner, `along` taken linear in x, the turn stood off its
+                        // height at the lane and up to 13 um of copper was reported that the wires do not share.
                         double x0 = std::max(-reachLimit, otherSlot - 1.5 * otherAlongLane);
                         double x1 = std::min(reachLimit, otherSlot + 1.5 * otherAlongLane);
                         const double a0 = terminal_lane_along(path, x0);
@@ -7235,7 +7344,17 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         if (c0 >= c1 || a1 == a0) {
                             continue;
                         }
-                        auto x_at = [&](double a) { return x0 + (a - a0) * (x1 - x0) / (a1 - a0); };
+                        const double towards = a1 > a0 ? 1.0 : -1.0;   // x per along on the straight (agent 27: a mirrored window's is -1)
+                        const double otherAttachRadius =
+                            (otherRoute.kind == ConnectionKind::TERMINAL_ENTRANCE ? otherRoute.waypoints.back() : otherRoute.waypoints.front()).at(0);
+                        const double otherOnCorner = std::abs(otherSlot) - otherPath.faceHalfStraight;
+                        const double otherStart = otherOnCorner > 0 && otherOnCorner <= otherPath.cornerRadius
+                            ? otherAttachRadius - otherPath.cornerRadius +
+                                  std::sqrt(otherPath.cornerRadius * otherPath.cornerRadius - otherOnCorner * otherOnCorner)
+                            : otherAttachRadius;
+                        auto depth_of = [&](const std::vector<double>& waypoint) {
+                            return std::abs(waypoint.at(0) - otherAttachRadius) < 1e-12 ? otherStart : waypoint.at(0);
+                        };
                         using P3 = std::array<double, 3>;
                         auto segment_distance = [](const P3& p1, const P3& q1, const P3& p2, const P3& q2) {
                             auto sub = [](const P3& u, const P3& v) { return P3{u[0] - v[0], u[1] - v[1], u[2] - v[2]}; };
@@ -7281,14 +7400,37 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         };
                         const double reach = turnAxialHalf + otherAxialHalf;
                         auto overlap = [&](bool sloped, double shift, double& atHeight) {
-                            const P3 t0{x_at(c0), sloped ? height_along(c0) : station, turnRadius};
-                            const P3 t1{x_at(c1), sloped ? height_along(c1) : station, turnRadius};
+                            auto height = [&](double a) { return sloped ? height_along(a) : station; };
+                            const double straight = path.faceHalfStraight;
+                            const double s0 = std::max(c0, -straight), s1 = std::min(c1, straight);
+                            // The closest approach of the turn's piece to a straight of the other lead at its lane.
+                            auto turn_distance = [&](const P3& p, const P3& q) {
+                                double least = std::numeric_limits<double>::max();
+                                if (s0 <= s1) {
+                                    least = segment_distance(P3{towards * s0, height(s0), turnRadius}, P3{towards * s1, height(s1), turnRadius}, p, q);
+                                }
+                                for (const double end : {-1.0, 1.0}) {
+                                    // The corner beyond this end of the straight: x = end (straight + r sin phi), along the same.
+                                    const double from = std::max(straight, end > 0 ? c0 : -c1), to = end > 0 ? c1 : -c0;
+                                    if (!(from < to)) {
+                                        continue;
+                                    }
+                                    RowEndHelix corner = row_end_helix(path.cornerRadius, (from - straight) / path.cornerRadius, height(end * from),
+                                                                       (to - straight) / path.cornerRadius, height(end * to));
+                                    corner.centreD = turnRadius - path.cornerRadius;
+                                    auto in_corner = [&](const P3& w) { return RowEndPoint{end * towards * w[0] - straight, w[1], w[2]}; };
+                                    const RowEndPoint cp = in_corner(p), cq = in_corner(q);
+                                    least = std::min(least, row_end_helix_distance(corner, [&](const RowEndPoint& u, const RowEndPoint& v) {
+                                        return row_end_segment_distance(u, v, cp, cq); }, contact / 10));
+                                }
+                                return least;
+                            };
                             double deepest = 0;
                             for (size_t w = 0; w + 1 < otherRoute.waypoints.size(); ++w) {
                                 const auto& p = otherRoute.waypoints[w];
                                 const auto& q = otherRoute.waypoints[w + 1];
-                                const double distance = segment_distance(t0, t1, P3{otherSlot, p.at(1) + shift, p.at(0)},
-                                                                         P3{otherSlot, q.at(1) + shift, q.at(0)});
+                                const double distance = turn_distance(P3{otherSlot, p.at(1) + shift, depth_of(p)},
+                                                                      P3{otherSlot, q.at(1) + shift, depth_of(q)});
                                 if (reach - distance > deepest) {
                                     deepest = reach - distance;
                                     // agent 32: the turn's height at the lane when its face reaches the lane, else at the end of
@@ -7363,12 +7505,20 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                              << (route.kind == ConnectionKind::TERMINAL_ENTRANCE ? "first" : "last") << " turn passes the lead of "
                              << label_of(otherRoute) << " (lane x = " << mm(otherSlot) << ") at y = " << mm(worstHeight) << " (station "
                              << mm(station) << "), " << mm(worst) << " into its copper";
-                        witnesses.push_back(text.str());
+                        std::optional<LeadRoomShortfall> shortfall;
+                        if (!path.turnRectangular && !otherPath.stubRectangular) {
+                            shortfall = LeadRoomShortfall{
+                                route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.toTurn : route.fromTurn,
+                                otherRoute.kind == ConnectionKind::TERMINAL_ENTRANCE ? otherRoute.toTurn : otherRoute.fromTurn, worst,
+                                turnAxialHalf + otherAxialHalf};
+                        }
+                        witnesses.push_back({text.str(), shortfall});
                     }
                 }
-                for (const auto& witness : witnesses) {
+                for (const auto& [witness, shortfall] : witnesses) {
                     LeadFinding finding;
                     finding.kind = LeadFindingKind::LANES_DO_NOT_FIT;
+                    finding.shortfall = shortfall;
                     finding.witness = "The terminal lead of " + label_of(route) + " does not fit its lane: " + witness + ".";
                     if (std::getenv("MKF_LANE_HEIGHT_DIAG")) {   // ABT #2274 agent-10 diagnostics, remove before commit
                         std::cerr << "[lane-height] " << finding.witness << std::endl;
@@ -9483,6 +9633,10 @@ ConnectionLayout Coil::get_connection_layout() {
         layout.routes[routeIndex].laneOffset = placement.laneOffset[routeIndex];
         layout.routes[routeIndex].dragbackAlongFace = placement.alongFace[routeIndex];
     }
+    // ABT #3536: two wires that cross between the layers without room to step over one another.
+    for (auto& [routeIndex, finding] : judge_layer_step_crossings(layout.routes)) {
+        layout.routes[routeIndex].findings.push_back(std::move(finding));
+    }
     layout.rideLevels = std::move(placement.levels);
     // ABT #2274 (Alf, 2026-11-13: "use round corners everywhere!"): the bend radius of each winding's own wire, by the
     // rule a dragback of that wire bends at (lead_bend_radius swept at the coated half size), for the corners no route
@@ -9510,6 +9664,184 @@ std::vector<ConnectionRideLevel> Coil::compute_ride_levels(const std::vector<Con
 }
 
 // TurnSection and resolve_turn_section: support/TurnOutline.h (shared with the stray capacitance, ABT #2522).
+
+// The shortest distance between two routes' chains in the (radius, axial) plane.
+static double route_chain_distance(const ConnectionRoute& a, const ConnectionRoute& b) {
+    const auto segmentDistance = [](const std::vector<double>& a0, const std::vector<double>& a1,
+                                    const std::vector<double>& b0, const std::vector<double>& b1) {
+        auto pointToSegment = [](const std::vector<double>& p, const std::vector<double>& s0, const std::vector<double>& s1) {
+            const double sx = s1[0] - s0[0], sy = s1[1] - s0[1];
+            const double length2 = sx * sx + sy * sy;
+            double t = length2 > 0 ? ((p[0] - s0[0]) * sx + (p[1] - s0[1]) * sy) / length2 : 0.0;
+            t = std::clamp(t, 0.0, 1.0);
+            return std::hypot(p[0] - (s0[0] + t * sx), p[1] - (s0[1] + t * sy));
+        };
+        auto cross = [](double ux, double uy, double vx, double vy) { return ux * vy - uy * vx; };
+        const double ax = a1[0] - a0[0], ay = a1[1] - a0[1];
+        const double bx = b1[0] - b0[0], by = b1[1] - b0[1];
+        const double d1 = cross(ax, ay, b0[0] - a0[0], b0[1] - a0[1]);
+        const double d2 = cross(ax, ay, b1[0] - a0[0], b1[1] - a0[1]);
+        const double d3 = cross(bx, by, a0[0] - b0[0], a0[1] - b0[1]);
+        const double d4 = cross(bx, by, a1[0] - b0[0], a1[1] - b0[1]);
+        if (d1 * d2 < 0 && d3 * d4 < 0) {
+            return 0.0;
+        }
+        return std::min({pointToSegment(a0, b0, b1), pointToSegment(a1, b0, b1), pointToSegment(b0, a0, a1),
+                         pointToSegment(b1, a0, a1)});
+    };
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i + 1 < a.waypoints.size(); ++i) {
+        for (size_t j = 0; j + 1 < b.waypoints.size(); ++j) {
+            best = std::min(best, segmentDistance(a.waypoints[i], a.waypoints[i + 1], b.waypoints[j], b.waypoints[j + 1]));
+        }
+    }
+    return best;
+}
+
+// A route's chain is accepted as touching (not meeting) another within the coordinate noise of
+// MKF's own station arithmetic, the same micrometre the 3D builder's fan uses for its links.
+static constexpr double kTouchNoise = 1e-6;
+
+// ABT #3536: the shortest distance between two layer changes as they stand in space, each on its own lane: at its azimuth
+// on a round column, at its offset along a flat face, on the connection crossing when it lays none.
+static double route_distance_at_lanes(const ConnectionRoute& a, const ConnectionRoute& b) {
+    using Point = std::array<double, 3>;
+    const auto placed = [](const ConnectionRoute& route) {
+        const double azimuth = route.laneAzimuth.value_or(0.0), offset = route.laneOffset.value_or(0.0);
+        std::vector<Point> chain;
+        auto waypoints = route.waypoints;
+        if (route.kind == ConnectionKind::Z_DRAGBACK && waypoints.size() == 2) {
+            // Stated as its two ends, a dragback steps out to its landing radius first and runs there.
+            waypoints.insert(waypoints.begin() + 1, {waypoints[1][0], waypoints[0][1]});
+        }
+        for (const auto& waypoint : waypoints) {
+            chain.push_back({waypoint[0] * std::cos(azimuth), waypoint[0] * std::sin(azimuth) + offset, waypoint[1]});
+        }
+        return chain;
+    };
+    const auto segmentDistance = [](const Point& p0, const Point& p1, const Point& q0, const Point& q1) {
+        const auto minus = [](const Point& u, const Point& v) { return Point{u[0] - v[0], u[1] - v[1], u[2] - v[2]}; };
+        const auto dot = [](const Point& u, const Point& v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+        const Point u = minus(p1, p0), v = minus(q1, q0);
+        const auto toSegment = [&](const Point& p, const Point& s0, const Point& direction) {
+            const double length2 = dot(direction, direction);
+            const double t = length2 > 0 ? std::clamp(dot(minus(p, s0), direction) / length2, 0.0, 1.0) : 0.0;
+            const Point gap = minus(p, {s0[0] + t * direction[0], s0[1] + t * direction[1], s0[2] + t * direction[2]});
+            return std::sqrt(dot(gap, gap));
+        };
+        double best = std::min({toSegment(p0, q0, v), toSegment(p1, q0, v), toSegment(q0, p0, u), toSegment(q1, p0, u)});
+        const Point w = minus(p0, q0);
+        const double uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), uw = dot(u, w), vw = dot(v, w);
+        const double denominator = uu * vv - uv * uv;
+        if (denominator > 1e-12 * uu * vv) {   // not parallel: the lines' nearest points, when both lie inside
+            const double s = (uv * vw - vv * uw) / denominator, t = (uu * vw - uv * uw) / denominator;
+            if (s > 0 && s < 1 && t > 0 && t < 1) {
+                const Point gap{w[0] + s * u[0] - t * v[0], w[1] + s * u[1] - t * v[1], w[2] + s * u[2] - t * v[2]};
+                best = std::min(best, std::sqrt(dot(gap, gap)));
+            }
+        }
+        return best;
+    };
+    const auto chainA = placed(a), chainB = placed(b);
+    double best = std::numeric_limits<double>::max();
+    for (size_t i = 0; i + 1 < chainA.size(); ++i) {
+        for (size_t j = 0; j + 1 < chainB.size(); ++j) {
+            best = std::min(best, segmentDistance(chainA[i], chainA[i + 1], chainB[j], chainB[j + 1]));
+        }
+    }
+    return best;
+}
+
+// ABT #3536: a route that takes its wire from one layer to another on the connection face, between the layers. The
+// tangential same-section link and the final landing cross in a turn's own revolution, and an outside link (exitSlot)
+// runs past the build at its own angle: none of them stands on the face between the layers.
+static bool changes_layer_on_the_face(const ConnectionRoute& route) {
+    return !route.toroidal && route.waypoints.size() >= 2 && !route.exitSlot &&
+           (route.kind == ConnectionKind::U_ADJACENT || route.kind == ConnectionKind::Z_DRAGBACK ||
+            route.kind == ConnectionKind::EDGE_CONTINUATION);
+}
+
+// ABT #2274 (Alf, 2026-11-15, "MKF: level step, no lane"): a link over other layers whose two stations share a
+// free row, and whose band row is that row (no vertical stub at either end: the three-piece route is its run
+// alone), is ONE RADIAL STEP at the crossing (Coil::is_one_radial_step). Nothing climbs or drops at any azimuth,
+// so it lays no lane and no turn rides over one.
+// ABT #3536 (Alf, 2026-12-12, "Allow the crossing"): unless another conductor's wire changes layer across it. The halves
+// of a wound-together pair swap places from one section to the next: the one that moves up runs along the outer layer at
+// its lane past the row the other steps out on, and at the crossing the other wire's next turn would start straight into
+// that run, with no azimuth to climb over it in. That step is a run among runs: it takes a lane of its own, and every turn
+// of the outer layer rides over the lanes it passes.
+std::vector<bool> Coil::links_stepping_without_lane(const std::vector<ConnectionRoute>& routes, const std::vector<Turn>& turns,
+                                                    const std::vector<Layer>& layers) {
+    std::vector<bool> stepsWithoutLane(routes.size(), false);
+    std::map<std::string, size_t> turnIndexByName;
+    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+        turnIndexByName[turns[turnIndex].get_name()] = turnIndex;
+    }
+    auto wires = get_wires();
+    for (size_t routeIndex = 0; routeIndex < routes.size(); ++routeIndex) {
+        const auto& route = routes[routeIndex];
+        if (route.toroidal || route.kind != ConnectionKind::EDGE_CONTINUATION || route.exitSlot || route.waypoints.size() != 4) {
+            continue;
+        }
+        const auto fromIt = turnIndexByName.find(route.fromTurn);
+        const auto toIt = turnIndexByName.find(route.toTurn);
+        if (fromIt == turnIndexByName.end() || toIt == turnIndexByName.end()) {
+            continue;
+        }
+        const auto& wire = wires.at(get_winding_index_by_name(route.winding));
+        const double half = 0.5 * wire.get_maximum_outer_height();
+        if (std::abs(route.waypoints[1][1] - route.waypoints[0][1]) > half ||
+            std::abs(route.waypoints[3][1] - route.waypoints[2][1]) > half ||
+            !is_one_radial_step(turns, layers, fromIt->second, toIt->second)) {
+            continue;
+        }
+        stepsWithoutLane[routeIndex] = std::none_of(routes.begin(), routes.end(), [&](const ConnectionRoute& other) {
+            if (!changes_layer_on_the_face(other) || other.side != route.side ||
+                (other.winding == route.winding && other.parallel == route.parallel)) {
+                return false;
+            }
+            const double otherWidth = wires.at(get_winding_index_by_name(other.winding)).get_maximum_outer_width();
+            return route_chain_distance(route, other) < 0.5 * (wire.get_maximum_outer_width() + otherWidth) - kTouchNoise;
+        });
+    }
+    return stepsWithoutLane;
+}
+
+std::vector<std::pair<size_t, LeadFinding>> Coil::judge_layer_step_crossings(const std::vector<ConnectionRoute>& routes) {
+    std::vector<std::pair<size_t, LeadFinding>> findings;
+    auto wires = get_wires();
+    for (size_t second = 1; second < routes.size(); ++second) {
+        const auto& b = routes[second];
+        if (!changes_layer_on_the_face(b)) {
+            continue;
+        }
+        const double widthB = wires.at(get_winding_index_by_name(b.winding)).get_maximum_outer_width();
+        for (size_t first = 0; first < second; ++first) {
+            const auto& a = routes[first];
+            if (!changes_layer_on_the_face(a) || a.side != b.side || (a.winding == b.winding && a.parallel == b.parallel)) {
+                continue;
+            }
+            const double needed = 0.5 * (wires.at(get_winding_index_by_name(a.winding)).get_maximum_outer_width() + widthB);
+            if (route_chain_distance(a, b) >= needed - kTouchNoise) {
+                continue;   // they pass each other in the section: no azimuth makes them meet
+            }
+            const double apart = route_distance_at_lanes(a, b);
+            if (apart >= needed - kTouchNoise) {
+                continue;
+            }
+            LeadFinding finding;
+            finding.kind = LeadFindingKind::LAYER_STEPS_COLLIDE;
+            std::ostringstream out;
+            out << std::setprecision(6) << "Real winding: the wire of winding '" << b.winding << "' parallel " << b.parallel << " ('"
+                << b.fromTurn << "' -> '" << b.toTurn << "') changes layer across the wire of winding '" << a.winding << "' parallel "
+                << a.parallel << " ('" << a.fromTurn << "' -> '" << a.toTurn << "'), and their lanes leave " << apart * 1e3
+                << " mm between them of the " << needed * 1e3 << " mm one needs to step over the other";
+            finding.witness = out.str();
+            findings.emplace_back(second, std::move(finding));
+        }
+    }
+    return findings;
+}
 
 // ABT #2274 (Alf, 2026-11-05: "MKF owns the placement"). Which returns lay a lane, where each lies,
 // and the ride every turn outside it takes over it.
@@ -9575,6 +9907,8 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
         return wires[windingIt->second].get_maximum_outer_height();
     };
     const std::vector<Layer> layoutLayers = get_layers_description() ? get_layers_description().value() : std::vector<Layer>{};
+    // ABT #3536: the links that are ONE RADIAL STEP (below) and so lay no lane.
+    const std::vector<bool> stepsWithoutLane = links_stepping_without_lane(routes, turns, layoutLayers);
     auto laysLane = [&](const ConnectionRoute& route) {
         if (route.kind != ConnectionKind::Z_DRAGBACK && route.kind != ConnectionKind::EDGE_CONTINUATION) {
             return false;
@@ -9588,21 +9922,8 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
         if (route.landingRow) {
             return false;
         }
-        // ABT #2274 (Alf, 2026-11-15, "MKF: level step, no lane"): a link over other layers whose two stations share a
-        // free row, and whose band row is that row (no vertical stub at either end: the three-piece route is its run
-        // alone), is ONE RADIAL STEP at the crossing (Coil::is_one_radial_step). Nothing climbs or drops at any azimuth,
-        // so it lays no lane and no turn rides over one.
-        if (route.kind == ConnectionKind::EDGE_CONTINUATION && !route.exitSlot && route.waypoints.size() == 4) {
-            auto fromIt = turnIndexByName.find(route.fromTurn);
-            auto toIt = turnIndexByName.find(route.toTurn);
-            if (fromIt != turnIndexByName.end() && toIt != turnIndexByName.end()) {
-                const double half = 0.5 * outerHeightOfWinding(route.winding);
-                if (std::abs(route.waypoints[1][1] - route.waypoints[0][1]) <= half &&
-                    std::abs(route.waypoints[3][1] - route.waypoints[2][1]) <= half &&
-                    is_one_radial_step(turns, layoutLayers, fromIt->second, toIt->second)) {
-                    return false;
-                }
-            }
+        if (stepsWithoutLane[static_cast<size_t>(&route - routes.data())]) {
+            return false;
         }
         // ABT #1487: an OUTSIDE inter-section link (the one link kind that carries a lane,
         // ConnectionRoute::exitSlot) runs past the build's outer face at its own angle and enters
@@ -9690,48 +10011,11 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
             }
             return std::pair<double, double>{lo, hi};
         };
-        auto segmentDistance = [](const std::vector<double>& a0, const std::vector<double>& a1,
-                                  const std::vector<double>& b0, const std::vector<double>& b1) {
-            auto pointToSegment = [](const std::vector<double>& p, const std::vector<double>& s0,
-                                     const std::vector<double>& s1) {
-                const double sx = s1[0] - s0[0], sy = s1[1] - s0[1];
-                const double length2 = sx * sx + sy * sy;
-                double t = length2 > 0 ? ((p[0] - s0[0]) * sx + (p[1] - s0[1]) * sy) / length2 : 0.0;
-                t = std::clamp(t, 0.0, 1.0);
-                return std::hypot(p[0] - (s0[0] + t * sx), p[1] - (s0[1] + t * sy));
-            };
-            auto cross = [](double ux, double uy, double vx, double vy) { return ux * vy - uy * vx; };
-            const double ax = a1[0] - a0[0], ay = a1[1] - a0[1];
-            const double bx = b1[0] - b0[0], by = b1[1] - b0[1];
-            const double d1 = cross(ax, ay, b0[0] - a0[0], b0[1] - a0[1]);
-            const double d2 = cross(ax, ay, b1[0] - a0[0], b1[1] - a0[1]);
-            const double d3 = cross(bx, by, a0[0] - b0[0], a0[1] - b0[1]);
-            const double d4 = cross(bx, by, a1[0] - b0[0], a1[1] - b0[1]);
-            if (d1 * d2 < 0 && d3 * d4 < 0) {
-                return 0.0;
-            }
-            return std::min({pointToSegment(a0, b0, b1), pointToSegment(a1, b0, b1), pointToSegment(b0, a0, a1),
-                             pointToSegment(b1, a0, a1)});
-        };
-        auto routeDistance = [&](const ConnectionRoute& a, const ConnectionRoute& b) {
-            double best = std::numeric_limits<double>::max();
-            for (size_t i = 0; i + 1 < a.waypoints.size(); ++i) {
-                for (size_t j = 0; j + 1 < b.waypoints.size(); ++j) {
-                    best = std::min(best, segmentDistance(a.waypoints[i], a.waypoints[i + 1], b.waypoints[j],
-                                                          b.waypoints[j + 1]));
-                }
-            }
-            return best;
-        };
         // The angle two pieces need between them to be dSep apart at the innermost radius they share.
         auto angleFor = [](double dSep, double radiusA, double radiusB) {
             const double radius = std::max(std::min(radiusA, radiusB), dSep);
             return std::asin(std::min(1.0, dSep / radius));
         };
-        // A route's chain is accepted as touching (not meeting) another within the coordinate noise of
-        // MKF's own station arithmetic, the same micrometre the 3D builder's fan uses for its links.
-        const double kTouchNoise = 1e-6;
-
         std::map<std::pair<size_t, int64_t>, std::vector<Piece>> returnsByConductor;   // ordered: winding, parallel
         std::vector<Piece> links;
         for (size_t routeIndex = 0; routeIndex < routes.size(); ++routeIndex) {
@@ -9809,9 +10093,17 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
         for (const auto& [conductor, members] : returnsByConductor) {
             placementOrder.push_back(conductor);
         }
+        // ABT #3536: the siblings are the band's conductors, so the windings wound together are placed as one group.
+        std::stable_sort(placementOrder.begin(), placementOrder.end(),
+                         [&](const std::pair<size_t, int64_t>& a, const std::pair<size_t, int64_t>& b) {
+                             return get_winding_group_minimum_index(a.first) < get_winding_group_minimum_index(b.first);
+                         });
         for (auto first = placementOrder.begin(); first != placementOrder.end();) {
             const auto last = std::find_if(first, placementOrder.end(),
-                                           [&](const std::pair<size_t, int64_t>& conductor) { return conductor.first != first->first; });
+                                           [&](const std::pair<size_t, int64_t>& conductor) {
+                                               return get_winding_group_minimum_index(conductor.first) !=
+                                                      get_winding_group_minimum_index(first->first);
+                                           });
             std::map<std::pair<size_t, int64_t>, double> heightOf;
             bool everyLandingKnown = true;
             double climb = 0;
@@ -9844,7 +10136,7 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
                         continue;   // its own conductor's link joins its pieces
                     }
                     const double dSep = member.coatedRadius + link.coatedRadius;
-                    if (routeDistance(routes[member.routeIndex], linkRoute) >= dSep - kTouchNoise) {
+                    if (route_chain_distance(routes[member.routeIndex], linkRoute) >= dSep - kTouchNoise) {
                         continue;
                     }
                     constraints.push_back({0.0, angleFor(dSep, member.radius, link.radius)});
@@ -10349,6 +10641,13 @@ std::map<std::string, std::pair<uint64_t, uint64_t>> Coil::compute_connection_bl
             edges.second = std::max(edges.second, depth);
         }
     }
+    // ABT #3536: the leads cross a layer where they are drawn, at their lanes, not only on their rows at the crossing.
+    for (const auto& [layerName, given] : _roomGivenToLeads.edgeDepth) {
+        if (auto crossed = maxRunDepth.find(layerName); crossed != maxRunDepth.end()) {
+            crossed->second.first += given.first;
+            crossed->second.second += given.second;
+        }
+    }
     for (const auto& [layerName, edges] : maxRunDepth) {
         double crossedWirePitch = layerWirePitch.count(layerName) ? layerWirePitch.at(layerName) : 0.0;
         if (crossedWirePitch <= 0) {
@@ -10501,7 +10800,7 @@ std::map<std::string, std::pair<double, double>> Coil::compute_u_landing_extra_d
             bool landingIsSectionEnd =
                 (i + 2 == sorted.size())
                 && turnsByLayer.at(landing.get_name()).size()
-                       <= size_t(get_number_parallels(windingIndex));
+                       <= get_band(windingIndex).size();
             if (landingIsSectionEnd) {
                 continue;
             }
@@ -10526,7 +10825,8 @@ std::map<std::string, std::pair<double, double>> Coil::compute_u_landing_extra_d
             double lastY = previousTurns.back()->get_coordinates()[turnAxis];
             bool landsAtHighSide = lastY >= landing.get_coordinates()[turnAxis];
             double arrivalY = lastY;
-            int64_t numberParallels = get_number_parallels(windingIndex);
+            // ABT #3536: the bundle is the band: the parallels of every winding wound together with this one.
+            int64_t numberParallels = int64_t(get_band(windingIndex).size());
             for (size_t k = previousTurns.size() - std::min<size_t>(previousTurns.size(),
                                                                     size_t(numberParallels));
                  k < previousTurns.size(); ++k) {
@@ -10624,6 +10924,49 @@ void Coil::redistribute_section_turns_for_blocking() {
     if (!mas_access::sections_description_ref(*this)) {
         return;
     }
+    if (!needs_virtualization()) {
+        redistribute_wound_section_turns_for_blocking();
+        return;
+    }
+    // ABT #3536 (Alf, 2026-12-12): windings wound together share their sections as one band, so the turns are moved
+    // between the band's sections, every conductor of every member with them, exactly as wind_by_layers will fill them.
+    // Done on the members one by one it moved the leader's turns only, at the capacity of the leader's parallels alone.
+    const auto functionalDescription = get_functional_description();
+    const auto realWindingStations = std::make_pair(_realWindingStationsPerParallel, _realWindingStationsPerWinding);
+    create_virtualization_map();
+    // These read the REAL tables: before they are swapped for the virtual ones.
+    auto virtualFunctionalDescription = virtualize_functional_description();
+    auto virtualDeclaredTurnsPerParallel = virtualize_declared_turns_per_parallel();
+    auto virtualSectionsDescription = virtualize_sections_description();
+    std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = virtualize_real_winding_stations();
+    _virtualDeclaredTurnsPerParallel = virtualDeclaredTurnsPerParallel;
+    const auto restoreRealWindings = [&]() {
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
+        _windingIndexByName.clear();
+        _turnIndexByName.clear();
+        set_functional_description(functionalDescription);
+    };
+    const auto sectionsDescription = get_sections_description().value();
+    set_functional_description(virtualFunctionalDescription);
+    set_sections_description(virtualSectionsDescription);
+    _windingIndexByName.clear();
+    _turnIndexByName.clear();
+    try {
+        redistribute_wound_section_turns_for_blocking();
+    }
+    catch (...) {
+        restoreRealWindings();
+        set_sections_description(sectionsDescription);
+        throw;
+    }
+    const auto redistributedSections = get_sections_description().value();
+    restoreRealWindings();
+    set_sections_description(redistributedSections);
+    devirtualize_sections_description();
+}
+
+void Coil::redistribute_wound_section_turns_for_blocking() {
     auto sections = get_sections_description().value();
     auto wirePerWinding = get_wires();
     size_t numberWindings = get_functional_description().size();
@@ -11081,7 +11424,10 @@ void Coil::keep_parallel_order_in_every_layer(std::vector<Turn>& turns, const st
             turnIndicesPerLayer[turns[turnIndex].get_layer().value()].push_back(turnIndex);
         }
     }
-    std::map<std::string, std::vector<int64_t>> orderPerSectionWinding;
+    // ABT #3536: the bundle is the band -- every conductor of every winding wound together -- so a conductor is named by
+    // its winding and parallel, and the order is kept per band, under its leader's name.
+    using Conductor = std::pair<std::string, int64_t>;
+    std::map<std::string, std::vector<Conductor>> orderPerSectionWinding;
     for (const auto& layer : layers) {
         if (layer.get_type() != ElectricalType::CONDUCTION || !layer.get_section()) {
             continue;
@@ -11091,9 +11437,9 @@ void Coil::keep_parallel_order_in_every_layer(std::vector<Turn>& turns, const st
             continue;
         }
         size_t turnAxis = (layer.get_orientation() == WindingOrientation::OVERLAPPING) ? 1 : 0;
-        const std::string windingName = turns[layerTurnsIt->second.front()].get_winding();
-        const size_t numberParallelsInLayer =
-            size_t(get_number_parallels(get_winding_index_by_name(windingName)));
+        const size_t windingIndex = get_winding_index_by_name(turns[layerTurnsIt->second.front()].get_winding());
+        const std::string windingName = get_functional_description()[get_winding_group_minimum_index(windingIndex)].get_name();
+        const size_t numberParallelsInLayer = get_band(windingIndex).size();
         if (numberParallelsInLayer < 2) {
             continue;
         }
@@ -11104,9 +11450,9 @@ void Coil::keep_parallel_order_in_every_layer(std::vector<Turn>& turns, const st
         if (orderedTurns.size() % numberParallelsInLayer != 0) {
             continue;   // ragged bundles (unequal parallels): not ours to reorder
         }
-        std::vector<int64_t> orderInThisLayer;
+        std::vector<Conductor> orderInThisLayer;
         for (size_t j = 0; j < numberParallelsInLayer; ++j) {
-            orderInThisLayer.push_back(turns[orderedTurns[j]].get_parallel());
+            orderInThisLayer.emplace_back(turns[orderedTurns[j]].get_winding(), turns[orderedTurns[j]].get_parallel());
         }
         // ABT #849 (Alf, 2026-08-22): the order holds across the WHOLE WINDING, not per
         // section. "This is wound by grabbing the parallels fixed with the hand and giving
@@ -11130,11 +11476,11 @@ void Coil::keep_parallel_order_in_every_layer(std::vector<Turn>& turns, const st
         for (size_t bundle = 0; bundle + numberParallelsInLayer <= orderedTurns.size();
              bundle += numberParallelsInLayer) {
             std::vector<double> stations;
-            std::map<int64_t, size_t> turnOfParallel;
+            std::map<Conductor, size_t> turnOfParallel;
             for (size_t j = 0; j < numberParallelsInLayer; ++j) {
                 const size_t turnIndex = orderedTurns[bundle + j];
                 stations.push_back(turns[turnIndex].get_coordinates()[turnAxis]);
-                turnOfParallel[turns[turnIndex].get_parallel()] = turnIndex;
+                turnOfParallel[{turns[turnIndex].get_winding(), turns[turnIndex].get_parallel()}] = turnIndex;
             }
             if (turnOfParallel.size() != numberParallelsInLayer) {
                 continue;   // a parallel appears twice in this bundle: leave it as wound
@@ -11377,13 +11723,15 @@ static DrawnStepCorner drawn_step_corner(const StepPoint& crossing, const StepPo
 struct DrawnStepPiece {
     std::function<StepPoint(double)> at;
     double length = 0;
+    double speed = 0;   // how far the point moves per unit of w, at most
 };
 
 static DrawnStepPiece drawn_step_segment(const StepPoint& from, const StepPoint& to) {
+    const double length = std::sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[1] - from[1]) * (to[1] - from[1]) +
+                                    (to[2] - from[2]) * (to[2] - from[2]));
     return {[from, to](double w) { return StepPoint{from[0] + w * (to[0] - from[0]), from[1] + w * (to[1] - from[1]),
                                                      from[2] + w * (to[2] - from[2])}; },
-            std::sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[1] - from[1]) * (to[1] - from[1]) +
-                      (to[2] - from[2]) * (to[2] - from[2]))};
+            length, length};
 }
 
 static DrawnStepPiece drawn_step_bend(const DrawnStepCorner& corner) {
@@ -11395,7 +11743,7 @@ static DrawnStepPiece drawn_step_bend(const DrawnStepCorner& corner) {
                 }
                 return point;
             },
-            corner.radius * corner.sweep};
+            corner.radius * corner.sweep, std::abs(corner.radius * corner.sweep)};
 }
 
 // The wrap through a station from arc length `sFrom` to `sTo` of radial_step_to_wrap_distance's own parametrisation
@@ -11407,7 +11755,7 @@ static DrawnStepPiece drawn_step_wrap(const WrapPath& wrap, double station, doub
                 const auto xz = racetrack_point(wrap, s < 0 ? perimeter + s : s);
                 return StepPoint{xz[0], station + slope * s, xz[1]};
             },
-            std::abs(sTo - sFrom)};
+            std::abs(sTo - sFrom), std::abs(sTo - sFrom) * std::sqrt(1 + slope * slope)};
 }
 
 // The minimum distance between two drawn pieces. For a point of the first piece, its nearest point of the second is
@@ -11419,8 +11767,7 @@ static DrawnStepPiece drawn_step_wrap(const WrapPath& wrap, double station, doub
 // says nothing about where along the first piece the minimum is (realwinding_round_2p: the raw grid put it at a quarter
 // of the terminal bend, the search bracketed there stopped at its edge on 8.1 nm, and the minimum was 13.3 nm at a tenth).
 static double drawn_step_pieces_distance(const DrawnStepPiece& a, const DrawnStepPiece& b, double od) {
-    const auto squared = [&](double wa, double wb) {
-        const auto p = a.at(wa), q = b.at(wb);
+    const auto squaredBetween = [](const StepPoint& p, const StepPoint& q) {
         return (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]);
     };
     const size_t na = std::max<size_t>(9, size_t(std::ceil(a.length / (od / 64))) + 1);
@@ -11440,29 +11787,45 @@ static double drawn_step_pieces_distance(const DrawnStepPiece& a, const DrawnSte
         return std::min(fc, fd);
     };
     const double ha = 1.0 / double(na - 1), hb = 1.0 / double(nb - 1);
-    const auto nearest = [&](double wa) {
-        double best = std::numeric_limits<double>::max(), bestB = 0;
+    // The second piece's scan points are the same for every point of the first (ABT #3536).
+    std::vector<StepPoint> scanB(nb);
+    for (size_t j = 0; j < nb; ++j) {
+        scanB[j] = b.at(double(j) / double(nb - 1));
+    }
+    // The second piece moves at most this far between a scan point and the end of its bracket (with room for rounding), so
+    // a point whose best scan sample stands farther than that beyond `toBeat` cannot come nearer than `toBeat`: its
+    // closing search is left out and the scan's own value, which is not below `toBeat` either, is returned.
+    const double bracketReach = b.speed * hb * (1 + 1e-6) + 1e-12;
+    const auto nearest = [&](double wa, double toBeat) {
+        const auto p = a.at(wa);
+        double best = std::numeric_limits<double>::max();
+        size_t bestJ = 0;
         for (size_t j = 0; j < nb; ++j) {
-            const double wb = double(j) / double(nb - 1);
-            const double value = squared(wa, wb);
+            const double value = squaredBetween(p, scanB[j]);
             if (value < best) {
                 best = value;
-                bestB = wb;
+                bestJ = j;
             }
         }
-        return std::min(best, minimise([&](double wb) { return squared(wa, wb); }, std::max(0.0, bestB - hb),
+        const double beyond = std::sqrt(best) - bracketReach;
+        if (beyond > 0 && beyond * beyond > toBeat * (1 + 1e-9)) {
+            return best;
+        }
+        const double bestB = double(bestJ) / double(nb - 1);
+        return std::min(best, minimise([&](double wb) { return squaredBetween(p, b.at(wb)); }, std::max(0.0, bestB - hb),
                                        std::min(1.0, bestB + hb)));
     };
     double best = std::numeric_limits<double>::max(), bestA = 0;
     for (size_t i = 0; i < na; ++i) {
         const double wa = double(i) / double(na - 1);
-        const double value = nearest(wa);
+        const double value = nearest(wa, best);
         if (value < best) {
             best = value;
             bestA = wa;
         }
     }
-    const double refined = minimise(nearest, std::max(0.0, bestA - ha), std::min(1.0, bestA + ha));
+    const double refined = minimise([&](double wa) { return nearest(wa, std::numeric_limits<double>::max()); },
+                                    std::max(0.0, bestA - ha), std::min(1.0, bestA + ha));
     return std::sqrt(std::min(best, refined));
 }
 
@@ -11550,7 +11913,8 @@ std::vector<Coil::RadialStepClearance> Coil::measure_radial_step_clearances(cons
         if (wires[windingIndex].get_type() != WireType::ROUND && wires[windingIndex].get_type() != WireType::LITZ) {
             continue;
         }
-        const int64_t numberParallels = get_number_parallels(windingIndex);
+        // ABT #3536: the siblings are the band's conductors, the parallels of every winding wound together with this one.
+        const int64_t numberParallels = int64_t(get_band(windingIndex).size());
         if (numberParallels < 2) {
             continue;   // no sibling to clear
         }
@@ -11575,8 +11939,7 @@ std::vector<Coil::RadialStepClearance> Coil::measure_radial_step_clearances(cons
                         continue;
                     }
                     const size_t neighbour = stations[side < 0 ? at - 1 : at + 1];
-                    if (turns[neighbour].get_winding() != conductor.first ||
-                        turns[neighbour].get_parallel() == conductor.second) {
+                    if (!are_band_siblings(turns[neighbour], turns[end])) {
                         continue;   // not a sibling
                     }
                     const double station = turns[neighbour].get_coordinates()[1];
@@ -12079,7 +12442,7 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
             // dragbacks were measured: a sibling's bend is measured against its whole wrap.
             const size_t dragbackWinding = get_winding_index_by_name(route.winding);
             if ((wires[dragbackWinding].get_type() != WireType::ROUND && wires[dragbackWinding].get_type() != WireType::LITZ) ||
-                get_number_parallels(dragbackWinding) < 2 || terminalTurns.count(found->second) || bendOfTurn.count(found->second)) {
+                get_band(dragbackWinding).size() < 2 || terminalTurns.count(found->second) || bendOfTurn.count(found->second)) {
                 continue;
             }
             if (const auto bend = bendOf(route)) {
@@ -12089,7 +12452,7 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
         }
         const size_t windingIndex = get_winding_index_by_name(route.winding);
         if ((wires[windingIndex].get_type() != WireType::ROUND && wires[windingIndex].get_type() != WireType::LITZ) ||
-            get_number_parallels(windingIndex) < 2) {
+            get_band(windingIndex).size() < 2) {
             continue;
         }
         // A turn that is both its conductor's first and last carries two leads: neither is measured.
@@ -12106,7 +12469,7 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
             continue;
         }
         const size_t windingIndex = get_winding_index_by_name(turns[turn].get_winding());
-        const int64_t numberParallels = get_number_parallels(windingIndex);
+        const int64_t numberParallels = int64_t(get_band(windingIndex).size());
         const double od = wires[windingIndex].get_maximum_outer_height();
         const auto& frame = frameOfTurn(turn);
         const auto& stations = stationsOfLayer.at(turns[turn].get_layer().value());
@@ -12117,8 +12480,7 @@ std::vector<Coil::RadialStepClearance> Coil::measure_terminal_bend_clearances(co
                 continue;
             }
             const size_t neighbour = stations[side < 0 ? at - 1 : at + 1];
-            if (turns[neighbour].get_winding() != turns[turn].get_winding() ||
-                turns[neighbour].get_parallel() == turns[turn].get_parallel()) {
+            if (!are_band_siblings(turns[neighbour], turns[turn])) {
                 continue;   // not a sibling
             }
             const auto& neighbourFrame = frameOfTurn(neighbour);
@@ -12215,7 +12577,8 @@ void Coil::fund_terminal_bends_against_sibling_wraps() {
             std::vector<ConnectionRoute> routes;
             std::vector<LeadExitSolid> leadExitSolids;
             std::vector<LeadExitClash> leadExitClashes;
-            get_connection_reserved_spaces(&routes, &leadExitSolids, true, &leadExitClashes);
+            ConnectionLayoutRecords layoutRecords;
+            get_connection_reserved_spaces(&routes, &leadExitSolids, true, &leadExitClashes, &layoutRecords);
             // A dragback's bend stands at the lane MKF places it on (ConnectionRoute::laneAzimuth, as
             // get_connection_layout publishes it).
             if (std::any_of(routes.begin(), routes.end(), [](const ConnectionRoute& route) { return route.kind == ConnectionKind::Z_DRAGBACK; })) {
@@ -12226,7 +12589,9 @@ void Coil::fund_terminal_bends_against_sibling_wraps() {
                     routes[routeIndex].laneClimb = placement.laneClimb[routeIndex];
                 }
             }
-            const auto measured = measure_terminal_bend_clearances(turns, layers, routes);
+            auto measured = measure_terminal_bend_clearances(turns, layers, routes);
+            const auto passes = measure_room_for_the_leads(turns, layers, routes, layoutRecords);
+            measured.insert(measured.end(), passes.begin(), passes.end());
             if (std::getenv("MKF_STEP_DIAG")) {
                 std::cerr.precision(10);
                 for (const auto& clearance : measured) {
@@ -12253,8 +12618,182 @@ void Coil::fund_terminal_bends_against_sibling_wraps() {
 // second laid anyway, and both are reported as warnings (ABT #2289), the first by
 // warn_about_radial_steps_closer_than_the_wire_to_sibling_wraps on the finished layout.
 void Coil::fund_radial_steps_against_sibling_wraps(std::vector<Turn>& turns, std::vector<Layer>& layers) {
-    fund_bundles_against_sibling_wraps(turns, layers, [&]() { return measure_radial_step_clearances(turns, layers); },
-                                       "the radial steps'");
+    fund_bundles_against_sibling_wraps(turns, layers, [&]() {
+        auto measured = measure_radial_step_clearances(turns, layers);
+        const auto given = measure_bundles_against_the_room_for_leads(turns);
+        measured.insert(measured.end(), given.begin(), given.end());
+        return measured;
+    }, "the radial steps'");
+}
+
+// The stations of a layer from the lowest up, as indices into `turns`.
+static std::vector<size_t> list_stations_upwards(const std::vector<Turn>& turns, const std::string& layerName) {
+    std::vector<size_t> stations;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        if (turns[t].get_layer() && turns[t].get_layer().value() == layerName) {
+            stations.push_back(t);
+        }
+    }
+    std::sort(stations.begin(), stations.end(), [&](size_t a, size_t b) {
+        return turns[a].get_coordinates()[1] < turns[b].get_coordinates()[1];
+    });
+    return stations;
+}
+
+std::vector<Coil::RadialStepClearance> Coil::measure_bundles_against_the_room_for_leads(const std::vector<Turn>& turns) {
+    std::vector<RadialStepClearance> clearances;
+    if (_roomGivenToLeads.bundlePitch.empty()) {
+        return clearances;
+    }
+    std::set<std::string> layerNames;
+    for (const auto& turn : turns) {
+        if (turn.get_layer()) {
+            layerNames.insert(turn.get_layer().value());
+        }
+    }
+    for (const auto& layerName : layerNames) {
+        const auto stations = list_stations_upwards(turns, layerName);
+        const auto band = get_band(get_winding_index_by_name(turns[stations.front()].get_winding()));
+        const auto given = _roomGivenToLeads.bundlePitch.find(band.front().first);
+        if (given == _roomGivenToLeads.bundlePitch.end() || stations.size() % band.size() != 0) {
+            continue;
+        }
+        for (size_t k = 0; k + 1 < stations.size(); ++k) {
+            const double spacing = turns[stations[k + 1]].get_coordinates()[1] - turns[stations[k]].get_coordinates()[1];
+            // Two stations on the nm grid stand up to one nm closer than the pitch they were laid for.
+            if (k / band.size() != (k + 1) / band.size() || spacing >= given->second - 1.5e-9) {
+                continue;
+            }
+            RadialStepClearance clearance;
+            clearance.stepFrom = clearance.stepTo = clearance.stepEnd = stations[k];
+            clearance.neighbour = stations[k + 1];
+            clearance.sameBundle = true;
+            clearance.distance = spacing;
+            clearance.od = given->second;
+            clearances.push_back(clearance);
+        }
+    }
+    return clearances;
+}
+
+std::vector<Coil::RadialStepClearance> Coil::measure_room_for_the_leads(const std::vector<Turn>& turns, const std::vector<Layer>& layers,
+                                                                        const std::vector<ConnectionRoute>& routes,
+                                                                        const ConnectionLayoutRecords& records) {
+    std::vector<RadialStepClearance> clearances;
+    std::map<std::string, size_t> turnByName;
+    for (size_t t = 0; t < turns.size(); ++t) {
+        turnByName[turns[t].get_name()] = t;
+    }
+    auto find_turn = [&](const std::string& name) {
+        const auto found = turnByName.find(name);
+        if (found == turnByName.end() || !turns[found->second].get_layer()) {
+            throw std::logic_error("The room of a terminal lead is short at turn '" + name + "', which is not among the coil's turns in layers");
+        }
+        return found->second;
+    };
+    // The edge of the turn's layer that has to stand further in, and by how much. Each wind moves the turns, and with them
+    // their climb at the lane, so a micrometre more is asked for than was measured: the next wind would otherwise miss by that.
+    auto ask_edge_depth = [&](size_t turn, double overlap) {
+        const std::string layerName = turns[turn].get_layer().value();
+        const auto layer = std::find_if(layers.begin(), layers.end(), [&](const Layer& candidate) { return candidate.get_name() == layerName; });
+        if (layer == layers.end()) {
+            throw std::logic_error("Turn '" + turns[turn].get_name() + "' names layer '" + layerName + "', which the coil does not have");
+        }
+        auto& edges = _roomLeadsNeed.edgeDepth[layerName];
+        double& edge = turns[turn].get_coordinates()[1] >= layer->get_coordinates()[1] ? edges.first : edges.second;
+        edge = std::max(edge, overlap + 1e-6);
+    };
+
+    _leadsShortOfRoom = false;
+    _roomLeadsNeed.edgeDepth.clear();
+    for (const auto& shortfall : records.levelRowShortfalls) {
+        ask_edge_depth(find_turn(shortfall.turn), shortfall.overlap);
+    }
+    for (const auto& route : routes) {
+        for (const auto& finding : route.findings) {
+            _leadsShortOfRoom = _leadsShortOfRoom || finding.kind == LeadFindingKind::LANES_DO_NOT_FIT ||
+                                finding.kind == LeadFindingKind::LEVEL_ROW_CLASH;
+            if (!finding.shortfall) {
+                continue;
+            }
+            const size_t own = find_turn(finding.shortfall->turn);
+            const size_t other = find_turn(finding.shortfall->leadTurn);
+            if (turns[own].get_layer() != turns[other].get_layer()) {
+                ask_edge_depth(own, finding.shortfall->overlap);   // the lead comes from another layer and crosses this one
+                continue;
+            }
+            const auto stations = list_stations_upwards(turns, turns[own].get_layer().value());
+            const auto band = get_band(get_winding_index_by_name(turns[own].get_winding()));
+            const size_t ownStation = size_t(std::find(stations.begin(), stations.end(), own) - stations.begin());
+            const size_t otherStation = size_t(std::find(stations.begin(), stations.end(), other) - stations.begin());
+            if (band.size() < 2 || stations.size() % band.size() != 0 || ownStation == otherStation ||
+                ownStation / band.size() != otherStation / band.size()) {
+                continue;   // only the spacing inside a bundle is the bundle's to widen
+            }
+            // The spacing inside a bundle is uniform, so it is asked for between the turn and its next station towards the lead.
+            RadialStepClearance clearance;
+            clearance.stepFrom = clearance.stepTo = clearance.stepEnd = own;
+            clearance.neighbour = ownStation < otherStation ? stations[ownStation + 1] : stations[ownStation - 1];
+            clearance.sameBundle = true;
+            clearance.od = finding.shortfall->reach;
+            clearance.distance = finding.shortfall->reach - finding.shortfall->overlap;
+            clearances.push_back(clearance);
+            const double spacing = std::abs(turns[own].get_coordinates()[1] - turns[clearance.neighbour].get_coordinates()[1]);
+            // A hundredth more than the shortfall, and the nm grid: the climb steepens a little with the spacing.
+            const double needed = spacing + 1.01 * spacing * (clearance.od / clearance.distance - 1) + 5e-9;
+            double& pitch = _roomLeadsNeed.bundlePitch[band.front().first];
+            pitch = std::max(pitch, std::ceil(needed * 1e9) / 1e9);
+        }
+    }
+    return clearances;
+}
+
+void Coil::rewind_with_room_for_the_leads(const std::function<bool()>& windAgain) {
+    if (!_leadsShortOfRoom || (_roomLeadsNeed.bundlePitch.empty() && _roomLeadsNeed.edgeDepth.empty())) {
+        return;
+    }
+    const Coil asFirstWound = *this;
+    // Each wind moves the leads it made room for, so another one can come up short: measured on Alf's centre-tapped
+    // designs, three winds settle the ones that fit.
+    const int mostWinds = 5;
+    for (int wind = 0; wind < mostWinds; ++wind) {
+        bool moreRoom = false;
+        for (const auto& [band, pitch] : _roomLeadsNeed.bundlePitch) {
+            double& given = _roomGivenToLeads.bundlePitch[band];
+            moreRoom = moreRoom || pitch > given;
+            given = std::max(given, pitch);
+        }
+        for (const auto& [layerName, edges] : _roomLeadsNeed.edgeDepth) {
+            auto& given = _roomGivenToLeads.edgeDepth[layerName];
+            given.first += edges.first;
+            given.second += edges.second;
+            moreRoom = true;
+        }
+        if (!moreRoom) {
+            break;
+        }
+        const RoomForLeads given = _roomGivenToLeads;
+        bool fits = false;
+        try {
+            fits = windAgain();
+        }
+        catch (const CoilException& e) {
+            if (e.code() != ErrorCode::COIL_WINDING_ERROR) {
+                throw;
+            }
+            logEntry(std::string("Real winding: the room the terminal leads need cannot be given: ") + e.what(), "Coil", 2);
+        }
+        _roomGivenToLeads = given;
+        if (!fits) {
+            break;
+        }
+        if (!_leadsShortOfRoom) {
+            logEntry("Real winding: wound again with the room its terminal leads need", "Coil", 2);
+            _roomGivenToLeads = RoomForLeads{};
+            return;
+        }
+    }
+    *this = asFirstWound;
 }
 
 void Coil::fund_bundles_against_sibling_wraps(std::vector<Turn>& turns, std::vector<Layer>& layers,
@@ -12274,6 +12813,12 @@ void Coil::fund_bundles_against_sibling_wraps(std::vector<Turn>& turns, std::vec
             const std::string layerName = turns[clearance.neighbour].get_layer().value();
             // At least one nm more than now: the ratio can round back onto the spacing it came from.
             spacingNeeded[layerName] = std::max({spacingNeeded[layerName], needed, spacing + 1e-9});
+            if (std::getenv("MKF_STEP_DIAG")) {
+                std::cerr << "[fund] pass " << pass << " " << what << " '" << turns[clearance.stepFrom].get_name() << "' -> '"
+                          << turns[clearance.stepTo].get_name() << "' end '" << turns[clearance.stepEnd].get_name() << "' vs "
+                          << (clearance.leaving ? "leaving" : "reaching") << " '" << turns[clearance.neighbour].get_name()
+                          << "' distance " << clearance.distance * 1e3 << " spacing " << spacing * 1e3 << " needed " << needed * 1e3 << " mm\n";
+            }
         }
         if (spacingNeeded.empty()) {
             return;
@@ -12288,7 +12833,7 @@ void Coil::fund_bundles_against_sibling_wraps(std::vector<Turn>& turns, std::vec
             std::sort(stations.begin(), stations.end(), [&](size_t a, size_t b) {
                 return turns[a].get_coordinates()[1] < turns[b].get_coordinates()[1];
             });
-            const size_t bundleSize = size_t(get_number_parallels(get_winding_index_by_name(turns[stations.front()].get_winding())));
+            const size_t bundleSize = get_band(get_winding_index_by_name(turns[stations.front()].get_winding())).size();
             if (bundleSize < 2 || stations.size() % bundleSize != 0) {
                 continue;   // only same-bundle deficits reach here, which need whole bundles
             }
@@ -12894,6 +13439,7 @@ void Coil::plan_terminal_tangential_departures(std::vector<ConnectionRoute>& rou
         // half (spec S0) the turn runs on PAST the crossing to the tangent point instead, and that copper
         // is added: an exit's last turn arrives from +along, an entrance's first turn leaves towards -along.
         departure.turnLengthRemoved = entrance ? -plan.along : plan.along;
+        departure.lengthToFaceLine = plan.lengthToFaceLine;
         departure.shortenedTurn = revolution_charged_for(route);
         route.tangentDeparture = std::move(departure);
         drop_off_face_lift(route);
@@ -12934,6 +13480,7 @@ void Coil::charge_tangent_departures() {
     get_connection_reserved_spaces(&routes, nullptr, false, nullptr, &layoutRecords);
     record_connection_layout(layoutRecords);
     auto turns = get_turns_description().value();
+    std::map<std::string, double> cutPerTurn;
     bool changed = false;
     for (const auto& route : routes) {
         if (!route.tangentDeparture) {
@@ -12946,19 +13493,65 @@ void Coil::charge_tangent_departures() {
             throw std::logic_error("The tangent departure shortens turn '" + departure.shortenedTurn +
                                    "', which is not among the coil's turns");
         }
-        if (!(found->get_length() > departure.turnLengthRemoved)) {
+        // What is left of the turn itself: a one-turn conductor can be cut at both ends.
+        const double uncut = found->get_length() - cutPerTurn[found->get_name()];
+        if (!(uncut > departure.turnLengthRemoved)) {
             throw CoilException(ErrorCode::COIL_WINDING_ERROR,
                                 "Real winding: turn '" + found->get_name() + "' is " +
-                                    std::to_string(found->get_length()) + " m long, not longer than the " +
+                                    std::to_string(uncut) + " m long, not longer than the " +
                                     std::to_string(departure.turnLengthRemoved) +
                                     " m its tangent departure cuts off");
         }
-        found->set_length(roundFloat(found->get_length() - departure.turnLengthRemoved, 9));
+        // ABT #3576: the lead's copper up to the face line takes the place of what it cut off.
+        cutPerTurn[found->get_name()] += departure.lengthToFaceLine;
+        found->set_length(roundFloat(found->get_length() - departure.turnLengthRemoved + departure.lengthToFaceLine, 9));
         changed = true;
     }
     if (changed) {
         set_turns_description(turns);
+        _tangentDeparturesCharged = true;
     }
+}
+
+// ABT #3576: compacting charges every turn of a section it shifts for a whole revolution again, so one asked for after
+// the wind undid what the wind's end had set: the length-free crossing each layer opens with, and the copper of the
+// tangential leads. Turns that stand where they stood keep their lengths; where any moved, every turn is charged from
+// its new place, and charge_tangent_departures has to run again (true).
+bool Coil::restore_lengths_after_compaction(const std::vector<Turn>& before) {
+    auto turns = get_turns_description().value();
+    if (turns.size() != before.size()) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                            "Real winding: compacting the coil changed the number of its turns from " +
+                                std::to_string(before.size()) + " to " + std::to_string(turns.size()));
+    }
+    bool moved = false;
+    for (size_t turnIndex = 0; turnIndex < turns.size() && !moved; ++turnIndex) {
+        const auto& now = turns[turnIndex].get_coordinates();
+        const auto& then = before[turnIndex].get_coordinates();
+        moved = std::hypot(now[0] - then[0], now[1] - then[1]) > 1e-9;
+    }
+    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+        auto& turn = turns[turnIndex];
+        const bool openingCrossing = before[turnIndex].get_length() == 0;
+        if (!moved || openingCrossing) {
+            turn.set_length(before[turnIndex].get_length());
+            continue;
+        }
+        if (!turn.get_section()) {
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                "Real winding: turn " + turn.get_name() + " was compacted but names no section to charge it in");
+        }
+        const auto turnLength = get_turn_length_in_frame(get_wound_column_frame_for_section(turn.get_section().value()),
+                                                         turn.get_coordinates()[0]);
+        if (!turnLength) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                                       "Negative turn length for turn " + turn.get_name() + " compacted to x: " +
+                                           std::to_string(turn.get_coordinates()[0]));
+        }
+        turn.set_length(turnLength.value());
+    }
+    set_turns_description(turns);
+    return moved && _tangentDeparturesCharged;
 }
 
 // ABT #2091: a turn's length and the corner radius it is charged for (record_turn_bend_radius) are
@@ -12998,6 +13591,125 @@ void Coil::recharge_turns_moved_since(std::vector<Turn>& turns, const std::vecto
         }
         turn.set_length(turnLength.value());
         record_turn_bend_radius(turn.get_name(), chargedBendRadius);
+    }
+}
+
+std::set<std::string> Coil::start_second_band_section_with_the_other_member(std::vector<Turn>& turns, const std::vector<Layer>& layers,
+                                                                             const std::array<double, 2>& windowCenter,
+                                                                             const std::array<double, 2>& windowHalfSize) {
+    struct BandSection {
+        std::string name;
+        size_t axis = 1;
+        std::vector<std::vector<size_t>> layers;   // turn indices, ascending along the turn axis
+        std::optional<bool> packedHigh;            // the window end it is packed against; none when it reaches both alike
+    };
+    std::map<std::string, std::vector<size_t>> turnsPerLayer;
+    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+        if (turns[turnIndex].get_layer()) {
+            turnsPerLayer[turns[turnIndex].get_layer().value()].push_back(turnIndex);
+        }
+    }
+    std::map<size_t, std::vector<BandSection>> sectionsPerBand;   // by the band's first winding
+    for (const auto& layer : layers) {
+        const auto held = turnsPerLayer.find(layer.get_name());
+        if (layer.get_type() != ElectricalType::CONDUCTION || !layer.get_section() || held == turnsPerLayer.end()) {
+            continue;
+        }
+        const auto band = get_band(get_winding_index_by_name(turns[held->second.front()].get_winding()));
+        if (std::all_of(band.begin(), band.end(), [&](const auto& conductor) { return conductor.first == band.front().first; })) {
+            continue;
+        }
+        const size_t axis = layer.get_orientation() == WindingOrientation::OVERLAPPING ? 1 : 0;
+        auto ascending = held->second;
+        std::sort(ascending.begin(), ascending.end(), [&](size_t a, size_t b) {
+            return turns[a].get_coordinates()[axis] < turns[b].get_coordinates()[axis];
+        });
+        auto& sections = sectionsPerBand[band.front().first];
+        auto section = std::find_if(sections.begin(), sections.end(),
+                                    [&](const BandSection& candidate) { return candidate.name == layer.get_section().value(); });
+        if (section == sections.end()) {
+            const auto& low = turns[ascending.front()];
+            const auto& high = turns[ascending.back()];
+            if (!low.get_dimensions()) {
+                throw CoilException(ErrorCode::COIL_WINDING_ERROR, "Real winding: turn " + low.get_name() + " has no dimensions");
+            }
+            const double gapLow = low.get_coordinates()[axis] - (windowCenter[axis] - windowHalfSize[axis]);
+            const double gapHigh = windowCenter[axis] + windowHalfSize[axis] - high.get_coordinates()[axis];
+            BandSection first;
+            first.name = layer.get_section().value();
+            first.axis = axis;
+            if (std::abs(gapLow - gapHigh) >= low.get_dimensions().value()[axis]) {
+                first.packedHigh = gapHigh < gapLow;
+            }
+            sections.push_back(first);
+            section = sections.end() - 1;
+        }
+        section->layers.push_back(ascending);
+    }
+    std::set<std::string> changedLayers;
+    for (auto& [leader, sections] : sectionsPerBand) {
+        if (sections.size() != 2) {
+            continue;
+        }
+        // A section that reaches both ends alike is read from the other one's end; when both do, both from the low end.
+        const bool secondPackedHigh = sections[1].packedHigh.value_or(sections[0].packedHigh.value_or(false));
+        const bool firstPackedHigh = sections[0].packedHigh.value_or(secondPackedHigh);
+        const auto outermost = [&](const BandSection& section, bool packedHigh) {
+            const auto& layer = section.layers.front();
+            return turns[packedHigh ? layer.back() : layer.front()].get_winding();
+        };
+        if (outermost(sections[0], firstPackedHigh) != outermost(sections[1], secondPackedHigh)) {
+            continue;   // already so
+        }
+        for (const auto& layer : sections[1].layers) {
+            // Each group of wires side by side (one of each winding, the same parallel) trades places within itself, so
+            // every station, count and reservation of the layer stays as it is.
+            for (size_t from = 0; from < layer.size();) {
+                size_t to = from + 1;
+                std::set<std::string> members{turns[layer[from]].get_winding()};
+                while (to < layer.size() && turns[layer[to]].get_parallel() == turns[layer[from]].get_parallel() &&
+                       members.insert(turns[layer[to]].get_winding()).second) {
+                    ++to;
+                }
+                for (size_t low = from, high = to - 1; low < high; ++low, --high) {
+                    auto lowCoordinates = turns[layer[low]].get_coordinates();
+                    auto highCoordinates = turns[layer[high]].get_coordinates();
+                    std::swap(lowCoordinates[sections[1].axis], highCoordinates[sections[1].axis]);
+                    turns[layer[low]].set_coordinates(lowCoordinates);
+                    turns[layer[high]].set_coordinates(highCoordinates);
+                    changedLayers.insert(turns[layer[low]].get_layer().value());
+                }
+                from = to;
+            }
+        }
+    }
+    return changedLayers;
+}
+
+// The turns of the changed layers, listed again in the order they are laid: along the layer from the end asLaid (the same
+// turns before the change, in the order wind_by_turns listed them) starts at.
+static void list_turns_as_laid(std::vector<Turn>& turns, const std::vector<Turn>& asLaid, const std::set<std::string>& changedLayers,
+                               const std::vector<Layer>& layers) {
+    for (const auto& layer : layers) {
+        if (!changedLayers.contains(layer.get_name())) {
+            continue;
+        }
+        const size_t axis = layer.get_orientation() == WindingOrientation::OVERLAPPING ? 1 : 0;
+        std::vector<size_t> places;
+        std::vector<Turn> laid;
+        for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+            if (turns[turnIndex].get_layer() && turns[turnIndex].get_layer().value() == layer.get_name()) {
+                places.push_back(turnIndex);
+                laid.push_back(turns[turnIndex]);
+            }
+        }
+        const bool ascending = asLaid.at(places.front()).get_coordinates()[axis] < asLaid.at(places.back()).get_coordinates()[axis];
+        std::stable_sort(laid.begin(), laid.end(), [&](const Turn& a, const Turn& b) {
+            return ascending ? a.get_coordinates()[axis] < b.get_coordinates()[axis] : a.get_coordinates()[axis] > b.get_coordinates()[axis];
+        });
+        for (size_t place = 0; place < places.size(); ++place) {
+            turns[places[place]] = laid[place];
+        }
     }
 }
 
@@ -13249,7 +13961,6 @@ void Coil::align_blocked_layer_turns() {
                 // past its last wire (get_connection_reserved_spaces, ownCopperPastEdge), instead of
                 // running through it. Own exits on both edges, or on neither, leave no edge: throw.
                 if (_overflowGivenLayout) {
-                    const std::string layerWinding = layer.get_partial_windings()[0].get_winding();
                     // Which edge a corridor belongs to: the half of the window its row lies in.
                     const double middle = (windowLowSide + windowHighSide) / 2;
                     bool highOthersOnly = true;
@@ -13266,7 +13977,7 @@ void Coil::align_blocked_layer_turns() {
                         if (space.layer != layer.get_name() || space.coordinates.size() <= turnAxis) {
                             continue;
                         }
-                        if (space.winding == layerWinding) {
+                        if (layer_holds_winding(layer, space.winding)) {
                             const bool onHigh = space.coordinates[turnAxis] > middle;
                             (onHigh ? highOthersOnly : lowOthersOnly) = false;
                             if (space.isTerminal && !space.fromTurn.empty() && space.toTurn.empty()) {
@@ -13661,6 +14372,11 @@ void Coil::align_blocked_layer_turns() {
         }
     }
     keep_parallel_order_in_every_layer(turns, layers);
+    // ABT #3536: after the order law, whose one exception this is, and before anything measures the settled layout.
+    std::set<std::string> layersInOppositeOrder;
+    if (realWinding) {
+        layersInOppositeOrder = start_second_band_section_with_the_other_member(turns, layers, windowCenterPerAxis, windowHalfSizePerAxis);
+    }
     // LINK-PITCH COMPENSATION (ABT #831/#839). A radial layer link is the steepest run in its
     // departure layer: it leaves the layer's last station and settles on the ADJACENT layer's
     // corresponding station, so its tangent is a RESIDUAL between the two layers' grids and can
@@ -13907,6 +14623,7 @@ void Coil::align_blocked_layer_turns() {
         fund_radial_steps_against_sibling_wraps(turns, layers);
     }
     recharge_turns_moved_since(turns, turnsAsCharged);
+    list_turns_as_laid(turns, turnsAsCharged, layersInOppositeOrder, layers);
     set_layers_description(layers);
     set_turns_description(turns);
 
@@ -14429,11 +15146,18 @@ std::map<std::string, uint64_t> Coil::align_blocked_ring_turns(bool forceSpreadB
             // loop spills turns to the next ring, instead of the march inventing an overlap.
             for (const auto& [ringName, turnIdxs] : ringTurnIndexes) {
                 const double radius = ringRadius.at(ringName);
-                const std::string& ringWindingName = turns[turnIdxs[0]].get_winding();
-                const size_t ringWindingIndex = get_winding_index_by_name(ringWindingName);
+                // ABT #3536: windings wound together share their rings, so every winding with a turn in the ring is
+                // the ring's own. Read off its first turn alone, the other half's turns were foreign copper on
+                // their own ring: each was nudged out of a corridor that moved with it, pass after pass, until the
+                // ring was charged a slot it did not need on every re-wind and ran out of turns.
+                std::set<std::string> ringWindingNames;
+                for (size_t t : turnIdxs) {
+                    ringWindingNames.insert(turns[t].get_winding());
+                }
+                const size_t ringWindingIndex = get_winding_index_by_name(turns[turnIdxs[0]].get_winding());
                 const double ownHalfWidth = wires[ringWindingIndex].get_maximum_outer_width() / 2;
                 for (size_t t = 0; t < turns.size(); ++t) {
-                    if (turns[t].get_winding() == ringWindingName) {
+                    if (ringWindingNames.count(turns[t].get_winding())) {
                         continue;
                     }
                     const size_t foreignWindingIndex = get_winding_index_by_name(turns[t].get_winding());
@@ -15258,7 +15982,29 @@ CoilAlignment Coil::get_section_alignment() {
     return _sectionAlignment;
 }
 
+bool Coil::answer_refusal_as_unfit(const std::function<bool()>& step) {
+    if (_internalWindDepth > 0) {
+        return step();   // a step of a larger wind: that wind answers
+    }
+    _windingRefusalReason = std::nullopt;
+    try {
+        return step();
+    }
+    catch (const WindingRefusedException& refusal) {
+        _windingRefusalReason = refusal.reason();
+        _lastFitFailure = refusal.what();
+        // The layers and turns still here are an earlier pass's, not this layout's.
+        set_layers_description(std::nullopt);
+        set_turns_description(std::nullopt);
+        return false;
+    }
+}
+
 bool Coil::fast_wind() {
+    return answer_refusal_as_unfit([&]() { return fast_wind_inner(); });
+}
+
+bool Coil::fast_wind_inner() {
     InternalWindScope internalWindScope(*this);
     _strict = false;
     _sectionSharesOfSplit = std::nullopt;
@@ -15705,7 +16451,14 @@ bool Coil::wind(std::vector<double> proportionPerWinding, std::vector<size_t> pa
         } overflowScope(_overflowGivenLayout);
         return wind_at_current_footprints(proportionPerWinding, pattern, repetitions);
     };
+    _roomGivenToLeads = RoomForLeads{};   // ABT #3536: the first wind gives the leads only the room it plans itself
     bool ok = wind_at_current_footprints(proportionPerWinding, pattern, repetitions);
+    if (ok) {
+        rewind_with_room_for_the_leads([&]() {
+            restoreAsGiven();
+            return wind_at_current_footprints(proportionPerWinding, pattern, repetitions);
+        });
+    }
     if (std::getenv("MKF_LITZ_DIAG")) {
         std::cerr << "[litz] round wind " << (ok ? "fits" : "does not fit") << ", deformation "
                   << (settings.get_coil_litz_deformation() ? "on" : "off") << "\n";
@@ -15715,6 +16468,9 @@ bool Coil::wind(std::vector<double> proportionPerWinding, std::vector<size_t> pa
     // no switch). A fresh wind flattens litz only with coilLitzDeformation on (ABT #1531).
     if (ok || (_storedSectionNeeds.empty() && !settings.get_coil_litz_deformation())) {
         return overflowAsLastResort(ok);
+    }
+    if (_windingRefusalReason == WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS) {
+        return false;   // wires are missing, not room: no bundle shape changes it (ABT #3536)
     }
     std::vector<std::pair<size_t, double>> litzFloors;
     for (size_t windingIndex = 0; windingIndex < get_functional_description().size(); ++windingIndex) {
@@ -16004,12 +16760,15 @@ bool Coil::wind_at_current_footprints(std::vector<double> proportionPerWinding, 
     auto recoveredPerWindingSnapshot = _recoveredMarginPerWinding;
     bool explicitlyClearedSnapshot = _marginsExplicitlyCleared;
     _leadSleeveCache.clear();   // ABT #1174: margins and wires may differ from the last wind
+    _tangentDeparturesCharged = false;
+    _roomLeadsNeed = RoomForLeads{};     // ABT #3536: what this wind's leads are short of
+    _leadsShortOfRoom = false;
     _turnBendRadiusByTurnName.clear();   // the previous wind's corners belong to the previous layout
     _outsideLinkOverflows.clear();       // ABT #1487: this wind's overflows only
     _storedHeightOverflows.clear();
     const std::string fitFailureBefore = _lastFitFailure;
     _wholeLayerShortfall.clear();
-    bool ok = wind_inner(proportionPerWinding, pattern, repetitions);
+    bool ok = answer_refusal_as_unfit([&]() { return wind_inner(proportionPerWinding, pattern, repetitions); });
     // ABT #1487 (owner decision, Alf 2026-09-29): a real-winding layout that does not fit is laid
     // out in full -- sections past the window along the column, outside links beyond the room the
     // core leaves them -- so the customer sees it overflow, and the wind says it does not fit.
@@ -16348,15 +17107,18 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                     // #881) or a one-turn omega winding shows its real turn as its first (and
                     // only) cross-section per layer, and zeroing that would delete the whole
                     // conductor's length -- the omega secondary's DC resistance read 0.
-                    std::set<std::pair<std::string, int64_t>> layerParallelSeen;
+                    // ABT #3536: per (layer, winding, parallel), since windings wound together share their layers:
+                    // without the winding only the first member's crossing lost its length, and the others'
+                    // conductors carried a whole turn too many on every layer.
+                    std::set<std::tuple<std::string, std::string, int64_t>> layerParallelSeen;
                     for (auto& crossingTurn : crossingTurns) {
                         if (!crossingTurn.get_layer()) continue;
                         const auto stationWindingIndex = coil.get_winding_index_by_name(crossingTurn.get_winding());
                         if (extraOfWinding(stationWindingIndex) == 0) {
                             continue;
                         }
-                        const auto key = std::make_pair(crossingTurn.get_layer().value(),
-                                                        crossingTurn.get_parallel());
+                        const auto key = std::make_tuple(crossingTurn.get_layer().value(), crossingTurn.get_winding(),
+                                                         crossingTurn.get_parallel());
                         if (layerParallelSeen.insert(key).second) {
                             crossingTurn.set_length(0);
                         }
@@ -16491,6 +17253,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             // Start every wind from the ideal geometry: real-winding turn blocking, if any, is
             // re-derived and re-applied below only when the real-geometry setting is on.
             _applyConnectionBlocking = false;
+            _laidInRealGeometry = false;
             _connectionBlockedSlotsPerLayer.clear();
             _connectionBlockedDepthPerLayer.clear();
             _connectionBlockedRoomPerLayer.clear();
@@ -16584,6 +17347,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // takes no lead blocking.
     _realWindingBlockingApplied = settings.get_coil_use_real_winding_geometry() && _connectionLeadPlanning &&
                                   (result || bool(get_turns_description()));
+    _laidInRealGeometry = settings.get_coil_use_real_winding_geometry() && bool(get_turns_description());
     _blockingAnUnfitWind = _realWindingBlockingApplied && !idealWindFits;
     if (settings.get_coil_use_real_winding_geometry() && _connectionLeadPlanning && !result) {
         logEntry(std::string(_realWindingBlockingApplied
@@ -17079,17 +17843,26 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                         if (section.get_type() != ElectricalType::CONDUCTION) {
                             continue;
                         }
-                        if (section.get_partial_windings().size() != 1) {
+                        if (section.get_partial_windings().empty()) {
                             throw CoilException(ErrorCode::COIL_WINDING_ERROR,
-                                                "Real winding: section '" + section.get_name() +
-                                                    "' does not hold exactly one winding to refill");
+                                                "Real winding: section '" + section.get_name() + "' holds no winding to refill");
                         }
-                        const auto& partialWinding = section.get_partial_windings()[0];
-                        const auto windingIndex = get_winding_index_by_name(partialWinding.get_winding());
-                        const uint64_t declaredTurns = get_number_turns_for_winding_style(windingIndex);
+                        // ABT #3536 (Alf, 2026-12-12): windings wound together fill their section as one band, so the
+                        // section's turns are those of every member. Windings that are not one band are not one fill.
+                        const auto partialWindings = section.get_partial_windings();
+                        const auto bandLeader = get_winding_group_minimum_index(get_winding_index_by_name(partialWindings[0].get_winding()));
                         size_t turns = 0;
-                        for (const double proportion : partialWinding.get_parallels_proportion()) {
-                            turns += size_t(std::round(proportion * double(declaredTurns)));
+                        for (const auto& partialWinding : partialWindings) {
+                            const auto windingIndex = get_winding_index_by_name(partialWinding.get_winding());
+                            if (get_winding_group_minimum_index(windingIndex) != bandLeader) {
+                                throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                                    "Real winding: section '" + section.get_name() +
+                                                        "' holds windings that are not wound together, so it is not one fill to refill");
+                            }
+                            const uint64_t declaredTurns = get_number_turns_for_winding_style(windingIndex);
+                            for (const double proportion : partialWinding.get_parallels_proportion()) {
+                                turns += size_t(std::round(proportion * double(declaredTurns)));
+                            }
                         }
                         counts[section.get_name()] = turns;
                     }
@@ -17785,6 +18558,7 @@ bool Coil::apply_custom_section_rects() {
 
 bool Coil::wind_planar(std::vector<size_t> stackUp, std::optional<double> borderToWireDistance, std::map<size_t, double> wireToWireDistance, std::map<std::pair<size_t, size_t>, double> insulationThickness, double coreToLayerDistance) {
     InternalWindScope internalWindScope(*this);
+    _windingRefusalReason = std::nullopt;
     bool windEvenIfNotFit = settings.get_coil_wind_even_if_not_fit();
     bool delimitAndCompact = settings.get_coil_delimit_and_compact();
     std::string bobbinName = "";
@@ -17924,6 +18698,13 @@ void Coil::preload_winding_style_overrides_from_stored_sections() {
     auto overrides = _windingStyleOverridePerWinding;
     const auto sections = get_sections_description().value();
     for (size_t windingIndex = 0; windingIndex < get_functional_description().size(); ++windingIndex) {
+        // ABT #3536: windings wound together are split the same way on every wind (get_band), and for them
+        // WIND_BY_CONSECUTIVE_PARALLELS asks for blocks: read off sections that carry every parallel alike, it
+        // would turn the stored pairs into blocks.
+        const auto band = get_band(windingIndex);
+        if (std::any_of(band.begin(), band.end(), [&](const auto& conductor) { return conductor.first != windingIndex; })) {
+            continue;
+        }
         const auto& windingName = get_functional_description()[windingIndex].get_name();
         const size_t numberParallels = get_number_parallels(windingIndex);
         if (numberParallels < 2 || overrides.contains(windingName)) {
@@ -18035,11 +18816,27 @@ std::vector<WindingStyle> Coil::wind_by_consecutive_turns(std::vector<uint64_t> 
             throw InvalidInputException("Number of slots cannot be less than 1, please verify your isolation sides requirement");
         }
 
+        // Windings wound together in blocks (the caller's choice, _virtualBlockBands): the band holds all of one
+        // winding's conductors, then all of the next's, and is laid conductor by conductor.
+        if (is_wound_in_blocks(i)) {
+            windByConsecutiveTurns.push_back(WindingStyle::WIND_BY_CONSECUTIVE_TURNS);
+            log("Winding " + std::to_string(i) + ": CONSECUTIVE_TURNS (wound together in blocks).");
+            continue;
+        }
+
         // When turns < slots, we MUST use CONSECUTIVE_TURNS to distribute physical turns (parallels)
         // across slots. CONSECUTIVE_PARALLELS would put all turns in the first slots, leaving rest empty.
         if (numberTurns[i] < numberSlots[i] && numberParallels[i] > 1) {
             windByConsecutiveTurns.push_back(WindingStyle::WIND_BY_CONSECUTIVE_TURNS);
             log("Winding " + std::to_string(i) + ": CONSECUTIVE_TURNS (turns < slots, must distribute parallels across slots).");
+            continue;
+        }
+
+        // ABT #3536 (Alf, 2026-12-12): windings wound together alternate turn by turn, so every slot takes turns of all
+        // of them. Consecutive turns would fill a slot with one member and the next with the other.
+        if (is_wound_together(i)) {
+            windByConsecutiveTurns.push_back(WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS);
+            log("Winding " + std::to_string(i) + ": CONSECUTIVE_PARALLELS (wound together with another winding).");
             continue;
         }
 
@@ -18123,11 +18920,21 @@ WindingStyle Coil::wind_by_consecutive_turns(uint64_t numberTurns, uint64_t numb
                                     "cannot hold " + std::to_string(numberTurns) + " turns of " +
                                     std::to_string(numberParallels) + " parallels");
     }
+    if (windingIndex && is_wound_in_blocks(windingIndex.value())) {
+        log("Layer: CONSECUTIVE_TURNS (wound together in blocks).");
+        return WindingStyle::WIND_BY_CONSECUTIVE_TURNS;
+    }
     // When turns < slots, we MUST use CONSECUTIVE_TURNS to distribute physical turns (parallels)
     // across slots. CONSECUTIVE_PARALLELS would put all turns in the first slots, leaving rest empty.
     if (numberTurns < numberSlots && numberParallels > 1) {
         log("Layer: CONSECUTIVE_TURNS (turns < slots, must distribute parallels across slots).");
         return WindingStyle::WIND_BY_CONSECUTIVE_TURNS;
+    }
+
+    // ABT #3536: windings wound together alternate turn by turn, in every layer.
+    if (windingIndex && is_wound_together(windingIndex.value())) {
+        log("Layer: CONSECUTIVE_PARALLELS (wound together with another winding).");
+        return WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS;
     }
 
     // User override (winding studio): wins over the heuristics below; the
@@ -18186,6 +18993,25 @@ uint64_t Coil::get_number_turns(size_t windingIndex) const {
 }
 
 uint64_t Coil::get_number_turns(size_t windingIndex, size_t parallelIndex) const {
+    if (!_virtualDeclaredTurnsPerParallel.empty()) {
+        // ABT #3536: a virtualized wind: parallel p of virtual winding w is one real conductor of the band, with the
+        // turns that conductor declares plus, under real winding, its own crossing stations.
+        if (windingIndex >= _virtualDeclaredTurnsPerParallel.size() || parallelIndex >= _virtualDeclaredTurnsPerParallel[windingIndex].size()) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                       "Virtual winding " + std::to_string(windingIndex) + " has no conductor " + std::to_string(parallelIndex) +
+                                           " in its band");
+        }
+        const uint64_t declaredTurns = _virtualDeclaredTurnsPerParallel[windingIndex][parallelIndex];
+        if (windingIndex >= _realWindingStationsPerParallel.size()) {
+            return declaredTurns;
+        }
+        if (parallelIndex >= _realWindingStationsPerParallel[windingIndex].size()) {
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                "Real winding: virtual winding '" + get_functional_description()[windingIndex].get_name() +
+                                    "' has no crossing-station count for conductor " + std::to_string(parallelIndex));
+        }
+        return declaredTurns + _realWindingStationsPerParallel[windingIndex][parallelIndex];
+    }
     const uint64_t numberTurns = get_number_turns(windingIndex);
     if (windingIndex >= _realWindingStationsPerParallel.size()) {
         return numberTurns;
@@ -19285,14 +20111,49 @@ Coil::FillingFactorsOutput Coil::calculate_filling_factor(size_t groupIndex) {
     return output;
 }
 
+// ABT #3536: the physical turns of one slot (a section or a layer) of a band (windings wound together, woundWith) dealt to
+// its conductors. wireGroups names the group each conductor belongs to (Coil::get_wire_groups): one wire of each winding,
+// side by side, which no slot splits (Alf, 2026-12-12: "wound in bifilar mode"). Each step lays one turn of the group with
+// most turns left, the first of the band's order among equals, until the slot holds at least physicalTurns; callers give
+// slot capacities in whole groups. A conductor with no turn left (a winding with fewer turns) leaves its group early.
+static std::vector<uint64_t> deal_turns_to_band(std::vector<uint64_t> remainingPerConductor, const std::vector<size_t>& wireGroups,
+                                                uint64_t physicalTurns) {
+    if (wireGroups.size() != remainingPerConductor.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+            "Wire groups are given for " + std::to_string(wireGroups.size()) + " conductors of a band of " +
+            std::to_string(remainingPerConductor.size()));
+    }
+    std::vector<uint64_t> dealt(remainingPerConductor.size(), 0);
+    uint64_t placed = 0;
+    while (placed < physicalTurns) {
+        const auto most = std::max_element(remainingPerConductor.begin(), remainingPerConductor.end());
+        if (most == remainingPerConductor.end() || *most == 0) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                "A slot asks for " + std::to_string(physicalTurns) + " physical turns of windings wound together, and only " +
+                std::to_string(placed) + " are left");
+        }
+        const size_t group = wireGroups[size_t(most - remainingPerConductor.begin())];
+        for (size_t conductor = 0; conductor < wireGroups.size(); ++conductor) {
+            if (wireGroups[conductor] == group && remainingPerConductor[conductor] > 0) {
+                --remainingPerConductor[conductor];
+                ++dealt[conductor];
+                ++placed;
+            }
+        }
+    }
+    return dealt;
+}
+
 // turnsPerParallel: the physical cross-sections of each parallel (Coil::get_number_turns_per_parallel).
 // Under real winding the parallels of one winding can carry different crossing-station counts, so a
 // parallel's proportion is a fraction of ITS OWN count.
+// wireGroups: the groups of a band of windings wound together (deal_turns_to_band); empty for any other winding.
 std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIndex, size_t slots, const std::vector<uint64_t>& turnsPerParallel,
                                                                    uint64_t numberParallels,
                                                                    std::vector<double> remainingParallelsProportion, WindingStyle windByConsecutiveTurns,
                                                                    std::vector<double> totalParallelsProportion, double slotRelativeProportion=1,
-                                                                   std::optional<double> slotAbsolutePhysicalTurns = std::nullopt) {
+                                                                   std::optional<double> slotAbsolutePhysicalTurns = std::nullopt,
+                                                                   const std::vector<size_t>& wireGroups = {}) {
     if (turnsPerParallel.size() != numberParallels) {
         throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
             "Turns are given for " + std::to_string(turnsPerParallel.size()) + " parallels of a winding with " +
@@ -19318,6 +20179,18 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
             physicalTurnsThisSlot = slotAbsolutePhysicalTurns.value();
         else
             physicalTurnsThisSlot = std::min(uint64_t(remainingPhysicalTurns), uint64_t(ceil(double(remainingPhysicalTurns) / (slots - slotIndex) * slotRelativeProportion)));
+        if (!wireGroups.empty()) {
+            std::vector<uint64_t> remainingPerConductor(numberParallels, 0);
+            for (size_t parallelIndex = 0; parallelIndex < numberParallels; ++parallelIndex) {
+                remainingPerConductor[parallelIndex] = uint64_t(std::llround(remainingParallelsProportion[parallelIndex] * double(turnsPerParallel[parallelIndex])));
+            }
+            const auto dealt = deal_turns_to_band(remainingPerConductor, wireGroups, physicalTurnsThisSlot);
+            physicalTurnsThisSlot = std::accumulate(dealt.begin(), dealt.end(), uint64_t(0));
+            for (size_t parallelIndex = 0; parallelIndex < numberParallels; ++parallelIndex) {
+                slotParallelsProportion[parallelIndex] = double(dealt[parallelIndex]) / double(turnsPerParallel[parallelIndex]);
+            }
+            return {physicalTurnsThisSlot, slotParallelsProportion};
+        }
         uint64_t remainingPhysicalTurnsThisSection = physicalTurnsThisSlot;
 
         size_t currentParallel = 0;
@@ -19361,6 +20234,11 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
         }
         std::vector<uint64_t> placePerParallel(numberParallels, 0);
         uint64_t placed = 0;
+        if (!wireGroups.empty()) {
+            const uint64_t left = std::accumulate(remainingPerParallel.begin(), remainingPerParallel.end(), uint64_t(0));
+            placePerParallel = deal_turns_to_band(remainingPerParallel, wireGroups, std::min(turnsToPlace, left));
+            placed = std::accumulate(placePerParallel.begin(), placePerParallel.end(), uint64_t(0));
+        }
         bool progress = true;
         while (placed < turnsToPlace && progress) {
             progress = false;
@@ -19413,10 +20291,11 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
 std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIndex, size_t slots, uint64_t numberTurns, uint64_t numberParallels,
                                                                    std::vector<double> remainingParallelsProportion, WindingStyle windByConsecutiveTurns,
                                                                    std::vector<double> totalParallelsProportion, double slotRelativeProportion=1,
-                                                                   std::optional<double> slotAbsolutePhysicalTurns = std::nullopt) {
+                                                                   std::optional<double> slotAbsolutePhysicalTurns = std::nullopt,
+                                                                   const std::vector<size_t>& wireGroups = {}) {
     return get_parallels_proportions(slotIndex, slots, std::vector<uint64_t>(numberParallels, numberTurns), numberParallels,
                                      remainingParallelsProportion, windByConsecutiveTurns, totalParallelsProportion,
-                                     slotRelativeProportion, slotAbsolutePhysicalTurns);
+                                     slotRelativeProportion, slotAbsolutePhysicalTurns, wireGroups);
 }
 
 // ABT #2908: a section of a winding holds at least one of its turns. A pattern that gives a winding more
@@ -20441,7 +21320,8 @@ std::vector<double> get_section_areas(std::vector<std::pair<ElectricalType, std:
 
 // ringsToCount (ABT #2899): when non-zero, the capacity of exactly that many rings is returned instead (each ring's
 // whole capacity, physicalTurnsInSection unused): what a section forced to that many rings can hold.
-std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_physical_turns(double radialHeight, double angle, Wire wire, int64_t physicalTurnsInSection, double windingWindowRadius, const std::vector<int64_t>* blockedSlotsPerLayer = nullptr, size_t ringsToCount = 0) {
+// wiresPerGroup (ABT #3536): the wires no ring splits (Coil::get_wires_per_group); every ring takes whole groups of them.
+std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_physical_turns(double radialHeight, double angle, Wire wire, int64_t physicalTurnsInSection, double windingWindowRadius, const std::vector<int64_t>* blockedSlotsPerLayer = nullptr, size_t ringsToCount = 0, int64_t wiresPerGroup = 1) {
     int64_t reaminingPhysicalTurnsInSection = physicalTurnsInSection;
     double wireWidth = resolve_dimensional_values(wire.get_maximum_outer_width());
     double wireHeight = resolve_dimensional_values(wire.get_maximum_outer_height());
@@ -20490,6 +21370,7 @@ std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_phys
         int64_t blockedSlots = (blockedSlotsPerLayer != nullptr && numberLayers < blockedSlotsPerLayer->size())
             ? (*blockedSlotsPerLayer)[numberLayers] : 0;
         int64_t numberTurnsFittingThisLayer = std::max(1.0, whole_fits(sectionAvailableAngle, wireAngle) - double(blockedSlots));
+        numberTurnsFittingThisLayer = std::max(numberTurnsFittingThisLayer / wiresPerGroup, int64_t(1)) * wiresPerGroup;
         reaminingPhysicalTurnsInSection -= numberTurnsFittingThisLayer;
 
         layerPhysicalTurns.push_back(numberTurnsFittingThisLayer);
@@ -20509,8 +21390,9 @@ std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_phys
     int64_t numberTurnsToCorrect = -reaminingPhysicalTurnsInSection;
     size_t currentIndex = numberLayers - 1;
     while (numberTurnsToCorrect > 0) {
-        layerPhysicalTurns[currentIndex]--;
-        numberTurnsToCorrect--;
+        const int64_t takenBack = std::min(wiresPerGroup, numberTurnsToCorrect);
+        layerPhysicalTurns[currentIndex] -= takenBack;
+        numberTurnsToCorrect -= takenBack;
         if (currentIndex == 0)
             currentIndex = numberLayers - 1;
         else
@@ -20520,8 +21402,8 @@ std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_phys
     return {numberLayers, layerPhysicalTurns};
 }
 
-std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_physical_turns(Section section, Wire wire, int64_t physicalTurnsInSection, double windingWindowRadius, const std::vector<int64_t>* blockedSlotsPerLayer = nullptr, size_t ringsToCount = 0) {
-    return get_number_layers_needed_and_number_physical_turns(section.get_coordinates()[0] - section.get_dimensions()[0] / 2, section.get_dimensions()[1], wire, physicalTurnsInSection, windingWindowRadius, blockedSlotsPerLayer, ringsToCount);
+std::pair<size_t, std::vector<int64_t>> get_number_layers_needed_and_number_physical_turns(Section section, Wire wire, int64_t physicalTurnsInSection, double windingWindowRadius, const std::vector<int64_t>* blockedSlotsPerLayer = nullptr, size_t ringsToCount = 0, int64_t wiresPerGroup = 1) {
+    return get_number_layers_needed_and_number_physical_turns(section.get_coordinates()[0] - section.get_dimensions()[0] / 2, section.get_dimensions()[1], wire, physicalTurnsInSection, windingWindowRadius, blockedSlotsPerLayer, ringsToCount, wiresPerGroup);
 }
 
 // Ring capacities of a contiguous toroidal section bounded on each side by a flat bar of
@@ -20568,7 +21450,8 @@ struct ToroidalBarRingCapacities {
     std::string failure;
 };
 static ToroidalBarRingCapacities toroidal_bar_ring_capacities(double startRadialHeight, double boundarySpan, Wire wire, int64_t physicalTurnsInSection,
-                                                       double windingWindowRadius, const std::vector<double>& margins, const std::vector<int64_t>* blockedSlotsPerLayer) {
+                                                       double windingWindowRadius, const std::vector<double>& margins, const std::vector<int64_t>* blockedSlotsPerLayer,
+                                                       int64_t wiresPerGroup) {
     if (wire.get_type() == WireType::FOIL || wire.get_type() == WireType::PLANAR) {
         throw NotImplementedException("Foil and planar wires are not supported in toroids");
     }
@@ -20602,13 +21485,15 @@ static ToroidalBarRingCapacities toroidal_bar_ring_capacities(double startRadial
         const int64_t blockedSlots = (blockedSlotsPerLayer != nullptr && ring < blockedSlotsPerLayer->size()) ? (*blockedSlotsPerLayer)[ring] : 0;
         // Turns whose centres fit between the faces: n turns take n pitches of angle, since the
         // first and last each sit half a pitch plus the bar's angle inside their boundary.
-        const int64_t fitting = available > 0 ? int64_t(whole_fits(available, pitch)) - blockedSlots : -blockedSlots;
+        const int64_t wiresFitting = available > 0 ? int64_t(whole_fits(available, pitch)) - blockedSlots : -blockedSlots;
+        const int64_t fitting = wiresFitting > 0 ? wiresFitting / wiresPerGroup * wiresPerGroup : wiresFitting;   // ABT #3536
         if (fitting <= 0) {
             rings << "leaves " << available << " deg between the bar faces";
             if (blockedSlots > 0) {
                 rings << " (" << blockedSlots << " turn slots held by leads)";
             }
-            rings << ", less than the " << pitch << " deg one turn takes";
+            rings << ", less than the " << double(wiresPerGroup) * pitch << " deg "
+                  << (wiresPerGroup == 1 ? std::string("one turn takes") : "its " + std::to_string(wiresPerGroup) + " wires wound together take");
             result.failure = rings.str();
             return result;
         }
@@ -20621,8 +21506,9 @@ static ToroidalBarRingCapacities toroidal_bar_ring_capacities(double startRadial
     int64_t turnsToCorrect = -remaining;
     size_t currentIndex = result.turnsPerRing.size() - 1;
     while (turnsToCorrect > 0) {
-        result.turnsPerRing[currentIndex]--;
-        turnsToCorrect--;
+        const int64_t takenBack = std::min(wiresPerGroup, turnsToCorrect);
+        result.turnsPerRing[currentIndex] -= takenBack;
+        turnsToCorrect -= takenBack;
         currentIndex = currentIndex == 0 ? result.turnsPerRing.size() - 1 : currentIndex - 1;
     }
     return result;
@@ -22433,12 +23319,21 @@ std::vector<CopperOverlap> Coil::judge_copper_overlaps(const std::vector<Connect
     // in d_M), its LAST turn arrives from the face's far end into its lane (to s_M + d_M w_M / 2), with
     // s_M its lead's lane (exitSlot) and d_M its wrapDirection. A lead at lane s_L, w_L wide, meets
     // such a turn only where the two bands overlap by more than the stored resolution; every other turn
-    // covers the whole face and is judged by the section alone. A radial lead stands on the face, so
+    // covers the whole face and is judged by the section alone.
+    // ABT #3536: a first or last turn covers that part whoever's lead runs past it, so the rule holds for every
+    // conductor's end turns, not only a sibling parallel's: two windings wound together (a centre-tapped secondary's
+    // halves) interleave their turns in one layer, and each half's lead passed beside the place the other half's
+    // first turn starts at (E 28/10/11: lane x = -3.295 mm, the turn starting at its own lane x = -4.204 mm) and
+    // was read 0.029 mm into it. A one-turn conductor is both: it covers the face from its entrance on and
+    // up to its exit, and nothing between the two lanes. A radial lead stands on the face, so
     // the face's own ends bound nothing it can reach and the turn's band runs on unbounded in d_M.
     // One overlap is reported per (lead, turn): the deepest of the lead's rectangles (stub, run) and
     // of the turn's stations.
     auto laneOf = [&](const ConnectionRoute& route) -> std::optional<double> {
-        if (route.tangentDeparture) {
+        // ABT #3536: only a lead along the lateral face runs out where it leaves its turn. One off the back or off the
+        // face's end runs out at its exitSlot: `point` is round the column or inwards of the corner, and read as the
+        // lane it put two leads that stand one wire apart into each other.
+        if (route.tangentDeparture && route.tangentDeparture->kind == TangentDeparture::Kind::LATERAL_FACE) {
             return route.tangentDeparture->point[0];
         }
         if (route.axialLead) {
@@ -22456,43 +23351,37 @@ std::vector<CopperOverlap> Coil::judge_copper_overlaps(const std::vector<Connect
         }
         return laneWires[get_winding_index_by_name(route.winding)].get_maximum_outer_width();
     };
-    // The terminal route a turn is the attach turn of: its first turn (entrance) or last (exit). None for
-    // a turn that is neither, or both (a one-turn parallel runs from its landing into its lane).
-    auto terminalRouteOf = [&](const std::string& turnName) -> const ConnectionRoute* {
-        const ConnectionRoute* found = nullptr;
-        for (const auto& candidate : routes) {
-            if ((candidate.kind == ConnectionKind::TERMINAL_ENTRANCE && candidate.toTurn == turnName) ||
-                (candidate.kind == ConnectionKind::TERMINAL_EXIT && candidate.fromTurn == turnName)) {
-                if (found != nullptr) {
-                    return nullptr;
-                }
-                found = &candidate;
-            }
-        }
-        return found;
-    };
-    // The band [low, high] the turn covers along `lead`'s face; empty optional = the whole face.
-    auto turnBandOnFace = [&](const ConnectionRoute& lead, const Turn& turn) -> std::optional<std::pair<double, double>> {
-        // A toroid's lead and turns are their footprints in the core's plane: no face to share a band on.
-        if (lead.toroidal || turn.get_winding() != lead.winding || turn.get_parallel() == lead.parallel) {
-            return std::nullopt;
-        }
-        const ConnectionRoute* own = terminalRouteOf(turn.get_name());
-        if (own == nullptr || own->side != lead.side) {
-            return std::nullopt;
-        }
-        const auto lane = laneOf(*own);
-        if (!lane || !own->wrapDirection) {
-            throw std::logic_error("The terminal lead of '" + turn.get_name() + "' carries no lane or wrap direction along its connection face");
-        }
-        const double d = own->wrapDirection.value();
-        const double halfWidth = laneWidthOf(*own) / 2;
+    // The bands [low, high] the turn covers along `lead`'s face, one per end it has there; the whole face for a turn
+    // that is no conductor's first or last, or whose end stands on another face.
+    auto turnBandsOnFace = [&](const ConnectionRoute& lead, const Turn& turn) {
         const double infinity = std::numeric_limits<double>::infinity();
-        // The edge the turn's copper starts at (first turn) or ends at (last turn), and the side it covers.
-        const bool first = own->kind == ConnectionKind::TERMINAL_ENTRANCE;
-        const double edge = first ? lane.value() - d * halfWidth : lane.value() + d * halfWidth;
-        const double towards = first ? d : -d;
-        return towards > 0 ? std::pair<double, double>{edge, infinity} : std::pair<double, double>{-infinity, edge};
+        const std::vector<std::pair<double, double>> wholeFace{{-infinity, infinity}};
+        // A toroid's lead and turns are their footprints in the core's plane: no face to share a band on.
+        if (lead.toroidal) {
+            return wholeFace;
+        }
+        std::vector<std::pair<double, double>> bands;
+        for (const auto& own : routes) {
+            // The edge the turn's copper starts at (first turn) or ends at (last turn), and the side it covers.
+            const bool first = own.kind == ConnectionKind::TERMINAL_ENTRANCE && own.toTurn == turn.get_name();
+            const bool last = own.kind == ConnectionKind::TERMINAL_EXIT && own.fromTurn == turn.get_name();
+            if (!first && !last) {
+                continue;
+            }
+            if (own.side != lead.side) {
+                return wholeFace;
+            }
+            const auto lane = laneOf(own);
+            if (!lane || !own.wrapDirection) {
+                throw std::logic_error("The terminal lead of '" + turn.get_name() + "' carries no lane or wrap direction along its connection face");
+            }
+            const double d = own.wrapDirection.value();
+            const double halfWidth = laneWidthOf(own) / 2;
+            const double edge = first ? lane.value() - d * halfWidth : lane.value() + d * halfWidth;
+            const double towards = first ? d : -d;
+            bands.push_back(towards > 0 ? std::pair<double, double>{edge, infinity} : std::pair<double, double>{-infinity, edge});
+        }
+        return bands.empty() ? wholeFace : bands;
     };
     std::map<std::pair<size_t, size_t>, CopperOverlap> leadTurnOverlaps;   // (route, turn) -> deepest
     for (const auto& run : runs) {
@@ -22512,14 +23401,18 @@ std::vector<CopperOverlap> Coil::judge_copper_overlaps(const std::vector<Connect
             if (depth <= kStoredCoordinateResolution) {
                 continue;
             }
-            if (const auto band = turnBandOnFace(route, turn)) {
+            const auto bands = turnBandsOnFace(route, turn);
+            if (!std::isinf(bands.front().first) || !std::isinf(bands.front().second)) {
                 const auto lane = laneOf(route);
                 if (!lane) {
                     throw std::logic_error("The " + leadName(route) + " carries no lane along its connection face");
                 }
                 const double halfWidth = laneWidthOf(route) / 2;
-                const double shared = std::min(lane.value() + halfWidth, band->second) - std::max(lane.value() - halfWidth, band->first);
-                if (shared <= kStoredCoordinateResolution) {
+                const bool meets = std::any_of(bands.begin(), bands.end(), [&](const std::pair<double, double>& band) {
+                    return std::min(lane.value() + halfWidth, band.second) - std::max(lane.value() - halfWidth, band.first) >
+                           kStoredCoordinateResolution;
+                });
+                if (!meets) {
                     continue;
                 }
             }
@@ -22545,7 +23438,7 @@ std::vector<CopperOverlap> Coil::judge_copper_overlaps(const std::vector<Connect
         overlaps.push_back(std::move(overlap));
     }
     // Two terminal leads through each other: their runs overlap in the section AND along the connection
-    // face, where each stands at its slot (a radial lead's exitSlot, a tangent one's lateral face, an
+    // face, where each stands at its slot (a lead's exitSlot, a lateral-face tangent one's face, an
     // axial one's place along the face) one outer width wide -- the pitch terminal_exit_slots spaces them by.
     const auto& alongFace = laneOf;
     auto wires = get_wires();
@@ -23362,6 +24255,10 @@ void Coil::assign_windings_to_columns(const std::vector<std::vector<size_t>>& wi
 }
 
 bool Coil::wind_by_sections(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions) {
+    return answer_refusal_as_unfit([&]() { return wind_by_sections_inner(proportionPerWinding, pattern, repetitions); });
+}
+
+bool Coil::wind_by_sections_inner(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions) {
     _allocatedSectionTerritories.clear();
     _currentProportionPerWinding = proportionPerWinding;
     _currentPattern = pattern;
@@ -23409,9 +24306,15 @@ bool Coil::wind_by_sections(std::vector<double> proportionPerWinding, std::vecto
     auto needsVirtualization = needs_virtualization();
 
     std::optional<std::vector<Group>> originalGroupsDescription;
+    // ABT #3536: the real windings' crossing-station tables, swapped for the virtual windings' while virtualized.
+    const auto realWindingStations = std::make_pair(_realWindingStationsPerParallel, _realWindingStationsPerWinding);
     if (needsVirtualization) {
         create_virtualization_map();
+        // Both read the REAL tables: before they are swapped for the virtual ones.
         auto virtualFunctionalDescription = virtualize_functional_description();
+        auto virtualDeclaredTurnsPerParallel = virtualize_declared_turns_per_parallel();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = virtualize_real_winding_stations();
+        _virtualDeclaredTurnsPerParallel = virtualDeclaredTurnsPerParallel;
         maybeVirtualizedPattern = virtualize_pattern(pattern);
         maybeVirtualizedProportionPerWinding = virtualize_proportion_per_winding(proportionPerWinding);
         // Multi-window default groups reference the REAL winding names; remap
@@ -23442,17 +24345,34 @@ bool Coil::wind_by_sections(std::vector<double> proportionPerWinding, std::vecto
     }
 
     bool result;
-
-    if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
-        result = wind_by_rectangular_sections(maybeVirtualizedProportionPerWinding, maybeVirtualizedPattern, repetitions);
+    try {
+        if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
+            result = wind_by_rectangular_sections(maybeVirtualizedProportionPerWinding, maybeVirtualizedPattern, repetitions);
+        }
+        else {
+            result = wind_by_round_sections(maybeVirtualizedProportionPerWinding, maybeVirtualizedPattern, repetitions);
+        }
     }
-    else {
-        result = wind_by_round_sections(maybeVirtualizedProportionPerWinding, maybeVirtualizedPattern, repetitions);
+    catch (...) {
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
+        if (needsVirtualization) {   // the coil keeps its own windings: an adviser may wind it again after a refusal
+            _windingIndexByName.clear();
+            _turnIndexByName.clear();
+            set_functional_description(functionalDescription);
+            if (originalGroupsDescription) {
+                set_groups_description(originalGroupsDescription);
+            }
+            set_sections_description(std::nullopt);
+        }
+        throw;
     }
 
     if (needsVirtualization) {
         _windingIndexByName.clear();
         _turnIndexByName.clear();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
         set_functional_description(functionalDescription);
         if (originalGroupsDescription) {
             set_groups_description(originalGroupsDescription);
@@ -23587,18 +24507,22 @@ std::vector<Winding> Coil::virtualize_functional_description() {
         std::optional<IsolationSide> isolationSide = std::nullopt;
         std::optional<Wire> wire = std::nullopt;
         std::vector<ConnectionElement> connections;
+        // ABT #3536 (Alf, 2026-12-11): the virtual winding is the band of all its members' conductors
+        // (_virtualBand): one parallel per real conductor, and as many turns as the longest conductor declares,
+        // plus the most crossing stations any member carries under real winding. Each virtual parallel's own
+        // count is its conductor's (get_number_turns(w, p) through _virtualDeclaredTurnsPerParallel), so a
+        // member with fewer turns simply leaves the band early. Reads the REAL station tables: call it before
+        // they are swapped for the virtual ones.
+        numberParallels = int64_t(_virtualBand.at(virtualWindingIndex).size());
+        int64_t mostDeclaredTurns = 0;
+        int64_t mostStations = 0;
         for (auto windingIndex : windingIndexes) {
             auto winding = get_functional_description()[windingIndex];
-            numberTurns += winding.get_number_turns();
-
-            if (numberParallels == 0) {
-                numberParallels = winding.get_number_parallels();
+            mostDeclaredTurns = std::max(mostDeclaredTurns, int64_t(get_number_turns_for_winding_style(windingIndex)));
+            if (windingIndex < _realWindingStationsPerWinding.size()) {
+                mostStations = std::max(mostStations, int64_t(_realWindingStationsPerWinding[windingIndex]));
             }
-            else {
-                if (numberParallels != winding.get_number_parallels()) {
-                    throw InvalidInputException("Windings wound together must have the same number of parallels");
-                }
-            }
+            numberTurns = mostDeclaredTurns + mostStations;
 
             if (!isolationSide) {
                 isolationSide = winding.get_isolation_side();
@@ -23661,10 +24585,7 @@ Section Coil::devirtualize_section(Section section) {
         }
 
         for (auto windingIndex : _virtualizationMap[virtualWindingIndex]) {
-            auto newPartialWinding = partialWinding;
-            auto name = _windingNames[windingIndex];
-            newPartialWinding.set_winding(name);
-            newPartialWindings.push_back(newPartialWinding);
+            newPartialWindings.push_back(devirtualize_partial_winding(partialWinding, virtualWindingIndex, windingIndex));
         }
     }
     section.set_partial_windings(newPartialWindings);
@@ -23689,22 +24610,80 @@ Layer Coil::devirtualize_layer(Layer layer) {
         }
 
         for (auto windingIndex : _virtualizationMap[virtualWindingIndex]) {
-            auto newPartialWinding = partialWinding;
-            auto name = _windingNames[windingIndex];
-            newPartialWinding.set_winding(name);
-            newPartialWindings.push_back(newPartialWinding);
+            newPartialWindings.push_back(devirtualize_partial_winding(partialWinding, virtualWindingIndex, windingIndex));
         }
     }
     layer.set_partial_windings(newPartialWindings);
     return layer;
 }
 
-Turn Coil::devirtualize_turn(Turn turn, std::string virtualWindingName, std::string windingName, size_t newParallelIndex) {
-    auto name = turn.get_name();
-    name = std::regex_replace(name, std::regex(virtualWindingName), windingName);
-    turn.set_name(name);
+// ABT #3536: a virtual winding's partial winding holds one proportion per band position (_virtualBand); the member
+// windingIndex takes back the proportions of its own conductors.
+PartialWinding Coil::devirtualize_partial_winding(const PartialWinding& virtualPartialWinding, size_t virtualWindingIndex, size_t windingIndex) {
+    const auto& band = _virtualBand.at(virtualWindingIndex);
+    const auto virtualProportions = virtualPartialWinding.get_parallels_proportion();
+    if (virtualProportions.size() != band.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                   "Devirtualizing: the partial winding of '" + virtualPartialWinding.get_winding() + "' holds " +
+                                       std::to_string(virtualProportions.size()) + " parallel proportions, its band " +
+                                       std::to_string(band.size()) + " conductors");
+    }
+    std::vector<double> proportions(get_number_parallels(windingIndex), 0);
+    std::vector<bool> given(proportions.size(), false);
+    for (size_t bandIndex = 0; bandIndex < band.size(); ++bandIndex) {
+        if (band[bandIndex].first == windingIndex) {
+            proportions.at(band[bandIndex].second) = virtualProportions[bandIndex];
+            given.at(band[bandIndex].second) = true;
+        }
+    }
+    for (size_t parallelIndex = 0; parallelIndex < given.size(); ++parallelIndex) {
+        if (!given[parallelIndex]) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                       "Devirtualizing: parallel " + std::to_string(parallelIndex) + " of '" + _windingNames[windingIndex] +
+                                           "' has no place in the band of '" + virtualPartialWinding.get_winding() + "'");
+        }
+    }
+    auto partialWinding = virtualPartialWinding;
+    partialWinding.set_winding(_windingNames[windingIndex]);
+    partialWinding.set_parallels_proportion(proportions);
+    return partialWinding;
+}
+
+// ABT #3536: the band's partial winding: band position q takes the proportion its conductor has in the member's own
+// partial winding (0 when the member has none here). The leader's partial winding carries everything else.
+PartialWinding Coil::virtualize_partial_winding(const std::vector<PartialWinding>& partialWindings, size_t virtualWindingIndex) {
+    const auto& band = _virtualBand.at(virtualWindingIndex);
+    std::vector<double> proportions(band.size(), 0);
+    for (size_t bandIndex = 0; bandIndex < band.size(); ++bandIndex) {
+        const auto& [windingIndex, parallelIndex] = band[bandIndex];
+        for (const auto& partialWinding : partialWindings) {
+            if (partialWinding.get_winding() != _windingNames[windingIndex]) {
+                continue;
+            }
+            const auto memberProportions = partialWinding.get_parallels_proportion();
+            if (parallelIndex >= memberProportions.size()) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                           "Virtualizing: the partial winding of '" + _windingNames[windingIndex] + "' holds " +
+                                               std::to_string(memberProportions.size()) + " parallel proportions, not parallel " +
+                                               std::to_string(parallelIndex));
+            }
+            proportions[bandIndex] = memberProportions[parallelIndex];
+        }
+    }
+    for (auto partialWinding : partialWindings) {
+        if (partialWinding.get_winding() == _virtualWindingNames[virtualWindingIndex]) {
+            partialWinding.set_parallels_proportion(proportions);
+            return partialWinding;
+        }
+    }
+    throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                               "Something wrong happened virtualizing: no partial winding of '" + _virtualWindingNames[virtualWindingIndex] + "'");
+}
+
+Turn Coil::devirtualize_turn(Turn turn, const std::string& windingName, size_t parallelIndex, size_t turnIndex) {
+    turn.set_name(windingName + " parallel " + std::to_string(parallelIndex) + " turn " + std::to_string(turnIndex));
     turn.set_winding(windingName);
-    turn.set_parallel(newParallelIndex);
+    turn.set_parallel(int64_t(parallelIndex));
     return turn;
 }
 
@@ -23729,17 +24708,7 @@ Section Coil::virtualize_section(Section section) {
     if (!found) {
         throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened virtualizing section");
     }
-    found = false;
-    for (auto partialWinding : partialWindings) {
-        if (partialWinding.get_winding() == _virtualWindingNames[virtualWindingIndex]) {
-            found = true;
-            section.set_partial_windings({partialWinding});
-            break;
-        }
-    }
-    if (!found) {
-        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened virtualizing section 2");
-    }
+    section.set_partial_windings({virtualize_partial_winding(partialWindings, virtualWindingIndex)});
 
     return section;
 }
@@ -23765,17 +24734,7 @@ Layer Coil::virtualize_layer(Layer layer) {
     if (!found) {
         throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened virtualizing layer");
     }
-    found = false;
-    for (auto partialWinding : partialWindings) {
-        if (partialWinding.get_winding() == _virtualWindingNames[virtualWindingIndex]) {
-            found = true;
-            layer.set_partial_windings({partialWinding});
-            break;
-        }
-    }
-    if (!found) {
-        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened virtualizing layer 2");
-    }
+    layer.set_partial_windings({virtualize_partial_winding(partialWindings, virtualWindingIndex)});
     return layer;
 }
 
@@ -23822,92 +24781,116 @@ void Coil::devirtualize_layers_description() {
     set_layers_description(newLayersDescription);
 }
 
+std::pair<std::vector<std::vector<size_t>>, std::vector<size_t>> Coil::virtualize_real_winding_stations() const {
+    if (_realWindingStationsPerParallel.empty() && _realWindingStationsPerWinding.empty()) {
+        return {};
+    }
+    const size_t numberWindings = get_functional_description().size();
+    if (_realWindingStationsPerParallel.size() != numberWindings || _realWindingStationsPerWinding.size() != numberWindings) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                            "Real winding: the crossing-station tables hold " + std::to_string(_realWindingStationsPerParallel.size()) +
+                                " and " + std::to_string(_realWindingStationsPerWinding.size()) + " windings, the coil " +
+                                std::to_string(numberWindings) + ", so the windings wound together cannot be merged");
+    }
+    // Virtual parallel q is one real conductor of the band: it carries that conductor's stations. The virtual winding
+    // carries the most stations of any member, as its numberTurns does (virtualize_functional_description).
+    std::vector<std::vector<size_t>> perParallel(_virtualizationMap.size());
+    std::vector<size_t> perWinding(_virtualizationMap.size(), 0);
+    for (const auto& [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
+        if (virtualWindingIndex >= _virtualizationMap.size()) {
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                "Real winding: virtual winding " + std::to_string(virtualWindingIndex) + " is past the " +
+                                    std::to_string(_virtualizationMap.size()) + " the virtualization map holds");
+        }
+        for (const auto& [windingIndex, parallelIndex] : _virtualBand.at(virtualWindingIndex)) {
+            const auto& memberPerParallel = _realWindingStationsPerParallel[windingIndex];
+            if (parallelIndex >= memberPerParallel.size()) {
+                throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                    "Real winding: winding '" + get_functional_description()[windingIndex].get_name() + "' has stations for " +
+                                        std::to_string(memberPerParallel.size()) + " parallels, not parallel " + std::to_string(parallelIndex));
+            }
+            perParallel[virtualWindingIndex].push_back(memberPerParallel[parallelIndex]);
+        }
+        for (auto windingIndex : windingIndexes) {
+            perWinding[virtualWindingIndex] = std::max(perWinding[virtualWindingIndex], _realWindingStationsPerWinding[windingIndex]);
+        }
+    }
+    return {perParallel, perWinding};
+}
+
+std::vector<std::vector<uint64_t>> Coil::virtualize_declared_turns_per_parallel() const {
+    std::vector<std::vector<uint64_t>> declared(_virtualizationMap.size());
+    for (const auto& [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
+        if (virtualWindingIndex >= _virtualizationMap.size()) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                       "Virtual winding " + std::to_string(virtualWindingIndex) + " is past the " +
+                                           std::to_string(_virtualizationMap.size()) + " the virtualization map holds");
+        }
+        for (const auto& [windingIndex, parallelIndex] : _virtualBand.at(virtualWindingIndex)) {
+            declared[virtualWindingIndex].push_back(get_number_turns_for_winding_style(windingIndex));
+        }
+    }
+    return declared;
+}
+
 void Coil::devirtualize_turns_description() {
+    // ABT #3536 (Alf, 2026-12-11): windings wound together are wound as ONE multifilar band: a virtual winding whose
+    // parallel q is one real conductor, _virtualBand[v][q] = (member, parallel), the members alternating side by side
+    // across the band (H1p0, H2p0, H1p1, H2p1, ...). Giving the turns back is therefore a relabel: every turn of
+    // virtual parallel q becomes the next turn of that real conductor, in wind order (the vector order the winders
+    // append in). Each conductor keeps its identity and its own count. The earlier code dealt the virtual turns out by
+    // count, which built one real conductor out of pieces of several virtual ones.
+    const auto turns = get_turns_description().value();
     std::vector<Turn> newTurnsDescription;
-    auto turns = get_turns_description().value();
+    newTurnsDescription.reserve(turns.size());
+    std::map<std::string, std::string> newNameByVirtualName;
 
-    for (auto [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
-        auto turnsInVirtualWinding = get_turns_by_winding(_virtualWindingNames[virtualWindingIndex]);
-        
-        std::map<size_t, int64_t> remainingNumberTurnsPerWoundTogetherWinding;
-        std::map<size_t, int64_t> assignedTurnsPerWinding;  // Track how many turns assigned to each winding
-        int64_t minimumNumberTurns = std::numeric_limits<int64_t>::max();
-        int64_t totalNumberTurns = 0;
-        for (auto windingIndex : windingIndexes) {
-            auto numberTurns = get_functional_description()[windingIndex].get_number_turns() * get_functional_description()[windingIndex].get_number_parallels();
-            minimumNumberTurns = std::min(minimumNumberTurns, numberTurns);
-            totalNumberTurns += numberTurns;
-            remainingNumberTurnsPerWoundTogetherWinding[windingIndex] = numberTurns;
-            assignedTurnsPerWinding[windingIndex] = 0;
+    for (const auto& [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
+        const auto& virtualWindingName = _virtualWindingNames.at(virtualWindingIndex);
+        const auto& band = _virtualBand.at(virtualWindingIndex);
+        std::vector<size_t> takenTurns(band.size(), 0);
+        for (const auto& turn : get_turns_by_winding(virtualWindingName)) {
+            if (turn.get_parallel() < 0 || size_t(turn.get_parallel()) >= band.size()) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                           "Devirtualizing turns: turn '" + turn.get_name() + "' names parallel " +
+                                               std::to_string(turn.get_parallel()) + " of '" + virtualWindingName + "', whose band has " +
+                                               std::to_string(band.size()) + " conductors");
+            }
+            const auto bandIndex = size_t(turn.get_parallel());
+            const auto& [windingIndex, parallelIndex] = band[bandIndex];
+            auto newTurn = devirtualize_turn(turn, get_functional_description()[windingIndex].get_name(), parallelIndex, takenTurns[bandIndex]);
+            ++takenTurns[bandIndex];
+            newNameByVirtualName[turn.get_name()] = newTurn.get_name();
+            newTurnsDescription.push_back(std::move(newTurn));
         }
-
-        if (size_t(totalNumberTurns) != turnsInVirtualWinding.size()) {
-            throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened devirtualizing turns 1");
-        }
-
-        // Windings wound together are dealt their turns as a winding deals its parallels (Alf, 2026-10-28): by
-        // consecutive turns (the default, bifilar) turn 0 of each winding sits together, then turn 1 of each; by
-        // consecutive parallels (every member's winding-style override says so) each winding's turns sit
-        // together, one block after the other, which puts the windings farther apart and gives more leakage.
-        bool byConsecutiveParallels = true;
-        for (auto windingIndex : windingIndexes) {
-            auto it = _windingStyleOverridePerWinding.find(get_functional_description()[windingIndex].get_name());
-            if (it == _windingStyleOverridePerWinding.end() || it->second != WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS) {
-                byConsecutiveParallels = false;
-            }
-        }
-        std::vector<size_t> devirtualizingPattern = {};
-        for (auto windingIndex : windingIndexes) {
-            double numberTurns = get_functional_description()[windingIndex].get_number_turns() * get_functional_description()[windingIndex].get_number_parallels();
-            if (byConsecutiveParallels) {
-                devirtualizingPattern.insert(devirtualizingPattern.end(), static_cast<size_t>(numberTurns), windingIndex);
-                continue;
-            }
-            size_t numberTurnsPerPattern = round(numberTurns / minimumNumberTurns);
-            if (numberTurnsPerPattern == 0) {
-                throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT, "Something wrong happened devirtualizing turns 2");
-            }
-            for (size_t index = 0; index < numberTurnsPerPattern; ++index) {
-                devirtualizingPattern.push_back(windingIndex);
-            }
-        }
-
-        size_t devirtualizingPatternIndex = 0;
-        for (auto turn : turnsInVirtualWinding) {
-            size_t timeout = devirtualizingPattern.size() + 1;
-            while (timeout > 0) {
-                if (remainingNumberTurnsPerWoundTogetherWinding[devirtualizingPattern[devirtualizingPatternIndex]] > 0) {
-                    auto targetWindingIndex = devirtualizingPattern[devirtualizingPatternIndex];
-                    auto newWindingName = get_functional_description()[targetWindingIndex].get_name();
-                    auto oldWindingName = _virtualWindingNames[virtualWindingIndex];
-                    
-                    // Calculate the correct parallel index for this winding
-                    // Each winding has numberTurns turns per parallel
-                    auto numberTurnsPerWinding = get_functional_description()[targetWindingIndex].get_number_turns();
-                    auto numberParallels = get_functional_description()[targetWindingIndex].get_number_parallels();
-                    size_t newParallelIndex = assignedTurnsPerWinding[targetWindingIndex] / numberTurnsPerWinding;
-                    // Clamp to valid range in case of rounding issues
-                    if (newParallelIndex >= size_t(numberParallels)) {
-                        newParallelIndex = numberParallels - 1;
-                    }
-                    
-                    remainingNumberTurnsPerWoundTogetherWinding[targetWindingIndex]--;
-                    assignedTurnsPerWinding[targetWindingIndex]++;
-                    devirtualizingPatternIndex = (devirtualizingPatternIndex + 1) % devirtualizingPattern.size();
-                    auto newTurn = devirtualize_turn(turn, oldWindingName, newWindingName, newParallelIndex);
-                    newTurnsDescription.push_back(newTurn);
-                    break;
-                }
-                else {
-                    devirtualizingPatternIndex = (devirtualizingPatternIndex + 1) % devirtualizingPattern.size();
-                }
-                timeout--;
-            }
-            if (timeout == 0) {
-                throw CalculationException(ErrorCode::CALCULATION_DIVERGED, "Something wrong happened devirtualizing turns 3");
+        for (size_t bandIndex = 0; bandIndex < band.size(); ++bandIndex) {
+            const auto& [windingIndex, parallelIndex] = band[bandIndex];
+            const auto expected = get_number_turns(windingIndex, parallelIndex);
+            if (takenTurns[bandIndex] != expected) {
+                throw WindingRefusedException(WindingRefusalReason::WOUND_TOGETHER_TURNS_NOT_DEALT,
+                                              "Parallel " + std::to_string(parallelIndex) + " of '" +
+                                                  get_functional_description()[windingIndex].get_name() + "' was wound with " +
+                                                  std::to_string(takenTurns[bandIndex]) + " turns in the band of '" + virtualWindingName +
+                                                  "', but takes " + std::to_string(expected));
             }
         }
     }
+
+    if (newTurnsDescription.size() != turns.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+                                   "Devirtualizing turns: " + std::to_string(turns.size()) + " virtual turns gave " +
+                                       std::to_string(newTurnsDescription.size()) + " turns");
+    }
+    // The bend radii were recorded under the virtual turns' names: re-key them onto the names the turns now carry
+    // (built fresh, as name_turns_by_beginning does: a new name may be an old name of another turn).
+    std::map<std::string, double> rekeyed;
+    for (const auto& [virtualName, newName] : newNameByVirtualName) {
+        auto found = _turnBendRadiusByTurnName.find(virtualName);
+        if (found != _turnBendRadiusByTurnName.end()) {
+            rekeyed[newName] = found->second;
+        }
+    }
+    _turnBendRadiusByTurnName = rekeyed;
 
     set_turns_description(newTurnsDescription);
 }
@@ -23985,7 +24968,270 @@ std::map<size_t, std::vector<size_t>> Coil::create_virtualization_map() {
         _virtualizationMap[virtualWindingIndex].push_back(windingIndex);
 
     }
+
+    // ABT #3536 (Alf, 2026-12-11): the members of a virtual winding form one band, every real conductor of every
+    // member side by side. See _virtualBand for the order.
+    _virtualBand.clear();
+    _virtualBlockBands.clear();
+    for (const auto& [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
+        _virtualBand[virtualWindingIndex] = get_band(windingIndexes.front());
+        if (windingIndexes.size() > 1 && are_wound_by_consecutive_parallels(windingIndexes)) {
+            _virtualBlockBands.insert(virtualWindingIndex);
+        }
+    }
     return _virtualizationMap;
+}
+
+bool Coil::are_wound_by_consecutive_parallels(const std::vector<size_t>& windingIndexes) const {
+    return std::all_of(windingIndexes.begin(), windingIndexes.end(), [&](size_t member) {
+        const auto found = _windingStyleOverridePerWinding.find(get_functional_description()[member].get_name());
+        return found != _windingStyleOverridePerWinding.end() && found->second == WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS;
+    });
+}
+
+std::vector<std::pair<size_t, size_t>> Coil::get_band(size_t windingIndex) {
+    std::vector<size_t> windingIndexes;
+    if (!needs_virtualization()) {
+        windingIndexes.push_back(windingIndex);
+    }
+    else {
+        const size_t leader = get_winding_group_minimum_index(windingIndex);
+        for (size_t member = 0; member < get_functional_description().size(); ++member) {
+            if (get_winding_group_minimum_index(member) == leader) {
+                windingIndexes.push_back(member);
+            }
+        }
+    }
+    size_t mostParallels = 0;
+    for (auto member : windingIndexes) {
+        mostParallels = std::max(mostParallels, size_t(get_number_parallels(member)));
+    }
+    std::vector<std::pair<size_t, size_t>> band;
+    if (are_wound_by_consecutive_parallels(windingIndexes)) {
+        for (auto member : windingIndexes) {
+            for (size_t parallelIndex = 0; parallelIndex < get_number_parallels(member); ++parallelIndex) {
+                band.emplace_back(member, parallelIndex);
+            }
+        }
+    }
+    else {
+        for (size_t parallelIndex = 0; parallelIndex < mostParallels; ++parallelIndex) {
+            for (auto member : windingIndexes) {
+                if (parallelIndex < get_number_parallels(member)) {
+                    band.emplace_back(member, parallelIndex);
+                }
+            }
+        }
+    }
+    return band;
+}
+
+size_t Coil::band_place_at_turn(const std::vector<std::pair<size_t, size_t>>& band, const std::vector<Turn>& turns,
+                                const std::string& turnName, size_t ownPlace, bool first) {
+    const auto attach = std::find_if(turns.begin(), turns.end(), [&](const Turn& turn) { return turn.get_name() == turnName; });
+    if (attach == turns.end() || !attach->get_layer()) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                            "Real winding: a terminal lead of windings wound together leaves turn '" + turnName +
+                                "', which no layer of the coil holds");
+    }
+    // The band's conductors in the layer, in the order their first (or last) turns there are laid.
+    std::vector<size_t> laid;
+    auto note = [&](const Turn& turn) {
+        if (turn.get_layer() != attach->get_layer()) {
+            return;
+        }
+        const auto conductor = std::find(band.begin(), band.end(),
+                                         std::pair<size_t, size_t>(get_winding_index_by_name(turn.get_winding()), size_t(turn.get_parallel())));
+        if (conductor == band.end()) {
+            return;
+        }
+        const size_t place = size_t(conductor - band.begin());
+        if (std::find(laid.begin(), laid.end(), place) == laid.end()) {
+            laid.push_back(place);
+        }
+    };
+    if (first) {
+        std::for_each(turns.begin(), turns.end(), note);
+    }
+    else {
+        std::for_each(turns.rbegin(), turns.rend(), note);
+        std::reverse(laid.begin(), laid.end());
+    }
+    const size_t rank = size_t(std::find(laid.begin(), laid.end(), ownPlace) - laid.begin());
+    std::sort(laid.begin(), laid.end());
+    return laid.at(rank);
+}
+
+bool Coil::is_wound_together(size_t windingIndex) const {
+    // Only the virtualized description holds a band as one winding; see _virtualBand.
+    if (_virtualDeclaredTurnsPerParallel.empty() || _virtualBlockBands.contains(windingIndex)) {
+        return false;
+    }
+    const auto& band = _virtualBand.at(windingIndex);
+    return std::any_of(band.begin(), band.end(), [&](const auto& conductor) { return conductor.first != band.front().first; });
+}
+
+bool Coil::is_wound_in_blocks(size_t windingIndex) const {
+    return !_virtualDeclaredTurnsPerParallel.empty() && _virtualBlockBands.contains(windingIndex);
+}
+
+std::vector<size_t> Coil::get_wire_groups(size_t windingIndex) const {
+    std::vector<size_t> groups;
+    if (is_wound_together(windingIndex)) {
+        for (const auto& [member, memberParallel] : _virtualBand.at(windingIndex)) {
+            groups.push_back(memberParallel);
+        }
+    }
+    return groups;
+}
+
+std::pair<uint64_t, std::vector<double>> Coil::get_section_parallels_proportions(size_t windingIndex, size_t sectionIndex, size_t numberSections,
+                                                                                 const std::vector<double>& remainingParallelsProportion,
+                                                                                 WindingStyle windByConsecutiveTurns) const {
+    const auto wireGroups = get_wire_groups(windingIndex);
+    const size_t numberParallels = get_number_parallels(windingIndex);
+    const std::vector<double> wholeWinding(numberParallels, 1);
+    const auto equal_split = [&](size_t section, const std::vector<double>& remaining) {
+        return get_parallels_proportions(section, numberSections, get_number_turns(windingIndex), numberParallels, remaining,
+                                         windByConsecutiveTurns, wholeWinding, 1, std::nullopt, wireGroups);
+    };
+    if (wireGroups.empty()) {
+        return equal_split(sectionIndex, remainingParallelsProportion);
+    }
+    std::vector<std::vector<double>> shares;   // of every section
+    auto remaining = wholeWinding;
+    for (size_t section = 0; section < numberSections; ++section) {
+        shares.push_back(equal_split(section, remaining).second);
+        for (size_t parallel = 0; parallel < numberParallels; ++parallel) {
+            remaining[parallel] -= shares.back()[parallel];
+        }
+    }
+    const auto turns = get_number_turns_per_parallel(windingIndex);
+    bool everyTurnDealt = true;
+    for (size_t parallel = 0; parallel < numberParallels; ++parallel) {
+        long long dealt = 0;
+        for (const auto& share : shares) {
+            dealt += std::llround(share[parallel] * double(turns[parallel]));
+        }
+        everyTurnDealt = everyTurnDealt && dealt == static_cast<long long>(turns[parallel]);
+    }
+    if (everyTurnDealt) {
+        return equal_split(sectionIndex, remainingParallelsProportion);
+    }
+    std::pair<uint64_t, std::vector<double>> dealt{0, std::vector<double>(numberParallels, 0)};
+    for (size_t parallel = 0; parallel < numberParallels; ++parallel) {
+        std::vector<uint64_t> inSection(numberSections, 0);
+        std::vector<std::pair<double, size_t>> leftovers;   // what each section's whole turns leave of its share
+        uint64_t placed = 0;
+        for (size_t section = 0; section < numberSections; ++section) {
+            const double share = roundFloat(shares[section][parallel] * double(turns[parallel]), 9);
+            inSection[section] = uint64_t(std::floor(share));
+            placed += inSection[section];
+            leftovers.push_back({roundFloat(share - std::floor(share), 9), section});
+        }
+        std::stable_sort(leftovers.begin(), leftovers.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if (placed > turns[parallel] || turns[parallel] - placed > leftovers.size()) {
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                "The sections of '" + get_name(windingIndex) + "' share out " + std::to_string(placed) + " of the " +
+                                    std::to_string(turns[parallel]) + " turns of conductor " + std::to_string(parallel) + " of its band");
+        }
+        for (size_t place = 0; placed < turns[parallel]; ++place, ++placed) {
+            ++inSection[leftovers[place].second];
+        }
+        dealt.first += inSection[sectionIndex];
+        dealt.second[parallel] = double(inSection[sectionIndex]) / double(turns[parallel]);
+    }
+    return dealt;
+}
+
+int64_t Coil::get_wires_per_group(size_t windingIndex) const {
+    std::map<size_t, int64_t> wiresPerGroup;
+    for (size_t group : get_wire_groups(windingIndex)) {
+        ++wiresPerGroup[group];
+    }
+    int64_t most = 1;
+    for (const auto& [group, wires] : wiresPerGroup) {
+        most = std::max(most, wires);
+    }
+    return most;
+}
+
+void Coil::refuse_slots_without_wire_group(size_t windingIndex, const std::vector<uint64_t>& turnsPerConductor, uint64_t slots,
+                                           WindingRefusalReason reason, const std::string& where) const {
+    const auto wireGroups = get_wire_groups(windingIndex);
+    if (wireGroups.empty()) {
+        return;
+    }
+    if (turnsPerConductor.size() != wireGroups.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
+            "Turns are given for " + std::to_string(turnsPerConductor.size()) + " conductors of a band of " + std::to_string(wireGroups.size()));
+    }
+    std::map<size_t, uint64_t> turnsPerGroup;
+    for (size_t conductor = 0; conductor < wireGroups.size(); ++conductor) {
+        auto& turns = turnsPerGroup[wireGroups[conductor]];
+        turns = std::max(turns, turnsPerConductor[conductor]);
+    }
+    uint64_t groups = 0;
+    for (const auto& [group, turns] : turnsPerGroup) {
+        groups += turns;
+    }
+    if (groups >= slots) {
+        return;
+    }
+    std::string windings;
+    std::set<size_t> named;
+    for (const auto& [member, memberParallel] : _virtualBand.at(windingIndex)) {
+        if (named.insert(member).second) {
+            windings += (windings.empty() ? "'" : ", '") + _windingNames.at(member) + "'";
+        }
+    }
+    throw WindingRefusedException(reason, "Windings " + windings + " are wound together, one wire of each side by side, and " + where +
+                                              " need " + std::to_string(slots) + " such groups of wires: there are only " + std::to_string(groups));
+}
+
+std::vector<size_t> Coil::get_band_laying_order(const std::vector<int64_t>& turnsInLayer, bool reversed) {
+    std::vector<size_t> order;
+    for (size_t place = 0; place < turnsInLayer.size(); ++place) {
+        if (turnsInLayer[place] > 0) {
+            order.push_back(place);
+        }
+    }
+    if (reversed) {
+        std::reverse(order.begin(), order.end());
+    }
+    if (order.empty()) {
+        return order;
+    }
+    // A row the layer holds only part of is laid first, so that the last conductor of a row is followed by the first of
+    // the next: the conductors with a turn more lead, and the members still alternate (H2 H1 H2, never H1 H2 H2).
+    int64_t most = 0;
+    for (auto place : order) {
+        most = std::max(most, turnsInLayer[place]);
+    }
+    for (size_t first = 0; first < order.size(); ++first) {
+        const size_t previous = (first + order.size() - 1) % order.size();
+        if (turnsInLayer[order[first]] == most && turnsInLayer[order[previous]] < most) {
+            std::rotate(order.begin(), order.begin() + int64_t(first), order.end());
+            break;
+        }
+    }
+    return order;
+}
+
+std::pair<std::string, int64_t> Coil::real_conductor_of(size_t windingIndex, size_t parallelIndex) const {
+    if (_virtualDeclaredTurnsPerParallel.empty()) {
+        return {get_functional_description().at(windingIndex).get_name(), int64_t(parallelIndex)};
+    }
+    const auto& [member, memberParallel] = _virtualBand.at(windingIndex).at(parallelIndex);
+    return {_windingNames.at(member), int64_t(memberParallel)};
+}
+
+bool Coil::are_band_siblings(const Turn& turn, const Turn& other) {
+    if (turn.get_winding() == other.get_winding()) {
+        return turn.get_parallel() != other.get_parallel();
+    }
+    return needs_virtualization() && get_winding_group_minimum_index(get_winding_index_by_name(turn.get_winding())) ==
+                                         get_winding_group_minimum_index(get_winding_index_by_name(other.get_winding()));
 }
 
 size_t Coil::get_winding_group_minimum_index(size_t currentWindingIndex) {
@@ -24208,6 +25454,15 @@ Coil::SectionGroupPlan Coil::plan_section_group(Group group, const std::vector<d
         }
     }
 
+    // ABT #3536 (Alf, 2026-12-12): every section of windings wound together holds at least one wire of each, side by side.
+    for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+        if (is_wound_together(windingIndex) && (!multiGroup || plan.groupWindingIndexes.contains(windingIndex))) {
+            refuse_slots_without_wire_group(windingIndex, _virtualDeclaredTurnsPerParallel.at(windingIndex), plan.numberSectionsPerWinding[windingIndex],
+                                            WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS,
+                                            "their " + std::to_string(plan.numberSectionsPerWinding[windingIndex]) + " sections");
+        }
+    }
+
     plan.windByConsecutiveTurns = wind_by_consecutive_turns(get_number_turns_for_winding_style(), get_number_parallels(), plan.numberSectionsPerWinding);
 
     // ABT #724 (owner ruling): margins recovered from a previous wind follow the WINDING.
@@ -24355,10 +25610,8 @@ std::map<size_t, double> Coil::share_rectangular_window_with_forced_sections(
         const size_t marginIndex = conductionOrdinal++;
         const size_t windingIndex = orderedSectionsWithInsulation[position].second.first;
         const std::string name = get_name(windingIndex) + " section " + std::to_string(currentSection[windingIndex]);
-        const auto proportions = get_parallels_proportions(currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
-                                                           get_number_turns(windingIndex), get_number_parallels(windingIndex),
-                                                           remaining[windingIndex], windByConsecutiveTurns[windingIndex],
-                                                           std::vector<double>(get_number_parallels(windingIndex), 1));
+        const auto proportions = get_section_parallels_proportions(windingIndex, currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
+                                                                   remaining[windingIndex], windByConsecutiveTurns[windingIndex]);
         uint64_t turns = 0;
         uint64_t parallels = 0;
         for (size_t parallel = 0; parallel < proportions.second.size(); ++parallel) {
@@ -24507,7 +25760,7 @@ bool Coil::share_round_window_with_forced_sections(
         const auto proportions = get_parallels_proportions(currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
                                                            get_number_turns(windingIndex), get_number_parallels(windingIndex),
                                                            remaining[windingIndex], windByConsecutiveTurns[windingIndex],
-                                                           std::vector<double>(get_number_parallels(windingIndex), 1), 1);
+                                                           std::vector<double>(get_number_parallels(windingIndex), 1), 1, std::nullopt, get_wire_groups(windingIndex));
         for (size_t parallel = 0; parallel < proportions.second.size(); ++parallel) {
             remaining[windingIndex][parallel] -= proportions.second[parallel];
         }
@@ -24529,7 +25782,7 @@ bool Coil::share_round_window_with_forced_sections(
         const std::vector<int64_t>* blocked = entry.blocked.empty() ? nullptr : &entry.blocked;
         int64_t total = 0;
         for (auto turns : get_number_layers_needed_and_number_physical_turns(0, angle, wirePerWinding[entry.windingIndex], 0,
-                                                                             windingWindowRadialHeight, blocked, entry.rings).second) {
+                                                                             windingWindowRadialHeight, blocked, entry.rings, get_wires_per_group(entry.windingIndex)).second) {
             total += turns;
         }
         return total;
@@ -24618,7 +25871,7 @@ bool Coil::share_round_window_with_forced_sections(
             const std::vector<int64_t>* blocked = entry.blocked.empty() ? nullptr : &entry.blocked;
             const auto& wire = wirePerWinding[entry.windingIndex];
             const auto rings = get_number_layers_needed_and_number_physical_turns(0, sizes[index], wire, int64_t(entry.turns),
-                                                                                  windingWindowRadialHeight, blocked).first;
+                                                                                  windingWindowRadialHeight, blocked, 0, get_wires_per_group(entry.windingIndex)).first;
             const double depth = toroidal_rings_depth(wire, windingWindowRadialHeight, rings);
             holds = std::isfinite(depth) && depth <= windingWindowRadialHeight * (1 + fitTolerance);
         }
@@ -24681,10 +25934,8 @@ std::map<size_t, double> Coil::keep_stored_section_heights(
         // Sections are split on the winding's count, the same for every parallel: which section holds
         // which parallel is decided by the turns, and a parallel's own crossing stations follow it into
         // the sections it lands in (get_number_turns(windingIndex, parallelIndex) against the proportion).
-        const auto proportions = get_parallels_proportions(currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
-                                                           get_number_turns(windingIndex), get_number_parallels(windingIndex),
-                                                           remaining[windingIndex], windByConsecutiveTurns[windingIndex],
-                                                           std::vector<double>(get_number_parallels(windingIndex), 1));
+        const auto proportions = get_section_parallels_proportions(windingIndex, currentSection[windingIndex], numberSectionsPerWinding[windingIndex],
+                                                                   remaining[windingIndex], windByConsecutiveTurns[windingIndex]);
         for (size_t parallel = 0; parallel < proportions.second.size(); ++parallel) {
             remaining[windingIndex][parallel] -= proportions.second[parallel];
         }
@@ -24930,13 +26181,11 @@ bool Coil::wind_by_rectangular_sections(std::vector<double> proportionPerWinding
                 // stations must not move a parallel into another section (with 7 and 8 cross-sections
                 // the even physical split handed parallel 1 a turn of section 0). The stations follow
                 // each parallel into its sections through get_number_turns(windingIndex, parallelIndex).
-                auto parallelsProportions = get_parallels_proportions(currentSectionPerWinding[windingIndex],
-                                                                       numberSectionsPerWinding[windingIndex],
-                                                                       get_number_turns(windingIndex),
-                                                                       get_number_parallels(windingIndex),
-                                                                       remainingParallelsProportion[windingIndex],
-                                                                       windByConsecutiveTurns[windingIndex],
-                                                                       std::vector<double>(get_number_parallels(windingIndex), 1));
+                auto parallelsProportions = get_section_parallels_proportions(windingIndex,
+                                                                               currentSectionPerWinding[windingIndex],
+                                                                               numberSectionsPerWinding[windingIndex],
+                                                                               remainingParallelsProportion[windingIndex],
+                                                                               windByConsecutiveTurns[windingIndex]);
 
                 std::vector<double> sectionParallelsProportion = parallelsProportions.second;
                 // The cross-sections this section holds: each parallel's share of its OWN count.
@@ -25311,6 +26560,7 @@ std::vector<double> Coil::get_contiguous_toroid_proportion_per_winding_by_needed
         // the depth of the stack down to its inner side.
         std::vector<double> flattenedRingCentres;
         std::vector<double> flattenedRingDepths;
+        int64_t wiresPerGroup = 1;   // ABT #3536: the wires no ring splits (get_wires_per_group)
     };
     std::vector<WindingNeed> needs(numberWindings);
     std::vector<double> depthCandidates;
@@ -25326,6 +26576,7 @@ std::vector<double> Coil::get_contiguous_toroid_proportion_per_winding_by_needed
             throw NotImplementedException("Planar is not supported in toroids");
         }
         WindingNeed need;
+        need.wiresPerGroup = get_wires_per_group(windingIndex);
         need.wireWidth = resolve_dimensional_values(wire.get_maximum_outer_width());
         need.wireHeight = resolve_dimensional_values(wire.get_maximum_outer_height());
         if (!(need.wireWidth > 0) || !(need.wireHeight > 0)) {
@@ -25389,7 +26640,7 @@ std::vector<double> Coil::get_contiguous_toroid_proportion_per_winding_by_needed
             double wireAngle = need.flattenedLitz ? (radius > 0 ? flattened_litz_ring_pitch_angle(need.flattenedLitz.value(), radius) : 360)
                                                   : wound_distance_to_angle(need.wireHeight, radius);
             int64_t blocked = ring >= 1 ? need.corridorSlots : 0;
-            held += int64_t(std::max(0.0, whole_fits(angle, wireAngle) - double(blocked)));
+            held += int64_t(std::max(0.0, whole_fits(angle, wireAngle) - double(blocked))) / need.wiresPerGroup * need.wiresPerGroup;
             if (radius > need.wireWidth) {
                 radius -= need.wireWidth;
             }
@@ -25588,7 +26839,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                                                                        remainingParallelsProportion[windingIndex],
                                                                        windByConsecutiveTurns[windingIndex],
                                                                        std::vector<double>(get_number_parallels(windingIndex), 1),
-                                                                       sectionPhysicalTurnsProportions[conductingSectionIndex]);
+                                                                       sectionPhysicalTurnsProportions[conductingSectionIndex], std::nullopt, get_wire_groups(windingIndex));
 
                 std::vector<double> sectionParallelsProportion = parallelsProportions.second;
                 uint64_t physicalTurnsThisSection = parallelsProportions.first;
@@ -25620,7 +26871,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
 
                 // We correct the radial height to exactly what we need, so afterwards we can calculate exactly how many turns we need
                 if (windingOrientation == WindingOrientation::OVERLAPPING) {
-                    auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight + _marginsPerSection[marginIndex][0], currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer);
+                    auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight + _marginsPerSection[marginIndex][0], currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer, 0, get_wires_per_group(windingIndex));
                     numberLayers = aux.first;
                     turnsPerRing = aux.second;
                     const std::string futureSectionName = get_name(windingIndex) + " section " + std::to_string(currentSectionPerWinding[windingIndex]);
@@ -25654,7 +26905,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                     // back unwound, blamed on the margins.
                     const double wireWidth = wirePerWinding[windingIndex].get_maximum_outer_width();
                     auto capacities = toroidal_bar_ring_capacities(currentSectionCenterRadialHeight, currentSectionAngle, wirePerWinding[windingIndex],
-                                                                   physicalTurnsThisSection, availableRadialHeight, _marginsPerSection[marginIndex], blockedSlotsPointer);
+                                                                   physicalTurnsThisSection, availableRadialHeight, _marginsPerSection[marginIndex], blockedSlotsPointer, get_wires_per_group(windingIndex));
                     if (!capacities.failure.empty()) {
                         std::ostringstream reason;
                         reason << std::fixed << std::setprecision(3)
@@ -25677,7 +26928,7 @@ bool Coil::wind_by_round_sections(std::vector<double> proportionPerWinding, std:
                     currentSectionAngle -= marginAngle0 + marginAngle1;
                 }
                 else {
-                    auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight, currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer);
+                    auto aux = get_number_layers_needed_and_number_physical_turns(currentSectionCenterRadialHeight, currentSectionAngle, wirePerWinding[windingIndex], physicalTurnsThisSection, availableRadialHeight, blockedSlotsPointer, 0, get_wires_per_group(windingIndex));
                     numberLayers = aux.first;
                     turnsPerRing = aux.second;
                     if (_strict) {
@@ -26085,7 +27336,7 @@ bool Coil::wind_by_planar_sections(std::vector<size_t> stackUpForThisGroup, std:
                                                              numberParallels,
                                                              remainingParallelsProportionInWinding,
                                                              windByConsecutiveTurns,
-                                                             totalParallelsProportionInWinding);
+                                                             totalParallelsProportionInWinding, 1, std::nullopt, get_wire_groups(windingIndex));
         }
         std::vector<double> sectionParallelsProportion = parallelsProportions.second;
 
@@ -26158,8 +27409,12 @@ bool Coil::wind_by_planar_sections(std::vector<size_t> stackUpForThisGroup, std:
 bool Coil::wind_by_layers() {
     set_layers_description(std::nullopt);
     if (!mas_access::sections_description_ref(*this)) {
-        return false;
+        return false;   // the sections' own refusal, if that is why, stays readable
     }
+    return answer_refusal_as_unfit([&]() { return wind_by_layers_inner(); });
+}
+
+bool Coil::wind_by_layers_inner() {
     auto bobbin = resolve_bobbin();
     auto bobbinWindingWindowShape = bobbin.get_winding_window_shape();
 
@@ -26168,9 +27423,15 @@ bool Coil::wind_by_layers() {
     auto insulationInterSectionsLayers = _insulationInterSectionsLayers;
     auto needsVirtualization = needs_virtualization();
 
+    // ABT #3536: the real windings' crossing-station tables, swapped for the virtual windings' while virtualized.
+    const auto realWindingStations = std::make_pair(_realWindingStationsPerParallel, _realWindingStationsPerWinding);
     if (needsVirtualization) {
         create_virtualization_map();
+        // Both read the REAL tables: before they are swapped for the virtual ones.
         auto virtualFunctionalDescription = virtualize_functional_description();
+        auto virtualDeclaredTurnsPerParallel = virtualize_declared_turns_per_parallel();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = virtualize_real_winding_stations();
+        _virtualDeclaredTurnsPerParallel = virtualDeclaredTurnsPerParallel;
         auto virtualSectionsDescription = virtualize_sections_description();
         _insulationInterSectionsLayers = virtualize_insulation_intersections_layers();
         set_functional_description(virtualFunctionalDescription);
@@ -26191,6 +27452,16 @@ bool Coil::wind_by_layers() {
     }
     catch (...) {
         _windingVirtualizedLayers = false;
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
+        if (needsVirtualization) {   // the coil keeps its own windings: an adviser may wind it again after a refusal
+            _windingIndexByName.clear();
+            _turnIndexByName.clear();
+            set_functional_description(functionalDescription);
+            set_sections_description(sectionsDescription);
+            set_layers_description(std::nullopt);
+            _insulationInterSectionsLayers = insulationInterSectionsLayers;
+        }
         throw;
     }
     _windingVirtualizedLayers = false;
@@ -26198,6 +27469,8 @@ bool Coil::wind_by_layers() {
     if (needsVirtualization) {
         _windingIndexByName.clear();
         _turnIndexByName.clear();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
         set_functional_description(functionalDescription);
         set_sections_description(sectionsDescription);
         _insulationInterSectionsLayers = insulationInterSectionsLayers;
@@ -26307,6 +27580,12 @@ bool Coil::wind_by_rectangular_layers() {
                         layerWidth = sections[sectionIndex].get_dimensions()[0];
                         layerHeight = wireHeight;
                     }
+                }
+                // ABT #3536: a layer holds whole groups of the wires wound together. A layer with room for less than one
+                // keeps its count: it cannot hold a group, and the layer check below or the fit says so.
+                const uint64_t wiresPerGroup = uint64_t(get_wires_per_group(windingIndex));
+                if (maximumNumberPhysicalTurnsPerLayer >= wiresPerGroup) {
+                    maximumNumberPhysicalTurnsPerLayer = maximumNumberPhysicalTurnsPerLayer / wiresPerGroup * wiresPerGroup;
                 }
             };
             size_layers_to_section();
@@ -26821,7 +28100,8 @@ bool Coil::wind_by_rectangular_layers() {
                 && maximumNumberPhysicalTurnsPerLayer > 0 && numberLayers > 0) {
                 WindingStyle tentativeStyle = sections[sectionIndex].get_winding_style()
                     ? sections[sectionIndex].get_winding_style().value()
-                    : wind_by_consecutive_turns(get_number_turns(windingIndex), get_number_parallels(windingIndex), numberLayers);
+                    : wind_by_consecutive_turns(get_number_turns(windingIndex), get_number_parallels(windingIndex), numberLayers,
+                                        is_wound_together(windingIndex) ? std::optional<size_t>(windingIndex) : std::nullopt);
                 uint64_t rowsPerLayer = maximumNumberPhysicalTurnsPerLayer / uint64_t(numberParallels);
                 if (tentativeStyle == WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS && rowsPerLayer > 0) {
                     uint64_t perParallelTurns = uint64_t(std::ceil(double(physicalTurnsInSection) / double(numberParallels) - 1e-9));
@@ -26843,6 +28123,20 @@ bool Coil::wind_by_rectangular_layers() {
                         }
                     }
                 }
+            }
+
+            // ABT #3536 (Alf, 2026-12-12): no layer splits a group of the wires wound together. Foils are the exception by
+            // construction: a layer is one sheet, and the sheets wound together lie on each other.
+            if (is_wound_together(windingIndex) && wirePerWinding[windingIndex].get_type() != WireType::FOIL) {
+                std::vector<uint64_t> turnsPerConductor;
+                for (size_t parallelIndex = 0; parallelIndex < get_number_parallels(windingIndex); ++parallelIndex) {
+                    turnsPerConductor.push_back(uint64_t(std::llround(remainingParallelsProportionInSection[parallelIndex] *
+                                                                      double(get_number_turns(windingIndex, parallelIndex)))));
+                }
+                refuse_slots_without_wire_group(windingIndex, turnsPerConductor, numberLayers,
+                                                WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS,
+                                                "the " + std::to_string(numberLayers) + " layers of section '" + sections[sectionIndex].get_name() +
+                                                    "' (room for " + std::to_string(maximumNumberPhysicalTurnsPerLayer) + " wires each)");
             }
 
             auto turnsAlignment = get_turns_alignment(sections[sectionIndex].get_name());
@@ -26923,9 +28217,9 @@ bool Coil::wind_by_rectangular_layers() {
                 auto parallelsProportions = realWindingBlocking
                     ? get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
                                                 remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection,
-                                                1.0, double(realPerLayerTurns[layerIndex]))
+                                                1.0, double(realPerLayerTurns[layerIndex]), get_wire_groups(windingIndex))
                     : get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
-                                                remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection);
+                                                remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection, 1.0, std::nullopt, get_wire_groups(windingIndex));
 
                 // ABT #1645: CONSECUTIVE_PARALLELS lays the parallels side by side and gives every
                 // one of them the same whole number of turns in a layer, ceil(turns left / layers
@@ -26950,7 +28244,7 @@ bool Coil::wind_by_rectangular_layers() {
                         const uint64_t evenShare = (remainingPhysicalTurnsInSection + remainingLayers - 1) / remainingLayers;
                         parallelsProportions = get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
                                                                          remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection,
-                                                                         1.0, double(evenShare));
+                                                                         1.0, double(evenShare), get_wire_groups(windingIndex));
                     }
                 }
 
@@ -27253,7 +28547,8 @@ Coil::ForcedLayersNeed Coil::forced_layers_need(const Section& section, size_t w
     if (parallelsInSection > 1) {
         WindingStyle style = section.get_winding_style()
             ? section.get_winding_style().value()
-            : wind_by_consecutive_turns(get_number_turns(windingIndex), get_number_parallels(windingIndex), layers);
+            : wind_by_consecutive_turns(get_number_turns(windingIndex), get_number_parallels(windingIndex), layers,
+                                        is_wound_together(windingIndex) ? std::optional<size_t>(windingIndex) : std::nullopt);
         const bool nFilarLaw = settings.get_coil_use_real_winding_geometry() && !std::getenv("MKF_NO_NFILAR_LAW");
         if (style == WindingStyle::WIND_BY_CONSECUTIVE_PARALLELS || nFilarLaw) {
             const uint64_t perParallel = (physicalTurnsInSection + parallelsInSection - 1) / parallelsInSection;
@@ -27432,7 +28727,7 @@ std::pair<bool, std::vector<int64_t>> Coil::fit_round_section_to_forced_layers(S
     // Angle: the turns the forced rings hold in a sector of the given angle.
     auto ring_capacities = [&](double angle) {
         return get_number_layers_needed_and_number_physical_turns(outerRadialHeight, angle, wire, 0, windingWindowRadialHeight,
-                                                                  blockedSlotsPerLayer, rings).second;
+                                                                  blockedSlotsPerLayer, rings, get_wires_per_group(windingIndex)).second;
     };
     auto held = [&](double angle) {
         int64_t total = 0;
@@ -27654,13 +28949,13 @@ bool Coil::wind_by_round_layers() {
             };
             auto ring_capacities = [&]() -> std::optional<std::pair<size_t, std::vector<int64_t>>> {
                 if (!barMargins) {
-                    return get_number_layers_needed_and_number_physical_turns(sections[sectionIndex], wirePerWinding[windingIndex], physicalTurnsInSection, windingWindowRadialHeight, blockedSlotsPointer);
+                    return get_number_layers_needed_and_number_physical_turns(sections[sectionIndex], wirePerWinding[windingIndex], physicalTurnsInSection, windingWindowRadialHeight, blockedSlotsPointer, 0, get_wires_per_group(windingIndex));
                 }
                 const double boundarySpan = sections[sectionIndex].get_dimensions()[1] +
                                             toroidal_bar_margin_angle(sectionMargins[0], outermostRingRadius, wirePerWinding[windingIndex]) +
                                             toroidal_bar_margin_angle(sectionMargins[1], outermostRingRadius, wirePerWinding[windingIndex]);
                 auto capacities = toroidal_bar_ring_capacities(sectionOuterRadialHeight, boundarySpan, wirePerWinding[windingIndex], physicalTurnsInSection,
-                                                               windingWindowRadialHeight, sectionMargins, blockedSlotsPointer);
+                                                               windingWindowRadialHeight, sectionMargins, blockedSlotsPointer, get_wires_per_group(windingIndex));
                 if (!capacities.failure.empty()) {
                     std::ostringstream reason;
                     reason << std::fixed << std::setprecision(3) << "section '" << sections[sectionIndex].get_name() << "' cannot hold its "
@@ -27742,6 +29037,19 @@ bool Coil::wind_by_round_layers() {
                 return false;
             }
 
+            // ABT #3536: as on the layers of a concentric bobbin, no ring splits a group of the wires wound together.
+            if (is_wound_together(windingIndex)) {
+                std::vector<uint64_t> turnsPerConductor;
+                for (size_t parallelIndex = 0; parallelIndex < get_number_parallels(windingIndex); ++parallelIndex) {
+                    turnsPerConductor.push_back(uint64_t(std::llround(remainingParallelsProportionInSection[parallelIndex] *
+                                                                      double(get_number_turns(windingIndex, parallelIndex)))));
+                }
+                refuse_slots_without_wire_group(windingIndex, turnsPerConductor, numberLayers,
+                                                WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS,
+                                                "the " + std::to_string(numberLayers) + " layers of section '" + sections[sectionIndex].get_name() +
+                                                    "' (room for " + std::to_string(maximumNumberPhysicalTurnsPerLayer) + " wires each)");
+            }
+
             double currentLayerCenterRadialHeight;
             double currentLayerCenterAngle;
             if (sections[sectionIndex].get_layers_orientation() == WindingOrientation::OVERLAPPING) {
@@ -27785,7 +29093,7 @@ bool Coil::wind_by_round_layers() {
                                                                        windByConsecutiveTurns,
                                                                        totalParallelsProportionInSection,
                                                                        1,
-                                                                       layerPhysicalTurns[layerIndex]);
+                                                                       layerPhysicalTurns[layerIndex], get_wire_groups(windingIndex));
 
                 std::vector<double> layerParallelsProportion = parallelsProportions.second;
 
@@ -28024,9 +29332,15 @@ bool Coil::wind_by_turns() {
     auto layersDescription = get_layers_description().value();
     auto needsVirtualization = needs_virtualization();
 
+    // ABT #3536: the real windings' crossing-station tables, swapped for the virtual windings' while virtualized.
+    const auto realWindingStations = std::make_pair(_realWindingStationsPerParallel, _realWindingStationsPerWinding);
     if (needsVirtualization) {
         create_virtualization_map();
+        // Both read the REAL tables: before they are swapped for the virtual ones.
         auto virtualFunctionalDescription = virtualize_functional_description();
+        auto virtualDeclaredTurnsPerParallel = virtualize_declared_turns_per_parallel();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = virtualize_real_winding_stations();
+        _virtualDeclaredTurnsPerParallel = virtualDeclaredTurnsPerParallel;
         auto virtualSectionsDescription = virtualize_sections_description();
         auto virtualLayersDescription = virtualize_layers_description();
         set_functional_description(virtualFunctionalDescription);
@@ -28038,16 +29352,33 @@ bool Coil::wind_by_turns() {
 
     bool result;
     auto bobbinWindingWindowShape = bobbin.get_winding_window_shape();
-    if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
-        result = wind_by_rectangular_turns();
+    try {
+        if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
+            result = wind_by_rectangular_turns();
+        }
+        else {
+            result = wind_by_round_turns();
+        }
     }
-    else {
-        result = wind_by_round_turns();
+    catch (...) {
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
+        if (needsVirtualization) {   // the coil keeps its own windings: an adviser may wind it again after a refusal
+            _windingIndexByName.clear();
+            _turnIndexByName.clear();
+            set_functional_description(functionalDescription);
+            set_sections_description(sectionsDescription);
+            set_layers_description(layersDescription);
+            set_turns_description(std::nullopt);
+        }
+        throw;
     }
 
     if (needsVirtualization) {
         _windingIndexByName.clear();
         _turnIndexByName.clear();
+        std::tie(_realWindingStationsPerParallel, _realWindingStationsPerWinding) = realWindingStations;
+        _virtualDeclaredTurnsPerParallel.clear();
         set_functional_description(functionalDescription);
         set_sections_description(sectionsDescription);
         set_layers_description(layersDescription);
@@ -28115,7 +29446,7 @@ bool Coil::wind_by_rectangular_turns() {
     // turn count, so the finished edge is simply !startFromTop.
     //
     // The three direction-chain states (layer ordinal, section ordinal, last layer's finish) are
-    // kept per CONDUCTOR CHAIN (winding, chain_parallel_of_layer): a parallel wound alone in its
+    // kept per CONDUCTOR CHAIN (winding, chain_conductor_of_layer): a parallel wound alone in its
     // own section starts its own chain instead of continuing another parallel's last layer. For an
     // N-filar winding the chain is parallel 0 on every layer, i.e. the winding, as before. The
     // per-winding section ordinal is kept for the ABT #1487 local-start rule ("the winding's first
@@ -28129,6 +29460,25 @@ bool Coil::wind_by_rectangular_turns() {
     // ABT #1487: ordinal of each conduction layer within its (winding, section), for the U
     // alternation of a section that starts at its own local terminal.
     std::map<std::pair<std::string, std::string>, int64_t> sectionLayerOrderCount;
+    // ABT #3536: the layers laid so far of each band (windings wound together), and the end its first one started at.
+    std::map<size_t, int64_t> bandLayerOrderCount;
+    std::map<size_t, bool> bandFirstLayerStartedFromTop;
+    // ABT #3536: the sections of each band, and how many of its layers each holds so far. With exactly two, the second
+    // starts with the members in the opposite order (see start_second_band_section_with_the_other_member).
+    std::map<size_t, std::vector<std::string>> bandSections;
+    std::map<std::string, int64_t> bandSectionLayerOrderCount;
+    for (const auto& layer : layers) {
+        if (layer.get_type() != ElectricalType::CONDUCTION || !layer.get_section() || layer.get_partial_windings().empty()) {
+            continue;
+        }
+        const auto bandIndex = get_winding_index_by_name(layer.get_partial_windings()[0].get_winding());
+        if (is_wound_together(bandIndex)) {
+            auto& sectionsOfBand = bandSections[bandIndex];
+            if (std::find(sectionsOfBand.begin(), sectionsOfBand.end(), layer.get_section().value()) == sectionsOfBand.end()) {
+                sectionsOfBand.push_back(layer.get_section().value());
+            }
+        }
+    }
     // ABT #1487: which window end each axially stacked section holding a local start terminal
     // faces; nullopt for every other layer (the historical direction chain applies).
     const bool stackedSectionsForStart = sections_stacked_axially_on_concentric_core(*this);
@@ -28375,7 +29725,7 @@ bool Coil::wind_by_rectangular_turns() {
             // winding-wide chain (its contract stays bit-identical).
             const ConductorChain chain{windingNameForOrder,
                                        settings.get_coil_use_real_winding_geometry()
-                                           ? chain_parallel_of_layer(layer) : int64_t(0)};
+                                           ? chain_conductor_of_layer(*this, layer).second : int64_t(0)};
             int64_t windingLayerOrdinal = chainLayerOrderCount[chain]++;
             if (layer.get_section()
                 && chainLastSection[chain] != layer.get_section().value()) {
@@ -28400,7 +29750,9 @@ bool Coil::wind_by_rectangular_turns() {
             bool entranceBase = false;
             if (settings.get_coil_use_real_winding_geometry()
                 && layer.get_orientation() == WindingOrientation::OVERLAPPING) {
-                auto foundEdge = _terminalEntranceAtTop.find(chain);
+                // Recorded on the finished turns, by the real conductor the chain's leader is (ABT #3536).
+                auto foundEdge = _terminalEntranceAtTop.find(
+                    real_conductor_of(get_winding_index_by_name(chain.first), size_t(chain.second)));
                 if (foundEdge != _terminalEntranceAtTop.end()) {
                     entranceBase = foundEdge->second;
                 }
@@ -28466,7 +29818,8 @@ bool Coil::wind_by_rectangular_turns() {
                 std::cerr << "[chain-start] layer='" << layer.get_name() << "' chain=" << chain.first << " p"
                           << chain.second << " layerOrdinal=" << windingLayerOrdinal
                           << " sectionOrdinal=" << chainSectionOrdinal[chain]
-                          << " entranceKnown=" << _terminalEntranceAtTop.count(chain)
+                          << " entranceKnown=" << _terminalEntranceAtTop.count(
+                                 real_conductor_of(get_winding_index_by_name(chain.first), size_t(chain.second)))
                           << " entranceBase=" << entranceBase << " singleTurn=" << singleTurnLayer
                           << " startFromTop=" << startFromTop << "\n";
             }
@@ -28479,6 +29832,23 @@ bool Coil::wind_by_rectangular_turns() {
                 // position and negating the step; SPREAD's stations are not uniform, so they reverse
                 // by reversing the list. (The arithmetic is a no-op for SPREAD: its increments are 0.)
                 std::reverse(turnStations.begin(), turnStations.end());
+            }
+
+            // ABT #3536 / #1554: every other layer of a band has its conductors in the opposite order across the
+            // window, whichever way it is wound (get_band_laying_order).
+            const bool woundTogether = is_wound_together(windingIndex);
+            bool bandReversed = false;
+            if (woundTogether) {
+                const int64_t bandLayerOrdinal = bandLayerOrderCount[windingIndex]++;
+                if (bandLayerOrdinal == 0) {
+                    bandFirstLayerStartedFromTop[windingIndex] = startFromTop;
+                }
+                const auto& sectionsOfBand = bandSections.at(windingIndex);
+                const int64_t sectionLayer = bandSectionLayerOrderCount[layer.get_section().value()]++;
+                const bool oppositeOrder = sectionsOfBand.size() == 2
+                    ? (sectionLayer % 2 == 1) != (layer.get_section().value() == sectionsOfBand.back())
+                    : bandLayerOrdinal % 2 == 1;
+                bandReversed = (startFromTop != bandFirstLayerStartedFromTop.at(windingIndex)) != oppositeOrder;
             }
 
             if (!layer.get_winding_style()) {
@@ -28514,7 +29884,7 @@ bool Coil::wind_by_rectangular_turns() {
             //
             // Scoped to real winding: the ideal 2D layout is a separate contract and stays
             // bit-identical. MKF_NO_NFILAR_LAW bisects.
-            bool windConsecutiveTurns =
+            bool windConsecutiveTurns = !woundTogether &&   // a band's conductors lie side by side in both modes
                 layer.get_winding_style().value() == WindingStyle::WIND_BY_CONSECUTIVE_TURNS;
             if (windConsecutiveTurns && settings.get_coil_use_real_winding_geometry() &&
                 !std::getenv("MKF_NO_NFILAR_LAW")) {
@@ -28600,8 +29970,16 @@ bool Coil::wind_by_rectangular_turns() {
                         maximumTurnsOfAParallelInLayer = std::max(maximumTurnsOfAParallelInLayer, turnsPerParallelInLayer[parallelIndex]);
                     }
                 }
+                std::vector<size_t> layingOrder;
+                if (woundTogether) {
+                    layingOrder = get_band_laying_order(turnsPerParallelInLayer, bandReversed);
+                }
+                else {
+                    layingOrder.resize(get_number_parallels(windingIndex));
+                    std::iota(layingOrder.begin(), layingOrder.end(), size_t(0));
+                }
                 for (int64_t turnIndex = 0; turnIndex < maximumTurnsOfAParallelInLayer; ++turnIndex) {
-                    for (size_t parallelIndex = 0; parallelIndex < get_number_parallels(windingIndex); ++parallelIndex) {
+                    for (size_t parallelIndex : layingOrder) {
                         if (turnIndex < turnsPerParallelInLayer[parallelIndex]) {
                             take_next_spread_station(turnStations, turnStationIndex, turnStationAxis, layer.get_name(),
                                                      currentTurnCenterWidth, currentTurnCenterHeight);
@@ -29068,7 +30446,8 @@ bool Coil::wind_by_round_turns() {
             //
             // Scoped to real winding: the ideal 2D layout is a separate contract and stays
             // bit-identical. MKF_NO_NFILAR_LAW bisects.
-            bool windConsecutiveTurns =
+            const bool woundTogether = is_wound_together(windingIndex);
+            bool windConsecutiveTurns = !woundTogether &&   // a band's conductors lie side by side in both modes
                 layer.get_winding_style().value() == WindingStyle::WIND_BY_CONSECUTIVE_TURNS;
             if (windConsecutiveTurns && settings.get_coil_use_real_winding_geometry() &&
                 !std::getenv("MKF_NO_NFILAR_LAW")) {
@@ -29185,6 +30564,14 @@ bool Coil::wind_by_round_turns() {
                 }
                 if (currentTurnAngleIncrement < 0 && !std::getenv("MKF_NO_TOROIDAL_BUNDLE_ORDER")) {
                     std::reverse(bundleOrder.begin(), bundleOrder.end());
+                }
+                if (woundTogether) {
+                    // ABT #3536 / #1554: the conductors of a band swap their order across the window every other ring,
+                    // so no member leads in all of them. Not under real winding: there the order may not change from
+                    // ring to ring, or the hops between rings cross (ABT #1253, above).
+                    const bool backwardRing = currentTurnAngleIncrement < 0;
+                    const bool mirroredRing = !settings.get_coil_use_real_winding_geometry() && windingLayerOrdinal % 2 == 1;
+                    bundleOrder = get_band_laying_order(turnsPerParallelInLayer, backwardRing != mirroredRing);
                 }
                 for (int64_t turnIndex = 0; turnIndex < numberTurns; ++turnIndex) {
                     for (size_t parallelIndex : bundleOrder) {
@@ -31008,9 +32395,22 @@ bool Coil::delimit_and_compact() {
     }
 
     bool result;
+    bool chargeTangentDepartures = false;
     auto bobbinWindingWindowShape = bobbin.get_winding_window_shape();
     if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
+        const auto turnsAsWound = get_turns_description();
         result = delimit_and_compact_rectangular_window();
+        // ABT #3536: compacting centres every section again, so it undoes what the wind's last pass laid: the turns
+        // kept clear of the connection leads, and the real winding's spread. Each compaction inside a wind is followed
+        // by that pass; one asked for after the wind (wind_as_described, the advisers, the web, a 3D builder) has no
+        // pass behind it, so it is run here. On a layout the wind had already compacted the two together change
+        // nothing. A coil read with its turns has no record of the leads it was laid for, and is only compacted.
+        if (_internalWindDepth == 0 && _laidInRealGeometry && !is_planar()) {
+            align_blocked_layer_turns();
+            if (turnsAsWound) {
+                chargeTangentDepartures = restore_lengths_after_compaction(turnsAsWound.value());
+            }
+        }
     }
     else {
         result = delimit_and_compact_round_window();
@@ -31018,6 +32418,9 @@ bool Coil::delimit_and_compact() {
 
     if (rewrapGroupWindowSides) {
         apply_group_window_sides(false);
+    }
+    if (chargeTangentDepartures) {
+        charge_tangent_departures();
     }
     return result;
 }
@@ -32349,6 +33752,13 @@ void Coil::preload_margins(std::vector<std::vector<double>> marginPairs) {
 }
 
 void Coil::add_margin_to_section_by_index(size_t sectionIndex, std::vector<double> margins) {
+    answer_refusal_as_unfit([&]() {
+        add_margin_to_section_by_index_inner(sectionIndex, margins);
+        return true;
+    });
+}
+
+void Coil::add_margin_to_section_by_index_inner(size_t sectionIndex, std::vector<double> margins) {
     InternalWindScope internalWindScope(*this);
     if (!mas_access::sections_description_ref(*this)) {
         throw CoilNotProcessedException("In Add Margin to Section: Section description empty, wind coil first");

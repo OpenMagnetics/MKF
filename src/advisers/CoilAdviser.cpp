@@ -643,6 +643,7 @@ namespace OpenMagnetics {
         _diagnosisBestFailure.clear();
         _diagnosisRealWindingRefusals = 0;
         _diagnosisRealWindingRefusal.clear();
+        _lastWindingRefusals.clear();
         _diagnosisInsulationOutsideWindow = 0;
         _diagnosisInsulationOutsideWindowReason.clear();
         _diagnosisTemperatureRejections = 0;
@@ -1427,7 +1428,18 @@ namespace OpenMagnetics {
         coil.set_inputs(mas.get_inputs());
         coil.clear();
         coil.set_groups_description(std::nullopt);
+        // ABT #3536: a pattern the winder refuses by rule at its sections (windings wound together with fewer pairs of wires
+        // than sections) is this pattern's verdict, as one whose section would hold no turn is (ABT #2908); the others go on.
         coil.wind_by_sections(sectionProportions, pattern, repetitions);
+        if (const auto refusalReason = coil.get_winding_refusal_reason()) {
+            const std::string sectionsRefusal = coil.get_last_fit_failure();
+            _lastWindingRefusals.emplace(refusalReason.value(), sectionsRefusal);
+            if (_diagnosisRealWindingRefusals++ == 0) {
+                _diagnosisRealWindingRefusal = sectionsRefusal;
+            }
+            logEntry("Pattern refused by the winder: " + sectionsRefusal, "CoilAdviser", 2);
+            return {};
+        }
 
         auto sections = get_advised_sections(mas, pattern, repetitions, needsMargin);
         if (sections.size() == 0) {
@@ -1698,14 +1710,20 @@ namespace OpenMagnetics {
         // blocking when the leads are planned, do not converge). That is the candidate's verdict, the
         // same one real_winding_refusal returns for it, not the adviser's: it comes back in
         // `realWinderRefusal` and the walk goes on. Any other exception, and this one with the
-        // setting off, propagates.
+        // setting off, propagates. ABT #3536: a layout the winder refuses by rule does not fit
+        // (Coil::get_winding_refusal_reason), and its reason comes back the same way, in both modes.
         auto windCandidate = [&](Coil& candidateCoil, const std::vector<double>& proportions, std::string* realWinderRefusal) -> bool {
             // The setting is read before the try: in the WASM build (-fwasm-exceptions) a handler that reads
             // the thread_local Settings compiled to '__cxa_begin_catch; unreachable', so every real-winder
             // refusal trapped the web's core and magnetic advisers (same pattern as ABT #2542).
             const bool realWindingGeometry = settings.get_coil_use_real_winding_geometry();
             try {
-                return candidateCoil.wind(proportions, pattern, repetitions);
+                const bool fits = candidateCoil.wind(proportions, pattern, repetitions);
+                if (const auto refusalReason = candidateCoil.get_winding_refusal_reason()) {
+                    *realWinderRefusal = candidateCoil.get_last_fit_failure();
+                    _lastWindingRefusals.emplace(refusalReason.value(), *realWinderRefusal);
+                }
+                return fits;
             }
             catch (const CoilException& e) {
                 if (e.code() != ErrorCode::COIL_WINDING_ERROR || !realWindingGeometry) {

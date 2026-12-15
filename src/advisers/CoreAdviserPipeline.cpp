@@ -244,9 +244,11 @@ std::vector<std::pair<Magnetic, double>> cull_to_unique_core_shapes(std::vector<
 // thin its strand (every winding's, parallels kept) to the thickest one whose fast_wind layout
 // keeps every turn inside the winding window. That is the most copper the window can hold in this
 // layout, so the stand-in's copper losses stay a lower bound of what the coil stage can reach.
-// Works on a coil that fast_wind() has just wound; rewinds it.
-static void fit_stand_in_strand_to_window(Coil& coil) {
-    if (!coil.get_turns_description() || coil.are_turns_inside_winding_window()) {
+// Works on a coil that fast_wind() has just wound; rewinds it. refused: the winder refused that strand by rule
+// (WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS, ABT #3536: windings wound together with no layer wide enough for a pair of their
+// wires); a thinner strand may have the room, so it is a strand that does not fit.
+static void fit_stand_in_strand_to_window(Coil& coil, bool refused) {
+    if (!refused && (!coil.get_turns_description() || coil.are_turns_inside_winding_window())) {
         return;
     }
     auto wires = coil.get_wires();
@@ -320,6 +322,7 @@ Mas CoreAdviser::post_process_core(Magnetic magnetic, Inputs inputs, const Magne
         magnetic.set_manufacturer_info(manufacturerInfo);
     }
 
+    bool refused = false;
     {
         // RAII (ABT #113 sweep): exception-safe replacement for the manual
         // save/set/restore — fast_wind can throw.
@@ -329,14 +332,17 @@ Mas CoreAdviser::post_process_core(Magnetic magnetic, Inputs inputs, const Magne
         // and left no room for them), and a coil that layout cannot wind is not a candidate: say why.
         CoilAdviser::apply_coil_stage_winding_layout(magnetic.get_mutable_coil(), magnetic.get_core().get_functional_description().get_type(),
                                                      bool(inputs.get_design_requirements().get_minimum_impedance()));
-        if (!magnetic.get_mutable_coil().fast_wind()) {
+        const bool wound = magnetic.get_mutable_coil().fast_wind();
+        // Too few wires for the sections is no matter of strand: the core is dropped below with the winder's reason.
+        refused = magnetic.get_coil().get_winding_refusal_reason() == WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS;
+        if (!wound && !refused) {
             auto coreName = magnetic.get_core().get_name();
             throw CoilException(ErrorCode::COIL_WINDING_ERROR,
                 "post_process_core: the stand-in coil" + (coreName ? " of '" + coreName.value() + "'" : std::string()) +
                 " cannot be wound: " + magnetic.get_coil().get_last_fit_failure());
         }
     }
-    fit_stand_in_strand_to_window(magnetic.get_mutable_coil());
+    fit_stand_in_strand_to_window(magnetic.get_mutable_coil(), refused);
 
     // Store the magnetic AFTER fast_wind so the returned Mas carries the wound
     // coil (sections/layers/turns). Previously set_magnetic ran before
@@ -447,7 +453,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::post_process_and_cut(std::vecto
 
 // ABT #3036: whether the coil adviser winds at least one coil on the core of this post-processed
 // candidate, from scratch (no wire, no layout: the stand-in is not a design). Logs why when it does not.
-static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires) {
+static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires, bool checkRealWinding) {
     Mas mas = postProcessed;
     auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
     for (auto& winding : coil.get_mutable_functional_description()) {
@@ -483,6 +489,10 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
                      "(backfilling): " + postProcessed.get_magnetic().get_core().get_name().value_or("unnamed") + ": " +
                          idealRefusal.value(), "CoreAdviser", 2);
             return false;
+        }
+        // ABT #3536: the caller winds the coil with the real geometry itself and drops a core on which none fits.
+        if (!checkRealWinding) {
+            return true;
         }
     }
     CoilAdviser coilAdviser;
@@ -606,7 +616,7 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                     coilStageCatalogueWires = CoilAdviser().get_catalogue_wires();
                     coilStageCatalogueRegistration.emplace(&coilStageCatalogueWires.value());
                 }
-                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value())) {
+                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value(), _checkRealWinding)) {
                     ++candidatesDropped;
                     continue;
                 }

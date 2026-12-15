@@ -13,6 +13,7 @@
 // Every expected value is derived here from the routes' own data (coated diameters from the wires,
 // waypoints, plannedBendRadius, rampLength), independently of terminal_exit_slots.
 #include "constructive_models/Coil.h"
+#include "constructive_models/CoilLanePlanJudge.h"
 #include "constructive_models/Core.h"
 #include "constructive_models/Magnetic.h"
 #include "support/Settings.h"
@@ -32,7 +33,9 @@
 #include <sstream>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -2652,12 +2655,15 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         CHECK(plan.tangentPoint[1] > 0);   // off the BACK of the turn
         CHECK(std::hypot(plan.tangentPoint[0], plan.tangentPoint[1]) == Catch::Approx(radius).margin(1e-12));
         CHECK(plan.cornerCentre[0] == Catch::Approx(centre).margin(1e-15));
+        // ABT #3576: its copper up to the face line, one turn radius in front of the mid plane its corner ends on.
+        CHECK(plan.lengthToFaceLine == Catch::Approx(plan.straightLength + bend * theta + radius).margin(1e-12));
         // At exactly the turn's radius it leaves straight down the side: no straight, no corner, and
         // the same place on the turn as a lane on the face there.
         const auto side = OpenMagnetics::Coil::plan_terminal_tangential_lead(routes[0], path, radius);
         CHECK(side.cornerAngle == Catch::Approx(0.0).margin(1e-7));
         CHECK(side.straightLength == Catch::Approx(0.0).margin(1e-6));
         CHECK(side.along == Catch::Approx(OpenMagnetics::Coil::terminal_lane_along(path, radius)).margin(1e-9));
+        CHECK(side.lengthToFaceLine == Catch::Approx(radius).margin(1e-6));
         // An entrance mirrors onto the -x half.
         ConnectionRoute entrance = routes[0];
         entrance.kind = ConnectionKind::TERMINAL_ENTRANCE;
@@ -2665,6 +2671,7 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         const auto mirrored = OpenMagnetics::Coil::plan_terminal_tangential_lead(entrance, path, -lane);
         CHECK(mirrored.along == Catch::Approx(-plan.along).margin(1e-12));
         CHECK(mirrored.tangentPoint[0] == Catch::Approx(-plan.tangentPoint[0]).margin(1e-15));
+        CHECK(mirrored.lengthToFaceLine == Catch::Approx(plan.lengthToFaceLine).margin(1e-12));
         // Spec S0 (Alf, 2026-10-25, one face): an exit lane on the -x half is the FAR half for an exit,
         // and MKF plans its tangential lead too (it was refused as the "wrong half" before S0). On a
         // round turn, whose face has no straight, the turn runs on to the crossing and the lead leaves
@@ -2679,6 +2686,8 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         CHECK(std::hypot(far.tangentPoint[0], far.tangentPoint[1]) == Catch::Approx(radius).margin(1e-12));
         CHECK(far.cornerAngle == Catch::Approx(std::numbers::pi / 2).margin(1e-15));
         CHECK(far.cornerEnd[0] == Catch::Approx(-lane).margin(1e-15));
+        // Its corner ends one bend radius beyond the face line, where the run counted from that line has begun already.
+        CHECK(far.lengthToFaceLine == Catch::Approx(lane - bend + bend * std::numbers::pi / 2 - bend).margin(1e-12));
         CHECK(std::hypot(far.cornerStart[0] - far.cornerCentre[0], far.cornerStart[1] - far.cornerCentre[1]) == Catch::Approx(bend).margin(1e-15));
         CHECK(std::hypot(far.cornerEnd[0] - far.cornerCentre[0], far.cornerEnd[1] - far.cornerCentre[1]) == Catch::Approx(bend).margin(1e-15));
         CHECK_THROWS_WITH(OpenMagnetics::Coil::plan_terminal_tangential_lead(routes[0], path, radius / 2),
@@ -3408,4 +3417,71 @@ TEST_CASE("Real winding: a slot ramp's closest approach to another lead is bound
         CHECK(found.distance > dense - 2e-6);   // the grid brute force overestimates by at most its station spacing
         CHECK(found.otherAlong >= 0);
     }
+}
+
+// ABT #3536: tied leads whose lanes stand still take the order that trying every order would find. Checked against exactly
+// that, on drawn margins that repeat values, so that equal worst margins are told apart by the lowest order too.
+TEST_CASE("Tied leads: the search for their order answers as trying every order does", "[lead-order][constructive-model][coil][abt3536][smoke-test]") {
+    namespace plan = OpenMagnetics::lane_plan_detail;
+    std::mt19937 random(3536);
+    size_t clearingCases = 0, closestCases = 0, reordered = 0;
+    for (size_t drawn = 0; drawn < 400; ++drawn) {
+        std::vector<size_t> counts{2 + drawn % 5};
+        if (drawn % 3 == 0) {
+            counts.push_back(2 + drawn % 2);
+        }
+        // The share of pairs that meet runs from rare (an order clears) to most (none does).
+        const double meets = 0.05 + 0.7 * double(drawn % 11) / 10;
+        std::map<std::array<size_t, 5>, double> margins;
+        for (size_t t = 0; t < counts.size(); ++t) {
+            for (size_t a = 0; a < counts[t]; ++a) {
+                for (size_t b = 0; b < counts[t]; ++b) {
+                    for (size_t p = 0; p < counts[t]; ++p) {
+                        for (size_t q = p + 1; q < counts[t]; ++q) {
+                            const bool meet = std::uniform_real_distribution<double>(0, 1)(random) < meets;
+                            margins[{t, a, p, b, q}] = (meet ? -1e-6 : 1e-6) * double(std::uniform_int_distribution<int>(1, 4)(random));
+                        }
+                    }
+                }
+            }
+        }
+        const auto margin = [&](size_t t, size_t a, size_t p, size_t b, size_t q) { return margins.at({t, a, p, b, q}); };
+        const double clearing = -1e-9;
+
+        // Every order of every tie, in rising order.
+        std::vector<std::vector<std::pair<std::vector<size_t>, double>>> every(counts.size());
+        double reachable = clearing;   // the floor the answer keeps to
+        for (size_t t = 0; t < counts.size(); ++t) {
+            std::vector<size_t> order(counts[t]);
+            std::iota(order.begin(), order.end(), size_t(0));
+            double best = -std::numeric_limits<double>::infinity();
+            do {
+                double worst = std::numeric_limits<double>::infinity();
+                for (size_t p = 0; p < order.size(); ++p) {
+                    for (size_t q = p + 1; q < order.size(); ++q) {
+                        worst = std::min(worst, margin(t, order[p], p, order[q], q));
+                    }
+                }
+                every[t].push_back({order, worst});
+                best = std::max(best, worst);
+            } while (std::next_permutation(order.begin(), order.end()));
+            reachable = std::min(reachable, best);
+        }
+
+        const auto found = plan::lowest_tie_orders(counts, margin, clearing);
+        INFO("case " << drawn);
+        CHECK(found.clearing == (reachable == clearing));
+        REQUIRE(found.orders.size() == counts.size());
+        for (size_t t = 0; t < counts.size(); ++t) {
+            const auto first = std::find_if(every[t].begin(), every[t].end(), [&](const auto& order) { return order.second >= reachable; });
+            REQUIRE(first != every[t].end());
+            CHECK(found.orders[t] == first->first);
+            reordered += first != every[t].begin() ? 1 : 0;
+        }
+        ++(found.clearing ? clearingCases : closestCases);
+    }
+    // The premise: both answers, and orders other than the leads' own, were asked for.
+    CHECK(clearingCases > 50);
+    CHECK(closestCases > 50);
+    CHECK(reordered > 100);
 }

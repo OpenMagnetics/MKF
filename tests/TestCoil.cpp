@@ -4,6 +4,8 @@
 #include "support/Settings.h"
 #include "support/Painter.h"
 #include "constructive_models/Coil.h"
+#include "constructive_models/CoilLanePlanJudge.h"
+#include "advisers/CoilAdviser.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/WindingSkinEffectLosses.h"
 #include "processors/Inputs.h"
@@ -18663,6 +18665,795 @@ TEST_CASE("Windings wound together alternate turn by turn, or sit in blocks by c
     REQUIRE(blocks.size() == 8);
     for (size_t k = 0; k < 4; ++k) CHECK(blocks[k] == "winding 0");
     for (size_t k = 4; k < 8; ++k) CHECK(blocks[k] == "winding 1");
+}
+
+// ABT #3536 (Alf, 2026-12-11): a candidate the magnetic adviser wound for Alf's centre-tap design (custom_magnetic
+// (50): 3 windings, turns ratios 13.94:1:1, 126 kHz), captured as the coil adviser wound it: 97 ETD 29/16/10, Primary
+// 28 x 1, Secondary 0 Half 1 and Half 2 2 x 3 wound together. Windings wound together are wound as ONE multifilar band
+// of all their conductors, the halves alternating side by side (H1p0, H2p0, H1p1, H2p1, H1p2, H2p2), and every real
+// conductor keeps its identity: each turn's name and its parallel agree, each conductor with its own count. The old
+// devirtualization dealt the virtual turns out by count, built real conductors from pieces of several virtual ones,
+// and with real winding on the planned-leads wind threw "Something wrong happened devirtualizing turns 1", which
+// aborted the whole magnetic adviser.
+TEST_CASE("A centre-tap candidate's halves wound together form one band with the halves alternating side by side, each conductor keeping its identity, and wind with their leads planned",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3536_centre_tap_etd29_candidate.json"));
+    REQUIRE(file.good());
+    const auto fixture = json::parse(file);
+    const std::vector<double> proportions = fixture["proportions"];
+    const std::vector<size_t> pattern = fixture["pattern"];
+    const size_t repetitions = fixture["repetitions"];
+    const std::vector<std::string> halves{"Secondary 0 Half 1", "Secondary 0 Half 2"};
+    const int64_t numberParallels = 3;
+
+    auto wound_turns = [&](bool realWinding) {
+        settings.reset();
+        settings.set_coil_delimit_and_compact(true);
+        settings.set_coil_use_real_winding_geometry(realWinding);
+        OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+        auto& coil = magnetic.get_mutable_coil();
+        coil.set_connection_lead_planning(true);
+        coil.reset_insulation();
+        REQUIRE(coil.wind(proportions, pattern, repetitions));
+        REQUIRE(coil.get_turns_description());
+        auto turns = coil.get_turns_description().value();
+        settings.reset();
+        return turns;
+    };
+
+    SECTION("Ideal winding: every turn named for the parallel it is, the halves alternating side by side in the band") {
+        const auto turns = wound_turns(false);
+        // Band position of a halves' turn: H1p0 = 0, H2p0 = 1, H1p1 = 2, ...
+        auto band_position = [&](const auto& turn) {
+            const auto half = std::find(halves.begin(), halves.end(), turn.get_winding()) - halves.begin();
+            return turn.get_parallel() * int64_t(halves.size()) + int64_t(half);
+        };
+        const int64_t bandWidth = numberParallels * int64_t(halves.size());
+        std::map<std::string, std::vector<std::decay_t<decltype(turns[0])>>> halvesTurnsByLayer;
+        std::map<std::pair<std::string, int64_t>, size_t> turnsPerConductor;
+        for (const auto& turn : turns) {
+            if (std::find(halves.begin(), halves.end(), turn.get_winding()) == halves.end()) {
+                continue;
+            }
+            INFO(turn.get_name());
+            const auto at = turn.get_name().find(" parallel ");
+            REQUIRE(at != std::string::npos);
+            CHECK(turn.get_name().substr(0, at) == turn.get_winding());
+            CHECK(std::stoll(turn.get_name().substr(at + 10)) == turn.get_parallel());
+            REQUIRE(turn.get_layer());
+            halvesTurnsByLayer[turn.get_layer().value()].push_back(turn);
+            ++turnsPerConductor[{turn.get_winding(), turn.get_parallel()}];
+        }
+        for (const auto& half : halves) {
+            for (int64_t parallel = 0; parallel < numberParallels; ++parallel) {
+                INFO(half << " parallel " << parallel);
+                CHECK(turnsPerConductor[{half, parallel}] == 2);
+            }
+        }
+        // Along each layer the wires follow the band: each one's neighbour is the next band position, read in the
+        // one direction the band runs in that layer.
+        size_t neighbours = 0;
+        for (auto& [layer, layerTurns] : halvesTurnsByLayer) {
+            std::sort(layerTurns.begin(), layerTurns.end(), [](const auto& a, const auto& b) {
+                return a.get_coordinates()[1] < b.get_coordinates()[1];
+            });
+            std::vector<int64_t> positions;
+            for (const auto& turn : layerTurns) positions.push_back(band_position(turn));
+            INFO(layer << ": " << json(positions).dump());
+            REQUIRE(positions.size() >= 2);
+            const bool ascending = positions[1] == (positions[0] + 1) % bandWidth;
+            for (size_t k = 1; k < positions.size(); ++k) {
+                if (ascending) {
+                    CHECK(positions[k] == (positions[k - 1] + 1) % bandWidth);
+                }
+                else {
+                    CHECK(positions[k - 1] == (positions[k] + 1) % bandWidth);
+                }
+                ++neighbours;
+            }
+        }
+        CHECK(neighbours > 0);
+    }
+
+    SECTION("Real winding with the leads planned: the candidate winds, both halves in every parallel alike") {
+        const auto turns = wound_turns(true);
+        std::map<std::pair<std::string, int64_t>, size_t> turnsPerConductor;
+        for (const auto& turn : turns) ++turnsPerConductor[{turn.get_winding(), turn.get_parallel()}];
+        const size_t reference = turnsPerConductor[{halves[0], 0}];
+        CHECK(reference >= 2);
+        for (const auto& half : halves) {
+            for (int64_t parallel = 0; parallel < numberParallels; ++parallel) {
+                INFO(half << " parallel " << parallel);
+                CHECK(turnsPerConductor[{half, parallel}] == reference);
+            }
+        }
+    }
+}
+
+// ABT #3536: the magnetic adviser's own candidates for Alf's centre-tap design (custom_magnetic (50)), captured as the
+// coil adviser wound them: the halves of the secondary are wound together.
+namespace {
+OpenMagnetics::Coil wind_captured_centre_tap_candidate(const std::string& fixtureName) {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
+    REQUIRE(file.good());
+    const auto fixture = json::parse(file);
+    const std::vector<double> proportions = fixture["proportions"];
+    const std::vector<size_t> pattern = fixture["pattern"];
+    const size_t repetitions = fixture["repetitions"];
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    coil.set_connection_lead_planning(true);
+    coil.reset_insulation();
+    REQUIRE(coil.wind(proportions, pattern, repetitions));
+    REQUIRE(coil.get_turns_description());
+    REQUIRE(coil.get_layers_description());
+    return coil;
+}
+
+// Every conductor (winding, parallel) of the coil has turns, and those wound together have as many as each other.
+void check_every_conductor_is_wound(OpenMagnetics::Coil& coil, const std::vector<std::string>& woundTogether) {
+    std::map<std::pair<std::string, int64_t>, size_t> turnsPerConductor;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        ++turnsPerConductor[{turn.get_winding(), turn.get_parallel()}];
+    }
+    for (const auto& winding : coil.get_functional_description()) {
+        for (int64_t parallel = 0; parallel < winding.get_number_parallels(); ++parallel) {
+            INFO(winding.get_name() << " parallel " << parallel);
+            CHECK(turnsPerConductor[{winding.get_name(), parallel}] >= size_t(winding.get_number_turns()));
+            if (std::find(woundTogether.begin(), woundTogether.end(), winding.get_name()) != woundTogether.end()) {
+                CHECK(turnsPerConductor[{winding.get_name(), parallel}] == turnsPerConductor[{woundTogether.front(), 0}]);
+            }
+        }
+    }
+}
+}  // namespace
+
+// 4 x E 28/10/11, Primary 14 x 2, halves 1 x 2 wound together: the blocked layers of the halves' section are refilled,
+// which threw "section ... does not hold exactly one winding to refill" for a section holding two.
+TEST_CASE("The layers of a section holding windings wound together are refilled with the turns of every one of them",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto coil = wind_captured_centre_tap_candidate("abt3536_centre_tap_e28_four_stacks_candidate.json");
+    check_every_conductor_is_wound(coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    settings.reset();
+}
+
+// T 37/22/22, Primary 28 x 1, halves 2 x 1 wound together: the second half's turns were taken for another winding's
+// copper on their own ring, the ring was re-wound one turn shorter time after time, and the wind threw
+// "Parallel proportion in layer cannot be all be 0" once the ring was empty.
+TEST_CASE("A toroid's ring shared by windings wound together is every one of theirs when its turns are aligned",
+          "[coil][wound-with-style][real-geometry][toroid][abt3536]") {
+    auto coil = wind_captured_centre_tap_candidate("abt3536_centre_tap_t37_candidate.json");
+    check_every_conductor_is_wound(coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    std::map<std::string, size_t> turnsPerRing;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        REQUIRE(turn.get_layer());
+        ++turnsPerRing[turn.get_layer().value()];
+    }
+    const auto layers = coil.get_layers_description().value();
+    for (const auto& layer : layers) {
+        if (layer.get_type() == MAS::ElectricalType::CONDUCTION) {
+            INFO(layer.get_name());
+            CHECK(turnsPerRing[layer.get_name()] > 0);
+        }
+    }
+    settings.reset();
+}
+
+// E 35/14/9.3, Primary 28 x 1, halves 2 x 2 wound together, interleaved twice: the connection layout linked the layers of
+// the first half only, and the wind threw "the layer change ... has no connection in MKF's own connection layout" at the
+// second half's.
+TEST_CASE("Every conductor of windings wound together has its own connection at each of its layer changes",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto coil = wind_captured_centre_tap_candidate("abt3536_centre_tap_e35_interleaved_candidate.json");
+    const std::vector<std::string> halves{"Secondary 0 Half 1", "Secondary 0 Half 2"};
+    check_every_conductor_is_wound(coil, halves);
+    std::set<std::pair<std::string, std::string>> connected;
+    const auto layout = coil.get_connection_layout();
+    for (const auto& route : layout.routes) {
+        connected.insert({route.fromTurn, route.toTurn});
+    }
+    std::map<std::pair<std::string, int64_t>, std::vector<MAS::Turn>> turnsByConductor;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        turnsByConductor[{turn.get_winding(), turn.get_parallel()}].push_back(turn);
+    }
+    std::map<std::string, size_t> layerChangesPerWinding;
+    for (const auto& [conductor, sequence] : turnsByConductor) {
+        for (size_t k = 0; k + 1 < sequence.size(); ++k) {
+            if (sequence[k].get_layer() == sequence[k + 1].get_layer()) {
+                continue;
+            }
+            INFO(sequence[k].get_name() << " -> " << sequence[k + 1].get_name());
+            CHECK(connected.count({sequence[k].get_name(), sequence[k + 1].get_name()}) == 1);
+            ++layerChangesPerWinding[conductor.first];
+        }
+    }
+    for (const auto& half : halves) {
+        INFO(half);
+        CHECK(layerChangesPerWinding[half] > 0);
+    }
+    settings.reset();
+}
+
+// ABT #3536 (Alf, 2026-12-12: "two center tapped secondaries must be wound in bifilar mode, as if they were two
+// secondaries"). Candidates of the magnetic adviser for the same centre-tap design, unchanged (Alf, 2026-12-12: "Add all
+// four"): pairs_e2810 (4 x E 28/10/11, halves 1 turn x 3 parallels in two sections), layer_wound_back_u3211 (U 32/11/22,
+// halves 1 x 3), refused_for_sections_u6633 (U 66/33/15, halves 1 x 1 in two sections), refused_for_layers_u4112
+// (U 41/12/22, halves 1 x 2).
+namespace {
+const std::vector<std::string> centreTapHalves{"Secondary 0 Half 1", "Secondary 0 Half 2"};
+
+struct CentreTapCandidate {
+    OpenMagnetics::Coil coil;
+    bool fits = false;
+    json fixture;
+};
+
+CentreTapCandidate wind_centre_tap_design(const std::string& fixtureName, bool realWinding, bool leadsPlanned) {
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
+    REQUIRE(file.good());
+    CentreTapCandidate candidate;
+    candidate.fixture = json::parse(file);
+    const std::vector<double> proportions = candidate.fixture["proportions"];
+    const std::vector<size_t> pattern = candidate.fixture["pattern"];
+    const size_t repetitions = candidate.fixture["repetitions"];
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(realWinding);
+    candidate.coil = OpenMagnetics::Magnetic(candidate.fixture["magnetic"]).get_coil();
+    candidate.coil.set_connection_lead_planning(leadsPlanned);
+    candidate.coil.reset_insulation();
+    REQUIRE_NOTHROW(candidate.fits = candidate.coil.wind(proportions, pattern, repetitions));
+    return candidate;
+}
+
+bool is_half(const MAS::Turn& turn) {
+    return std::find(centreTapHalves.begin(), centreTapHalves.end(), turn.get_winding()) != centreTapHalves.end();
+}
+
+// The halves' turns of each section, layer by layer, each layer from its low end to its high one (overlapping layers).
+std::vector<std::vector<std::vector<MAS::Turn>>> halves_by_section(const OpenMagnetics::Coil& coil) {
+    REQUIRE(coil.get_turns_description());
+    REQUIRE(coil.get_layers_description());
+    REQUIRE(coil.get_sections_description());
+    const auto turns = coil.get_turns_description().value();
+    const auto layers = coil.get_layers_description().value();
+    const auto sections = coil.get_sections_description().value();
+    std::vector<std::vector<std::vector<MAS::Turn>>> result;
+    for (const auto& section : sections) {
+        std::vector<std::vector<MAS::Turn>> sectionLayers;
+        for (const auto& layer : layers) {
+            if (layer.get_type() != MAS::ElectricalType::CONDUCTION || layer.get_section() != section.get_name()) {
+                continue;
+            }
+            std::vector<MAS::Turn> held;
+            for (const auto& turn : turns) {
+                if (is_half(turn) && turn.get_layer() == layer.get_name()) {
+                    held.push_back(turn);
+                }
+            }
+            if (!held.empty()) {
+                std::sort(held.begin(), held.end(), [](const auto& a, const auto& b) {
+                    return a.get_coordinates()[1] < b.get_coordinates()[1];
+                });
+                sectionLayers.push_back(held);
+            }
+        }
+        if (!sectionLayers.empty()) {
+            result.push_back(sectionLayers);
+        }
+    }
+    return result;
+}
+
+// "1" or "2" and the parallel, from low to high: "20 10 21 11".
+std::string halves_order(const std::vector<MAS::Turn>& layer) {
+    std::string order;
+    for (const auto& turn : layer) {
+        order += (order.empty() ? "" : " ") + std::string(turn.get_winding() == centreTapHalves[0] ? "1" : "2") + std::to_string(turn.get_parallel());
+    }
+    return order;
+}
+}  // namespace
+
+TEST_CASE("One wire of each half of a centre tap run side by side as a pair that no section or layer splits",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    const bool realWinding = GENERATE(false, true);
+    INFO((realWinding ? "real winding, leads planned" : "ideal winding"));
+    auto candidate = wind_centre_tap_design("abt3536_pairs_e2810_four_stacks_halves_1x3.json", realWinding, realWinding);
+    REQUIRE(candidate.fits);
+    CHECK_FALSE(candidate.coil.get_winding_refusal_reason());
+    const auto sections = halves_by_section(candidate.coil);
+    REQUIRE(sections.size() == 2);
+    std::vector<std::set<int64_t>> parallelsPerSection;
+    for (const auto& section : sections) {
+        std::set<int64_t> parallels;
+        for (const auto& layer : section) {
+            INFO(halves_order(layer));
+            REQUIRE(layer.size() % 2 == 0);
+            for (size_t k = 0; k < layer.size(); k += 2) {
+                CHECK(layer[k].get_parallel() == layer[k + 1].get_parallel());
+                CHECK(layer[k].get_winding() != layer[k + 1].get_winding());
+                parallels.insert(layer[k].get_parallel());
+            }
+        }
+        parallelsPerSection.push_back(parallels);
+    }
+    CHECK(parallelsPerSection[0] == std::set<int64_t>{0, 1});
+    CHECK(parallelsPerSection[1] == std::set<int64_t>{2});
+    settings.reset();
+}
+
+// The four one-turn wires of the first section leave through two rows at the layer's high end, so three of them climb past
+// siblings' turns. A lead that climbs past a turn, or ends at its row, stands nearer the crossing than that turn's own lead
+// by at least a wire: the turn covers its lane from its own lead outwards. The row itself counts: judged without it, the
+// entrance of half 1's second wire climbed through the turn of its first (0.25 mm between centre lines, 1.19 needed).
+TEST_CASE("The leads of one-turn wires stand nearer the crossing than the leads of the turns they climb past",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_pairs_e2810_four_stacks_halves_1x3.json", true, true);
+    REQUIRE(candidate.fits);
+    const auto sections = halves_by_section(candidate.coil);
+    REQUIRE(sections.size() == 2);
+    REQUIRE(sections[0].size() == 1);
+    const auto& layer = sections[0][0];
+    REQUIRE(layer.size() == 4);
+    const double wire = candidate.coil.get_wires()[candidate.coil.get_winding_index_by_name(centreTapHalves[0])].get_maximum_outer_width();
+    const auto layout = candidate.coil.get_connection_layout();
+    for (const auto kind : {ConnectionKind::TERMINAL_ENTRANCE, ConnectionKind::TERMINAL_EXIT}) {
+        INFO((kind == ConnectionKind::TERMINAL_ENTRANCE ? "entrances" : "exits"));
+        auto lead_of = [&](const MAS::Turn& turn) -> const ConnectionRoute& {
+            const auto found = std::find_if(layout.routes.begin(), layout.routes.end(), [&](const ConnectionRoute& route) {
+                return route.kind == kind && route.winding == turn.get_winding() && route.parallel == turn.get_parallel();
+            });
+            REQUIRE(found != layout.routes.end());
+            REQUIRE(found->exitSlot);
+            return *found;
+        };
+        size_t climbedPast = 0;
+        for (const auto& turn : layer) {
+            const auto& lead = lead_of(turn);
+            const double own = turn.get_coordinates()[1];
+            double row = own;
+            for (const auto& waypoint : lead.waypoints) {
+                row = std::max(row, waypoint.at(1));
+            }
+            for (const auto& sibling : layer) {
+                const double height = sibling.get_coordinates()[1];
+                if (row - own < wire / 2 || height < own + wire / 2 || height > row + wire / 2) {
+                    continue;
+                }
+                INFO(turn.get_name() << " climbs past " << sibling.get_name() << ": lanes " << lead.exitSlot.value() * 1e3 << " and "
+                                     << lead_of(sibling).exitSlot.value() * 1e3 << " mm");
+                CHECK(std::abs(lead.exitSlot.value()) <= std::abs(lead_of(sibling).exitSlot.value()) - wire + 1e-9);
+                ++climbedPast;
+            }
+        }
+        CHECK(climbedPast == 4);   // half 1's second wire past both first ones, half 2's past its own first and half 1's second
+    }
+    settings.reset();
+}
+
+TEST_CASE("Windings wound together with fewer pairs than sections or layers do not fit, with the reason as an enum",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    const auto [fixtureName, reason] = GENERATE(table<std::string, WindingRefusalReason>({
+        {"abt3536_refused_for_sections_u6633_halves_1x1.json", WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS},
+        {"abt3536_refused_for_layers_u4112_halves_1x2.json", WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS}}));
+    const bool realWinding = GENERATE(false, true);
+    INFO(fixtureName << (realWinding ? ", real winding, leads planned" : ", ideal winding"));
+    auto candidate = wind_centre_tap_design(fixtureName, realWinding, realWinding);   // answers, never throws
+    auto& coil = candidate.coil;
+    CHECK_FALSE(candidate.fits);
+    REQUIRE(coil.get_winding_refusal_reason());
+    CHECK(coil.get_winding_refusal_reason().value() == reason);
+    CHECK_FALSE(coil.get_last_fit_failure().empty());
+    // Nothing of an earlier pass is left to be read as this layout's, and the coil keeps its own windings.
+    CHECK_FALSE(coil.get_layers_description());
+    CHECK_FALSE(coil.get_turns_description());
+    const auto windings = coil.get_functional_description();
+    REQUIRE(windings.size() == 3);
+    CHECK(windings[1].get_name() == centreTapHalves[0]);
+    CHECK(windings[2].get_name() == centreTapHalves[1]);
+    // The rough layout answers alike, split in as many sections.
+    coil.set_interleaving_level(static_cast<uint8_t>(candidate.fixture["repetitions"].get<size_t>()));
+    CHECK_FALSE(coil.fast_wind());
+    CHECK(coil.get_winding_refusal_reason() == reason);
+    // The reason is the last wind's: the same coil with its secondaries wound on their own is not refused by the rule.
+    auto apart = windings;
+    for (auto& winding : apart) {
+        winding.set_wound_with(std::nullopt);
+    }
+    coil.set_functional_description(apart);
+    coil.unwind();
+    const std::vector<double> proportions = candidate.fixture["proportions"];
+    const std::vector<size_t> pattern = candidate.fixture["pattern"];
+    coil.wind(proportions, pattern, candidate.fixture["repetitions"].get<size_t>());
+    CHECK_FALSE(coil.get_winding_refusal_reason());
+    settings.reset();
+}
+
+TEST_CASE("The coil adviser drops a pattern or a candidate the winder refuses by rule and reports the reason as an enum",
+          "[coil][wound-with-style][adviser][abt3536]") {
+    const auto [fixtureName, reason] = GENERATE(table<std::string, WindingRefusalReason>({
+        {"abt3536_refused_for_sections_u6633_halves_1x1.json", WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS},
+        {"abt3536_refused_for_layers_u4112_halves_1x2.json", WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS}}));
+    INFO(fixtureName);
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
+    REQUIRE(file.good());
+    const auto fixture = json::parse(file);
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    OpenMagnetics::Mas mas;
+    mas.set_inputs(OpenMagnetics::Inputs(fixture["inputs"]));
+    mas.set_magnetic(OpenMagnetics::Magnetic(fixture["magnetic"]));
+    auto wires = mas.get_mutable_magnetic().get_mutable_coil().get_wires();   // the catalogue: the design's own wires
+    const std::vector<size_t> pattern = fixture["pattern"];
+    const size_t repetitions = fixture["repetitions"];
+
+    CoilAdviser patternAdviser;
+    const auto combinations = InsulationCoordinator::get_solid_insulation_requirements_for_wires(mas.get_mutable_inputs(), pattern, repetitions);
+    REQUIRE(!combinations.empty());
+    for (const auto& combination : combinations) {
+        std::vector<OpenMagnetics::Mas> coils;
+        REQUIRE_NOTHROW(coils = patternAdviser.get_advised_coil_for_pattern(&wires, mas, pattern, repetitions, combination, 4, "design"));
+        CHECK(coils.empty());
+    }
+    CHECK(patternAdviser.get_last_winding_refusals().contains(reason));
+
+    // The whole call goes on with its other patterns.
+    CoilAdviser adviser;
+    std::vector<OpenMagnetics::Mas> coils;
+    REQUIRE_NOTHROW(coils = adviser.get_advised_coil(&wires, mas, 4));
+    CHECK(adviser.get_last_winding_refusals().contains(reason));
+    CHECK(!coils.empty());
+    for (auto& advised : coils) {
+        CHECK_FALSE(advised.get_mutable_magnetic().get_mutable_coil().get_winding_refusal_reason());
+    }
+    settings.reset();
+}
+
+// ABT #1554 (DER-672): a layer wound back starts at the other end of the window, so the halves' order turns over with it;
+// with the same half at the same end of every layer, one half is a wire pitch nearer the primary in all of them.
+TEST_CASE("A layer wound back reverses the order of the halves wound together", "[coil][wound-with-style][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_layer_wound_back_u3211_halves_1x3.json", false, false);
+    REQUIRE(candidate.fits);
+    const auto sections = halves_by_section(candidate.coil);
+    REQUIRE(sections.size() == 2);
+    REQUIRE(sections[0].size() == 2);   // the premise: a layer wound back
+    CHECK(halves_order(sections[0][0]) == "10 20");
+    CHECK(halves_order(sections[0][1]) == "21 11");
+    REQUIRE(sections[1].size() == 1);
+    CHECK(halves_order(sections[1][0]) == "22 12");
+    settings.reset();
+}
+
+// Alf, 2026-12-12 ("Allow the crossing"): with exactly two sections the other half is outermost in the second, at the window
+// end that section is packed against. With more, the order of the first is kept.
+TEST_CASE("The second of exactly two sections has the other half outermost, and more sections keep the first one's order",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    SECTION("ETD 29, halves 2 x 3 in two sections") {
+        auto candidate = wind_centre_tap_design("abt3536_centre_tap_etd29_candidate.json", true, true);
+        REQUIRE(candidate.fits);
+        const auto sections = halves_by_section(candidate.coil);
+        REQUIRE(sections.size() == 2);
+        const auto& first = sections[0].front();
+        const auto& second = sections[1].front();
+        INFO(halves_order(first) << " || " << halves_order(second));
+        const auto window = candidate.coil.resolve_bobbin().get_processed_description().value().get_winding_windows()[0];
+        const double centre = window.get_coordinates().value()[1];
+        const double gapLow = second.front().get_coordinates()[1] - (centre - window.get_height().value() / 2);
+        const double gapHigh = centre + window.get_height().value() / 2 - second.back().get_coordinates()[1];
+        REQUIRE(std::abs(gapLow - gapHigh) > second.front().get_dimensions().value()[1]);   // it is packed against one end
+        const bool packedHigh = gapHigh < gapLow;
+        CHECK((packedHigh ? first.back() : first.front()).get_winding() != (packedHigh ? second.back() : second.front()).get_winding());
+    }
+    SECTION("E 25.4/6, halves 1 x 4 in four sections") {
+        auto candidate = wind_centre_tap_design("abt3536_leads_e2546_centre_tap.json", true, true);
+        REQUIRE(candidate.fits);
+        const auto sections = halves_by_section(candidate.coil);
+        REQUIRE(sections.size() == 4);
+        // Half 1 first in the direction each section is laid, which turns over from one section to the next.
+        CHECK(halves_order(sections[0].front()) == "20 10");
+        CHECK(halves_order(sections[1].front()) == "11 21");
+        CHECK(halves_order(sections[2].front()) == "22 12");
+        CHECK(halves_order(sections[3].front()) == "13 23");
+    }
+    settings.reset();
+}
+
+// wind_as_described, the coil adviser, the web and the 3D builder compact a coil again after its wind. Compacting centres
+// every section, so the turns the wind had laid clear of the connection leads went back under them (up to 10 mm).
+TEST_CASE("Compacting a coil again after its real wind moves no turn and changes no turn's length", "[coil][wound-with-style][real-geometry][abt3536]") {
+    // The U 32 has no case with its leads planned: it does not fit with them, and leaves no turns to compact.
+    const auto [fixtureName, leadsPlanned] = GENERATE(table<std::string, bool>({
+        {"abt3536_pairs_e2810_four_stacks_halves_1x3.json", true},
+        {"abt3536_pairs_e2810_four_stacks_halves_1x3.json", false},
+        {"abt3536_layer_wound_back_u3211_halves_1x3.json", false}}));
+    INFO(fixtureName << (leadsPlanned ? ", leads planned" : ", leads not planned"));
+    auto candidate = wind_centre_tap_design(fixtureName, true, leadsPlanned);
+    REQUIRE(candidate.fits);
+    const auto before = candidate.coil.get_turns_description().value();
+    candidate.coil.delimit_and_compact();
+    const auto after = candidate.coil.get_turns_description().value();
+    REQUIRE(after.size() == before.size());
+    for (size_t turnIndex = 0; turnIndex < before.size(); ++turnIndex) {
+        INFO(before[turnIndex].get_name());
+        CHECK(after[turnIndex].get_name() == before[turnIndex].get_name());
+        for (size_t axis = 0; axis < 2; ++axis) {
+            CHECK_THAT(after[turnIndex].get_coordinates()[axis], Catch::Matchers::WithinAbs(before[turnIndex].get_coordinates()[axis], 1e-8));
+        }
+        // ABT #3576: each layer's opening crossing has no length of its own; compacting gave it a whole turn.
+        CHECK_THAT(after[turnIndex].get_length(), Catch::Matchers::WithinAbs(before[turnIndex].get_length(), 1e-9));
+    }
+    settings.reset();
+}
+
+// The halves of a pair trade places from the first section to the second, so their wires cross between the two. Each of the
+// six takes a lane of its own there, a wire apart from the next: stepping straight across they went through each other.
+TEST_CASE("Wires that cross between two layers each take a lane, and two without room to step over are reported",
+          "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_centre_tap_etd29_candidate.json", true, true);
+    REQUIRE(candidate.fits);
+    auto routes = candidate.coil.get_connection_layout().routes;
+    size_t crossings = 0;
+    std::optional<size_t> laned;
+    for (size_t routeIndex = 0; routeIndex < routes.size(); ++routeIndex) {
+        const auto& route = routes[routeIndex];
+        for (const auto& finding : route.findings) {
+            INFO(finding.witness);
+            CHECK(finding.kind != LeadFindingKind::LAYER_STEPS_COLLIDE);
+        }
+        if (route.kind != ConnectionKind::EDGE_CONTINUATION ||
+            std::find(centreTapHalves.begin(), centreTapHalves.end(), route.winding) == centreTapHalves.end()) {
+            continue;
+        }
+        INFO(route.fromTurn << " -> " << route.toTurn);
+        ++crossings;
+        CHECK((route.laneAzimuth.has_value() || route.laneOffset.has_value()));
+        laned = routeIndex;
+    }
+    CHECK(crossings == 6);
+    REQUIRE(laned);
+    CHECK(candidate.coil.judge_layer_step_crossings(routes).empty());
+    // Without its lane, the last of them runs at the crossing like the others did: reported, by its kind.
+    for (auto& route : routes) {
+        if (route.kind == ConnectionKind::EDGE_CONTINUATION) {
+            route.laneAzimuth = std::nullopt;
+            route.laneOffset = std::nullopt;
+        }
+    }
+    const auto collisions = candidate.coil.judge_layer_step_crossings(routes);
+    CHECK(!collisions.empty());
+    for (const auto& [routeIndex, finding] : collisions) {
+        CHECK(finding.kind == LeadFindingKind::LAYER_STEPS_COLLIDE);
+        CHECK(!finding.witness.empty());
+    }
+    settings.reset();
+}
+
+// The six leads of the halves' parallels tie. The first order already clears, and the search went on through all 720 orders
+// of the six at every one of the hundreds of plans of a wind: 1956 leads placed each time. Counted, not timed.
+TEST_CASE("Tied leads whose first order clears are not searched through every other order", "[coil][wound-with-style][real-geometry][lead-order][abt3536]") {
+    size_t& placements = OpenMagnetics::lane_plan_detail::tie_placements();
+    const size_t before = placements;
+    auto candidate = wind_centre_tap_design("abt3536_centre_tap_etd29_candidate.json", true, true);
+    REQUIRE(candidate.fits);
+    CHECK(placements - before < 1956);   // the whole wind: fewer than one such search
+    settings.reset();
+}
+
+// ABT #3536: a stored coil is wound again in the order its sections state. Windings wound together share their sections, and
+// a section of two windings was read as an order that cannot be told: an interleaved centre-tapped coil came back with its
+// primary in one section and its secondaries in another. The adviser judges its coils on that second wind.
+TEST_CASE("A stored centre-tapped coil wound again keeps its interleaving", "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_pairs_e2810_four_stacks_halves_1x3.json", true, true);
+    REQUIRE(candidate.fits);
+    const auto sections_of = [](const OpenMagnetics::Coil& coil) {
+        std::vector<std::vector<std::string>> held;
+        const auto sections = coil.get_sections_description().value();
+        for (const auto& section : sections) {
+            if (section.get_type() != MAS::ElectricalType::CONDUCTION) {
+                continue;
+            }
+            held.emplace_back();
+            for (const auto& partialWinding : section.get_partial_windings()) {
+                held.back().push_back(partialWinding.get_winding());
+            }
+        }
+        return held;
+    };
+    const auto asWound = sections_of(candidate.coil);
+    REQUIRE(asWound.size() == 4);   // the premise: the halves' section and the primary's, twice
+    REQUIRE(asWound[0].size() == 2);
+
+    json stored;
+    to_json(stored, candidate.coil);
+    stored.erase("layersDescription");   // as real_winding_refusal rebuilds it
+    OpenMagnetics::Magnetic rebuilt;
+    rebuilt.set_core(OpenMagnetics::Magnetic(candidate.fixture["magnetic"]).get_core());
+    rebuilt.set_coil(OpenMagnetics::Coil(stored, false));
+    REQUIRE(OpenMagnetics::wind_magnetic_coil_as_described(rebuilt));
+    CHECK(sections_of(rebuilt.get_coil()) == asWound);
+    settings.reset();
+}
+
+// ABT #3536: on a rectangular column a lead can leave its turn on, or close to, the corner the turn bends round. The judge of a
+// lead against the turns beside it drew the turn there as one straight chord, off its real height, and reported 1 to 3 um of
+// copper in copper between parallels that lie side by side a wire apart: enough for an adviser to refuse the design.
+TEST_CASE("A lead that leaves its turn by the corner is judged against the turns as they bend", "[coil][real-geometry][abt3536]") {
+    const std::string fixtureName = GENERATE(std::string("example_basic.json"), std::string("abt1422_psps_e16_flyback_2p4p.json"));
+    INFO(fixtureName);
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
+    REQUIRE(file.good());
+    auto fixture = json::parse(file);
+    auto magneticJson = fixture.contains("mas") ? fixture["mas"]["magnetic"] : fixture["magnetic"];
+    for (const auto* wound : {"turnsDescription", "layersDescription", "sectionsDescription", "groupsDescription"}) {
+        magneticJson["coil"].erase(wound);   // the same design, wound anew with its leads planned
+    }
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Magnetic design(magneticJson);
+    auto coil = OpenMagnetics::magnetic_autocomplete(design).get_coil();
+    REQUIRE(coil.get_turns_description());
+    const auto turns = coil.get_turns_description().value();
+    const auto routes = coil.get_connection_layout().routes;
+    size_t onCorner = 0;
+    for (const auto& route : routes) {
+        if ((route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) || !route.exitSlot) {
+            continue;
+        }
+        const std::string& turnName = route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.toTurn : route.fromTurn;
+        const auto turn = std::find_if(turns.begin(), turns.end(), [&](const auto& candidate) { return candidate.get_name() == turnName; });
+        REQUIRE(turn != turns.end());
+        const auto path = coil.terminal_turn_path(route, *turn, routes);
+        // The stretch judged against a lead is a lead width and a half each side of its lane.
+        if (std::abs(route.exitSlot.value()) + 1.5 * path.stubDiameter > path.faceHalfStraight) {
+            ++onCorner;
+        }
+        for (const auto& finding : route.findings) {
+            INFO(route.winding << " parallel " << route.parallel << ": " << finding.witness);
+            CHECK(finding.kind != LeadFindingKind::LANES_DO_NOT_FIT);
+        }
+    }
+    REQUIRE(onCorner > 0);   // the premise
+    settings.reset();
+}
+
+// ABT #3536: a conductor's first turn starts at its own lead and runs away from it, so it has no copper beside the next lead.
+// The judge of drawn copper knew that for parallels of one winding only: each half's lead was read inside the other half's
+// first turn, a wire away, and the adviser refused the design.
+TEST_CASE("A lead beside the place another winding's first turn starts at does not overlap it", "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_centre_tap_etd29_candidate.json", true, true);
+    REQUIRE(candidate.fits);
+    size_t halvesLeads = 0;
+    for (const auto& route : candidate.coil.get_connection_layout().routes) {
+        halvesLeads += route.kind == ConnectionKind::TERMINAL_ENTRANCE &&
+                       std::find(centreTapHalves.begin(), centreTapHalves.end(), route.winding) != centreTapHalves.end();
+    }
+    REQUIRE(halvesLeads == 6);   // the premise: three parallels of each half start side by side
+    for (const auto& overlap : candidate.coil.judge_copper_overlaps()) {
+        INFO(overlap.first << " / " << overlap.second << ": " << overlap.overlap * 1e3 << " mm");
+        CHECK(overlap.firstWinding == overlap.secondWinding);
+    }
+    settings.reset();
+}
+
+// ABT #3536: the sections of windings wound together are dealt turns, not shares of turns plus crossing stations. Dealt as
+// shares, each of the four sections took 2 of the 7 stations of a conductor of this design, and the wind threw on the eighth.
+// The design (a reduced adviser candidate, approved by Alf, 2026-12-14): 2 x E 20/9/6, Primary 4 x 1, two secondaries 2 x 5
+// wound together, interleaved twice; it is wound with the leads not planned.
+TEST_CASE("The sections of windings wound together are dealt the turns their conductors have", "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_dealt_turns_e2096_secondaries_2x5.json", true, false);
+    REQUIRE(candidate.coil.get_turns_description());
+    std::set<std::string> sectionsHoldingSecondaries;
+    const auto turns = candidate.coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        if (is_half(turn)) {
+            REQUIRE(turn.get_section());
+            sectionsHoldingSecondaries.insert(turn.get_section().value());
+        }
+    }
+    CHECK(sectionsHoldingSecondaries.size() > 1);   // the premise: the turns are shared out between sections
+    check_every_conductor_is_wound(candidate.coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    settings.reset();
+}
+
+// ABT #3536: a conductor of one turn on a round column has one station: its only wrap runs from its entrance to its exit. The
+// round row-end judge looked for a second turn and threw. The design (an adviser candidate, approved by Alf, 2026-12-14):
+// PQ 28/20, Primary 14 x 2, two secondaries 1 x 4 wound together, interleaved twice.
+TEST_CASE("A winding of one turn on a round column is wound and judged with its leads", "[coil][wound-with-style][real-geometry][abt3536]") {
+    auto candidate = wind_centre_tap_design("abt3536_one_turn_pq2820_secondaries_1x4.json", true, true);
+    REQUIRE(candidate.coil.get_turns_description());
+    check_every_conductor_is_wound(candidate.coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    size_t secondaryLeads = 0;
+    for (const auto& route : candidate.coil.get_connection_layout().routes) {
+        secondaryLeads += (route.kind == ConnectionKind::TERMINAL_ENTRANCE || route.kind == ConnectionKind::TERMINAL_EXIT) &&
+                          std::find(centreTapHalves.begin(), centreTapHalves.end(), route.winding) != centreTapHalves.end();
+    }
+    CHECK(secondaryLeads == 16);   // two leads for each of the two secondaries' four parallels
+    settings.reset();
+}
+
+// ABT #3536: a terminal lead leaves its turn at the turn's height at the lead's lane, where the turns beside it climb on round
+// the column's corner and the layers it crosses hold their last turns. The winder reserved its room at the crossing only, and
+// these adviser candidates came out with leads inside their neighbours (0.3 um to 0.3 mm), which the advisers refuse.
+TEST_CASE("A layout that leaves its leads short of room is wound again with it", "[coil][wound-with-style][real-geometry][abt3536]") {
+    const std::string fixtureName = GENERATE(std::string("abt3536_pairs_e2810_four_stacks_halves_1x3.json"),
+                                             std::string("abt3536_leads_e2546_centre_tap.json"));
+    INFO(fixtureName);
+    auto candidate = wind_centre_tap_design(fixtureName, true, true);
+    CHECK(candidate.fits);
+    CHECK(candidate.coil.are_turns_inside_winding_window());
+    check_every_conductor_is_wound(candidate.coil, {"Secondary 0 Half 1", "Secondary 0 Half 2"});
+    const auto layout = candidate.coil.get_connection_layout();
+    REQUIRE(!layout.routes.empty());
+    for (const auto& route : layout.routes) {
+        for (const auto& finding : route.findings) {
+            FAIL_CHECK(finding.witness);
+        }
+    }
+    settings.reset();
+}
+
+// ABT #3576: a lead whose lane lies beyond its turn leaves the turn before the crossing, on a straight of its own beside the
+// column. The turn is booked with what is left of its revolution plus that copper, up to the face line, where the lead's run
+// begins; the copper was booked nowhere, which left the conductor short and its resistance low.
+TEST_CASE("A turn whose lead leaves it tangentially is booked with the copper that is really there", "[coil][real-geometry][tangent-departure][abt3576]") {
+    const std::string fixtureName = GENERATE(std::string("abt3279_llc600_E65_FS40.json"), std::string("test_mas_autocomplete_json_2_548.json"));
+    INFO(fixtureName);
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), fixtureName));
+    REQUIRE(file.good());
+    auto fixture = json::parse(file);
+    auto magneticJson = fixture.contains("mas") ? fixture["mas"]["magnetic"] : fixture["magnetic"];
+    for (const auto* wound : {"turnsDescription", "layersDescription", "sectionsDescription", "groupsDescription"}) {
+        magneticJson["coil"].erase(wound);   // the same design, wound anew with its leads planned
+    }
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    OpenMagnetics::Magnetic design(magneticJson);
+    auto coil = OpenMagnetics::magnetic_autocomplete(design).get_coil();
+    REQUIRE(coil.get_turns_description());
+    const auto turns = coil.get_turns_description().value();
+    const auto turn_named = [&](const std::string& name) {
+        const auto found = std::find_if(turns.begin(), turns.end(), [&](const auto& turn) { return turn.get_name() == name; });
+        REQUIRE(found != turns.end());
+        return *found;
+    };
+    const auto bobbin = coil.resolve_bobbin().get_processed_description().value();
+    const bool round = bobbin.get_column_shape() == ColumnShape::ROUND;
+    const auto routes = coil.get_connection_layout().routes;
+    std::map<std::string, double> copperByTurn;
+    for (const auto& route : routes) {
+        if (!route.tangentDeparture || route.tangentDeparture->kind == TangentDeparture::Kind::LATERAL_FACE) {
+            continue;
+        }
+        const auto& departure = route.tangentDeparture.value();
+        const auto attached = turn_named(route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.toTurn : route.fromTurn);
+        const double radius = attached.get_coordinates()[0];
+        REQUIRE_THAT(turn_named(departure.shortenedTurn).get_coordinates()[0], Catch::Matchers::WithinAbs(radius, 1e-9));
+        if (!copperByTurn.contains(departure.shortenedTurn)) {
+            copperByTurn[departure.shortenedTurn] = coil.terminal_turn_path(route, attached, routes).length;   // the whole revolution
+        }
+        // The turn's front, where a run along the face begins; z grows away from the connection face.
+        const double front = round ? radius : radius - bobbin.get_column_width().value() + bobbin.get_column_depth();
+        const double ownCopper = departure.length + departure.cornerRadius * departure.cornerAngle + departure.cornerEnd[2] + front;
+        INFO(route.winding << " parallel " << route.parallel << ": " << ownCopper * 1e3 << " mm of its own, "
+                           << departure.turnLengthRemoved * 1e3 << " mm of its turn cut off");
+        CHECK(ownCopper > 1e-3);
+        copperByTurn[departure.shortenedTurn] += ownCopper - departure.turnLengthRemoved;
+    }
+    REQUIRE(copperByTurn.size() == 6);   // the premise: six turns lose an end to a tangential lead
+    for (const auto& [name, copper] : copperByTurn) {
+        INFO(name);
+        CHECK_THAT(turn_named(name).get_length(), Catch::Matchers::WithinAbs(copper, 2e-6));
+    }
+    settings.reset();
 }
 
 TEST_CASE("Test_Real_Winding_Helical_Turns_Stay_Inside_The_Window_With_The_Pitch_They_Were_Laid_At", "[constructive-model][coil][real-geometry][regression]") {

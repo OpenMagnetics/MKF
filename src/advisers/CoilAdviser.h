@@ -141,6 +141,7 @@ class CoilAdviser : public WireAdviser {
         std::string _diagnosisBestFailure;     // failing constraint of the closest losing candidate
         size_t _diagnosisRealWindingRefusals = 0;  // ranked coils the real winder refused (ABT #1699)
         std::string _diagnosisRealWindingRefusal;  // the first such refusal, as the real winder named it
+        std::map<WindingRefusalReason, std::string> _lastWindingRefusals;  // refusals by rule, the first text of each (ABT #3536)
         size_t _diagnosisInsulationOutsideWindow = 0;  // wound coils whose insulation escapes the window (ABT #838)
         std::string _diagnosisInsulationOutsideWindowReason;  // the first such escape
         size_t _diagnosisTemperatureRejections = 0;  // wound coils the temperature gate rejected (ABT #1394)
@@ -181,6 +182,12 @@ class CoilAdviser : public WireAdviser {
         // class, as (coil reference, typed verdict) pairs.
         const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_last_insulation_class_rejections() const {
             return _insulationClassRejections;
+        }
+
+        // ABT #3536: the rules by which the winder refused patterns or candidates of the last get_advised_coil call, each with
+        // the text of its first refusal, whether or not the call returned other coils. Decide on the key, never on the text.
+        const std::map<WindingRefusalReason, std::string>& get_last_winding_refusals() const {
+            return _lastWindingRefusals;
         }
 
         // ABT #1699: the first maximumNumberResults of `rankedMases` (in their order). With real

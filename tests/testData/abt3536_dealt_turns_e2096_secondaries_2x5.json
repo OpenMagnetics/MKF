@@ -1,0 +1,434 @@
+{
+    "magnetic": {
+        "core": {
+            "functionalDescription": {
+                "gapping": [
+                    {
+                        "area": 6.4974e-05,
+                        "coordinates": [
+                            0.0,
+                            0.00015,
+                            0.0
+                        ],
+                        "distanceClosestNormalSurface": 0.0062,
+                        "distanceClosestParallelSurface": 0.004325,
+                        "length": 0.0003,
+                        "sectionDimensions": [
+                            0.00575,
+                            0.0113
+                        ],
+                        "shape": "rectangular",
+                        "type": "subtractive"
+                    },
+                    {
+                        "area": 3.164e-05,
+                        "coordinates": [
+                            0.0086,
+                            0.0,
+                            0.0
+                        ],
+                        "distanceClosestNormalSurface": 0.0063475,
+                        "distanceClosestParallelSurface": 0.004325,
+                        "length": 5e-06,
+                        "sectionDimensions": [
+                            0.0028,
+                            0.0113
+                        ],
+                        "shape": "rectangular",
+                        "type": "residual"
+                    },
+                    {
+                        "area": 3.164e-05,
+                        "coordinates": [
+                            -0.0086,
+                            0.0,
+                            0.0
+                        ],
+                        "distanceClosestNormalSurface": 0.0063475,
+                        "distanceClosestParallelSurface": 0.004325,
+                        "length": 5e-06,
+                        "sectionDimensions": [
+                            0.0028,
+                            0.0113
+                        ],
+                        "shape": "rectangular",
+                        "type": "residual"
+                    }
+                ],
+                "material": "95",
+                "numberStacks": 2,
+                "shape": {
+                    "aliases": [],
+                    "dimensions": {
+                        "A": {
+                            "maximum": 0.0204,
+                            "minimum": 0.0196
+                        },
+                        "B": {
+                            "maximum": 0.00935,
+                            "minimum": 0.00895
+                        },
+                        "C": {
+                            "maximum": 0.0059,
+                            "minimum": 0.0054
+                        },
+                        "D": {
+                            "maximum": 0.00655,
+                            "minimum": 0.00615
+                        },
+                        "E": {
+                            "maximum": 0.0147,
+                            "minimum": 0.0141
+                        },
+                        "F": {
+                            "maximum": 0.0059,
+                            "minimum": 0.0056
+                        }
+                    },
+                    "family": "e",
+                    "magneticCircuit": "open",
+                    "name": "E 20/9/6",
+                    "type": "standard"
+                },
+                "type": "twoPieceSet"
+            },
+            "name": "95 E 20/9/6 2 stacks ungapped",
+            "processedDescription": {
+                "columns": [
+                    {
+                        "area": 6.4974e-05,
+                        "coordinates": [
+                            0.0,
+                            0.0,
+                            0.0
+                        ],
+                        "depth": 0.0113,
+                        "height": 0.0127,
+                        "shape": "rectangular",
+                        "type": "central",
+                        "width": 0.00575
+                    },
+                    {
+                        "area": 3.164e-05,
+                        "coordinates": [
+                            0.0086,
+                            0.0,
+                            0.0
+                        ],
+                        "depth": 0.0113,
+                        "height": 0.0127,
+                        "shape": "rectangular",
+                        "type": "lateral",
+                        "width": 0.0028
+                    },
+                    {
+                        "area": 3.164e-05,
+                        "coordinates": [
+                            -0.0086,
+                            0.0,
+                            0.0
+                        ],
+                        "depth": 0.0113,
+                        "height": 0.0127,
+                        "shape": "rectangular",
+                        "type": "lateral",
+                        "width": 0.0028
+                    }
+                ],
+                "depth": 0.011300000000000001,
+                "effectiveParameters": {
+                    "effectiveArea": 6.385189099830215e-05,
+                    "effectiveLength": 0.040338461498696396,
+                    "effectiveVolume": 2.5756870466539704e-06,
+                    "minimumArea": 6.328000000000002e-05
+                },
+                "height": 0.0183,
+                "width": 0.02,
+                "windingWindows": [
+                    {
+                        "area": 5.49275e-05,
+                        "coordinates": [
+                            0.0050375,
+                            0.0
+                        ],
+                        "height": 0.0127,
+                        "width": 0.004325
+                    }
+                ]
+            }
+        },
+        "coil": {
+            "bobbin": {
+                "distributorsInfo": null,
+                "functionalDescription": null,
+                "manufacturerInfo": null,
+                "name": null,
+                "processedDescription": {
+                    "columnCornerRadius": 0.0009485128027504107,
+                    "columnDepth": 0.00659851280275041,
+                    "columnShape": "rectangular",
+                    "columnThickness": 0.0009485128027504107,
+                    "columnWidth": 0.0038235128027504107,
+                    "coordinates": [
+                        0.0,
+                        0.0,
+                        0.0
+                    ],
+                    "dividers": null,
+                    "pins": null,
+                    "wallThickness": 0.0011382153633004927,
+                    "windingWindows": [
+                        {
+                            "angle": null,
+                            "area": 3.5195048201275976e-05,
+                            "column": null,
+                            "coordinates": [
+                                0.005511756401375205,
+                                0.0,
+                                0.0
+                            ],
+                            "height": 0.010423569273399014,
+                            "radialHeight": null,
+                            "sectionsAlignment": "innerOrTop",
+                            "sectionsOrientation": "overlapping",
+                            "shape": "rectangular",
+                            "width": 0.003376487197249589,
+                            "windingOrder": null
+                        }
+                    ]
+                }
+            },
+            "functionalDescription": [
+                {
+                    "connections": null,
+                    "isolationSide": "primary",
+                    "name": "Primary",
+                    "numberParallels": 1,
+                    "numberTurns": 4,
+                    "windingWindow": null,
+                    "wire": {
+                        "coating": {
+                            "breakdownVoltage": 1240.0,
+                            "grade": 1,
+                            "material": null,
+                            "numberLayers": null,
+                            "temperatureRating": null,
+                            "thickness": null,
+                            "thicknessLayers": null,
+                            "type": "enamelled"
+                        },
+                        "conductingArea": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 9.079202768874503e-08,
+                            "unit": null
+                        },
+                        "conductingDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": 0.00034300000000000004,
+                            "minimum": 0.00033800000000000003,
+                            "nominal": 0.00034,
+                            "unit": null
+                        },
+                        "conductingHeight": null,
+                        "conductingWidth": null,
+                        "edgeRadius": null,
+                        "manufacturerInfo": {
+                            "datasheetUrl": null,
+                            "description": null,
+                            "family": null,
+                            "name": "Elektrisola",
+                            "orderCode": null,
+                            "orderableCodes": null,
+                            "provenance": null,
+                            "reference": null,
+                            "series": null,
+                            "spiceModel": null,
+                            "status": null
+                        },
+                        "material": "copper",
+                        "name": "Round 27.5 - Single Build",
+                        "numberConductors": 1,
+                        "outerDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": 0.000376,
+                            "minimum": 0.000358,
+                            "nominal": 0.000367,
+                            "unit": null
+                        },
+                        "outerHeight": null,
+                        "outerWidth": null,
+                        "provenance": null,
+                        "standard": "NEMA MW 1000 C",
+                        "standardName": "27.5 AWG",
+                        "strand": null,
+                        "twistPitch": null,
+                        "type": "round"
+                    },
+                    "woundWith": null
+                },
+                {
+                    "connections": null,
+                    "isolationSide": "secondary",
+                    "name": "Secondary 0 Half 1",
+                    "numberParallels": 5,
+                    "numberTurns": 2,
+                    "windingWindow": null,
+                    "wire": {
+                        "coating": {
+                            "breakdownVoltage": 2700.0,
+                            "grade": 1,
+                            "material": null,
+                            "numberLayers": null,
+                            "temperatureRating": null,
+                            "thickness": null,
+                            "thicknessLayers": null,
+                            "type": "enamelled"
+                        },
+                        "conductingArea": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 3.6637960384511227e-07,
+                            "unit": null
+                        },
+                        "conductingDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 0.000683,
+                            "unit": null
+                        },
+                        "conductingHeight": null,
+                        "conductingWidth": null,
+                        "edgeRadius": null,
+                        "manufacturerInfo": {
+                            "datasheetUrl": null,
+                            "description": null,
+                            "family": null,
+                            "name": "Nearson",
+                            "orderCode": null,
+                            "orderableCodes": null,
+                            "provenance": null,
+                            "reference": null,
+                            "series": null,
+                            "spiceModel": null,
+                            "status": null
+                        },
+                        "material": "copper",
+                        "name": "Round 21.5 - Single Build",
+                        "numberConductors": 1,
+                        "outerDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 0.000716,
+                            "unit": null
+                        },
+                        "outerHeight": null,
+                        "outerWidth": null,
+                        "provenance": null,
+                        "standard": "NEMA MW 1000 C",
+                        "standardName": "21.5 AWG",
+                        "strand": null,
+                        "twistPitch": null,
+                        "type": "round"
+                    },
+                    "woundWith": null
+                },
+                {
+                    "connections": null,
+                    "isolationSide": "secondary",
+                    "name": "Secondary 0 Half 2",
+                    "numberParallels": 5,
+                    "numberTurns": 2,
+                    "windingWindow": null,
+                    "wire": {
+                        "coating": {
+                            "breakdownVoltage": 2700.0,
+                            "grade": 1,
+                            "material": null,
+                            "numberLayers": null,
+                            "temperatureRating": null,
+                            "thickness": null,
+                            "thicknessLayers": null,
+                            "type": "enamelled"
+                        },
+                        "conductingArea": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 3.6637960384511227e-07,
+                            "unit": null
+                        },
+                        "conductingDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 0.000683,
+                            "unit": null
+                        },
+                        "conductingHeight": null,
+                        "conductingWidth": null,
+                        "edgeRadius": null,
+                        "manufacturerInfo": {
+                            "datasheetUrl": null,
+                            "description": null,
+                            "family": null,
+                            "name": "Nearson",
+                            "orderCode": null,
+                            "orderableCodes": null,
+                            "provenance": null,
+                            "reference": null,
+                            "series": null,
+                            "spiceModel": null,
+                            "status": null
+                        },
+                        "material": "copper",
+                        "name": "Round 21.5 - Single Build",
+                        "numberConductors": 1,
+                        "outerDiameter": {
+                            "excludeMaximum": null,
+                            "excludeMinimum": null,
+                            "maximum": null,
+                            "minimum": null,
+                            "nominal": 0.000716,
+                            "unit": null
+                        },
+                        "outerHeight": null,
+                        "outerWidth": null,
+                        "provenance": null,
+                        "standard": "NEMA MW 1000 C",
+                        "standardName": "21.5 AWG",
+                        "strand": null,
+                        "twistPitch": null,
+                        "type": "round"
+                    },
+                    "woundWith": [
+                        "Secondary 0 Half 1"
+                    ]
+                }
+            ]
+        }
+    },
+    "pattern": [
+        1,
+        0,
+        2
+    ],
+    "proportions": [
+        0.5,
+        0.25,
+        0.25
+    ],
+    "repetitions": 2
+}

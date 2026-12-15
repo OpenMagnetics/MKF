@@ -3631,6 +3631,7 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
         // names). Data first, never invented: this reads the file's own structure.
         std::vector<size_t> sequence;
         bool derivable = false;
+        bool sharedSections = false;   // some section holds windings wound together
         if (magnetic.get_coil().get_sections_description()) {
             derivable = true;
             auto sections = magnetic.get_coil().get_sections_description().value();
@@ -3639,23 +3640,29 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
                 if (section.get_type() != ElectricalType::CONDUCTION) {
                     continue;
                 }
-                if (section.get_partial_windings().size() != 1) {
-                    derivable = false;
-                    break;
-                }
-                auto name = section.get_partial_windings()[0].get_winding();
-                size_t index = windings.size();
-                for (size_t w = 0; w < windings.size(); ++w) {
-                    if (windings[w].get_name() == name) {
-                        index = w;
-                        break;
+                // ABT #3536: windings wound together share their sections: such a section is their group's one entry in
+                // the pattern, by the group's first winding (Coil::virtualize_pattern). Read as "cannot be derived", an
+                // interleaved centre-tapped coil was wound again with the default pattern, without its interleaving.
+                std::set<size_t> held;
+                for (const auto& partialWinding : section.get_partial_windings()) {
+                    size_t index = windings.size();
+                    for (size_t w = 0; w < windings.size(); ++w) {
+                        if (windings[w].get_name() == partialWinding.get_winding()) {
+                            index = w;
+                            break;
+                        }
                     }
+                    held.insert(index);
                 }
-                if (index == windings.size()) {
+                const bool oneEntry = !held.empty() && *held.rbegin() < windings.size() &&
+                    std::all_of(held.begin(), held.end(), [&](size_t index) {
+                        return magnetic.get_mutable_coil().get_winding_group_minimum_index(index) == *held.begin(); });
+                if (!oneEntry) {
                     derivable = false;
                     break;
                 }
-                sequence.push_back(index);
+                sharedSections = sharedSections || held.size() > 1;
+                sequence.push_back(*held.begin());
             }
         }
         if (derivable && !sequence.empty()) {
@@ -3695,6 +3702,8 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
             // Not under real winding: there the stored sections are owned by ABT #1487 R5 (stored
             // heights above), which keeps each stored height unless the section's crossing
             // stations need more -- a crossing station is a wire slot the stated rect never held.
+            // Not where windings wound together share a section: the wind builds such a section for the group and gives
+            // each winding its part afterwards, and the stated parts are the windings' own.
             // Not in a round window: there a section is [radial height, angle], and the drawn-rect
             // re-flow only measures rectangles; a toroid's stored sections are wound by
             // wind_by_round_sections from their own margins, order and turn split.
@@ -3723,7 +3732,7 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
                 }
             }
             std::vector<std::pair<std::string, Section>> statedSections;   // {wound name, stated}
-            if (!coil.get_turns_description() && !coil.is_planar() && !rewindForRealWinding && rectangularWindows) {
+            if (!coil.get_turns_description() && !coil.is_planar() && !rewindForRealWinding && rectangularWindows && !sharedSections) {
                 std::map<std::string, std::pair<std::vector<double>, std::vector<double>>> statedRects;
                 std::map<std::string, std::vector<PartialWinding>> statedPartialWindings;
                 std::map<std::string, size_t> sectionsSoFarPerWinding;
@@ -3847,6 +3856,7 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
                 case LeadFindingKind::LANE_TRAVEL_NO_ROOM: kind = "its wire has no room on its way to its return's lane"; break;
                 case LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT: kind = "the terminal leads do not fit the slot in the core's wall"; break;
                 case LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING: kind = "it leaves the window where the core has no opening"; break;
+                case LeadFindingKind::LAYER_STEPS_COLLIDE: kind = "it changes layer through another wire"; break;
             }
             return "real winding: the terminal lead of winding '" + route.winding + "' parallel " + std::to_string(route.parallel) +
                    " does not fit (" + kind + "): " + finding.witness;
