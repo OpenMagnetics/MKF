@@ -2445,6 +2445,10 @@ class Coil : public MAS::Coil {
         ConnectionLayout get_connection_layout();
         // ABT #685/#1237: the ride levels the laned routes impose (see get_connection_layout).
         std::vector<ConnectionRideLevel> compute_ride_levels(const std::vector<ConnectionRoute>& routes);
+        // ABT #3004: how much longer a turn's wrap is for riding over the returns under it: on a flat-faced column the two
+        // lateral faces are longer by the ride on the connection face and by the ride on the back face, each twice. 0 on a
+        // round column, whose turn MKF charges its circle alone (terminal_turn_path).
+        double get_turn_ride_length(const Turn& turn, const ConnectionLayout& rides);
         // ABT #2274: the placement of every lane-laying return (its ConnectionRoute::laneAzimuth, one
         // entry per route, empty where the route lays no lane or the column is not round) and the
         // ride levels computed from it. compute_ride_levels returns its `levels`.

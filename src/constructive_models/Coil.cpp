@@ -5556,6 +5556,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                     return;
                 }
                 const auto ridePlacement = compute_ride_placement(routes);
+                ConnectionLayout levelRides;
+                levelRides.rideLevels = ridePlacement.levels;
                 for (const auto& [index, shift] : levelRowShift) {
                     const auto& route = routes[index];
                     const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
@@ -5744,9 +5746,18 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 // wrap, and the turn keeps the climb this judge gave it before each turn climbed over its
                                 // own wrap (the lead's own ratio); throwing here refused every design with such a station
                                 // beside a level lead (PSPS E16, the E16 N-filar fixtures).
-                                const double wrapLength = turnsForSlots[arrival.value()].get_length();
-                                if (wrapLength > 0) {
-                                    climbed = along / wrapLength;
+                                // ABT #3004: the wrap as it is drawn: what it rides over, and not what a tangential
+                                // lead took off it or added, both of which the finished coil's lengths hold.
+                                const auto& arriving = turnsForSlots[arrival.value()];
+                                if (arriving.get_length() > 0) {
+                                    const auto frame = get_wound_column_frame_for_section(arriving.get_section().value());
+                                    const auto wrapLength = get_turn_length_in_frame(frame, arriving.get_coordinates()[0],
+                                                                                     get_turn_bend_radius(arriving.get_name()));
+                                    if (!wrapLength || !(wrapLength.value() > 0)) {
+                                        throw CoilException(ErrorCode::COIL_WINDING_ERROR, "Real winding: turn '" + arriving.get_name() +
+                                                            "' has no wrap length, so where it stands at a lead's lane is unknown");
+                                    }
+                                    climbed = along / (wrapLength.value() + get_turn_ride_length(arriving, levelRides));
                                 }
                             }
                         }
@@ -13506,6 +13517,19 @@ void Coil::charge_tangent_departures() {
         cutPerTurn[found->get_name()] += departure.lengthToFaceLine;
         found->set_length(roundFloat(found->get_length() - departure.turnLengthRemoved + departure.lengthToFaceLine, 9));
         changed = true;
+    }
+    // ABT #3004: a turn wound over a return of its side is longer by the ride over it; it was drawn so and booked nowhere.
+    ConnectionLayout rides;
+    rides.rideLevels = compute_ride_levels(routes);
+    for (auto& turn : turns) {
+        if (!(turn.get_length() > 0)) {
+            continue;   // the station a layer opens with: no wrap arrives at it
+        }
+        const double rideLength = get_turn_ride_length(turn, rides);
+        if (rideLength > 0) {
+            turn.set_length(roundFloat(turn.get_length() + rideLength, 9));
+            changed = true;
+        }
     }
     if (changed) {
         set_turns_description(turns);

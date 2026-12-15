@@ -1163,6 +1163,18 @@ double Coil::terminal_lane_along(const TerminalTurnPath& path, double laneX) {
     return x < 0 ? -along : along;
 }
 
+double Coil::get_turn_ride_length(const Turn& turn, const ConnectionLayout& rides) {
+    if (!turn.get_section()) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+            "The turn '" + turn.get_name() + "' has no section, so its frame, and with it what it rides over, is unknown.");
+    }
+    if (get_wound_column_frame_for_section(turn.get_section().value()).shape == ColumnShape::ROUND) {
+        return 0;
+    }
+    const double turnX = std::abs(turn.get_coordinates()[0]);
+    return 2 * rides.ride_at(turnX, 0) + 2 * rides.ride_at(turnX, 1);
+}
+
 TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
                                           const std::vector<ConnectionRoute>& routes) {
     if (!attachTurn.get_section()) {
@@ -1219,7 +1231,7 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
     // The dragback rides lengthen both lateral faces (MVB++ appendRectWrap: 2 ride0 + 2 rideBack0).
     ConnectionLayout rides;
     rides.rideLevels = compute_ride_levels(routes);
-    const double rideLength = 2 * rides.ride_at(turnX, route.side) + 2 * rides.ride_at(turnX, 1 - route.side);
+    const double rideLength = get_turn_ride_length(attachTurn, rides);
     std::optional<double> length;
     if (frame.shape == ColumnShape::OBLONG) {
         length = get_turn_length_in_frame(frame, turnX);
