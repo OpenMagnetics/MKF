@@ -1354,6 +1354,74 @@ TEST_CASE("Test_Axisymmetric_Window_Correction_Clears_The_Cylinders", "[physical
     }
 }
 
+// ABT #3634: a flat conductor's curvature part is the ring minus the planar line integrated over its rectangle. One
+// reading at the centre, no closer than the half diagonal, was 5-35 % off beside foils 2-8 mm tall at r = 4.7 mm and
+// moved a point past the axis beside a 12 mm one.
+TEST_CASE("Test_Axisymmetric_Rectangle_Curvature_Is_The_Ring_Integrated_Over_The_Conductor", "[physical-model][magnetic-field][axisymmetric]") {
+    const double rs = 4.7e-3;
+    const double halfWidth = 0.025e-3;
+    // Gauss-Legendre nodes on [-1, 1] by Newton on the Legendre polynomial.
+    auto gauss = [](size_t order) {
+        std::vector<std::pair<double, double>> nodes;
+        for (size_t i = 1; i <= order; ++i) {
+            double x = std::cos(std::numbers::pi * (i - 0.25) / (order + 0.5));
+            double derivative = 0;
+            for (int iteration = 0; iteration < 100; ++iteration) {
+                double p0 = 1;
+                double p1 = x;
+                for (size_t k = 2; k <= order; ++k) {
+                    const double p2 = ((2.0 * k - 1) * x * p1 - (k - 1.0) * p0) / k;
+                    p0 = p1;
+                    p1 = p2;
+                }
+                derivative = order * (x * p1 - p0) / (x * x - 1);
+                const double step = p1 / derivative;
+                x -= step;
+                if (std::abs(step) < 1e-15) {
+                    break;
+                }
+            }
+            nodes.push_back({x, 2 / ((1 - x * x) * derivative * derivative)});
+        }
+        return nodes;
+    };
+    const auto across = gauss(4);
+    const auto along = gauss(400);
+    for (double halfHeight : {1e-3, 4e-3, 6e-3}) {
+        for (auto [r, z] : std::vector<std::pair<double, double>>{{4.35e-3, 0.0}, {4.35e-3, -0.5 * halfHeight}, {5.5e-3, 0.0},
+                                                                  {5.5e-3, 0.5 * halfHeight}, {6.5e-3, -0.9 * halfHeight}}) {
+            double planarR = 0, planarZ = 0, exactR = 0, exactZ = 0;
+            for (auto [xi, wi] : across) {
+                for (auto [yj, wj] : along) {
+                    const double weight = wi * wj / 4;
+                    const double filamentR = rs + xi * halfWidth;
+                    const double filamentZ = yj * halfHeight;
+                    const double dr = r - filamentR;
+                    const double dz = z - filamentZ;
+                    const double rhoSquared = dr * dr + dz * dz;
+                    const double lineR = dz / (2 * std::numbers::pi * rhoSquared);
+                    const double lineZ = -dr / (2 * std::numbers::pi * rhoSquared);
+                    const auto [ringR, ringZ] = AxisymmetricWindow::ring_field(1.0, filamentR, filamentZ, r, z);
+                    planarR += weight * lineR;
+                    planarZ += weight * lineZ;
+                    exactR += weight * (ringR - lineR);
+                    exactZ += weight * (ringZ - lineZ);
+                }
+            }
+            const auto [curvatureR, curvatureZ] = axisymmetric_rectangle_curvature_field(1.0, rs, 0.0, halfWidth, halfHeight, 0.0, r, z);
+            const double total = std::hypot(planarR + exactR, planarZ + exactZ);
+            INFO("foil half height " << halfHeight << ", point (" << r << ", " << z << ")");
+            CHECK(std::hypot(curvatureR - exactR, curvatureZ - exactZ) < 1e-2 * total);
+            // The same foil laid along its turned width reads the same.
+            const auto [turnedR, turnedZ] = axisymmetric_rectangle_curvature_field(1.0, rs, 0.0, halfHeight, halfWidth, std::numbers::pi / 2, r, z);
+            CHECK(std::hypot(turnedR - curvatureR, turnedZ - curvatureZ) < 1e-9 * total);
+        }
+    }
+    // A conductor reaching the axis has no ring; one taller than its radius does.
+    CHECK_THROWS_AS(axisymmetric_rectangle_curvature_field(1.0, 1e-3, 0.0, 1.2e-3, 0.5e-3, 0.0, 2e-3, 0.0), CalculationException);
+    CHECK_THROWS_AS(axisymmetric_rectangle_curvature_field(1.0, 1e-3, 0.0, 0.5e-3, 1.2e-3, std::numbers::pi / 2, 2e-3, 0.0), CalculationException);
+}
+
 // ABT #3603: a round turn's eddy reaction is a ring dipole, and all four walls of a round-post window answer it.
 TEST_CASE("Test_Axisymmetric_Window_Ring_Dipole_Is_The_Ring_Field_Differentiated", "[physical-model][magnetic-field][axisymmetric]") {
     const double step = 2e-6;

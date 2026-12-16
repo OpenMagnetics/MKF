@@ -239,12 +239,10 @@ struct RectangleFieldKernel {
     double a = 0;
     double b = 0;
     double farRadiusSquared = 0;
-    double halfDiagonal = 0;  // std::hypot(a, b): a round-post window reads the ring's curvature part no closer than this
     double moments[numberMoments] = {};
     RectangleFieldKernel() = default;
     RectangleFieldKernel(double halfWidth, double halfHeight) : a(halfWidth), b(halfHeight) {
         farRadiusSquared = 16.0 * (a * a + b * b);
-        halfDiagonal = std::hypot(a, b);
         for (size_t index = 0; index < numberMoments; ++index) {
             const int k = 2 * static_cast<int>(index);
             double moment = 0;
@@ -747,6 +745,42 @@ void add_rectangle_to_wall_mismatch(const AxisymmetricWindow& window, Axisymmetr
     }
 }
 }  // namespace
+
+// A flat conductor's whole curvature part (ABT #3634): the ring minus the planar line, summed over the rectangle cut
+// into pieces no longer than a tenth of its radius, each read no closer than its own half diagonal. One reading at the
+// centre, no closer than the whole half diagonal, was 5-35 % off beside a foil 2-8 mm tall at r = 4.7 mm, and moved a
+// point past the axis beside a taller one. Pieces of r/10 read the exact integral to about 0.3 %.
+std::pair<double, double> axisymmetric_rectangle_curvature_field(double current, double ringRadius, double ringHeight, double halfWidth,
+                                                                 double halfHeight, double angle, double pointX, double pointY) {
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+    const double radialHalfExtent = std::abs(halfWidth * cosine) + std::abs(halfHeight * sine);
+    if (!(ringRadius > radialHalfExtent)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: a conductor reaching " +
+                                   std::to_string(radialHalfExtent) + " m to each side of r = " + std::to_string(ringRadius) +
+                                   " m reaches the axis");
+    }
+    constexpr double pieceHalfLengthPerRadius = 0.05;
+    const size_t piecesAcross = static_cast<size_t>(std::ceil(halfWidth / (pieceHalfLengthPerRadius * ringRadius)));
+    const size_t piecesAlong = static_cast<size_t>(std::ceil(halfHeight / (pieceHalfLengthPerRadius * ringRadius)));
+    const double pieceHalfWidth = halfWidth / static_cast<double>(piecesAcross);
+    const double pieceHalfHeight = halfHeight / static_cast<double>(piecesAlong);
+    const double pieceCurrent = current / static_cast<double>(piecesAcross * piecesAlong);
+    const double pieceHalfDiagonal = std::hypot(pieceHalfWidth, pieceHalfHeight);
+    double fieldX = 0;
+    double fieldY = 0;
+    for (size_t across = 0; across < piecesAcross; ++across) {
+        const double u = -halfWidth + pieceHalfWidth * static_cast<double>(2 * across + 1);
+        for (size_t along = 0; along < piecesAlong; ++along) {
+            const double v = -halfHeight + pieceHalfHeight * static_cast<double>(2 * along + 1);
+            auto [pieceX, pieceY] = axisymmetric_curvature_field(pieceCurrent, ringRadius + u * cosine - v * sine, ringHeight + u * sine + v * cosine,
+                                                                 pointX, pointY, pieceHalfDiagonal);
+            fieldX += pieceX;
+            fieldY += pieceY;
+        }
+    }
+    return {fieldX, fieldY};
+}
 
 // ABT #1304: field of a uniform current sheet on the segment start -> end, total current `current` per unit depth, in
 // the sign convention of the Binns-Lawrenson filament kernel (Hx = -I dy / (2 pi r^2), dy = source - point). With u, v
@@ -3074,7 +3108,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         const bool binnsLawrensonKernel = _magneticFieldStrengthModel == MagneticFieldStrengthModels::BINNS_LAWRENSON;
         std::vector<std::optional<RectangleFieldKernel>> rectangleKernelPerWinding(numberWindings);
         std::vector<double> roundRadiusSquaredPerWinding(numberWindings, 0.0);
-        std::vector<double> curvatureDistancePerWinding(numberWindings, 0.0);
         if (binnsLawrensonKernel) {
             for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
                 const auto& wire = _wirePerWinding[windingIndex];
@@ -3082,7 +3115,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     const double halfWidth = resolve_dimensional_values(wire.get_conducting_width().value()) / 2;
                     const double halfHeight = resolve_dimensional_values(wire.get_conducting_height().value()) / 2;
                     rectangleKernelPerWinding[windingIndex] = RectangleFieldKernel(halfWidth, halfHeight);
-                    curvatureDistancePerWinding[windingIndex] = std::hypot(halfWidth, halfHeight);
                 }
                 else {
                     double wireRadius = _wireMaxOuterWidth[windingIndex] / 2;
@@ -3136,8 +3168,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     if (rectangleKernelPerWinding[source.windingIndex]) {
                         std::tie(inducedFieldX, inducedFieldY) = rectangleKernelPerWinding[source.windingIndex]->field(inducedX - source.x, inducedY - source.y, source.value);
                         if (axisymmetricWindow) {
-                            auto [curvatureX, curvatureY] = axisymmetric_curvature_field(source.value, source.x, source.y, inducedX, inducedY,
-                                                                                         curvatureDistancePerWinding[source.windingIndex]);
+                            const auto& kernel = rectangleKernelPerWinding[source.windingIndex].value();
+                            auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(source.value, source.x, source.y, kernel.a, kernel.b, 0.0,
+                                                                                                   inducedX, inducedY);
                             inducedFieldX += curvatureX;
                             inducedFieldY += curvatureY;
                         }
@@ -4937,9 +4970,9 @@ std::pair<double, double> MagneticFieldStrengthBinnsLawrensonModel::get_magnetic
         std::tie(Hx, Hy) = lastKernel.field(x, y, inducingFieldPoint.get_value());
         if (_axisymmetricWindow && !inducingFieldPoint.get_rotation()) {
             // A round-post window: the planar rectangle plus the ring's curvature part, read at the conductor's centre.
-            auto [curvatureX, curvatureY] = axisymmetric_curvature_field(inducingFieldPoint.get_value(), inducingFieldPoint.get_point()[0],
-                                                                                      inducingFieldPoint.get_point()[1], inducedFieldPoint.get_point()[0],
-                                                                                      inducedFieldPoint.get_point()[1], std::hypot(a, b));
+            auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(inducingFieldPoint.get_value(), inducingFieldPoint.get_point()[0],
+                                                                                   inducingFieldPoint.get_point()[1], a, b, 0.0,
+                                                                                   inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1]);
             Hx += curvatureX;
             Hy += curvatureY;
         }
@@ -7053,8 +7086,8 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
                 fieldX += hx;
                 fieldY += hy;
                 if (axisymmetricWindow) {
-                    auto [curvatureX, curvatureY] = axisymmetric_curvature_field(image.weight * source.sign, image.x, image.y, x, y,
-                                                                                 source.kernel.halfDiagonal);
+                    auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(image.weight * source.sign, image.x, image.y, source.kernel.a,
+                                                                                           source.kernel.b, source.section.angle, x, y);
                     fieldX += curvatureX;
                     fieldY += curvatureY;
                 }
@@ -8942,8 +8975,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 if (element.rectangle) {
                     field += along_faces(cell, turned_rectangle_field(element.kernel, image.angle, cellX[cell] - image.x, cellY[cell] - image.y, weight));
                     if (elementWindow) {
-                        field += along_faces(cell, axisymmetric_curvature_field(weight, image.x, image.y, cellX[cell], cellY[cell],
-                                                                                element.kernel.halfDiagonal));
+                        field += along_faces(cell, axisymmetric_rectangle_curvature_field(weight, image.x, image.y, element.kernel.a, element.kernel.b,
+                                                                                          image.angle, cellX[cell], cellY[cell]));
                     }
                 }
                 else {
@@ -8987,8 +9020,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     }
                     field += along_faces(cell, turned_rectangle_field(source.kernel, source.section.angle, cellX[cell] - image.x, cellY[cell] - image.y, image.weight));
                     if (elementWindow) {
-                        field += along_faces(cell, axisymmetric_curvature_field(image.weight, image.x, image.y, cellX[cell], cellY[cell],
-                                                                                source.kernel.halfDiagonal));
+                        field += along_faces(cell, axisymmetric_rectangle_curvature_field(image.weight, image.x, image.y, source.kernel.a, source.kernel.b,
+                                                                                          source.section.angle, cellX[cell], cellY[cell]));
                     }
                 }
                 total += source.sign * field;

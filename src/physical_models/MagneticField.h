@@ -66,6 +66,12 @@ struct ScreenedFieldSum {
 std::vector<uint32_t> strips_between(const std::vector<ScreeningStrip>& strips, double sourceX, double sourceY, double pointX, double pointY,
                                      std::optional<int64_t> excludedSourceTurn, std::optional<int64_t> excludedInducedTurn);
 
+// A flat conductor in a round-post window (ABT #3634): the ring's curvature part (the ring minus MKF's planar line
+// current), summed over the conductor's rectangle (half sides halfWidth, halfHeight, turned by angle) cut into pieces
+// no longer than a tenth of its radius. Throws if the rectangle reaches the axis.
+std::pair<double, double> axisymmetric_rectangle_curvature_field(double current, double ringRadius, double ringHeight, double halfWidth,
+                                                                 double halfHeight, double angle, double pointX, double pointY);
+
 class MagneticFieldStrengthModel {
     public:
         std::vector<Wire> _wirePerWinding;
