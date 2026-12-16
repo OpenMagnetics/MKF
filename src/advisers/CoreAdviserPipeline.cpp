@@ -247,8 +247,38 @@ std::vector<std::pair<Magnetic, double>> cull_to_unique_core_shapes(std::vector<
 // Works on a coil that fast_wind() has just wound; rewinds it. refused: the winder refused that strand by rule
 // (WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS, ABT #3536: windings wound together with no layer wide enough for a pair of their
 // wires); a thinner strand may have the room, so it is a strand that does not fit.
+// ABT #3665: "inside" is asked of the height each turn itself states too (Turn::dimensions, the height the thermal network
+// refuses by), not only of the wire's outer size. With real winding a bundle of many parallels climbs steeply and each wire
+// stands taller in the section than it is thick: HS 36/22's stand-in, 37 strands in one turn, fitted by 0.334 mm of wire
+// and ran 2.9 um into the flange by its 0.342 mm, so every HS core was dropped.
+static bool stand_in_turns_inside_window(Coil& coil) {
+    if (!coil.are_turns_inside_winding_window()) {
+        return false;
+    }
+    auto bobbin = coil.resolve_bobbin();
+    if (bobbin.get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
+        return true;   // a round window blocks angularly: are_turns_inside_winding_window's own reading
+    }
+    const auto processed = bobbin.get_processed_description();
+    if (!processed || processed->get_winding_windows().empty() || !processed->get_winding_windows()[0].get_height() ||
+        !processed->get_winding_windows()[0].get_coordinates()) {
+        throw CoilException(ErrorCode::COIL_NOT_PROCESSED, "The stand-in coil's bobbin states no winding window height to fit the turns in");
+    }
+    const auto window = processed->get_winding_windows()[0];
+    const double centre = window.get_coordinates().value()[1];
+    const double halfHeight = window.get_height().value() / 2;
+    const double tolerance = 1e-9;   // are_turns_inside_winding_window's: the grid the coordinates are stored on
+    const auto turns = coil.get_turns_description().value();
+    return std::all_of(turns.begin(), turns.end(), [&](const Turn& turn) {
+        if (!turn.get_dimensions() || turn.get_dimensions()->size() < 2) {
+            throw CoilException(ErrorCode::COIL_NOT_PROCESSED, "Stand-in turn '" + turn.get_name() + "' states no dimensions");
+        }
+        return std::abs(turn.get_coordinates()[1] - centre) + turn.get_dimensions().value()[1] / 2 <= halfHeight + tolerance;
+    });
+}
+
 static void fit_stand_in_strand_to_window(Coil& coil, bool refused) {
-    if (!refused && (!coil.get_turns_description() || coil.are_turns_inside_winding_window())) {
+    if (!refused && (!coil.get_turns_description() || stand_in_turns_inside_window(coil))) {
         return;
     }
     auto wires = coil.get_wires();
@@ -272,7 +302,7 @@ static void fit_stand_in_strand_to_window(Coil& coil, bool refused) {
         coil.set_wires(strands);
         coil.unwind();
         SettingsGuard<bool> coilDelimitGuard(settings, &Settings::get_coil_delimit_and_compact, &Settings::set_coil_delimit_and_compact, false);
-        return coil.fast_wind() && coil.are_turns_inside_winding_window();
+        return coil.fast_wind() && stand_in_turns_inside_window(coil);
     };
 
     // Bracket: halve until the layout fits (a thinner strand never needs more room in a layer or
@@ -453,7 +483,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::post_process_and_cut(std::vecto
 
 // ABT #3036: whether the coil adviser winds at least one coil on the core of this post-processed
 // candidate, from scratch (no wire, no layout: the stand-in is not a design). Logs why when it does not.
-static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires, bool checkRealWinding) {
+static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires, bool checkRealWinding,
+                                    const AdviserConstraints& constraints) {
     Mas mas = postProcessed;
     auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
     for (auto& winding : coil.get_mutable_functional_description()) {
@@ -480,6 +511,7 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
             SettingsGuard<bool> idealGeometry(settings, &Settings::get_coil_use_real_winding_geometry,
                                               &Settings::set_coil_use_real_winding_geometry, false);
             CoilAdviser idealCoilAdviser;
+            idealCoilAdviser.set_wire_constraints(constraints);
             if (idealCoilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
                 idealRefusal = idealCoilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason");
             }
@@ -496,6 +528,7 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
         }
     }
     CoilAdviser coilAdviser;
+    coilAdviser.set_wire_constraints(constraints);
     if (!coilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
         return true;
     }
@@ -613,10 +646,12 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                 // U 41/12/12 at 102 C here, 218 C and saturated there, so no wire was advised). A core on
                 // which the coil adviser winds nothing is not returned; the next-scored core backfills.
                 if (!coilStageCatalogueWires) {
-                    coilStageCatalogueWires = CoilAdviser().get_catalogue_wires();
+                    CoilAdviser catalogue;
+                    catalogue.set_wire_constraints(_coilStageConstraints);
+                    coilStageCatalogueWires = catalogue.get_catalogue_wires();
                     coilStageCatalogueRegistration.emplace(&coilStageCatalogueWires.value());
                 }
-                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value(), _checkRealWinding)) {
+                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value(), _checkRealWinding, _coilStageConstraints)) {
                     ++candidatesDropped;
                     continue;
                 }

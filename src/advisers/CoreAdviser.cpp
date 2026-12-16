@@ -377,6 +377,12 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(
     if (constraints.empty()) {
         return get_advised_core(inputs, weights, maximumNumberResults);
     }
+    struct CoilStageConstraintsGuard {
+        AdviserConstraints& current;
+        AdviserConstraints before;
+        ~CoilStageConstraintsGuard() { current = before; }
+    } coilStageConstraintsGuard{_coilStageConstraints, _coilStageConstraints};
+    _coilStageConstraints = constraints;
 
     // Type pre-filter at the top of the pipeline. Only AVAILABLE_CORES mode
     // operates on explicit Core instances; STANDARD_CORES / CUSTOM_CORES

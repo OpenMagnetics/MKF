@@ -286,6 +286,10 @@ class CoreAdviser {
         // ABT #2692: the steps that left a search branch of the last advise with nothing, and the pool size the
         // previous step left (note_stage records a step only where the pool goes from some candidates to none).
         std::vector<EmptyAdviceCause> _emptyAdvice;
+        // ABT #2893: the type constraints of the running get_advised_core. The coil stage check (ABT #3036) winds its trial
+        // coils with the wire types the caller allows: a core is kept or dropped for the coil that will be asked of it, not
+        // for whichever wire type the trial happened to pick.
+        AdviserConstraints _coilStageConstraints;
         // ABT #3528: the cores this run refused because the loss solve puts their winding above every insulation class.
         std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         size_t _stagePool = 0;
