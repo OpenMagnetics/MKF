@@ -2281,15 +2281,15 @@ double Core::get_coating_thickness(DimensionalValues preferredValue) const {
         "Core coating type '" + name + "' has no known default thickness; provide an explicit coating thickness");
 }
 
-double Core::get_coating_relative_permittivity() const {
+InsulationMaterial Core::get_coating_material() const {
     if (!get_functional_description().get_coating()) {
         // Mirror get_coating_thickness(): a core that declares no coating is bare, so it has
         // no coating dielectric to ask about (its thickness is 0 and callers stop there).
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-            "Core has no coating; cannot resolve coating relative permittivity");
+            "Core has no coating; cannot resolve its material");
     }
     auto coating = get_functional_description().get_coating().value();
-    throw_if_magnetic_shell_coating(coating, "an insulating coating permittivity");
+    throw_if_magnetic_shell_coating(coating, "an insulating coating material");
     auto defaults = Defaults();
 
     // The coating type as a lowercase name, used to pick the default insulation
@@ -2300,18 +2300,13 @@ double Core::get_coating_relative_permittivity() const {
         // An explicit material overrides the per-type default.
         if (coreCoating.get_material()) {
             auto materialUnion = coreCoating.get_material().value();
-            InsulationMaterial material = std::holds_alternative<MAS::InsulationMaterial>(materialUnion)
+            return std::holds_alternative<MAS::InsulationMaterial>(materialUnion)
                 ? InsulationMaterial(std::get<MAS::InsulationMaterial>(materialUnion))
                 : find_insulation_material_by_name(std::get<std::string>(materialUnion));
-            if (!material.get_relative_permittivity()) {
-                throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-                    "Core coating material has no relative permittivity");
-            }
-            return material.get_relative_permittivity().value();
         }
         if (!coreCoating.get_type()) {
             throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-                "Core coating has neither material nor type; cannot resolve relative permittivity");
+                "Core coating has neither material nor type; cannot resolve its material");
         }
         switch (coreCoating.get_type().value()) {
             case CoatingType::EPOXY:    typeName = "epoxy"; break;
@@ -2324,7 +2319,7 @@ double Core::get_coating_relative_permittivity() const {
         typeName = std::get<std::string>(coating);
     }
 
-    // Map the coating type to the insulation material that carries its permittivity.
+    // Map the coating type to its default insulation material.
     std::string materialName;
     if (typeName == "epoxy") {
         materialName = defaults.defaultEpoxyCoreCoatingMaterial;
@@ -2339,10 +2334,14 @@ double Core::get_coating_relative_permittivity() const {
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
             "Core coating type '" + typeName + "' has no default insulation material; provide an explicit coating material");
     }
-    auto material = find_insulation_material_by_name(materialName);
+    return find_insulation_material_by_name(materialName);
+}
+
+double Core::get_coating_relative_permittivity() const {
+    const auto material = get_coating_material();
     if (!material.get_relative_permittivity()) {
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-            "Coating insulation material '" + materialName + "' has no relative permittivity in the database");
+            "Core coating material '" + material.get_name() + "' has no relative permittivity");
     }
     return material.get_relative_permittivity().value();
 }

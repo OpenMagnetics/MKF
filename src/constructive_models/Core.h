@@ -7,6 +7,7 @@
 #include "Defaults.h"
 #include "Definitions.h"
 #include "CorePiece.h"
+#include "constructive_models/InsulationMaterial.h"
 
 #include <vector>
 
@@ -238,9 +239,10 @@ class Core : public MAS::MagneticCore {
     // Fit/envelope checks (does the coated ring fit a base?) pass MAXIMUM; the dielectric
     // and winding-geometry paths use the NOMINAL default.
     double get_coating_thickness(DimensionalValues preferredValue = DimensionalValues::NOMINAL) const;
-    // Relative permittivity of the coating dielectric, from its insulation material.
-    // Explicit CoreCoating.material wins; otherwise the datasheet default material for
-    // the coating type. Throws if the core has no coating or the type has no material.
+    // The insulation material of the coating. Explicit CoreCoating.material wins; otherwise the datasheet
+    // default material for the coating type. Throws if the core has no coating or the type has no material.
+    InsulationMaterial get_coating_material() const;
+    // Relative permittivity of the coating dielectric: get_coating_material's. Throws when it states none.
     double get_coating_relative_permittivity() const;
     // Whether this core is pressed from ferrite rather than powder/tape. Decides which
     // vendor's coating specification applies; false when no material can be resolved.
