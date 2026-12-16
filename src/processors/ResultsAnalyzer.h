@@ -79,6 +79,11 @@ enum class ResultFindingCode {
     // winding, naming each turn outside, how far past the window it reaches and past which side.
     // No operating point.
     TURNS_OUTSIDE_WINDOW,
+    // ABT #2893 (Alf, 2026-12-03: "Keep the ride, MKF says does not fit"): turns of the real-winding layout that ride over
+    // the returns are pushed into the core (RideOverCoreVerdict::MEETS_CORE). Drawn as wound; one for the coil, its details naming the
+    // turn lifted furthest and the overlap. A core whose legs MKF does not know gives no finding: nothing is shown.
+    // No operating point.
+    TURN_RIDE_MEETS_CORE,
     // Alf, 2026-10-27 (ABT #2109): whether the turns overlap one another or lie outside the winding
     // window cannot be judged, because a turn stores no cross-section and its wire does not give one
     // either (Coil::turn_outlines_unknown_reason). One for the coil, with the reason, in place of
@@ -274,6 +279,9 @@ class ResultsAnalyzer {
     // One TURNS_OUTSIDE_WINDOW finding per winding with turn stations outside their winding window
     // (Coil::judge_turns_outside_window, the same copper the Painter draws in red).
     static std::vector<ResultFinding> analyze_turns_outside_window(const Magnetic& magnetic);
+    // One TURN_RIDE_MEETS_CORE finding when the turns riding over the returns do not fit the core
+    // (judge_ride_over_core, the judgement the advisers refuse a design with). Empty for any coil without real winding.
+    static std::vector<ResultFinding> analyze_ride_over_core(const Magnetic& magnetic);
 
     // One LEAD_EXIT_CLASHES finding per collision a closed core's lead-exit plan records
     // (Coil::judge_lead_exit_clashes). Nothing for a core without a lead exit.

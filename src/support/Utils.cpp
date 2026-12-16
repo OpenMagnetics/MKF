@@ -3540,6 +3540,10 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
         magnetic.get_mutable_coil().set_core_columns(magnetic.get_mutable_core().get_processed_description()->get_columns());
         // ABT #1487 (R3): and the core itself, for the room its outline leaves around the build.
         magnetic.get_mutable_coil().set_core_geometry(magnetic.get_mutable_core());
+        // ABT #2893: and the opening a pot core or an RS set leaves for the terminal leads (ABT #2904). magnetic_autocomplete
+        // handed it over, this wind did not, so real_winding_refusal accepted P and RS designs whose leads do not fit the
+        // slot, and the same design was then refused when drawn.
+        magnetic.get_mutable_coil().set_core_lead_slot(magnetic.get_mutable_core().get_lead_slot());
     }
     const bool rewindForRealWinding = settings.get_coil_use_real_winding_geometry()
                                    && !magnetic.get_mutable_coil().is_planar();
@@ -3873,7 +3877,7 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
     return ride_over_core_refusal(coil);
 }
 
-std::optional<std::string> ride_over_core_refusal(Coil& coil) {
+RideOverCoreJudgement judge_ride_over_core(Coil& coil) {
     std::vector<RideOverCoreContact> contacts;
     try {
         contacts = coil.judge_ride_over_core_contacts();
@@ -3882,16 +3886,25 @@ std::optional<std::string> ride_over_core_refusal(Coil& coil) {
         if (e.code() != ErrorCode::COIL_WINDING_ERROR) {
             throw;
         }
-        return std::string(e.what());
+        return {RideOverCoreVerdict::NOT_KNOWN, e.what()};
     }
     if (contacts.empty()) {
-        return std::nullopt;
+        return {RideOverCoreVerdict::FITS, ""};
     }
     // The contact of the turn lifted furthest: the one the bump drives deepest into the leg.
     const auto worst = std::max_element(contacts.begin(), contacts.end(),
                                         [](const RideOverCoreContact& a, const RideOverCoreContact& b) { return a.ride < b.ride; });
-    return "real winding: the turns lifted over the returns do not fit the core: " + worst->witness + " (" +
-           std::to_string(contacts.size()) + " turn" + (contacts.size() == 1 ? "" : "s") + " meet the core this way)";
+    return {RideOverCoreVerdict::MEETS_CORE,
+            "real winding: the turns lifted over the returns do not fit the core: " + worst->witness + " (" +
+                std::to_string(contacts.size()) + " turn" + (contacts.size() == 1 ? "" : "s") + " meet the core this way)"};
+}
+
+std::optional<std::string> ride_over_core_refusal(Coil& coil) {
+    const auto judgement = judge_ride_over_core(coil);
+    if (judgement.verdict == RideOverCoreVerdict::FITS) {
+        return std::nullopt;
+    }
+    return judgement.reason;
 }
 
 Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optional<Inputs> inputs) {

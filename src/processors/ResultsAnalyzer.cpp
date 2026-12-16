@@ -8,6 +8,7 @@
 #include "support/Exceptions.h"
 #include "support/Utils.h"
 #include "support/NumberFormat.h"
+#include "support/RideOverCoreRefusal.h"
 #include "physical_models/WindingOhmicLosses.h"
 
 #include <magic_enum.hpp>
@@ -48,6 +49,7 @@ std::string to_string(ResultFindingCode code) {
         case ResultFindingCode::TURNS_OVERLAP: return "TURNS_OVERLAP";
         case ResultFindingCode::LEADS_COLLIDE: return "LEADS_COLLIDE";
         case ResultFindingCode::TURNS_OUTSIDE_WINDOW: return "TURNS_OUTSIDE_WINDOW";
+        case ResultFindingCode::TURN_RIDE_MEETS_CORE: return "TURN_RIDE_MEETS_CORE";
         case ResultFindingCode::TURN_OUTLINES_NOT_EVALUABLE: return "TURN_OUTLINES_NOT_EVALUABLE";
         case ResultFindingCode::LEAD_EXIT_CLASHES: return "LEAD_EXIT_CLASHES";
         case ResultFindingCode::EDGEWISE_BEND_BELOW_COATING_MANDREL: return "EDGEWISE_BEND_BELOW_COATING_MANDREL";
@@ -904,6 +906,24 @@ std::vector<ResultFinding> ResultsAnalyzer::analyze_turns_outside_window(const M
     return findings;
 }
 
+std::vector<ResultFinding> ResultsAnalyzer::analyze_ride_over_core(const Magnetic& magnetic) {
+    if (core_lead_exit_refusal(magnetic)) {
+        return {};   // its leads are not laid out (analyze_unmodelled_leads reports it)
+    }
+    // A copy: judging resolves the coil's bobbin, and the magnetic is const here.
+    OpenMagnetics::Coil coil = magnetic.get_coil();
+    const auto judgement = judge_ride_over_core(coil);
+    if (judgement.verdict != RideOverCoreVerdict::MEETS_CORE) {
+        return {};
+    }
+    ResultFinding finding;
+    finding.code = ResultFindingCode::TURN_RIDE_MEETS_CORE;
+    finding.message = "The turns that pass over a winding's return wire are pushed into the core, so this coil does not fit: use "
+                      "fewer turns, a thinner wire or a core with a larger winding window.";
+    finding.details = judgement.reason;
+    return {finding};
+}
+
 std::vector<ResultFinding> ResultsAnalyzer::analyze_winding_bends(const Magnetic& magnetic) {
     // A copy: judging resolves the coil's bobbin and column frames, and the magnetic is const here.
     OpenMagnetics::Coil coil = magnetic.get_coil();
@@ -1084,6 +1104,9 @@ std::vector<ResultFinding> ResultsAnalyzer::analyze_results(const Mas& mas) {
         findings.push_back(finding);
     }
     for (auto& finding : analyze_turns_outside_window(mas.get_magnetic())) {
+        findings.push_back(finding);
+    }
+    for (auto& finding : analyze_ride_over_core(mas.get_magnetic())) {
         findings.push_back(finding);
     }
     return findings;

@@ -1510,6 +1510,46 @@ struct OutsideLinkRoomGeometry {
     double epBackFace = 0;                  // C - K, the back face at z = -(C - K)
     double epFrontFace = 0;                 // K, the front face at z = +K
     double epHalfSlot = 0;                  // G/2; 0 when the shape has no G slot
+    // ABT #2893: the legs of a round core (PM, and the pot types P, DS, HS and RS): the ring between the E bore and the
+    // A outline, opened on both connection faces (z) as its family opens it. No opening at all is a closed ring (a pot
+    // core of subtype 3 or 4, whose wall is whole, and the round half of an RS set).
+    enum class RingOpening {
+        NONE,
+        SLOT,     // P subtypes 1 and 2: a slot G wide with parallel walls, |x| < G/2
+        FLATS,    // DS, HS and the slab half of an RS set: two flats C apart, |z| > C/2
+        WEDGE     // PM: the two wedges of angle alpha from |z| = C/2 outwards, no wider than the opening G at the bore
+    };
+    bool ringLegs = false;
+    RingOpening ringOpening = RingOpening::NONE;
+    double ringBoreRadius = 0;              // E/2
+    double ringOuterRadius = 0;             // A/2
+    double ringHalfSlot = 0;                // SLOT: G/2
+    double ringFlat = 0;                    // FLATS and WEDGE: C/2
+    double ringWedgeStart = 0;              // WEDGE: its half width at |z| = C/2 (0, or F/2 for a PM of subtype 2)
+    double ringWedgeSlope = 0;              // WEDGE: tan(alpha/2)
+    double ringBoreHalfAngle = 0;           // WEDGE: asin(G/E), the opening's half angle at the bore, from the z axis
+    // RS only: the heights (the window's frame) between which the flats open the ring; elsewhere it is closed.
+    std::optional<std::pair<double, double>> ringOpenHeights;
+
+    // How far (x, z) stands outside the ring's opening; <= 0 inside it. Infinite for a closed ring.
+    double distance_outside_ring_opening(double x, double z) const {
+        const double ax = std::abs(x);
+        const double az = std::abs(z);
+        switch (ringOpening) {
+            case RingOpening::NONE:
+                return std::numeric_limits<double>::infinity();
+            case RingOpening::SLOT:
+                return ax - ringHalfSlot;
+            case RingOpening::FLATS:
+                return ringFlat - az;
+            case RingOpening::WEDGE:
+                // A PM record states its opening twice, by alpha and by G, and they do not agree: the copper must pass both.
+                return std::max({ringFlat - az,
+                                 (ax - ringWedgeStart - (az - ringFlat) * ringWedgeSlope) / std::hypot(1.0, ringWedgeSlope),
+                                 ax * std::cos(ringBoreHalfAngle) - az * std::sin(ringBoreHalfAngle)});
+        }
+        throw std::logic_error("Unknown ring opening");
+    }
 
     // Distance from the column's outer face (0 on or inside it).
     double distance_from_column(double x, double z) const {
@@ -1600,6 +1640,12 @@ struct OutsideLinkRoomGeometry {
                 return true;
             }
         }
+        if (ringLegs) {
+            const double h = std::hypot(x, z);
+            if (h > ringBoreRadius && h < ringOuterRadius && distance_outside_ring_opening(x, z) > 0) {
+                return true;
+            }
+        }
         return false;
     }
     // ABT #2274: how deep the point (x, z) lies inside the core's legs -- its distance to the nearest
@@ -1645,6 +1691,9 @@ struct OutsideLinkRoomGeometry {
                 depth = std::min(depth, z <= 0 ? ax - epHalfSlot : std::hypot(std::max(ax - epHalfSlot, 0.0), z));
             }
             deepest = std::max(deepest, depth);
+        }
+        if (ringLegs && h > ringBoreRadius && h < ringOuterRadius) {
+            deepest = std::max(deepest, std::min({h - ringBoreRadius, ringOuterRadius - h, distance_outside_ring_opening(x, z)}));
         }
         return std::max(deepest, 0.0);
     }
@@ -1696,7 +1745,10 @@ struct OutsideLinkRoomGeometry {
 // to MKF and it throws -- there is no default.
 // requireCore = false (ABT #1705, Alf 2026-10-24: "add the core-leg check only when a core exists"):
 // a coil given no core returns the bobbin's room alone, hasCore false, instead of throwing.
-static OutsideLinkRoomGeometry outside_link_room_geometry(Coil& coil, bool requireCore = true) {
+// judgesEachHeight (ABT #2893): an RS set's ring is open only beside its slab half (ringOpenHeights), so its room depends
+// on the height asked about. Only a caller that judges each turn at its own height may ask for it; for any other an RS
+// core stays unknown and throws.
+static OutsideLinkRoomGeometry outside_link_room_geometry(Coil& coil, bool requireCore = true, bool judgesEachHeight = false) {
     OutsideLinkRoomGeometry geometry;
     const auto bobbinProcessed = coil.resolve_bobbin().get_processed_description();
     if (!bobbinProcessed || !bobbinProcessed->get_column_width()) {
@@ -1743,8 +1795,9 @@ static OutsideLinkRoomGeometry outside_link_room_geometry(Coil& coil, bool requi
             geometry.pqLegs = true;
         }
         else if (family == CoreShapeFamily::ETD || family == CoreShapeFamily::ER || family == CoreShapeFamily::PLANAR_ER ||
-                 family == CoreShapeFamily::EQ || family == CoreShapeFamily::EER) {
-            // Round-post E cores (CorePieceEtd): the same leg as a PQ's -- outside the E / 2 bore, within the
+                 family == CoreShapeFamily::EQ || family == CoreShapeFamily::EER || family == CoreShapeFamily::EC) {
+            // Round-post E cores (CorePieceEtd; an EC's clamp grooves, cut into the legs' outer faces, are counted as
+            // leg: they are behind the ferrite the winding faces): the same leg as a PQ's -- outside the E / 2 bore, within the
             // depth -- cut flat at the aperture MKF's own core model uses (round_post_lateral_leg_aperture).
             geometry.pqLegs = true;
             geometry.roundPostLegs = true;
@@ -1754,6 +1807,10 @@ static OutsideLinkRoomGeometry outside_link_room_geometry(Coil& coil, bool requi
         }
         else if (family == CoreShapeFamily::EP) {
             geometry.epLegs = true;
+        }
+        else if (family == CoreShapeFamily::PM || family == CoreShapeFamily::P || family == CoreShapeFamily::DS ||
+                 family == CoreShapeFamily::HS || (family == CoreShapeFamily::RS && judgesEachHeight)) {
+            geometry.ringLegs = true;
         }
         else {
             throw CoilException(ErrorCode::COIL_WINDING_ERROR,
@@ -1820,6 +1877,57 @@ static OutsideLinkRoomGeometry outside_link_room_geometry(Coil& coil, bool requi
         // A G slot through the back only when the shape states one: CorePieceEp's own test (no G, or G = 0:
         // a closed back).
         geometry.epHalfSlot = dimensions.contains("G") ? dimensions.at("G") / 2 : 0;
+    }
+    if (geometry.ringLegs) {
+        const auto dimensions = require_leg_dimensions({"A", "E"});
+        geometry.ringBoreRadius = dimensions.at("E") / 2;
+        geometry.ringOuterRadius = dimensions.at("A") / 2;
+        const auto shape = core->resolve_shape();
+        const auto subtype = shape.get_family_subtype();
+        if (family == CoreShapeFamily::PM) {
+            const auto pm = require_leg_dimensions({"C", "F", "G", "alpha"});
+            if (!(pm.at("G") < pm.at("E")) || !(pm.at("alpha") < 180)) {
+                throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                    "Real winding: the PM shape '" + core->get_shape_name() + "' states an opening G = " +
+                                        std::to_string(pm.at("G")) + " m or alpha = " + std::to_string(pm.at("alpha")) +
+                                        " degrees that leaves it no outer legs");
+            }
+            if (!subtype || (subtype.value() != "1" && subtype.value() != "2")) {
+                throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                    "Real winding: the PM shape '" + core->get_shape_name() +
+                                        "' states no subtype MKF knows (1 or 2), so where its wire openings start is unknown");
+            }
+            geometry.ringOpening = OutsideLinkRoomGeometry::RingOpening::WEDGE;
+            geometry.ringFlat = pm.at("C") / 2;
+            geometry.ringWedgeStart = subtype.value() == "2" ? pm.at("F") / 2 : 0;
+            geometry.ringWedgeSlope = std::tan(pm.at("alpha") / 2 * std::numbers::pi / 180);
+            geometry.ringBoreHalfAngle = std::asin(pm.at("G") / pm.at("E"));
+        }
+        else if (family == CoreShapeFamily::P) {
+            if (!subtype) {
+                throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                    "Real winding: the pot core shape '" + core->get_shape_name() +
+                                        "' states no subtype, so whether its wall has a wire slot is unknown");
+            }
+            // Core::get_lead_slot's rule: only subtypes 1 and 2 have a slot G wide through the wall.
+            if (subtype.value() == "1" || subtype.value() == "2") {
+                geometry.ringOpening = OutsideLinkRoomGeometry::RingOpening::SLOT;
+                geometry.ringHalfSlot = require_leg_dimensions({"G"}).at("G") / 2;
+            }
+        }
+        else {
+            geometry.ringOpening = OutsideLinkRoomGeometry::RingOpening::FLATS;
+            geometry.ringFlat = require_leg_dimensions({"C"}).at("C") / 2;
+            if (family == CoreShapeFamily::RS) {
+                const auto slot = Core(*core).get_lead_slot();
+                if (!slot || !slot->openFrom || !slot->openTo) {
+                    throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                                        "Real winding: the RS core '" + core->get_shape_name() +
+                                            "' does not say at which heights its slab half opens the winding window");
+                }
+                geometry.ringOpenHeights = std::make_pair(slot->openFrom.value(), slot->openTo.value());
+            }
+        }
     }
     return geometry;
 }
@@ -23995,7 +24103,7 @@ std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
     }
     OutsideLinkRoomGeometry room;
     try {
-        room = outside_link_room_geometry(*this, false);
+        room = outside_link_room_geometry(*this, false, true);
     }
     catch (const CoilException& e) {
         throw CoilException(e.code(), std::string("Real winding: the ride-over of the returns cannot be checked against the core: ") +
@@ -24040,7 +24148,8 @@ std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
         double deepest = 0, deepestX = 0, deepestZ = 0;
         std::vector<double> firstPoint;
     };
-    std::map<std::tuple<double, double, double, int>, JudgedBand> judgedBands;
+    std::map<std::tuple<double, double, double, int, bool>, JudgedBand> judgedBands;
+    const auto openRoom = room;
     for (size_t t = 0; t < turns.size(); ++t) {
         const auto& turn = turns[t];
         const double x = turn.get_coordinates()[0];
@@ -24050,6 +24159,18 @@ std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
         const double copperRadius = sections[t].width / 2;
         const double build = room.distance_from_column(x, 0);
         const double radius = cornerOffset + build;
+        // ABT #2893: beside the round half of an RS set the ring is closed. A turn whose copper is not wholly beside the
+        // slab half faces that closed wall.
+        bool closedRing = false;
+        if (openRoom.ringOpenHeights) {
+            const double y = turn.get_coordinates()[1];
+            const double halfHeight = sections[t].height / 2;
+            closedRing = y - halfHeight < openRoom.ringOpenHeights->first || y + halfHeight > openRoom.ringOpenHeights->second;
+        }
+        room = openRoom;
+        if (closedRing) {
+            room.ringOpening = OutsideLinkRoomGeometry::RingOpening::NONE;
+        }
         for (int side : {0, 1}) {
             const double ride = layout.ride_at(x, side);
             if (!(ride > 0)) {
@@ -24126,7 +24247,7 @@ std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
             };
             double deepest = 0, deepestX = 0, deepestZ = 0;
             std::vector<double> firstPoint;
-            const auto bandKey = std::make_tuple(x, copperRadius, ride, side);
+            const auto bandKey = std::make_tuple(x, copperRadius, ride, side, closedRing);
             const auto knownBand = judgedBands.find(bandKey);
             if (knownBand != judgedBands.end()) {
                 deepest = knownBand->second.deepest;
@@ -24216,6 +24337,11 @@ std::vector<RideOverCoreContact> Coil::judge_ride_over_core_contacts() {
                     if (room.epHalfSlot > 0) {
                         out << ", its G slot " << 2 * room.epHalfSlot * 1e3 << " mm wide";
                     }
+                }
+                if (room.ringLegs) {
+                    out << ", where the core's wall (E/2) is " << room.ringBoreRadius * 1e3 << " mm from the column axis"
+                        << (closedRing || room.ringOpening == OutsideLinkRoomGeometry::RingOpening::NONE ? " and closed at this height"
+                                                                                                         : " beside the opening for the leads");
                 }
                 out << "; its copper lies up to " << std::setprecision(4) << deepest * 1e3 << " mm inside the core (at x "
                     << deepestX * 1e3 << ", z " << deepestZ * 1e3 << " mm, " << std::hypot(deepestX, deepestZ) * 1e3
@@ -28781,6 +28907,9 @@ bool Coil::wind_by_rectangular_layers() {
                     break;
                 }
 
+                // ABT #2896: where the next layer must stand at least, one layer width (and the insulation between) further out.
+                double nextLayerLeastCenterWidth = currentLayerCenterWidth + layerWidth;
+
                 if (sections[sectionIndex].get_layers_orientation() == WindingOrientation::CONTIGUOUS) {
                     currentLayerCenterHeight = roundFloat(currentLayerCenterHeight - layerHeight / 2, 9);
                 }
@@ -28804,6 +28933,7 @@ bool Coil::wind_by_rectangular_layers() {
                     }
                     else {
                         currentLayerCenterWidth = roundFloat(currentLayerCenterWidth + insulationThickness / 2, 9);
+                        nextLayerLeastCenterWidth += insulationThickness;
                     }
 
                     insulationLayer.set_coordinate_system(CoordinateSystem::CARTESIAN);
@@ -28835,6 +28965,13 @@ bool Coil::wind_by_rectangular_layers() {
                 }
                 else {
                     currentLayerCenterWidth = roundFloat(currentLayerCenterWidth + layerWidth / 2, 9);
+                    // ABT #2896 (Alf, 2026-12-04: "MKF leaves the slack"): layers of real wire stand in contact, so the step
+                    // between them is never rounded below the wire. To the nearest nm a 2.11245252 mm litz gave 2.112452: the
+                    // two layers interpenetrated by 0.52 nm and the drawing was refused. A step that rounds inward goes out to
+                    // the next nm (the rule of ceil_radial_height_to_nanometre_grid for a toroid's rings); any other stays.
+                    if (settings.get_coil_use_real_winding_geometry()) {
+                        currentLayerCenterWidth = std::max(currentLayerCenterWidth, ceil_radial_height_to_nanometre_grid(nextLayerLeastCenterWidth));
+                    }
                 }
             }
 
