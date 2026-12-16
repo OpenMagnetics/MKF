@@ -33727,6 +33727,11 @@ Bobbin Coil::resolve_bobbin() {
     }
     else {
         _bobbin = Bobbin(std::get<Bobbin>(bobbinDataOrNameUnion));
+        // ABT #3622: a bobbin carried inline with functional data only is processed here too, so
+        // it meets the same refusals as one named from the catalogue.
+        if (_bobbin.get_functional_description() && !_bobbin.get_processed_description()) {
+            _bobbin.process_data();
+        }
     }
     // The cache flag was never set, so every one of the ~57 call sites (several inside
     // per-section loops) re-ran the name lookup and copied the Bobbin. set_bobbin

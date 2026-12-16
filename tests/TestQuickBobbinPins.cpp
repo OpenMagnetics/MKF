@@ -99,11 +99,11 @@ TEST_CASE("Vertical quick bobbin pins follow the catalogue table (ABT #1220)",
         CHECK_THAT(core.get_depth(), Catch::Matchers::WithinAbs(0.01495, 1e-9));
         auto synthesised = OpenMagnetics::Bobbin::synthesise_quick_bobbin_pinout(core, OrientationEnum::VERTICAL);
         CHECK(synthesised.rulesClass == "E-type");
-        // 42.15 mm >= 17.85 mm -> 5.08 mm; floor((42.15 - 2 x 2.00) / 5.08) + 1 = floor(7.51) + 1 = 8.
+        // 42.15 mm >= 20.05 mm -> 5.08 mm; floor((42.15 - 2 x 2.20) / 5.08) + 1 = floor(7.43) + 1 = 8 (pin table rederived from MAS 3.1, approved by Alf 2026-12-16, ABT #3622).
         CHECK(synthesised.pinout.get_number_pins() == 16);
         CHECK(synthesised.pinout.get_number_pins_per_row().value() == std::vector<int64_t>({8, 8}));
         CHECK_THAT(std::get<double>(synthesised.pinout.get_pitch().value()), Catch::Matchers::WithinAbs(0.00508, 1e-12));
-        // ceil((14.95 + 2 x 4.70) / 2.54) x 2.54 = ceil(9.59) x 2.54 = 25.4 mm.
+        // ceil((14.95 + 2 x 5.023) / 2.54) x 2.54 = ceil(9.84) x 2.54 = 25.4 mm.
         CHECK_THAT(synthesised.pinout.get_row_distance().value(), Catch::Matchers::WithinAbs(0.0254, 1e-12));
         // Rail: 42.0 / 2 + 2.372 = 23.372 mm below the column centre (ABT #1249; was 27.52 with
         // ABT #1207's 6.52 mm standoff, which included the Miles-Platts tab height).
@@ -111,7 +111,7 @@ TEST_CASE("Vertical quick bobbin pins follow the catalogue table (ABT #1220)",
         const auto description = synthesised.pinout.get_pin_description().value();
         CHECK(description.get_shape() == PinShape::ROUND);
         CHECK(description.get_type() == PinDescriptionType::THT);
-        CHECK(description.get_dimensions() == std::vector<double>({0.00091, 0.00091, 0.00635}));
+        CHECK(description.get_dimensions() == std::vector<double>({0.00088, 0.00088, 0.0045}));
 
         auto bobbin = OpenMagnetics::Bobbin::create_quick_bobbin(core, false, OrientationEnum::VERTICAL);
         auto pins = bobbin.get_processed_description()->get_pins().value();
@@ -124,8 +124,8 @@ TEST_CASE("Vertical quick bobbin pins follow the catalogue table (ABT #1220)",
             const double along = index < 8 ? (index - 3.5) * 0.00508 : (11.5 - index) * 0.00508;
             CHECK_THAT(coordinates[0], Catch::Matchers::WithinAbs(along, 1e-9));
             CHECK_THAT(coordinates[2], Catch::Matchers::WithinAbs(index < 8 ? -0.0127 : 0.0127, 1e-12));
-            // -(23.372 + 6.35 / 2) = -26.547 mm.
-            CHECK_THAT(coordinates[1], Catch::Matchers::WithinAbs(-0.026547, 1e-9));
+            // -(23.372 + 4.5 / 2) = -25.622 mm.
+            CHECK_THAT(coordinates[1], Catch::Matchers::WithinAbs(-0.025622, 1e-9));
         }
         check_pins_outside_core(pins, core, OrientationEnum::VERTICAL);
         CHECK(bobbin.get_pin("16").get_coordinates().value()[0] < 0);
@@ -145,12 +145,12 @@ TEST_CASE("Vertical quick bobbin pins follow the catalogue table (ABT #1220)",
         check_pins_outside_core(bobbin.get_processed_description()->get_pins().value(), core, OrientationEnum::VERTICAL);
     }
 
-    SECTION("ETD 34/17/11: 6 + 6 at 5.08 mm, rows 20.32 mm apart") {
+    SECTION("ETD 34/17/11: 6 + 6 at 5.08 mm, rows 22.86 mm apart") {
         auto core = quick_core("ETD 34/17/11");
         auto synthesised = OpenMagnetics::Bobbin::synthesise_quick_bobbin_pinout(core, OrientationEnum::VERTICAL);
-        // floor((34.2 - 4.00) / 5.08) + 1 = floor(5.94) + 1 = 6; ceil((10.8 + 9.4) / 2.54) = ceil(7.95) = 8 -> 20.32 mm.
+        // floor((34.2 - 4.40) / 5.08) + 1 = floor(5.87) + 1 = 6; ceil((10.8 + 10.046) / 2.54) = ceil(8.21) = 9 -> 22.86 mm (pin table rederived from MAS 3.1, approved by Alf 2026-12-16, ABT #3622).
         CHECK(synthesised.pinout.get_number_pins_per_row().value() == std::vector<int64_t>({6, 6}));
-        CHECK_THAT(synthesised.pinout.get_row_distance().value(), Catch::Matchers::WithinAbs(0.02032, 1e-12));
+        CHECK_THAT(synthesised.pinout.get_row_distance().value(), Catch::Matchers::WithinAbs(0.02286, 1e-12));
         auto bobbin = OpenMagnetics::Bobbin::create_quick_bobbin(core, 0.001, 0.001, OrientationEnum::VERTICAL);
         check_pins_outside_core(bobbin.get_processed_description()->get_pins().value(), core, OrientationEnum::VERTICAL);
     }
@@ -163,7 +163,7 @@ TEST_CASE("Horizontal quick bobbin pins sit one row per end flange and clear the
     CHECK_THAT(windowHeight, Catch::Matchers::WithinAbs(0.0242, 1e-9));
     auto synthesised = OpenMagnetics::Bobbin::synthesise_quick_bobbin_pinout(core, OrientationEnum::HORIZONTAL);
     CHECK(synthesised.pinout.get_number_pins_per_row().value() == std::vector<int64_t>({6, 6}));
-    // ceil((24.2 + 2 x 1.55) / 2.54) x 2.54 = ceil(10.75) x 2.54 = 27.94 mm.
+    // ceil((24.2 + 2 x 1.28) / 2.54) x 2.54 = ceil(10.54) x 2.54 = 27.94 mm.
     CHECK_THAT(synthesised.pinout.get_row_distance().value(), Catch::Matchers::WithinAbs(0.02794, 1e-12));
     // Rail: depth 10.8 / 2 + 2.372 = 7.772 mm along -Z (ABT #1249; was 11.92 mm).
     CHECK_THAT(synthesised.pinRailDistance, Catch::Matchers::WithinAbs(0.007772, 1e-9));
@@ -176,7 +176,7 @@ TEST_CASE("Horizontal quick bobbin pins sit one row per end flange and clear the
         CHECK_THAT(coordinates[1], Catch::Matchers::WithinAbs(index < 6 ? -0.01397 : 0.01397, 1e-12));
         // Beyond the end flanges: past half the window height.
         CHECK(std::abs(coordinates[1]) > windowHeight / 2);
-        CHECK_THAT(coordinates[2], Catch::Matchers::WithinAbs(-(0.007772 + 0.00635 / 2), 1e-9));
+        CHECK_THAT(coordinates[2], Catch::Matchers::WithinAbs(-(0.007772 + 0.0045 / 2), 1e-9));
     }
     check_pins_outside_core(pins, core, OrientationEnum::HORIZONTAL);
 
@@ -187,25 +187,25 @@ TEST_CASE("Horizontal quick bobbin pins sit one row per end flange and clear the
 
 TEST_CASE("A small core carries 2+ pins a row or throws with the numbers; an unevidenced family throws (ABT #1220)",
           "[constructive-model][bobbin][pins][abt1220]") {
-    SECTION("E 13/7/4 fits 4 + 4 at 2.54 mm") {
+    SECTION("E 13/7/4 fits 3 + 3 at 3.81 mm") {
         auto core = quick_core("E 13/7/4");
         auto synthesised = OpenMagnetics::Bobbin::synthesise_quick_bobbin_pinout(core, OrientationEnum::VERTICAL);
-        // 12.65 mm < 13.825 mm -> 2.54 mm (MAS a392f1e: Norwe formers on 10 and 12.65 mm cores);
-        // floor((12.65 - 2 x 1.981) / 2.54) + 1 = floor(3.42) + 1 = 4; ceil((3.55 + 9.4) / 2.54) = ceil(5.10) = 6 -> 15.24 mm.
-        CHECK(synthesised.pinout.get_number_pins_per_row().value() == std::vector<int64_t>({4, 4}));
-        CHECK_THAT(std::get<double>(synthesised.pinout.get_pitch().value()), Catch::Matchers::WithinAbs(0.00254, 1e-12));
+        // 11.325 mm <= 12.65 mm < 17.85 mm -> 3.81 mm (MAS 3.0 corrected the 12.65 mm Norwe footprints to 3.81 mm) (pin table rederived from MAS 3.1, approved by Alf 2026-12-16, ABT #3622);
+        // floor((12.65 - 2 x 2.20) / 3.81) + 1 = floor(2.17) + 1 = 3; ceil((3.55 + 10.046) / 2.54) = ceil(5.35) = 6 -> 15.24 mm.
+        CHECK(synthesised.pinout.get_number_pins_per_row().value() == std::vector<int64_t>({3, 3}));
+        CHECK_THAT(std::get<double>(synthesised.pinout.get_pitch().value()), Catch::Matchers::WithinAbs(0.00381, 1e-12));
         CHECK_THAT(synthesised.pinout.get_row_distance().value(), Catch::Matchers::WithinAbs(0.01524, 1e-12));
         auto bobbin = OpenMagnetics::Bobbin::create_quick_bobbin(core, false, OrientationEnum::VERTICAL);
         check_pins_outside_core(bobbin.get_processed_description()->get_pins().value(), core, OrientationEnum::VERTICAL);
     }
     SECTION("E 5.3/2 holds one pin a row and throws") {
         auto core = quick_core("E 5.3/2");
-        // 5.25 - 2 x 1.981 = 1.288 mm: one pin at 2.54 mm. The 1.981 mm edge margin is the derived
+        // 5.25 - 2 x 2.20 = 0.85 mm: one pin at 2.54 mm (pin table rederived from MAS 3.1, approved by Alf 2026-12-16, ABT #3622). The 1.981 mm edge margin is the derived
         // E-type median since MAS a349132 corrected 14 Norwe pin fields (was 2.00 mm, leaving 1.25 mm);
         // the verdict is unchanged.
         CHECK_THROWS_WITH(OpenMagnetics::Bobbin::create_quick_bobbin(core, false, OrientationEnum::VERTICAL),
                           Catch::Matchers::ContainsSubstring("width of 5.250 mm") &&
-                          Catch::Matchers::ContainsSubstring("leaves 1.288 mm") &&
+                          Catch::Matchers::ContainsSubstring("leaves 0.850 mm") &&
                           Catch::Matchers::ContainsSubstring("holds 1 pin(s) at the 2.540 mm pitch") &&
                           Catch::Matchers::ContainsSubstring("at least 2"));
         // Off, the same core still gets its quick bobbin.

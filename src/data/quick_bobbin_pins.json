@@ -15,17 +15,16 @@
     },
     "grid": 0.00254,
     "gridEvidence": {
-        "rowPitches": 194,
+        "rowPitches": 294,
         "onHalfGridWithin": 0.0003,
-        "onHalfGrid": 193
+        "onHalfGrid": 294
     },
     "minimumPinsPerRow": 2,
-    "recordsWithPinGeometry": 221,
-    "distinctFootprints": 97,
+    "recordsWithPinGeometry": 251,
+    "distinctFootprints": 147,
     "recordsSkipped": {
-        "pin split over the rows not stated": 2,
-        "repeat of a footprint already counted": 124,
-        "shape not in core_shapes.ndjson": 17,
+        "core family ei not in a class": 17,
+        "repeat of a footprint already counted": 104,
         "toroid base (family t), not a former": 3
     },
     "classes": {
@@ -41,37 +40,58 @@
             "pitchBands": [
                 {
                     "minimumCoreWidth": 0.0,
-                    "maximumCoreWidth": 0.013825,
+                    "maximumCoreWidth": 0.011325,
                     "catalogueCoreWidths": [
-                        0.01,
-                        0.01265
+                        0.01
                     ],
-                    "footprints": 7,
+                    "footprints": 2,
                     "pitch": 0.00254,
                     "source": "catalogue mode"
                 },
                 {
-                    "minimumCoreWidth": 0.013825,
+                    "minimumCoreWidth": 0.011325,
                     "maximumCoreWidth": 0.01785,
                     "catalogueCoreWidths": [
+                        0.01265,
                         0.015,
                         0.0161
                     ],
-                    "footprints": 14,
+                    "footprints": 26,
                     "pitch": 0.00381,
                     "source": "catalogue mode"
                 },
                 {
                     "minimumCoreWidth": 0.01785,
+                    "maximumCoreWidth": 0.0198,
+                    "catalogueCoreWidths": [
+                        0.0196
+                    ],
+                    "footprints": 5,
+                    "pitch": 0.00508,
+                    "source": "catalogue mode"
+                },
+                {
+                    "minimumCoreWidth": 0.0198,
+                    "maximumCoreWidth": 0.02005,
+                    "catalogueCoreWidths": [
+                        0.02
+                    ],
+                    "footprints": 3,
+                    "pitch": 0.00381,
+                    "source": "catalogue mode"
+                },
+                {
+                    "minimumCoreWidth": 0.02005,
                     "maximumCoreWidth": null,
                     "catalogueCoreWidths": [
-                        0.0196,
                         0.0201,
                         0.0244,
+                        0.025,
                         0.02505,
                         0.0285,
                         0.02855,
                         0.0298,
+                        0.03,
                         0.0321,
                         0.0342,
                         0.0345,
@@ -87,28 +107,28 @@
                         0.0545,
                         0.0598
                     ],
-                    "footprints": 53,
+                    "footprints": 85,
                     "pitch": 0.00508,
                     "source": "catalogue mode"
                 }
             ],
             "edgeMargin": {
-                "footprints": 74,
+                "footprints": 121,
                 "minimum": -0.00069,
-                "median": 0.001981,
+                "median": 0.0022,
                 "maximum": 0.00855
             },
             "verticalRowClearance": {
-                "footprints": 29,
-                "minimum": 0.0015,
-                "median": 0.0047,
+                "footprints": 48,
+                "minimum": 0.00103,
+                "median": 0.005023,
                 "maximum": 0.01125
             },
             "horizontalRowClearance": {
-                "footprints": 45,
+                "footprints": 73,
                 "minimum": 0.00025,
-                "median": 0.0014,
-                "maximum": 0.004
+                "median": 0.00128,
+                "maximum": 0.00426
             }
         },
         "PQ": {
@@ -118,19 +138,9 @@
             "pitchBands": [
                 {
                     "minimumCoreWidth": 0.0,
-                    "maximumCoreWidth": 0.02055,
+                    "maximumCoreWidth": 0.01845,
                     "catalogueCoreWidths": [
-                        0.0205
-                    ],
-                    "footprints": 6,
-                    "pitch": 0.00254,
-                    "source": "catalogue mode"
-                },
-                {
-                    "minimumCoreWidth": 0.02055,
-                    "maximumCoreWidth": 0.02355,
-                    "catalogueCoreWidths": [
-                        0.0206
+                        0.0164
                     ],
                     "footprints": 1,
                     "pitch": 0.00254,
@@ -138,12 +148,13 @@
                     "source": "standard grid: fewer than 2 distinct catalogue footprints in this band, so the IEC 62317 2.54 mm grid pitch is used, not a catalogue fit"
                 },
                 {
-                    "minimumCoreWidth": 0.02355,
+                    "minimumCoreWidth": 0.01845,
                     "maximumCoreWidth": 0.02925,
                     "catalogueCoreWidths": [
+                        0.0205,
                         0.0265
                     ],
-                    "footprints": 2,
+                    "footprints": 9,
                     "pitch": 0.00381,
                     "source": "catalogue mode"
                 },
@@ -155,22 +166,22 @@
                         0.0351,
                         0.0405
                     ],
-                    "footprints": 7,
+                    "footprints": 8,
                     "pitch": 0.00508,
                     "source": "catalogue mode"
                 }
             ],
             "edgeMargin": {
-                "footprints": 16,
-                "minimum": -0.00494,
-                "median": 0.00203,
-                "maximum": 0.00771
+                "footprints": 18,
+                "minimum": -0.00704,
+                "median": 0.00182,
+                "maximum": 0.00247
             },
             "verticalRowClearance": {
-                "footprints": 16,
-                "minimum": 0.0031,
+                "footprints": 18,
+                "minimum": 0.00316,
                 "median": 0.00372,
-                "maximum": 0.01223
+                "maximum": 0.01218
             },
             "horizontalRowClearance": null
         },
@@ -186,22 +197,22 @@
                         0.01445,
                         0.0176
                     ],
-                    "footprints": 2,
+                    "footprints": 3,
                     "pitch": 0.00381,
                     "source": "catalogue mode"
                 }
             ],
             "edgeMargin": {
-                "footprints": 2,
-                "minimum": 0.00115,
-                "median": 0.003287,
+                "footprints": 3,
+                "minimum": 0.00245,
+                "median": 0.00245,
                 "maximum": 0.005425
             },
             "verticalRowClearance": {
-                "footprints": 2,
+                "footprints": 3,
                 "minimum": 0.0002,
-                "median": 0.000763,
-                "maximum": 0.001325
+                "median": 0.001295,
+                "maximum": 0.001295
             },
             "horizontalRowClearance": null
         },
@@ -250,15 +261,15 @@
         }
     },
     "pinDiameter": {
-        "footprints": 9,
-        "minimum": 0.00071,
-        "median": 0.00091,
-        "maximum": 0.001
+        "footprints": 103,
+        "minimum": 0.00066,
+        "median": 0.00088,
+        "maximum": 0.0011
     },
     "pinLength": {
-        "footprints": 9,
-        "minimum": 0.0044,
-        "median": 0.00635,
+        "footprints": 103,
+        "minimum": 0.0035,
+        "median": 0.0045,
         "maximum": 0.00737
     },
     "railStandoff": {
