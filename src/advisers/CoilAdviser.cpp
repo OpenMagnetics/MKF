@@ -1413,7 +1413,9 @@ namespace OpenMagnetics {
         }
     }
 
-    std::vector<Mas> CoilAdviser::get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference){
+    std::vector<Mas> CoilAdviser::get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference,
+                                                               std::optional<std::vector<Section>> sectionsForWires){
+        const Mas masAsGiven = mas;
         bool filterMode = bool(mas.get_mutable_inputs().get_design_requirements().get_minimum_impedance());
         // The declared role: the topology or the subApplication.
         const auto declaredRole = declared_magnetic_role(mas.get_inputs());
@@ -1451,10 +1453,30 @@ namespace OpenMagnetics {
             return {};
         }
 
-        auto sections = get_advised_sections(mas, pattern, repetitions, needsMargin);
+        auto sections = sectionsForWires ? sectionsForWires.value() : get_advised_sections(mas, pattern, repetitions, needsMargin);
         if (sections.size() == 0) {
             return {};
         }
+        // ABT #3612: the sections above are built before any wire is known, with the simplest insulation between them.
+        // The wind lays the insulation its wires need, which can be more (four tapes where one was assumed, between a
+        // bare litz and an enamelled wire), and wires that fill the assumed sections then do not fit. At the first
+        // wire combination that does not fit, the sections that combination's own insulation leaves are built; when
+        // they are narrower, the walk is run again on them (once) if it returns fewer coils than asked.
+        std::optional<std::vector<Section>> narrowedSections;
+        // A few misfitting combinations whose sections can be laid are measured, the first walked (the best scored); none in
+        // the second pass.
+        const size_t kNarrowedSectionsTries = sectionsForWires ? 0 : 3;
+        size_t narrowedSectionsTries = 0;
+        // The room the sections leave the copper: insulation and margin both take from it.
+        auto conduction_area_of = [](const std::vector<Section>& sectionsToMeasure) {
+            double area = 0;
+            for (const auto& section : sectionsToMeasure) {
+                if (section.get_type() == ElectricalType::CONDUCTION) {
+                    area += section.get_dimensions()[0] * section.get_dimensions()[1];
+                }
+            }
+            return area;
+        };
         coil.set_sections_description(sections);
 
         for (auto section : sections) {
@@ -2035,6 +2057,29 @@ namespace OpenMagnetics {
             }
             else {
                 consecutiveFailures++;
+                if (packable && !narrowedSections && narrowedSectionsTries < kNarrowedSectionsTries) {
+                    // The sections this combination's own insulation leaves: built as the wind builds them for these
+                    // wires, on the shares the sections were advised with. A combination whose insulation leaves no
+                    // section at all (its margin fills the window) is not counted.
+                    auto coilOfTheseWires = mas.get_magnetic().get_coil();
+                    coilOfTheseWires.set_turns_description(std::nullopt);
+                    coilOfTheseWires.set_layers_description(std::nullopt);
+                    coilOfTheseWires.set_sections_description(std::nullopt);
+                    coilOfTheseWires.set_groups_description(std::nullopt);
+                    coilOfTheseWires.reset_insulation();
+                    coilOfTheseWires.set_strict(false);
+                    coilOfTheseWires.calculate_insulation();
+                    const bool laidSections = coilOfTheseWires.wind_by_sections(sectionProportions, pattern, repetitions);
+                    if (laidSections && coilOfTheseWires.get_sections_description()) {
+                        narrowedSectionsTries++;
+                        coilOfTheseWires.delimit_and_compact();
+                        auto sectionsOfTheseWires = coilOfTheseWires.get_sections_description().value();
+                        if (sectionsOfTheseWires.size() == sections.size() &&
+                            conduction_area_of(sectionsOfTheseWires) < conduction_area_of(sections) * (1 - 1e-9)) {
+                            narrowedSections = sectionsOfTheseWires;
+                        }
+                    }
+                }
                 // ABT #415: keep the failing constraint of the CLOSEST losing candidate — the one
                 // whose worst over-subscription is smallest — so an empty result can name what
                 // defeated the best attempt instead of "Managed to wind 0 coils".
@@ -2178,11 +2223,28 @@ namespace OpenMagnetics {
         // returned, walking the ranking until enough pass, so each candidate costs one real wind
         // only when it would otherwise be returned. With the setting off the returned coils are the
         // first maximumNumberResults, as before.
+        auto with_narrowed_sections = [&](std::vector<Mas> found) {
+            if (!narrowedSections || found.size() >= maximumNumberResults) {
+                return found;
+            }
+            logEntry("Advising the wires again on the sections the first misfitting wires' insulation leaves", "CoilAdviser", 2);
+            auto more = get_advised_coil_for_pattern(wires, masAsGiven, pattern, repetitions, solidInsulationRequirementsForWires,
+                                                     maximumNumberResults - found.size(), reference, narrowedSections);
+            // Numbered on from this walk's own coils, so no two coils of the pattern share a reference.
+            size_t nextIndex = wiresIndex;
+            for (auto& coil : more) {
+                auto info = coil.get_mutable_magnetic().get_manufacturer_info().value();
+                info.set_reference(reference + std::to_string(nextIndex++));
+                coil.get_mutable_magnetic().set_manufacturer_info(info);
+                found.push_back(std::move(coil));
+            }
+            return found;
+        };
         if (!planLeadsOnlyForReturnedCoils) {
             rank_pool(masesWithCoil);
             masesWithCoil = select_real_windable(std::move(masesWithCoil), maximumNumberResults);
             logEntry("Managed to wind " + std::to_string(masesWithCoil.size()) + " coils", "CoilAdviser", 3);
-            return masesWithCoil;
+            return with_narrowed_sections(std::move(masesWithCoil));
         }
         // The last pool, not full when the wire walk ended.
         if (!masesWithCoil.empty()) {
@@ -2204,7 +2266,7 @@ namespace OpenMagnetics {
         }
         logEntry("Managed to wind " + std::to_string(acceptedCoils.size()) + " coils", "CoilAdviser", 3);
 
-        return acceptedCoils;
+        return with_narrowed_sections(std::move(acceptedCoils));
     }
 
     std::vector<std::pair<Mas, double>> CoilAdviser::reject_coils_above_temperature_limit(std::vector<std::pair<Mas, double>> scoredMases) {

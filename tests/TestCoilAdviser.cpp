@@ -3841,13 +3841,23 @@ TEST_CASE("Test_CoilAdviser_Web_Flyback_97_Advise_All_Coil_Stays_In_Its_Window",
         CHECK_THROWS_WITH(simulate_like_the_web_builder(inputs, magnetic), Catch::Matchers::ContainsSubstring("the coil does not fit in its window"));
     }
 
-    // The adviser's own coil fits (2 Secondary layers, 4.237 mm of the 4.25 mm window).
+    // The adviser's own coil fits.
     auto mas = load_web_advise_all("flyback_97_calculate_advised_coil.json");
     CoilAdviser coilAdviser;
     auto masMagneticsWithCoil = coilAdviser.get_advised_coil(mas, 1);
     INFO(coilAdviser.get_last_no_results_reason().value_or("returned results"));
     REQUIRE(masMagneticsWithCoil.size() == 1);
-    auto advisedCoil = masMagneticsWithCoil[0].get_magnetic().get_coil();
+    auto newlyAdvisedCoil = masMagneticsWithCoil[0].get_magnetic().get_coil();
+    CHECK(OpenMagneticsTesting::turns_outside_winding_window(newlyAdvisedCoil).empty());
+
+    // The coil the adviser gave for this design until it ranked wires by losses (ABT #3612), which the re-wind below was
+    // written for: 2 Secondary layers of Litz 180x0.05 x2, 4.237 mm of the 4.25 mm window. The coil advised since then has
+    // 3 layers of another litz (Alf, 2026-12-18).
+    auto formerPath = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "web_adviser_flows/flyback_97_advised_coil_49_51.json");
+    std::ifstream formerFile(formerPath);
+    REQUIRE(formerFile.good());
+    OpenMagnetics::Mas formerlyAdvised(json::parse(formerFile));
+    auto advisedCoil = formerlyAdvised.get_magnetic().get_coil();
     CHECK(OpenMagneticsTesting::turns_outside_winding_window(advisedCoil).empty());
 
     // The builder then re-winds it as WebLibMKF wind_impl does: a fresh coil from the bobbin and the
@@ -3889,12 +3899,12 @@ TEST_CASE("Test_CoilAdviser_Web_Flyback_97_Advise_All_Coil_Stays_In_Its_Window",
     CHECK(coil.get_layers_by_winding_index(1).size() == 2);
 
     // The builder simulates the re-wound coil from its stored form.
-    auto magnetic = masMagneticsWithCoil[0].get_magnetic();
+    auto magnetic = formerlyAdvised.get_magnetic();
     magnetic.set_coil(coil);
     json stored;
     to_json(stored, magnetic);
     OpenMagnetics::Magnetic reloaded(stored);
-    CHECK_NOTHROW(simulate_like_the_web_builder(masMagneticsWithCoil[0].get_inputs(), reloaded));
+    CHECK_NOTHROW(simulate_like_the_web_builder(formerlyAdvised.get_inputs(), reloaded));
     settings.reset();
 }
 

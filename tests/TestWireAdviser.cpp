@@ -565,12 +565,14 @@ namespace {
     }
 
     // Among wires within 10 % of the lowest estimated loss the one with the fewest strands goes first (ABT #3612, Alf 2026-12-13).
+    // 42 turns at 2 A and 613 kHz: about 2000 wires stay within the current density limit, 14 of them within 10 % of the
+    // lowest loss. (At 50 A and 4.6 MHz only 6 wires stay within it, too few to rank.)
     TEST_CASE("Test_WireAdviser_Fewest_Strands_Among_Wires_With_Equal_Losses", "[adviser][wire-adviser][abt-3612]" "[smoke-test]") {
         settings.reset();
         clear_databases();
-        numberTurns = 5;
-        currentRms = 50;
-        currentEffectiveFrequency = 4613456;
+        numberTurns = 42;
+        currentRms = 2;
+        currentEffectiveFrequency = 613456;
         setup();
         auto advised = WireAdviser().get_advised_wire(coilFunctionalDescription, section, current, temperature, numberSections, 1000000);
         REQUIRE(advised.size() > 10);
@@ -607,12 +609,17 @@ namespace {
                                                                  current,
                                                                  temperature,
                                                                  numberSections,
-                                                                 maximumNumberResults);
+                                                                 1000000);
         REQUIRE(masMagneticsWithCoil.size() > 0);
-        if (masMagneticsWithCoil.size() > 0) {
-            auto masMagneticWithCoil = masMagneticsWithCoil[0].first;
-
-            check_loses_no_more_than(masMagneticWithCoil, "Rectangular 4.75x0.80 - Grade 1", 1);
+        // The coil adviser refuses any coil whose wire carries more than the effective current density limit, so no wire over
+        // it is offered, a rectangular one included (ABT #3612, Alf 2026-12-17). At 50 A and 1.6 MHz that leaves thick-strand
+        // litz only: Rectangular 4.75x0.80, the choice before, is over the limit.
+        const double maximumEffectiveCurrentDensity = Defaults().maximumEffectiveCurrentDensity;
+        for (const auto& [winding, scoring] : masMagneticsWithCoil) {
+            auto wire = OpenMagnetics::Coil::resolve_wire(winding);
+            const double effectiveCurrentDensity = wire.calculate_effective_current_density(current, temperature) / winding.get_number_parallels();
+            INFO(wire.get_name().value_or("unnamed wire") << " x" << winding.get_number_parallels() << ": " << effectiveCurrentDensity << " A/m2");
+            CHECK(effectiveCurrentDensity <= maximumEffectiveCurrentDensity);
         }
     }
 

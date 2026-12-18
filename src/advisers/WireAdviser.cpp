@@ -985,12 +985,10 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
         else {
             numberParallelsNeeded = Wire::calculate_number_parallels_needed(current, temperature, wire, _maximumEffectiveCurrentDensity);
             if (numberParallelsNeeded > _maximumNumberParallels) {
-                if (is_polar(section)) {
-                    return;
-                }
-                // Its losses rank it, as they do a rectangular wire, which never had this cut: a skin-limited solid wire
-                // exceeds the density just as a fine litz does, and loses more (ABT #3612).
-                numberParallelsNeeded = _maximumNumberParallels;
+                // Over the current density at the most parallels allowed: the coil adviser refuses every coil wound
+                // with it (EFFECTIVE_CURRENT_DENSITY is strict), so it is not offered (ABT #3612: offered capped at the
+                // maximum, such wires took the coil adviser's places and it returned 1 coil of 6 on the web flyback).
+                return;
             }
         }
 
@@ -1006,10 +1004,16 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
             return;
         }
         const bool needsLead = adviseLeads && wire.get_type() == WireType::FOIL;
+        const double effectiveCurrentDensity = wire.calculate_effective_current_density(current, temperature);
         winding.set_wire(std::move(wire));
         // A foil candidate keeps its lead only in its own copy: the caller's winding is reused for
         // every catalogue wire.
         auto push_candidate = [&](int64_t numberParallels) {
+            // The coil adviser's EFFECTIVE_CURRENT_DENSITY filter refuses any wire type over the limit, a rectangular
+            // one included, so none is offered here (ABT #3612).
+            if (effectiveCurrentDensity / _maximumEffectiveCurrentDensity > numberParallels) {
+                return;
+            }
             Winding candidate = winding;
             candidate.set_number_parallels(numberParallels);
             if (needsLead) {

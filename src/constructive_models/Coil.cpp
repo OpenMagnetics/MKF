@@ -20629,7 +20629,8 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
                                                                    std::vector<double> remainingParallelsProportion, WindingStyle windByConsecutiveTurns,
                                                                    std::vector<double> totalParallelsProportion, double slotRelativeProportion=1,
                                                                    std::optional<double> slotAbsolutePhysicalTurns = std::nullopt,
-                                                                   const std::vector<size_t>& wireGroups = {}) {
+                                                                   const std::vector<size_t>& wireGroups = {},
+                                                                   bool sharesOpenWithACrossingStation = false) {
     if (turnsPerParallel.size() != numberParallels) {
         throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
             "Turns are given for " + std::to_string(turnsPerParallel.size()) + " parallels of a winding with " +
@@ -20715,10 +20716,25 @@ std::pair<uint64_t, std::vector<double>> get_parallels_proportions(size_t slotIn
             placePerParallel = deal_turns_to_band(remainingPerParallel, wireGroups, std::min(turnsToPlace, left));
             placed = std::accumulate(placePerParallel.begin(), placePerParallel.end(), uint64_t(0));
         }
+        // Under real winding every share a parallel has in a layer opens with its crossing station (ABT #685). A
+        // round-robin that always starts at parallel 0 gave parallel 0 the odd slot of every layer, so it ran out first
+        // and its last layer held its station alone, a turn that does not exist (ABT #3612: 13 turns x 4 parallels of
+        // Round 0.3 on PQ 27/15, parallel 0 laid 4,4,4,4,2,1 of its 19 slots). There the slots go to the parallels with
+        // the most left first, so they stay level.
+        std::vector<size_t> order(numberParallels);
+        std::iota(order.begin(), order.end(), 0);
+        if (sharesOpenWithACrossingStation) {
+            std::stable_sort(order.begin(), order.end(), [&](size_t left, size_t right) {
+                return remainingPerParallel[left] - placePerParallel[left] > remainingPerParallel[right] - placePerParallel[right];
+            });
+        }
         bool progress = true;
         while (placed < turnsToPlace && progress) {
             progress = false;
-            for (size_t parallelIndex = 0; parallelIndex < numberParallels && placed < turnsToPlace; ++parallelIndex) {
+            for (size_t parallelIndex : order) {
+                if (placed >= turnsToPlace) {
+                    break;
+                }
                 if (placePerParallel[parallelIndex] < remainingPerParallel[parallelIndex]) {
                     placePerParallel[parallelIndex]++;
                     placed++;
@@ -28816,10 +28832,12 @@ bool Coil::wind_by_rectangular_layers() {
             for (size_t layerIndex = 0; layerIndex < numberLayers; ++layerIndex) {
                 Layer layer;
 
+                const bool sharesOpenWithACrossingStation = windingIndex < _realWindingStationsPerWinding.size() &&
+                                                            _realWindingStationsPerWinding[windingIndex] > 0;
                 auto parallelsProportions = realWindingBlocking
                     ? get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
                                                 remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection,
-                                                1.0, double(realPerLayerTurns[layerIndex]), get_wire_groups(windingIndex))
+                                                1.0, double(realPerLayerTurns[layerIndex]), get_wire_groups(windingIndex), sharesOpenWithACrossingStation)
                     : get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
                                                 remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection, 1.0, std::nullopt, get_wire_groups(windingIndex));
 
@@ -28846,7 +28864,7 @@ bool Coil::wind_by_rectangular_layers() {
                         const uint64_t evenShare = (remainingPhysicalTurnsInSection + remainingLayers - 1) / remainingLayers;
                         parallelsProportions = get_parallels_proportions(layerIndex, numberLayers, get_number_turns_per_parallel(windingIndex), get_number_parallels(windingIndex),
                                                                          remainingParallelsProportionInSection, windByConsecutiveTurns, totalParallelsProportionInSection,
-                                                                         1.0, double(evenShare), get_wire_groups(windingIndex));
+                                                                         1.0, double(evenShare), get_wire_groups(windingIndex), sharesOpenWithACrossingStation);
                     }
                 }
 
