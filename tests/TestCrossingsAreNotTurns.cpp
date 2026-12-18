@@ -1,7 +1,9 @@
 // ABT #3574: with real winding geometry a layer of n turns is drawn as its n + 1 crossings of the winding-window plane. The
 // field, the losses and the capacitances are those of n turns, averaged over the sections the turns climb through round the
 // column (Coil::section_at_azimuth).
+#include <fstream>
 #include <map>
+#include <optional>
 #include <functional>
 #include <numeric>
 #include "physical_models/LeakageInductance.h"
@@ -252,4 +254,42 @@ TEST_CASE("A field plot of a real winding draws its turns where its field is", "
     CHECK(withField == sectionAlone);
     // A drawing without a field still shows the real winding's crossings.
     CHECK(crossingsAlone.size() > sectionAlone.size());
+}
+
+// ABT #3671: a layer can hold a conductor's station and none of its turns. The design is a candidate of the Magnetic Adviser on
+// the flyback inputs of ABT #3536, as the real winder laid it out: Primary 42 x 3, Secondary 5 x 5 in two sections, the second
+// holding 2 turns of each parallel in 3 layers. Its third layer holds one station per parallel ("Secondary 0 parallel p turn 5")
+// and no turn: the wire climbs onto it and leaves through its lead. Taking the section threw, and the throw ended the adviser
+// run with no design.
+TEST_CASE("A station alone in its layer belongs to its conductor's neighbouring turn in the section", "[constructive-model][coil][real-winding][abt-3671]") {
+    RealWinding guard;
+    std::ifstream file(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3671_station_alone_in_its_layer_flyback_secondary_5x5.json"));
+    REQUIRE(file.good());
+    const json fixture = json::parse(file);
+    OpenMagnetics::Coil coil(fixture["coil"], false);
+    const auto crossings = coil.get_turns_description().value();
+
+    std::optional<OpenMagnetics::CoilAtAzimuth> section;
+    REQUIRE_NOTHROW(section.emplace(coil.section_at_azimuth(0.5)));
+
+    const auto turns = section->coil.get_turns_description().value();
+    const auto revolutions = std::count_if(crossings.begin(), crossings.end(), [](const Turn& crossing) { return crossing.get_length() > 0; });
+    CHECK(turns.size() == static_cast<size_t>(revolutions));
+    CHECK(revolutions == 42 * 3 + 5 * 5);
+    REQUIRE(section->turnPerOriginalTurn.size() == crossings.size());
+    size_t alone = 0;
+    for (int64_t parallel = 0; parallel < 5; ++parallel) {
+        const std::string prefix = "Secondary 0 parallel " + std::to_string(parallel) + " turn ";
+        for (size_t crossingIndex = 0; crossingIndex < crossings.size(); ++crossingIndex) {
+            if (crossings[crossingIndex].get_name() != prefix + "5") {
+                continue;
+            }
+            ++alone;
+            CHECK(crossings[crossingIndex].get_length() == 0);
+            const auto& revolution = turns.at(section->turnPerOriginalTurn[crossingIndex]);
+            CHECK(revolution.get_name() == prefix + "4_ending");
+            CHECK(revolution.get_parallel() == parallel);
+        }
+    }
+    CHECK(alone == 5);
 }

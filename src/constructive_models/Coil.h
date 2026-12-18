@@ -3411,7 +3411,8 @@ struct CoilAtAzimuth {
     Coil coil;
     // Per turn of `coil`, its index in the original coil.
     std::vector<size_t> originalTurn;
-    // Per turn of the original coil, its index in `coil`; an opening crossing gives the revolution that starts at it.
+    // Per turn of the original coil, its index in `coil`; an opening crossing gives the revolution that starts at it, and a
+    // station alone in its layer (no revolution of its conductor runs there) the conductor's neighbouring revolution.
     std::vector<size_t> turnPerOriginalTurn;
 };
 

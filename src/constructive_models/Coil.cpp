@@ -23640,6 +23640,32 @@ CoilAtAzimuth Coil::section_at_azimuth(double fraction) const {
         originalTurn.push_back(crossingIndex);
         turns.push_back(std::move(turn));
     }
+    // A layer can hold a conductor's station and none of its turns: its parallels were dealt fewer turns than the
+    // layer has room for, so the wire climbs onto the layer and leaves it at that same station, through its lead
+    // (ABT #3671: a 5-turn, 5-parallel secondary whose second section holds 2 turns in 3 layers). No revolution runs
+    // in that layer, so the section has no conductor there; the station belongs to the conductor's neighbouring
+    // revolution, the one ending at its previous crossing, or, at the start of its wire, the one starting after it.
+    std::map<std::pair<std::string, int64_t>, std::vector<size_t>> crossingsPerConductor;
+    for (size_t crossingIndex = 0; crossingIndex < crossings.size(); ++crossingIndex) {
+        crossingsPerConductor[{crossings[crossingIndex].get_winding(), crossings[crossingIndex].get_parallel()}].push_back(crossingIndex);
+    }
+    for (const auto& [conductor, indexes] : crossingsPerConductor) {
+        for (size_t position = 0; position < indexes.size(); ++position) {
+            if (turnPerOriginalTurn[indexes[position]]) {
+                continue;
+            }
+            std::optional<size_t> neighbour;
+            for (size_t previous = position; previous-- > 0 && !neighbour;) {
+                neighbour = turnPerOriginalTurn[indexes[previous]];
+            }
+            for (size_t next = position + 1; next < indexes.size() && !neighbour; ++next) {
+                if (crossings[indexes[next]].get_length() > 0) {
+                    neighbour = turnPerOriginalTurn[indexes[next]];
+                }
+            }
+            turnPerOriginalTurn[indexes[position]] = neighbour;
+        }
+    }
     CoilAtAzimuth section{*this, std::move(originalTurn), {}};
     section.turnPerOriginalTurn.reserve(crossings.size());
     for (size_t crossingIndex = 0; crossingIndex < crossings.size(); ++crossingIndex) {
