@@ -4746,3 +4746,58 @@ TEST_CASE("Stray capacitance of turns that store no cross-sectional shape takes 
     }
     CHECK(reportedCode == OpenMagnetics::ErrorCode::MISSING_DATA);
 }
+
+TEST_CASE("ABT3670_Bore_Clearance_Is_Air_In_The_Column_Face", "[physical-model][stray-capacitance][abt3670]") {
+    // A catalogue former's bore (d3) clears the core column: Bobbin EP 13 has d3 4.6-4.8 mm on a 4.35 mm leg. That
+    // radial gap is AIR in series with the plastic wall. Same winding, same window, same bore, two formers: the real
+    // one (air between bore and leg) and the same one with its wall thickened inwards to fill that gap with plastic.
+    // Plastic (eps_r > 1) in place of air raises the winding-to-core term; with the air left out (the old model) the
+    // thicker wall read as a LONGER gap and the order flipped.
+    settings.reset();
+    auto core = OpenMagneticsTesting::get_quick_core("EP 13", json::parse("[]"), 1, "3F46");
+    std::vector<OpenMagnetics::Wire> wires = {OpenMagnetics::find_wire_by_name("Round 0.2 - Grade 1")};
+    const double columnHalfWidth = core.get_processed_description()->get_columns()[0].get_width() / 2;
+
+    auto windingToCore = [&](double extraWall) {
+        auto coil = OpenMagneticsTesting::get_quick_coil({35}, {1}, "EP 13", 1,
+                                                         MAS::WindingOrientation::OVERLAPPING,
+                                                         MAS::WindingOrientation::OVERLAPPING,
+                                                         MAS::CoilAlignment::CENTERED,
+                                                         MAS::CoilAlignment::CENTERED,
+                                                         wires);
+        auto bobbin = OpenMagnetics::find_bobbin_by_name("Bobbin EP 13");
+        json bobbinJson;
+        to_json(bobbinJson, static_cast<MAS::Bobbin>(bobbin));
+        coil.set_bobbin_from_json(bobbinJson);
+        auto resolved = coil.resolve_bobbin();
+        REQUIRE(resolved.get_processed_description());
+        auto processed = resolved.get_processed_description().value();
+        REQUIRE(processed.get_column_width());
+        const double clearance = processed.get_column_width().value() - processed.get_column_thickness() - columnHalfWidth;
+        json resolvedJson;
+        to_json(resolvedJson, static_cast<MAS::Bobbin>(resolved));
+        resolvedJson["processedDescription"]["columnThickness"] = processed.get_column_thickness() + extraWall * clearance;
+        coil.set_bobbin_from_json(resolvedJson);
+        coil.wind();
+        REQUIRE(coil.get_turns_description());
+        return std::pair{OpenMagnetics::StrayCapacitance::calculate_winding_to_core_capacitance(coil, core, "winding 0"), clearance};
+    };
+
+    const auto [withAir, clearance] = windingToCore(0.0);
+    const auto [withPlastic, unused] = windingToCore(1.0);
+    UNSCOPED_INFO("bore clearance " << clearance << " m; winding-to-core with air " << withAir << " F, with plastic " << withPlastic << " F");
+    REQUIRE(clearance > 0.1e-3);   // the premise: this catalogue former clears its leg
+    REQUIRE(std::isfinite(withAir));
+    REQUIRE(withPlastic > withAir);
+
+    // A wall that reaches inside the leg is bad bobbin data, refused by its code, not clamped to zero clearance.
+    OpenMagnetics::ErrorCode reportedCode = OpenMagnetics::ErrorCode::INVALID_INPUT;
+    try {
+        windingToCore(3.0);
+    }
+    catch (const OpenMagnetics::InvalidInputException& exception) {
+        reportedCode = exception.code();
+        UNSCOPED_INFO(exception.what());
+    }
+    CHECK(reportedCode == OpenMagnetics::ErrorCode::INVALID_BOBBIN_DATA);
+}

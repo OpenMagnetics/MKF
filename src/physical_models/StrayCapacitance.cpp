@@ -3457,6 +3457,26 @@ static std::vector<TurnToCoreFace> turn_to_core_air_gaps(Coil& coil, const Core&
     // the air is whatever the turn stands off the window edge by. Their sum is the gap the old
     // code returned; only the split is new.
     double columnThickness = processed.get_column_thickness();
+    // ABT #3670: the radial AIR between the bobbin's bore and the core column. column_thickness is the plastic wall,
+    // and a catalogue former's bore (d3) clears its leg (MAS catalogue median 0.25 mm on round legs). That air is in
+    // series with the wall and the turn's own stand-off, so it joins the column face's air gap; leaving it out made
+    // the turn-to-core term about 2x high on single-layer bobbin designs against 3D FEM. A bore inside the leg is
+    // refused, not clamped.
+    double boreClearance = 0;
+    {
+        const auto coreColumns = core.get_processed_description()->get_columns();
+        if (coreColumns.empty()) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "The core has no columns for the turns to face");
+        }
+        boreClearance = windowInnerEdge - columnThickness - coreColumns[0].get_width() / 2;
+        if (boreClearance < -1e-9 * std::max(1e-3, coreColumns[0].get_width())) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "The bobbin's winding window starts " + std::to_string(windowInnerEdge) + " m from the axis with a " +
+                std::to_string(columnThickness) + " m wall, inside the core column's half-width " +
+                std::to_string(coreColumns[0].get_width() / 2) + " m");
+        }
+        boreClearance = std::max(0.0, boreClearance);   // rounding only: anything below it threw above
+    }
     std::vector<TurnToCoreFace> faces;
 
     // Neighbour screening, as in the ROUND branch's rowPitches: the turn-to-core element of a turn
@@ -3568,7 +3588,7 @@ static std::vector<TurnToCoreFace> turn_to_core_air_gaps(Coil& coil, const Core&
     };
     if (!screenedRadially) {
         auto [above, below] = rectangularRowPitches(true);
-        faces.push_back(placed({std::max(0.0, turnInsulationSurface - windowInnerEdge), columnThickness, 1.0, above, below}, Surface::COLUMN, turnHalfWidth));
+        faces.push_back(placed({std::max(0.0, turnInsulationSurface - windowInnerEdge) + boreClearance, columnThickness, 1.0, above, below}, Surface::COLUMN, turnHalfWidth));
     }
 
     // ABT #948, third correction: a turn faces the core on more than one side. A winding WINDOW
