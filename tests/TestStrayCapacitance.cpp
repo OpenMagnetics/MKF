@@ -44,9 +44,12 @@ TEST_CASE("Calculate capacitance among two windings each with 1 turn and 1 paral
     // The pair static capacitance is 2*eps0*lt*Y1 (Albach eq. 3.14), checked against the exact
     // two-cylinder solution in the [albach] tests.
     // The previous pins here were already 20-37% off the previous output (inside the 40% tolerance); re-pinned to the actual output.
+    // Re-pinned 2026-12-19 (ABT #3675), 5.7856 -> 2.7839 pF: the energy is now reduced against the terminal voltages
+    // (V1 + V2 between the windings) instead of the extreme turn centres, which for two single turns sat at V/2 each
+    // (the centre of a 1-turn winding), so the reducing voltage doubled. Still characterisation, no measured provenance.
     std::map<std::string, std::map<std::string, double>> expectedValues = {
-        {"Primary", {{"Primary", 5.7856e-12}, {"Secondary", -5.7856e-12}}},
-        {"Secondary", {{"Primary", -5.7856e-12}, {"Secondary", 5.7856e-12}}},
+        {"Primary", {{"Primary", 2.7839e-12}, {"Secondary", -2.7839e-12}}},
+        {"Secondary", {{"Primary", -2.7839e-12}, {"Secondary", 2.7839e-12}}},
     };
 
     auto maxwellCapacitanceMatrix = strayCapacitance.calculate_capacitance(coil).get_maxwell_capacitance_matrix().value();
@@ -3091,11 +3094,15 @@ TEST_CASE("A bonded core turns C0/12 into C0/3 on a linear potential ramp", "[ph
     REQUIRE(coil.get_turns_description().value().size() == size_t(numberTurns));
 
     const double windingVoltage = 10.0;
-    auto voltagesPerTurn = StrayCapacitance::calculate_voltages_per_turn(coil, {{"Primary", windingVoltage}}).get_voltage_per_turn().value();
+    auto voltagesOutput = StrayCapacitance::calculate_voltages_per_turn(coil, {{"Primary", windingVoltage}});
+    auto voltagesPerTurn = voltagesOutput.get_voltage_per_turn().value();
     // The ramp really is linear and spans the whole winding voltage, which is what the
     // closed forms assume; without this the C0/12 and C0/3 below would be checking nothing.
-    CHECK(voltagesPerTurn.front() == Catch::Approx(windingVoltage));
-    CHECK(voltagesPerTurn.back() == Catch::Approx(0.0).margin(1e-12));
+    // ABT #3675: the span is read at the winding's TERMINALS, the start of its first turn and the end of its last; the
+    // turn centres the energies use sit half a turn inside them ((N-k-1/2)/N), so they no longer reach V and 0.
+    CHECK(windingVoltage * voltagesOutput.get_voltage_divider_start_per_turn().value().front() == Catch::Approx(windingVoltage));
+    CHECK(windingVoltage * voltagesOutput.get_voltage_divider_end_per_turn().value().back() == Catch::Approx(0.0).margin(1e-12));
+    CHECK(voltagesPerTurn.front() == Catch::Approx(windingVoltage * (1 - 0.5 / numberTurns)));
 
     double C0 = StrayCapacitance::calculate_winding_to_core_capacitance(coil, core, "Primary");
     REQUIRE(C0 > 0);
@@ -4800,4 +4807,47 @@ TEST_CASE("ABT3670_Bore_Clearance_Is_Air_In_The_Column_Face", "[physical-model][
         UNSCOPED_INFO(exception.what());
     }
     CHECK(reportedCode == OpenMagnetics::ErrorCode::INVALID_BOBBIN_DATA);
+}
+
+TEST_CASE("ABT3675_Turn_Centre_Potential_Is_The_Mean_Along_The_Wire", "[physical-model][stray-capacitance][abt3675]") {
+    // The potential falls linearly along the wire: turn k of N runs from (N-k)/N to (N-k-1)/N of the winding voltage, so its
+    // centre is (N-k-1/2)/N, the mean of its own start and end dividers -- not (N-1-k)/(N-1), which put the first and last
+    // turns' centres at the terminals and stretched every self-capacitance by (N/(N-1))^2.
+    settings.reset();
+    std::vector<OpenMagnetics::Wire> wires = {OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1")};
+    auto coil = OpenMagneticsTesting::get_quick_coil({4}, {1}, "ETD 34/17/11", 1,
+                                                     MAS::WindingOrientation::OVERLAPPING, MAS::WindingOrientation::OVERLAPPING,
+                                                     MAS::CoilAlignment::CENTERED, MAS::CoilAlignment::CENTERED, wires);
+    REQUIRE(coil.get_turns_description());
+    REQUIRE_FALSE(coil.has_opening_crossings());
+    auto output = StrayCapacitance::calculate_voltages_per_turn(coil, std::map<std::string, double>{{"winding 0", 8.0}});
+    const auto centre = output.get_voltage_per_turn().value();
+    const auto start = output.get_voltage_divider_start_per_turn().value();
+    const auto end = output.get_voltage_divider_end_per_turn().value();
+    REQUIRE(centre.size() == 4);
+    for (size_t k = 0; k < 4; ++k) {
+        CHECK_THAT(centre[k], WithinRel(8.0 * (4.0 - k - 0.5) / 4.0, 1e-12));
+        CHECK_THAT(centre[k], WithinRel(8.0 * (start[k] + end[k]) / 2, 1e-12));
+    }
+}
+
+TEST_CASE("ABT3675_ABT2741_Single_Turn_Winding_Keeps_Its_Core_Energy", "[physical-model][stray-capacitance][abt3675][abt2741]") {
+    // A winding with no turn adjacent to another of its own turns (here a single turn) has no turn-to-turn chain, but its
+    // potential still falls by the whole winding voltage V along that turn, against a core floating at its mean. The energy
+    // is 1/2 c V^2 / 12 (the mean square of a linear ramp about its mean), so its self-capacitance is exactly c/12, c the
+    // turn's turn-to-core capacitance. It used to be reported as 0.
+    settings.reset();
+    auto core = OpenMagneticsTesting::get_quick_core("ETD 34/17/11", json::parse("[]"), 1, "3C97");
+    std::vector<OpenMagnetics::Wire> wires = {OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1"), OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1")};
+    auto coil = OpenMagneticsTesting::get_quick_coil({10, 1}, {1, 1}, "ETD 34/17/11", 1,
+                                                     MAS::WindingOrientation::OVERLAPPING, MAS::WindingOrientation::OVERLAPPING,
+                                                     MAS::CoilAlignment::CENTERED, MAS::CoilAlignment::CENTERED, wires);
+    REQUIRE(coil.get_turns_description());
+    const std::string single = coil.get_functional_description()[1].get_name();
+    const double turnToCore = StrayCapacitance::calculate_winding_to_core_capacitance(coil, core, single);
+    REQUIRE(turnToCore > 0);
+    auto output = StrayCapacitance().calculate_capacitance(coil, std::optional<OpenMagnetics::Core>(core), std::nullopt);
+    const double self = output.get_capacitance_among_windings().value().at(single).at(single);
+    UNSCOPED_INFO("single-turn winding: turn-to-core " << turnToCore << " F, self " << self << " F");
+    CHECK_THAT(self, WithinRel(turnToCore / 12, 1e-9));
 }

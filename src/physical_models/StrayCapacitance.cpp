@@ -689,19 +689,22 @@ StrayCapacitanceOutput StrayCapacitance::calculate_voltages_per_turn(Coil coil, 
             continue;
         }
 
-        double voltageDividerCenterThisTurn;
+        // The potential is linear along the wire: turn k of N runs from (N-k)/N of the winding voltage at its start to
+        // (N-k-1)/N at its end, and its centre is the mean of the two, (N-k-1/2)/N. ABT #3675: the centre used to be
+        // (N-1-k)/(N-1), which put the first and last turns' centres AT the terminals; with the energy reduced by the
+        // terminal voltage that stretched every potential difference by N/(N-1) and every self-capacitance by
+        // (N/(N-1))^2 (toroid buck, N = 8: 1.31x) against a 3D FEM whose potential is linear along the real wire.
         double voltageDividerStartThisTurn;
         double voltageDividerEndThisTurn;
         if (numberTurnsPerWinding[turnWinding] > 1) {
-            voltageDividerCenterThisTurn = (double(numberTurnsPerWinding[turnWinding] - 1) - turnIndexPerWindingPerParallel[turnWinding][turnParallel]) / (numberTurnsPerWinding[turnWinding] - 1);
             voltageDividerStartThisTurn = (double(numberTurnsPerWinding[turnWinding]) - turnIndexPerWindingPerParallel[turnWinding][turnParallel]) / numberTurnsPerWinding[turnWinding];
             voltageDividerEndThisTurn = (double(numberTurnsPerWinding[turnWinding]) - turnIndexPerWindingPerParallel[turnWinding][turnParallel] - 1) / numberTurnsPerWinding[turnWinding];
         }
         else  {
-            voltageDividerCenterThisTurn = 0.5;
             voltageDividerStartThisTurn = 1;
             voltageDividerEndThisTurn = 0;
         }
+        const double voltageDividerCenterThisTurn = (voltageDividerStartThisTurn + voltageDividerEndThisTurn) / 2;
         voltageDividerStartPerTurn.push_back(voltageDividerStartThisTurn);
         voltageDividerEndPerTurn.push_back(voltageDividerEndThisTurn);
         double voltage = voltageRmsPerWinding[turnWinding] * voltageDividerCenterThisTurn;
@@ -4558,16 +4561,12 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
     auto turns = coil.get_turns_description().value();
 
     std::vector<double> portPotential(turns.size(), 0.0);
-    double maximumFirst = std::numeric_limits<double>::lowest();
-    double minimumSecond = std::numeric_limits<double>::max();
     for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
         if (turns[turnIndex].get_winding() == firstWindingName) {
             portPotential[turnIndex] = voltagesPerTurn[turnIndex];
-            maximumFirst = std::max(maximumFirst, portPotential[turnIndex]);
         }
         else if (turns[turnIndex].get_winding() == secondWindingName) {
             portPotential[turnIndex] = -voltagesPerTurn[turnIndex];
-            minimumSecond = std::min(minimumSecond, portPotential[turnIndex]);
         }
         else {
             throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
@@ -4575,7 +4574,9 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
                 "', which is not one of the coil's two windings");
         }
     }
-    const double portVoltage = maximumFirst - minimumSecond;
+    // ABT #3675: across the two START terminals (full voltage each, opposed), not the extreme turn centres, which no
+    // longer reach the terminals (calculate_voltages_per_turn).
+    const double portVoltage = voltageRmsPerWinding.at(firstWindingName) + voltageRmsPerWinding.at(secondWindingName);
     if (!(portVoltage > 0)) {
         throw InvalidInputException(ErrorCode::CALCULATION_INVALID_RESULT,
             "Differential-mode port voltage is not positive: the two windings carry no ramp");
@@ -4926,6 +4927,8 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
 
     auto strayCapacitanceOutput = StrayCapacitance::calculate_voltages_per_turn(coil, voltageRmsPerWinding);
     auto voltagesPerTurn = strayCapacitanceOutput.get_voltage_per_turn().value();
+    const auto voltageDividerStartPerTurn = strayCapacitanceOutput.get_voltage_divider_start_per_turn().value();
+    const auto voltageDividerEndPerTurn = strayCapacitanceOutput.get_voltage_divider_end_per_turn().value();
     // ABT #1167: nullopt = the core floats (charge-balanced node), which is what an absent
     // reference means and what every result before this ticket assumed. A value means the core
     // is bonded and HELD there, which both fixes the self term's core potential and diverts the
@@ -4953,10 +4956,6 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 continue;
             }
 
-            double minVoltageInFirstWinding = std::numeric_limits<double>::max();
-            double maxVoltageInFirstWinding = std::numeric_limits<double>::lowest();
-            double minVoltageInSecondWinding = std::numeric_limits<double>::max();
-            double maxVoltageInSecondWinding = std::numeric_limits<double>::lowest();
 
             // ABT #1166: the gap classification is pure geometry -- the gapping, the columns and
             // where the two windings sit relative to the gap plane -- so it is the same on every
@@ -4986,16 +4985,12 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 for (auto turnInFirstWinding : turnsInFirstWinding) {
 
                     auto firstTurnVoltage = voltagesPerTurn[turnInFirstWinding];
-                    minVoltageInFirstWinding = std::min(minVoltageInFirstWinding, firstTurnVoltage);
-                    maxVoltageInFirstWinding = std::max(maxVoltageInFirstWinding, firstTurnVoltage);
                     for (auto turnInSecondWinding : turnsInSecondWinding) {
 
                         auto secondTurnVoltage = voltagesPerTurn[turnInSecondWinding];
                         if (firstWindingName != secondWindingName) {
                             secondTurnVoltage = -secondTurnVoltage;
                         }
-                        minVoltageInSecondWinding = std::min(minVoltageInSecondWinding, secondTurnVoltage);
-                        maxVoltageInSecondWinding = std::max(maxVoltageInSecondWinding, secondTurnVoltage);
                         auto turnsKey = std::make_pair(turnInFirstWinding, turnInSecondWinding);
                         auto inverseTurnsKey = std::make_pair(turnInSecondWinding, turnInFirstWinding);
 
@@ -5037,6 +5032,18 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                     if (firstWindingName == secondWindingName) {
                         energyInBetweenTheseWindings += winding_to_core_self_energy_from_elements(
                             turnsFacingCore, turnCoreElements, firstWindingName, voltagesPerTurn, fixedCorePotential);
+                        // ABT #3675: along one turn the potential itself falls by V/N (start to end divider), so against
+                        // the core each turn also stores the energy of that spread about its centre, 1/2 c (V/N)^2 / 12
+                        // (the mean square of a linear ramp about its mean). Zero for a turn-to-turn pair, whose two
+                        // ramps run side by side at a constant difference.
+                        const double windingVoltage = voltageRmsPerWinding.at(firstWindingName);
+                        for (size_t turnIndex = 0; turnIndex < turnsFacingCore.size(); ++turnIndex) {
+                            if (turnsFacingCore[turnIndex].get_winding() != firstWindingName) {
+                                continue;
+                            }
+                            const double turnSpan = windingVoltage * (voltageDividerStartPerTurn[turnIndex] - voltageDividerEndPerTurn[turnIndex]);
+                            energyInBetweenTheseWindings += 0.5 * turnCoreElements[turnIndex] * turnSpan * turnSpan / 12;
+                        }
                     }
                     // ABT #1165: the turn -> core -> turn path between two DIFFERENT windings
                     // exists whether or not they have adjacent turns. It used to be computed
@@ -5064,16 +5071,18 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                     }
                 }
 
-                voltageDropBetweenWindings = maxVoltageInFirstWinding - minVoltageInSecondWinding + V3;
+                // ABT #3675: the energy is reduced against the TERMINAL voltages: the first winding's start terminal (its
+                // full voltage) and the second's, negated, or for a winding with itself its own end terminal (0). The turn
+                // centres no longer reach the terminals (calculate_voltages_per_turn), so their extremes are not them.
+                const double firstTerminalVoltage = voltageRmsPerWinding.at(firstWindingName);
+                const double secondTerminalVoltage = firstWindingName == secondWindingName ? 0.0 : -voltageRmsPerWinding.at(secondWindingName);
+                voltageDropBetweenWindings = firstTerminalVoltage - secondTerminalVoltage + V3;
                 if (windingAreNotAdjacent && firstWindingName == secondWindingName) {
-                    // A winding none of whose turns neighbours another turn of the same winding
-                    // (a single-turn winding, or one the winder has scattered): no turn-to-turn
-                    // chain, and no voltage drop across the pair either, so the 2E/dV^2 reduction
-                    // below has nothing to divide by. Reported as zero self-capacitance, which is
-                    // what this branch did before ABT #1165 -- unchanged here deliberately, since
-                    // giving a one-turn winding the core term it also drops is a separate
-                    // question from the inter-winding path this ticket is about.
-                    capacitanceMapPerWindings[windingsKey] = 0;
+                    // A winding none of whose turns neighbours another turn of the same winding (a single-turn winding,
+                    // or one the winder has scattered, as most transformer secondaries): no turn-to-turn chain, but its
+                    // turns still face the core at different potentials. ABT #2741: that energy, folded in above, is
+                    // its self-capacitance; it used to be dropped and the winding reported at exactly 0.
+                    capacitanceMapPerWindings[windingsKey] = voltageDropBetweenWindings > 0 ? energyInBetweenTheseWindings * 2 / pow(voltageDropBetweenWindings, 2) : 0;
                     continue;
                 }
 
@@ -5102,7 +5111,7 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 relativeTurnsRatio = static_cast<double>(firstWinding.get_number_turns()) / secondWinding.get_number_turns(); 
                 capacitanceMatrixBetweenWindings = calculate_capacitance_matrix_between_windings(energyInBetweenTheseWindings, voltageDropBetweenWindings, relativeTurnsRatio);
                 if (firstWindingName != secondWindingName) {
-                    V3calculated = fabs(-(resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["1"]["3"]) * maxVoltageInFirstWinding + resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["2"]["3"]) * fabs(minVoltageInSecondWinding)) / resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["3"]["3"]));
+                    V3calculated = fabs(-(resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["1"]["3"]) * firstTerminalVoltage + resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["2"]["3"]) * fabs(secondTerminalVoltage)) / resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["3"]["3"]));
                 }
                 // ABT #278: a single-turn winding has no intra-winding turn pairs, so its
                 // self-capacitance term has zero energy AND zero voltage drop — the formula's 0/0

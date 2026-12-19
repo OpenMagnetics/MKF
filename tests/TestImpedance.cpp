@@ -1083,7 +1083,9 @@ TEST_CASE("Toroidal CMC inter-winding capacitance with screened turn-to-core ele
     // 82.2 deg of the bore ring (4.12 mm between centres) instead of 92.0 deg (4.51 mm), and the
     // inter-winding capacitance rises. It was already above both measured values; this widens the
     // overestimate (1.70x the 1.57 pF resonance value, 1.35x the 1.97 pF fit), which stays open.
-    CHECK_THAT(parameters.interWindingCapacitance, Catch::Matchers::WithinRel(2.667e-12, 0.02));
+    // Re-pinned 2026-12-19 (ABT #3675), 2.667 -> 2.577 pF: turn centres at the wire's mean potential (N-k-1/2)/N and the
+    // energy reduced against the terminal voltages; 1.64x the 1.57 pF resonance value, 1.31x the 1.97 pF fit.
+    CHECK_THAT(parameters.interWindingCapacitance, Catch::Matchers::WithinRel(2.577e-12, 0.02));
     // Within 2x of both measured values, and well below the unscreened 4.54 pF.
     CHECK(parameters.interWindingCapacitance < 2 * 1.57e-12);
     CHECK(parameters.interWindingCapacitance > 0.5 * 1.97e-12);
@@ -1095,7 +1097,8 @@ TEST_CASE("Toroidal CMC inter-winding capacitance with screened turn-to-core ele
     // but its CM peak is flagged weak/low-Q, so it is not used as an anchor here.
     // Re-pinned 2026-10-03, 14.033 -> 12.806 pF, with the flat-bar winding above (11 + 7 turns per
     // winding in the two rings instead of 10 + 8): 4.4% under that s4p value instead of 4.7% over it.
-    CHECK_THAT(commonModeModel.tanks[0].capacitance, Catch::Matchers::WithinRel(12.806e-12, 0.02));
+    // Re-pinned 2026-12-19 (ABT #3675), 12.806 -> 11.429 pF, same cause as C_iw above: 15% under the weak s4p 13.4 pF.
+    CHECK_THAT(commonModeModel.tanks[0].capacitance, Catch::Matchers::WithinRel(11.429e-12, 0.02));
 
     // The DM path honours the magnetic's core electrical reference: a GROUNDED core diverts the
     // through-core path to the reference, and these sectored windings have no adjacent turns,
@@ -1243,14 +1246,13 @@ TEST_CASE("Test_Impedance_Differential_Mode_Capacitance_Is_The_DM_Port_Energy", 
     auto voltages = StrayCapacitance::calculate_voltages_per_turn(coil, voltageRmsPerWinding).get_voltage_per_turn().value();
     auto turns = coil.get_turns_description().value();
     std::vector<double> portPotential(turns.size());
-    double maximumFirst = std::numeric_limits<double>::lowest();
-    double maximumSecond = std::numeric_limits<double>::lowest();
     for (size_t i = 0; i < turns.size(); ++i) {
         bool first = turns[i].get_winding() == firstName;
         portPotential[i] = first ? voltages[i] : -voltages[i];
-        (first ? maximumFirst : maximumSecond) = std::max(first ? maximumFirst : maximumSecond, voltages[i]);
     }
-    const double portVoltage = maximumFirst + maximumSecond;
+    // ABT #3675: the port is across the two start TERMINALS (each winding's full voltage); the turn centres sit half a
+    // turn inside them, so their extremes are not the port voltage.
+    const double portVoltage = voltageRmsPerWinding.at(firstName) + voltageRmsPerWinding.at(secondName);
     double turnToTurnEnergy = 0;
     size_t intraWindingPairs = 0;
     for (const auto& [key, capacitance] : strayCapacitance.calculate_capacitance_among_turns(coil)) {
