@@ -13789,10 +13789,77 @@ TEST_CASE("Test_Foil_Keeps_A_Declared_Height_Shorter_Than_Its_Section", "[constr
     // ETD 34/17/11's window is ~24 mm tall: a 7 mm sheet fits and keeps its declared height.
     CHECK_THAT(wound_height(0.007), Catch::Matchers::WithinAbs(0.007, 1e-12));
 
-    // A sheet declared taller than its section is still cut to the section.
-    const double cut = wound_height(0.05);
+    // A sheet declared taller than its section is refused (ABT #3604, Alf 2026-12-20: this check used to read
+    // that it was cut to the section without a word, which gave results for a foil other than the one entered).
+    // A foil with no stated height is still cut to its section: Test_Foil_Stated_Taller_Than_Its_Section_Is_Refused.
+    try {
+        wound_height(0.05);
+        FAIL("a sheet declared 50 mm high in a 24 mm section was wound");
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& exception) {
+        INFO(exception.what());
+        CHECK(exception.code() == ErrorCode::COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT);
+    }
+    settings.reset();
+}
+
+TEST_CASE("Test_Foil_Stated_Taller_Than_Its_Section_Is_Refused", "[constructive-model][coil][foil][regression]") {
+    // ABT #3604 (Alf, 2026-12-19: "Throw"): a foil whose STATED conducting height is taller than the room
+    // its section leaves it is refused with COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT. It was cut to the section
+    // without a word (a 25 mm foil in a 25 mm window became 23.75 mm, +4.4 % DC resistance), so the results
+    // were for a foil other than the one entered. A foil with no stated height is still cut to its section,
+    // and a rewind of the same coil re-cuts the height MKF gave it without refusing it.
+    settings.reset();
+    clear_databases();
+    auto make_foil = [](std::optional<double> conductingHeight) {
+        OpenMagnetics::Wire wire;
+        wire.set_nominal_value_conducting_width(0.0001);
+        wire.set_nominal_value_outer_width(0.0001);   // a foil's outer width is its conductor
+        if (conductingHeight) {
+            wire.set_nominal_value_conducting_height(conductingHeight.value());
+            wire.set_nominal_value_outer_height(conductingHeight.value());
+        }
+        wire.set_number_conductors(1);
+        wire.set_material("copper");
+        wire.set_type(WireType::FOIL);
+        return wire;
+    };
+    auto quick_coil = [&](std::optional<double> conductingHeight) {
+        std::vector<OpenMagnetics::Wire> wires{make_foil(conductingHeight)};
+        return OpenMagneticsTesting::get_quick_coil({10}, {1}, "ETD 34/17/11", 1,
+            WindingOrientation::OVERLAPPING, WindingOrientation::OVERLAPPING,
+            CoilAlignment::CENTERED, CoilAlignment::CENTERED, wires, false);
+    };
+    auto conducting_height = [](OpenMagnetics::Coil& coil) {
+        auto wire = coil.resolve_wire(0);
+        REQUIRE(wire.get_conducting_height());
+        return resolve_dimensional_values(wire.get_conducting_height().value());
+    };
+
+    // No stated height: MKF cuts the foil to its section (ETD 34/17/11's window is ~24 mm tall).
+    auto coil = quick_coil(std::nullopt);
+    REQUIRE(coil.get_turns_description());
+    const double cut = conducting_height(coil);
+    CHECK(cut > 0.02);
     CHECK(cut < 0.03);
-    CHECK(cut > 0.007);
+    // A rewind finds MKF's own height in the wire and does not take it for a stated one.
+    REQUIRE(coil.wind());
+    CHECK(conducting_height(coil) == cut);
+
+    // Stated exactly the room the section leaves: it fits and is kept.
+    auto fitting = quick_coil(cut);
+    REQUIRE(fitting.get_turns_description());
+    CHECK(conducting_height(fitting) == cut);
+
+    // Stated taller than that room: refused, with the code (callers decide on it, never on the message).
+    try {
+        quick_coil(cut * 1.01);
+        FAIL("a foil stated taller than its section was wound");
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& exception) {
+        INFO(exception.what());
+        CHECK(exception.code() == ErrorCode::COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT);
+    }
     settings.reset();
 }
 

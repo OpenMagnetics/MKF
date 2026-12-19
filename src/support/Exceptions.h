@@ -95,6 +95,7 @@ enum class ErrorCode : int {
     COIL_JUNCTION_UNNAMED = 208,  // a connection of type junction without the pinName naming its node
     COIL_JUNCTION_SINGLE_MEMBER = 209,  // a junction node joins fewer than two connections
     COIL_JUNCTION_NAMED_AS_TERMINAL = 210,  // a junction node's name is a bobbin pin's, or a non-junction connection's
+    COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT = 211,  // a foil whose stated conducting height is taller than the room its section leaves it (ABT #3604)
     
     // Material related errors (300-399)
     MATERIAL_NOT_FOUND = 300,
@@ -186,6 +187,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::COIL_JUNCTION_UNNAMED: return "COIL_JUNCTION_UNNAMED";
         case ErrorCode::COIL_JUNCTION_SINGLE_MEMBER: return "COIL_JUNCTION_SINGLE_MEMBER";
         case ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL: return "COIL_JUNCTION_NAMED_AS_TERMINAL";
+        case ErrorCode::COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT: return "COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT";
         case ErrorCode::MATERIAL_NOT_FOUND: return "MATERIAL_NOT_FOUND";
         case ErrorCode::MATERIAL_DATA_MISSING: return "MATERIAL_DATA_MISSING";
         case ErrorCode::MATERIAL_INVALID_PROPERTY: return "MATERIAL_INVALID_PROPERTY";

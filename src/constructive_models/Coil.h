@@ -1680,6 +1680,11 @@ class Coil : public MAS::Coil {
         std::shared_ptr<const Core> _coreGeometry;
         // ABT #1487 (R5): see preload_stored_section_heights_from_sections.
         std::map<std::string, double> _storedSectionHeights;
+        // ABT #3604: the conducting height MKF itself gave each winding's foil (by winding name), when it cut a
+        // foil with no stated height to its section. The cut height is written back into the wire, so this is
+        // what tells MKF's own height (re-cut when the lead corridors grow) from a height the user stated
+        // (kept, or refused with COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT when it does not fit).
+        std::map<std::string, double> _foilHeightsCutByMkf;
         // See set_core_lead_exit.
         std::optional<CoreLeadExitGeometry> _coreLeadExit;
         // ABT #2904: the slot in a pot core's wall the terminal leads leave through (Core::get_lead_slot), empty for every

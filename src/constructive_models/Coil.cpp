@@ -1228,6 +1228,7 @@ std::string Coil::describe_wind_request(const std::vector<double>& proportionPer
     writer.write(_strict);
     writer.write(_groupWindowSidesApplied);
     writer.write(_storedSectionHeights);
+    writer.write(_foilHeightsCutByMkf);
     writer.write(_coreLeadExitRefusal);
     writer.write(_customSectionRects);
     writer.write(_customSectionPartialWindings);
@@ -26863,11 +26864,33 @@ bool Coil::wind_by_rectangular_sections(std::vector<double> proportionPerWinding
                     // sheet the user declared shorter keeps its height. A sheet MKF cut on an
                     // earlier pass is re-cut only if the corridors have since grown past it, so
                     // the monotonic fixpoint above still holds.
+                    // A STATED HEIGHT THAT DOES NOT FIT IS REFUSED (Alf, 2026-12-19, ABT #3604). Cutting
+                    // it gave results for a foil other than the one entered (25 mm stated in a 25 mm
+                    // window became 23.75 mm, +4.4 % DC resistance) and said nothing. Only a height MKF
+                    // gave the foil itself (recorded in _foilHeightsCutByMkf) is re-cut.
                     auto& foil = wirePerWinding[windingIndex];
                     const auto declaredHeight = foil.get_conducting_height();
-                    if (!declaredHeight ||
-                        resolve_dimensional_values(declaredHeight.value()) > foil.foil_cut_height(section, reservedPerEdge)) {
+                    const double room = foil.foil_cut_height(section, reservedPerEdge);
+                    if (!declaredHeight || resolve_dimensional_values(declaredHeight.value()) > room) {
+                        const auto& windingName = get_name(windingIndex);
+                        const auto cutByMkf = _foilHeightsCutByMkf.find(windingName);
+                        const bool heightIsMkfs = declaredHeight && cutByMkf != _foilHeightsCutByMkf.end() &&
+                                                  resolve_dimensional_values(declaredHeight.value()) == cutByMkf->second;
+                        if (declaredHeight && !heightIsMkfs) {
+                            std::ostringstream reason;
+                            reason << "Foil of winding '" << windingName << "' is stated "
+                                   << resolve_dimensional_values(declaredHeight.value()) * 1e3 << " mm high, but section '"
+                                   << section.get_name() << "' (" << section.get_dimensions()[1] * 1e3
+                                   << " mm high) leaves it " << room * 1e3 << " mm: a "
+                                   << constants.foilToSectionMargin * 100 << " % edge margin";
+                            if (reservedPerEdge > 0) {
+                                reason << " and " << reservedPerEdge * 1e3 << " mm at each edge for the connection leads";
+                            }
+                            reason << ". State a height that fits, or leave it unset so MKF cuts the foil to the section.";
+                            throw CoilException(ErrorCode::COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT, reason.str());
+                        }
                         foil.cut_foil_wire_to_section(section, reservedPerEdge);
+                        _foilHeightsCutByMkf[windingName] = resolve_dimensional_values(foil.get_conducting_height().value());
                         get_mutable_functional_description()[windingIndex].set_wire(foil);
                     }
                 }
