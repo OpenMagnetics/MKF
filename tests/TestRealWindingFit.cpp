@@ -10,6 +10,8 @@
 // - realwinding_fit_er_litz_layers.json: ER 49/27/17 inductor, litz 2.11245 mm, two layers in contact. Its second layer was
 //   rounded 0.52 nm into the first, and the drawing refused it.
 // - realwinding_fit_spec_inductor.json: the inductor requirements of the sweep (its "inputs"), for the two adviser tests.
+// - realwinding_fit_e25_litz_centre_tap.json (ABT #3667): E 25/13/11, Primary 28 x 5, secondaries 2 x 1 of litz 840x0.045
+//   wound together, as the Magnetic Adviser returned it on the LLC design of ABT #3536 (its magnetic, unchanged).
 #include "advisers/MagneticAdviser.h"
 #include "constructive_models/Coil.h"
 #include "constructive_models/Magnetic.h"
@@ -21,6 +23,8 @@
 #include "TestingUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <magic_enum.hpp>
 #include <fstream>
 #include <map>
 #include <source_location>
@@ -124,6 +128,65 @@ TEST_CASE("Real winding: the adviser keeps a core whose coil fits in the wire ty
         CHECK(advised.get_mutable_core().get_shape_family() == expected);
         CHECK(advised.get_mutable_coil().get_wire_type(0) == WireType::RECTANGULAR);
     }
+}
+
+TEST_CASE("Real winding: compacting a coil after its wind leaves the layout the wind compacted and finished as it is",
+          "[constructive-model][coil][real-winding-fit][abt-3667]") {
+    // ABT #3667: the coil adviser compacts the coil it wound with its leads planned (delimit_and_compact) and hands that coil
+    // over; real_winding_refusal and every consumer wind it again from its stored form. The wind's last pass
+    // (fund_terminal_bends_against_sibling_wraps) widens the litz bundles so the secondaries' leads clear their sibling's
+    // copper; the compaction after the wind laid the turns again by its own rules (align_blocked_layer_turns) without that
+    // pass, undoing it: 102 turns moved by up to 0.34 um and two LANES_DO_NOT_FIT findings of 0.22 um appeared on the coil
+    // in memory, none on the stored form wound again.
+    RealWindingScope realWinding;
+    const auto fixture = load_fixture("realwinding_fit_e25_litz_centre_tap.json");
+    // The stored form wound again, as real_winding_refusal winds it.
+    json coilJson = fixture.at("magnetic").at("coil");
+    coilJson.erase("layersDescription");
+    OpenMagnetics::Magnetic magnetic(fixture.at("magnetic"));
+    magnetic.set_coil(OpenMagnetics::Coil(coilJson, false));
+    REQUIRE(wind_magnetic_coil_as_described(magnetic));
+    auto& coil = magnetic.get_mutable_coil();
+    auto leadFindings = [&]() {
+        std::vector<std::string> witnesses;
+        for (const auto& route : coil.get_connection_layout().routes) {
+            for (const auto& finding : route.findings) {
+                witnesses.push_back(std::string(magic_enum::enum_name(finding.kind)) + ": " + finding.witness);
+            }
+        }
+        return witnesses;
+    };
+    const auto woundFindings = leadFindings();
+    for (const auto& witness : woundFindings) {
+        UNSCOPED_INFO(witness);
+    }
+    REQUIRE(woundFindings.empty());   // the premise: the stored form, wound again, fits
+    const auto woundTurns = coil.get_turns_description().value();
+
+    // What the coil adviser does to the coil before it hands it over.
+    coil.delimit_and_compact();
+
+    const auto compactedFindings = leadFindings();
+    for (const auto& witness : compactedFindings) {
+        UNSCOPED_INFO(witness);
+    }
+    CHECK(compactedFindings.empty());
+    const auto compactedTurns = coil.get_turns_description().value();
+    REQUIRE(compactedTurns.size() == woundTurns.size());
+    double largestMove = 0;
+    std::string movedTurn;
+    for (size_t turnIndex = 0; turnIndex < woundTurns.size(); ++turnIndex) {
+        const auto& before = woundTurns[turnIndex].get_coordinates();
+        const auto& after = compactedTurns[turnIndex].get_coordinates();
+        const double move = std::hypot(after[0] - before[0], after[1] - before[1]);
+        if (move > largestMove) {
+            largestMove = move;
+            movedTurn = woundTurns[turnIndex].get_name();
+        }
+    }
+    CAPTURE(movedTurn, largestMove);
+    CHECK(largestMove < 1e-9);   // the wind had compacted it already: compacting again lays every turn where it was
+    CHECK_FALSE(real_winding_refusal(magnetic).has_value());
 }
 
 }  // namespace real_winding_fit_suite

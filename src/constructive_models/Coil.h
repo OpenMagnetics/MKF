@@ -1554,6 +1554,10 @@ class Coil : public MAS::Coil {
         // ABT #3536: the turns this coil holds were laid by its own last wind in real winding geometry, with or
         // without connection lead planning: a delimit_and_compact() after that wind lays them again by its rules.
         bool _laidInRealGeometry = false;
+        // ABT #3667: the layout the last wind handed back, when that wind compacted it in real winding geometry: a
+        // fingerprint of the coordinates and dimensions of its turns, layers and sections, taken after its last passes
+        // (layout_fingerprint). A delimit_and_compact() asked for after the wind leaves that layout as it is.
+        std::optional<size_t> _layoutCompactedByItsWind;
         // ABT #3536: the room the terminal leads of the last finished layout still need (measure_room_for_the_leads), and
         // the room the wind in hand gives them on top of what it plans itself (rewind_with_room_for_the_leads): the pitch
         // inside the bundles of a band, by its first winding, and the depth of a layer's edges, by its name, {top, bottom}.
@@ -2610,6 +2614,8 @@ class Coil : public MAS::Coil {
                                                                const std::vector<Turn>& turns);
         // ABT #1423: take the tangent departures' cut-off copper off the revolutions that lost it.
         void charge_tangent_departures();
+        // ABT #3667: a hash of the exact coordinates, dimensions, lengths and rotations of the turns, layers and sections.
+        size_t layout_fingerprint() const;
         bool restore_lengths_after_compaction(const std::vector<Turn>& before);
         // ABT #1496: for a coil wound without connection lead planning, the one lead refusal that does
         // not depend on planning: throws (COIL_WINDING_ERROR, from get_connection_reserved_spaces) when a

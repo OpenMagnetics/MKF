@@ -17243,7 +17243,57 @@ bool Coil::wind_at_current_footprints(std::vector<double> proportionPerWinding, 
     if (ok || is_real_winding_blocking_applied()) {
         charge_tangent_departures();
     }
+    // ABT #3667: this wind compacted its layout and then laid its last passes on it (the room the terminal leads are
+    // bent in, the tangent departures). Compacting it again would lay it by the compaction's rules alone and undo them.
+    if (_laidInRealGeometry && settings.get_coil_delimit_and_compact() && !is_planar() &&
+        mas_access::turns_description_ref(*this)) {
+        _layoutCompactedByItsWind = layout_fingerprint();
+    }
+    else {
+        _layoutCompactedByItsWind.reset();
+    }
     return ok;
+}
+
+size_t Coil::layout_fingerprint() const {
+    size_t seed = 0;
+    auto mix = [&seed](double value) {
+        seed ^= std::hash<double>{}(value) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+    };
+    auto mixAll = [&](const std::vector<double>& values) {
+        mix(double(values.size()));
+        for (double value : values) {
+            mix(value);
+        }
+    };
+    if (const auto& sections = mas_access::sections_description_ref(*this)) {
+        mix(double(sections->size()));
+        for (const auto& section : sections.value()) {
+            mixAll(section.get_coordinates());
+            mixAll(section.get_dimensions());
+        }
+    }
+    if (const auto& layers = mas_access::layers_description_ref(*this)) {
+        mix(double(layers->size()));
+        for (const auto& layer : layers.value()) {
+            mixAll(layer.get_coordinates());
+            mixAll(layer.get_dimensions());
+        }
+    }
+    if (const auto& turns = mas_access::turns_description_ref(*this)) {
+        mix(double(turns->size()));
+        for (const auto& turn : turns.value()) {
+            mixAll(turn.get_coordinates());
+            if (const auto dimensions = turn.get_dimensions()) {
+                mixAll(dimensions.value());
+            }
+            mix(turn.get_length());
+            if (const auto rotation = turn.get_rotation()) {
+                mix(rotation.value());
+            }
+        }
+    }
+    return seed;
 }
 
 bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions) {
@@ -17671,6 +17721,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             // re-derived and re-applied below only when the real-geometry setting is on.
             _applyConnectionBlocking = false;
             _laidInRealGeometry = false;
+            _layoutCompactedByItsWind.reset();
             _connectionBlockedSlotsPerLayer.clear();
             _connectionBlockedDepthPerLayer.clear();
             _connectionBlockedRoomPerLayer.clear();
@@ -32947,6 +32998,17 @@ std::vector<double> Coil::get_aligned_section_dimensions_round_window(size_t sec
 bool Coil::delimit_and_compact() {
 
     auto bobbin = resolve_bobbin();
+
+    // ABT #3667: a layout its own last wind compacted and finished is already compacted (rectangular windows only: a
+    // round window's compaction has no pass behind it to undo). Laying it again by the compaction's rules undoes the
+    // wind's last passes (the bundles widened so the terminal leads clear their sibling's copper), and the coil handed
+    // on is not the one the wind checked. Only the exact layout the wind left is kept, compared as the wind left it
+    // (before any window-side unwrap): a coil edited since (wound again by sections, its turns moved) is compacted.
+    if (_internalWindDepth == 0 && _layoutCompactedByItsWind && !is_planar() &&
+        bobbin.get_winding_window_shape() == WindingWindowShape::RECTANGULAR &&
+        _layoutCompactedByItsWind.value() == layout_fingerprint()) {
+        return true;
+    }
 
     // The compaction cursor math lives in the +x winding frame. Callers may
     // re-compact an already-placed multi-window coil (e.g. CoilAdviser after
