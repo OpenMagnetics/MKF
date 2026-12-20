@@ -46,10 +46,18 @@ static void resolve_harmonic_index_for_painting(const Harmonics& harmonics, size
     }
 }
 
+// The coil whose conductors a field plot shows (ABT #3574): a plot is one section of the turns, the one half way round.
+static void show_one_section(Magnetic& magnetic) {
+    if (magnetic.get_coil().has_opening_crossings()) {
+        magnetic.set_coil(Coil(magnetic.get_coil()).section_at_azimuth(Coil::azimuthShown).coil);
+    }
+}
+
 ComplexField PainterInterface::calculate_magnetic_field(OperatingPoint operatingPoint, Magnetic magnetic, size_t harmonicIndex) {
     if (magnetic.get_core().get_shape_family() == MAS::CoreShapeFamily::T) {
         return calculate_toroidal_magnetic_field(operatingPoint, magnetic, harmonicIndex);
     }
+    show_one_section(magnetic);
     if (!operatingPoint.get_excitations_per_winding()[0].get_current()) {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Current is missing in excitation");
     }
@@ -181,10 +189,10 @@ ComplexField PainterInterface::calculate_toroidal_magnetic_field(OperatingPoint 
     double frequency = harmonics.get_frequencies()[harmonicIndex];
 
     // In-phase current of winding w: A_w cos(phi_w - phi_gauge), signed by its MAS direction.
-    auto directions = CoilMesher::calculate_current_direction_per_winding(coil);
+    auto directions = CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint);
     // A winding without this harmonic, or with it zero both in its list and its waveform, carries none of it (ABT #1880).
     std::vector<std::vector<double>> currentAmplitudes;
-    auto phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, {harmonicIndex}, nullptr, &currentAmplitudes)[0];
+    auto phases = CoilMesher::calculate_current_phase_per_winding(coil, operatingPoint, {frequency}, nullptr, &currentAmplitudes)[0];
     std::vector<double> realCurrents(numberWindings);
     for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
         realCurrents[windingIndex] = currentAmplitudes[0][windingIndex] * std::cos(phases[windingIndex]) * static_cast<double>(directions[windingIndex]);
@@ -214,6 +222,7 @@ ComplexField PainterInterface::calculate_toroidal_magnetic_field(OperatingPoint 
 // ==================== Electric energy painting ====================
 
 PainterInterface::ElectricEnergyPainting PainterInterface::calculate_electric_energy_painting(OperatingPoint operatingPoint, Magnetic magnetic, size_t harmonicIndex) {
+    show_one_section(magnetic);
     if (!magnetic.get_core().get_processed_description()) {
         magnetic.get_mutable_core().process_data();
     }
@@ -377,6 +386,7 @@ PainterInterface::ElectricEnergyPainting PainterInterface::calculate_electric_en
 }
 
 Field PainterInterface::calculate_electric_field(OperatingPoint operatingPoint, Magnetic magnetic, size_t harmonicIndex, ElectricFieldVisualizationModel model) {
+    show_one_section(magnetic);
     if (model == ElectricFieldVisualizationModel::SDF_PHYSICS) {
         return calculate_electric_energy_painting(operatingPoint, magnetic, harmonicIndex).field;
     }

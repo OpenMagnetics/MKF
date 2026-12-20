@@ -17,6 +17,7 @@
 #include <cmath>
 #include <iomanip>
 #include <algorithm>
+#include <vector>
 
 namespace OpenMagnetics {
 
@@ -91,6 +92,10 @@ enum class ErrorCode : int {
     COIL_COINCIDENT_TURNS = 205,
     COIL_FORCED_LAYERS_DO_NOT_FIT = 206,  // a section forced to N layers that even its whole winding window cannot hold (ABT #2899)
     COIL_FORCED_LAYERS_OVERLAP_SECTION = 207,  // a drawn section grown for its forced layers would overlap another section (ABT #2899)
+    COIL_JUNCTION_UNNAMED = 208,  // a connection of type junction without the pinName naming its node
+    COIL_JUNCTION_SINGLE_MEMBER = 209,  // a junction node joins fewer than two connections
+    COIL_JUNCTION_NAMED_AS_TERMINAL = 210,  // a junction node's name is a bobbin pin's, or a non-junction connection's
+    COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT = 211,  // a foil whose stated conducting height is taller than the room its section leaves it (ABT #3604)
     
     // Material related errors (300-399)
     MATERIAL_NOT_FOUND = 300,
@@ -117,6 +122,7 @@ enum class ErrorCode : int {
     MISSING_DATA = 503,
     INVALID_INPUT = 504,
     MISSING_CORE_LOSS_REFERENCE_FLUX = 505,  // a circuit export of a non-square-law core loss got no operating point and no flux (ABT #2522)
+    OPERATING_POINT_CURRENT_SIGN_CONVENTION = 506,  // a non-primary winding's current is written into the dot, against MAS (ABT #3527)
     
     // Gap related errors (600-699)
     GAP_NOT_PROCESSED = 600,
@@ -149,6 +155,7 @@ enum class ErrorCode : int {
     CALCULATION_TIMEOUT = 1301,
     INVALID_LOSS_DATA = 1302,
     CALCULATION_CORE_SATURATES = 1303,
+    HARMONIC_SELECTION_MISMATCH = 1304,  // two winding-loss steps evaluated different harmonics (ABT #3279)
 
     // Converter design errors (1400-1499)
     CONVERTER_DESIGN_REFUSED = 1400  // Kirchhoff refused the converter design; its own code travels with it (ABT #2733)
@@ -177,6 +184,10 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::COIL_COINCIDENT_TURNS: return "COIL_COINCIDENT_TURNS";
         case ErrorCode::COIL_FORCED_LAYERS_DO_NOT_FIT: return "COIL_FORCED_LAYERS_DO_NOT_FIT";
         case ErrorCode::COIL_FORCED_LAYERS_OVERLAP_SECTION: return "COIL_FORCED_LAYERS_OVERLAP_SECTION";
+        case ErrorCode::COIL_JUNCTION_UNNAMED: return "COIL_JUNCTION_UNNAMED";
+        case ErrorCode::COIL_JUNCTION_SINGLE_MEMBER: return "COIL_JUNCTION_SINGLE_MEMBER";
+        case ErrorCode::COIL_JUNCTION_NAMED_AS_TERMINAL: return "COIL_JUNCTION_NAMED_AS_TERMINAL";
+        case ErrorCode::COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT: return "COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT";
         case ErrorCode::MATERIAL_NOT_FOUND: return "MATERIAL_NOT_FOUND";
         case ErrorCode::MATERIAL_DATA_MISSING: return "MATERIAL_DATA_MISSING";
         case ErrorCode::MATERIAL_INVALID_PROPERTY: return "MATERIAL_INVALID_PROPERTY";
@@ -197,6 +208,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::MISSING_DATA: return "MISSING_DATA";
         case ErrorCode::INVALID_INPUT: return "INVALID_INPUT";
         case ErrorCode::MISSING_CORE_LOSS_REFERENCE_FLUX: return "MISSING_CORE_LOSS_REFERENCE_FLUX";
+        case ErrorCode::OPERATING_POINT_CURRENT_SIGN_CONVENTION: return "OPERATING_POINT_CURRENT_SIGN_CONVENTION";
         case ErrorCode::GAP_NOT_PROCESSED: return "GAP_NOT_PROCESSED";
         case ErrorCode::GAP_INVALID_DIMENSIONS: return "GAP_INVALID_DIMENSIONS";
         case ErrorCode::GAP_SHAPE_NOT_SET: return "GAP_SHAPE_NOT_SET";
@@ -213,6 +225,7 @@ inline std::string to_string(ErrorCode code) {
         case ErrorCode::CALCULATION_TIMEOUT: return "CALCULATION_TIMEOUT";
         case ErrorCode::INVALID_LOSS_DATA: return "INVALID_LOSS_DATA";
         case ErrorCode::CALCULATION_CORE_SATURATES: return "CALCULATION_CORE_SATURATES";
+        case ErrorCode::HARMONIC_SELECTION_MISMATCH: return "HARMONIC_SELECTION_MISMATCH";
         case ErrorCode::CONVERTER_DESIGN_REFUSED: return "CONVERTER_DESIGN_REFUSED";
         default: return "UNKNOWN";
     }
@@ -360,6 +373,27 @@ class UnwindableBendException : public CoilException {
 public:
     explicit UnwindableBendException(const std::string& message)
         : CoilException(ErrorCode::COIL_WINDING_ERROR, message) {}
+};
+
+// ABT #3536 (Alf, 2026-12-12: "Refuse with a clear reason"): why the winder refuses a layout it could only lay by breaking a
+// rule. Callers decide on this value, never on the message.
+enum class WindingRefusalReason : int {
+    WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS,  // windings wound together (woundWith) with fewer pairs of wires than sections
+    WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS,    // a section's layers are more than its pairs (a layer has no room for a pair)
+    WOUND_TOGETHER_TURNS_NOT_DEALT              // the sections and layers give a conductor of the band other than its own turns
+};
+
+// The design cannot be wound this way, whatever the window's fill: another pattern, wire or core may. Thrown and caught inside
+// the winder only: a wind that meets it does not fit, so it returns false, with the reason in
+// Coil::get_winding_refusal_reason() and the text in Coil::get_last_fit_failure().
+class WindingRefusedException : public CoilException {
+    WindingRefusalReason _reason;
+
+public:
+    WindingRefusedException(WindingRefusalReason reason, const std::string& message)
+        : CoilException(ErrorCode::COIL_WINDING_ERROR, message), _reason(reason) {}
+
+    WindingRefusalReason reason() const noexcept { return _reason; }
 };
 
 // ============================================================================
@@ -635,6 +669,16 @@ public:
     double permeability() const noexcept { return _permeability; }
 };
 
+// Two steps of one winding-loss calculation evaluated different harmonics (ABT #3279): every step (the parallel-current
+// split and its bands of width cells, the field step's inducing and induced meshes, the skin and proximity models) takes
+// its harmonic frequencies from get_winding_loss_harmonic_frequencies, so this is an internal invariant broken, never a property of the
+// design. Thrown where a step would otherwise read a harmonic that is not there.
+class HarmonicSelectionMismatchException : public CalculationException {
+public:
+    explicit HarmonicSelectionMismatchException(const std::string& message)
+        : CalculationException(ErrorCode::HARMONIC_SELECTION_MISMATCH, message) {}
+};
+
 class NaNResultException : public CalculationException {
 public:
     explicit NaNResultException(const std::string& calculationName)
@@ -660,6 +704,68 @@ public:
     InvalidOperatingConditionsException(ErrorCode code, const std::string& message)
         : InvalidInputException(code, message) {}
 };
+
+// An operating point breaks the MAS current-sign convention (MAS docs/inputs.md: a primary-side winding's current is
+// positive into the dot, every other winding's positive out of it): Faraday's law on the reference winding's voltage is
+// met by reading windingIndices' currents INTO the dot, not by the MAS reading (CurrentSignConvention::check, ABT #3527).
+// No candidate changes this, so an adviser stops on it. A caller decides on the code and the indices, never the text.
+// operating_point_index() is empty where the operating point was handed in alone (a field or loss call); a caller that
+// knows the index attaches it with with_operating_point_index.
+class CurrentSignConventionException : public InvalidOperatingConditionsException {
+  public:
+    struct Details {
+        std::vector<size_t> windingIndices;           // the windings read into the dot by the consistent reading
+        std::vector<std::string> windingNames;        // their names, same order
+        std::optional<size_t> operatingPointIndex;
+        std::optional<std::string> operatingPointName;
+        double magnetizingInductance;                 // H, the design's, the residuals were taken with
+        double residualMasReading;                    // A rms, referred to the reference winding
+        double residualIntoDotReading;                // A rms
+        double residualRatio;                         // residualMasReading / residualIntoDotReading
+    };
+    explicit CurrentSignConventionException(Details details)
+        : InvalidOperatingConditionsException(ErrorCode::OPERATING_POINT_CURRENT_SIGN_CONVENTION, build_message(details)), _details(std::move(details)) {}
+
+    // The first offending winding (windingIndices is never empty).
+    size_t winding_index() const noexcept { return _details.windingIndices.front(); }
+    const std::vector<size_t>& winding_indices() const noexcept { return _details.windingIndices; }
+    std::optional<size_t> operating_point_index() const noexcept { return _details.operatingPointIndex; }
+    const Details& details() const noexcept { return _details; }
+    CurrentSignConventionException with_operating_point_index(size_t operatingPointIndex) const {
+        Details details = _details;
+        details.operatingPointIndex = operatingPointIndex;
+        return CurrentSignConventionException(std::move(details));
+    }
+
+  private:
+    Details _details;
+    static std::string build_message(const Details& details) {
+        std::string operatingPoint = details.operatingPointIndex ? "Operating point " + std::to_string(details.operatingPointIndex.value() + 1)
+                                                                 : std::string("The operating point");
+        if (details.operatingPointName && !details.operatingPointName->empty()) {
+            operatingPoint += " ('" + details.operatingPointName.value() + "')";
+        }
+        std::string windings;
+        for (size_t i = 0; i < details.windingIndices.size(); ++i) {
+            if (i > 0) {
+                windings += i + 1 == details.windingIndices.size() ? " and " : ", ";
+            }
+            windings += "winding " + std::to_string(details.windingIndices[i] + 1);
+            if (i < details.windingNames.size() && !details.windingNames[i].empty()) {
+                windings += " ('" + details.windingNames[i] + "')";
+            }
+        }
+        const bool several = details.windingIndices.size() > 1;
+        return operatingPoint + " gives the current of " + windings + " flowing into the dot. MAS defines a primary-side winding's current "
+               "as positive into its dot and every other winding's as positive out of its dot. Read that way, these currents do not match "
+               "the magnetizing current the primary voltage implies with the design's magnetizing inductance (" +
+               exception_text::quantity(details.magnetizingInductance, "H") + "): they leave " +
+               exception_text::quantity(details.residualMasReading, "A") + " rms of it unexplained, against " +
+               exception_text::quantity(details.residualIntoDotReading, "A") + " rms when read into the dot. Negate the current waveform" +
+               (several ? "s of these windings" : " of this winding") + " (the sign of every sample).";
+    }
+};
+
 
 // The core saturates at the given operating point: a physics verdict on the design (this material,
 // turn count, gap and core cannot carry that flux), not malformed input and not a failed calculation.

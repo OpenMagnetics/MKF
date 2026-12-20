@@ -491,6 +491,34 @@ class MagneticFilterLayerParity : public MagneticFilter {
         static std::optional<size_t> calculate_number_layers(Winding winding, Section section);
 };
 
+/**
+ * @class MagneticFilterSectionLosses
+ * @brief Estimated winding loss per metre of turn of a wire in a section, before the coil is wound (ABT #3612)
+ *
+ * Ohmic, skin and proximity loss of all the parallels, from the same per-metre kernels the wound coil's losses use. The
+ * proximity field is the slab field of the section's block of current: it runs along the section's longer side and grows
+ * from 0 to N I / length across it, so its mean square is a third of its largest value's. Fringing of the gaps is not in
+ * it. The scoring is the loss [W/m], so it is inverted like every other cost-shaped filter. Cartesian sections only: a
+ * polar one does not carry the bore radius its field path needs, and throws.
+ */
+class MagneticFilterSectionLosses : public MagneticFilter {
+    public:
+        MagneticFilterSectionLosses() {};
+        std::pair<bool, double> evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs = nullptr);
+        /// numberSections: how many sections the winding is split in; each carries its share of the turns.
+        std::pair<bool, double> evaluate_magnetic(const Winding& winding, const Section& section, uint8_t numberSections, const SignalDescriptor& current, double temperature);
+
+        /// What the loss of every candidate wire of one winding in one section shares: the current's RMS value and the
+        /// harmonics that carry loss, and the section's field at each of them, as the round and the flat wires' kernels read it.
+        struct Drive {
+            SignalDescriptor spectrum;
+            std::vector<ComplexField> roundFieldPerHarmonic;
+            std::vector<ComplexField> flatFieldPerHarmonic;
+        };
+        static Drive calculate_drive(double numberTurns, const Section& section, uint8_t numberSections, const SignalDescriptor& current);
+        static double calculate_losses_per_meter(const Winding& winding, const Drive& drive, double temperature);
+};
+
 class MagneticFilterAreaWithParallels : public MagneticFilter {
     private:
         // ABT #1699: wires the real winder refused in the strict pass (real winding on only).
@@ -949,6 +977,18 @@ class MagnetomotiveForce : public MagneticFilter {
 //         std::pair<bool, double> evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs = nullptr);
 // };
 
+// ABT #3528 (Alf, 2026-12-10): the advisers' typed verdict on a part whose loss <-> temperature solve put a turn
+// above every insulation class (MagneticSimulator::is_winding_temperature_beyond_insulation_classes): the first such
+// operating point, the temperature of its hottest turn, and the highest insulation class.
+struct WindingAboveInsulationClasses {
+    size_t operatingPointIndex;
+    double windingTemperature;
+    double highestInsulationTemperatureClass;
+    bool operator==(const WindingAboveInsulationClasses&) const = default;
+    // For people (logs, rejection lists); callers decide on the struct, never on this text.
+    std::string describe() const;
+};
+
 /**
  * @class MagneticFilterTemperature
  * @brief Core-stage temperature gate: the ThermalNetwork's hottest point at each operating point.
@@ -990,6 +1030,11 @@ public:
     // over more points is never cooler). False otherwise, including when one carries no
     // temperature: evaluate_solved_outputs decides that case once every point is solved.
     bool solved_outputs_exceed_limit(const std::vector<Outputs>& outputs) const;
+    // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): the first operating point of these solved outputs whose
+    // hottest turn is above every insulation class, whatever the design's temperature limit: no
+    // insulated winding runs there, so an adviser refuses the part. None when no point's winding is (an output
+    // without winding losses has none to judge). Throws for winding losses without a temperature.
+    static std::optional<WindingAboveInsulationClasses> find_winding_above_insulation_classes(const std::vector<Outputs>& outputs);
 };
 
 // // Nice to have in the future

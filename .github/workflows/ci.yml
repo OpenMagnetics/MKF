@@ -12,6 +12,13 @@ on:
 
 env:
   BUILD_TYPE: Release
+  # Kirchhoff's TAS submodule carries gigabytes of component catalogues in Git LFS; building and testing MKF
+  # reads none of them.
+  GIT_LFS_SKIP_SMUDGE: 1
+  # Compiler cache. Set through the environment so that Kirchhoff's own sub-build uses it too.
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_SLOPPINESS: pch_defines,time_macros
 
 jobs:
   build-linux:
@@ -38,9 +45,19 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
     
+    - name: Compiler cache
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
+      with:
+        key: linux
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build \
@@ -81,23 +98,49 @@ jobs:
     - name: Install Ninja
       run: choco install ninja -y
     
+    - name: MinGW-w64 for the ngspice Kirchhoff builds
+      shell: cmd
+      run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed make patch mingw-w64-x86_64-gcc"
+    
+    - name: Compiler cache
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
+      with:
+        key: windows
+        max-size: 3G  # 2 GB was full and evicting objects (49 cleanups in one build)
+
+    - name: Python packages of MAS's schema validator (the runner's Linux image has them)
+      run: python3 -m pip install jsonschema referencing
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
     - name: Configure CMake
+      # No precompiled header: MSVC writes a different one every time, so the cache never matched a file that uses it.
       run: |
         cmake -B ${{github.workspace}}/build `
           -G Ninja `
+          -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON `
           -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} `
           -DINCLUDE_MKF_TESTS=ON `
           -DEMBED_MAS_DATA=ON
     
     - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} -j $env:NUMBER_OF_PROCESSORS
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} -j $env:NUMBER_OF_PROCESSORS -- -k 0   # every compile error of a run, not only the first
     
     - name: Run tests
       working-directory: ${{github.workspace}}/build
+      id: smoke
       run: .\MKF_tests.exe "[smoke-test]" --reporter console --reporter JUnit::out=test-results.xml
+
+    - name: Every test on its own, with the call stack of each crash
+      if: failure() && steps.smoke.outcome == 'failure'
+      timeout-minutes: 60
+      run: .github\scripts\windows-crashes.ps1 ${{github.workspace}}\build
 
     - name: Upload test results
       uses: actions/upload-artifact@v4
@@ -128,8 +171,18 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
+    - name: Compiler cache
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
+      with:
+        key: linux
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
+
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
 
     - name: Configure CMake
       run: |
@@ -173,8 +226,18 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
+    - name: Compiler cache
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af  # v1.2.28
+      with:
+        key: coverage
+        max-size: 2G
+
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
+
+    - name: Fetch GitHub submodules over https
+      # Kirchhoff, built inside MKF's build, lists its submodules with SSH urls; the runner has no SSH key.
+      run: git config --global url."https://github.com/".insteadOf "git@github.com:"
 
     - name: Configure CMake (coverage)
       run: |

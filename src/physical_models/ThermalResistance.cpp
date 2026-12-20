@@ -1,3 +1,4 @@
+#include "support/MasAccess.h"
 #include "support/Utils.h"
 #include "physical_models/ThermalResistance.h"
 #include "support/Exceptions.h"
@@ -375,18 +376,19 @@ namespace {
 // not evidence about any other material.
 std::vector<std::string> heat_conductivity_sources(const CoreMaterial& material) {
     std::vector<std::string> sources;
-    if (!material.get_heat_conductivity() || !material.get_provenance()) {
+    // The provenance and each entry's fields are read in place (their getters return copies).
+    if (!material.get_heat_conductivity() || !mas_access::provenance_ref(material)) {
         return sources;
     }
-    const auto provenance = material.get_provenance().value();
+    const auto& provenance = mas_access::provenance_ref(material).value();
     for (const auto& entry : provenance) {
         if (entry.get_retracted() && entry.get_retracted().value()) {
             continue;
         }
-        if (!entry.get_fields()) {
+        if (!mas_access::fields_ref(entry)) {
             continue;
         }
-        const auto fields = entry.get_fields().value();
+        const auto& fields = mas_access::fields_ref(entry).value();
         if (std::find(fields.begin(), fields.end(), "heatConductivity") == fields.end()) {
             continue;
         }

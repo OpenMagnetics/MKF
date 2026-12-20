@@ -7,6 +7,7 @@
 #include "support/Utils.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <cmath>
 #include <filesystem>
@@ -91,6 +92,16 @@ double CorePiece::exact_effective_length(double exactC1, double effectiveArea) {
             std::to_string(effectiveArea) + " m2) must be positive");
     }
     return exactC1 * effectiveArea;
+}
+
+// The PM, P and UR geometries branch on the family subtype, so a shape without one cannot be built.
+// Throw instead of dereferencing the empty optional (that crashed the host process, GitHub MKF #62).
+static std::string require_family_subtype(const CoreShape& shape, const std::string& family) {
+    if (!shape.get_family_subtype()) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+            family + " shape " + shape.get_name().value_or("<unnamed>") + " has no familySubtype; its geometry depends on it");
+    }
+    return shape.get_family_subtype().value();
 }
 
 // ABT #1766: excess reluctance of a right-angle bend joining two rectangular limbs of widths a and b, in squares
@@ -1244,7 +1255,7 @@ class CorePiecePm : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "PM");
 
         std::vector<double> lengths_areas;
         std::vector<double> lengths_areas_2;
@@ -1350,7 +1361,7 @@ class CorePieceP : public CorePiece {
 
     double get_lateral_leg_area() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "P");
         double pi = std::numbers::pi;
         double d1 = dimensions["A"];
         double d2 = dimensions["E"];
@@ -1399,7 +1410,7 @@ class CorePieceP : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "P");
         std::vector<double> lengths_areas;
         std::vector<double> lengths_areas_2;
         std::vector<double> areas;
@@ -1897,7 +1908,7 @@ class CorePieceUr : public CorePiece {
 
     void process_columns() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "UR");
 
         double windingWindowWidth;
         if (dimensions.find("E") == dimensions.end() || (roundFloat(dimensions["E"]) == 0)) {
@@ -1952,7 +1963,7 @@ class CorePieceUr : public CorePiece {
 
     std::tuple<double, double, double> get_shape_constants() {
         auto dimensions = flatten_dimensions(get_shape().get_dimensions().value());
-        auto familySubtype = *get_shape().get_family_subtype();
+        auto familySubtype = require_family_subtype(get_shape(), "UR");
         std::vector<double> lengths;
         std::vector<double> areas;
         double pi = std::numbers::pi;
@@ -4378,7 +4389,7 @@ CorePartVolumes CorePiece::calculate_core_part_volumes() {
     v.centralColumn   = mainArea * mainHeight;
 
     // --- Lateral columns: store ONE lateral's full volume ---
-    // The full core has TWO (left + right); we model only the right one.
+    // A mirrored core (E, ETD, PQ, ...) has TWO (left + right); we model only the right one. A U or C core has one.
     if (columns.size() > 1) {
         double latArea   = calculate_column_cross_section(1);
         double latHeight = columns[1].get_height();
@@ -4386,8 +4397,11 @@ CorePartVolumes CorePiece::calculate_core_part_volumes() {
     }
 
     // --- Yokes (top / bottom, each spans full width x full depth) ---
-    // Yoke thickness matches Temperature.cpp: mainColumn.get_width() / 2
-    double yokeThickness = columns[0].get_width() / 2.0;
+    // Yoke thickness matches Temperature.cpp: the wound column's width over the sides its flux returns on (ABT #3062):
+    // half of it on a mirrored core, where the flux splits between two legs; all of it on a U or C core, whose one
+    // yoke carries the whole flux to its one return leg (U 25/20/13: 8.4 mm, the real yoke 8.2 mm; was 4.2 mm).
+    const double returnSides = static_cast<double>(calculate_return_layout(columns, depth).returnSides);
+    double yokeThickness = columns[0].get_width() / returnSides;
     double yokeVolume    = width * yokeThickness * depth;
 
     v.topYoke    = yokeVolume;
@@ -4402,9 +4416,11 @@ CoreLossFractions CorePiece::calculate_core_loss_fractions() {
     CorePartVolumes v = calculate_core_part_volumes();
 
     // Full-core total volume.
-    // lateralColumn = ONE lateral's volume; the full core has TWO.
+    // lateralColumn = ONE lateral's volume; a mirrored core has TWO, a U or C core ONE (ABT #3062: counting two
+    // over-weighted the unwound leg of a U core's loss share).
+    const double lateralLegs = static_cast<double>(calculate_return_layout(columns, depth).returnSides);
     double fullCoreVolume = v.centralColumn
-                          + 2.0 * v.lateralColumn
+                          + lateralLegs * v.lateralColumn
                           + v.topYoke
                           + v.bottomYoke;
 
@@ -4430,7 +4446,7 @@ CoreLossFractions CorePiece::calculate_core_loss_fractions() {
     // compensating the missing radiation-to-ambient path this ticket fixed.
     //
     //   Central column:  the one full column                    -> V_central
-    //   Lateral node:    BOTH lateral legs (node represents 2)  -> 2 * V_one_lateral
+    //   Lateral node:    BOTH lateral legs (node represents 2)  -> 2 * V_one_lateral (a U or C core: its one leg)
     //   Top yoke:        full yoke                              -> V_top_yoke
     //   Bottom yoke:     full yoke                              -> V_bot_yoke
     //
@@ -4438,11 +4454,45 @@ CoreLossFractions CorePiece::calculate_core_loss_fractions() {
     // =========================================================================
 
     f.centralColumn =        v.centralColumn / fullCoreVolume;
-    f.lateralColumn = (2.0 * v.lateralColumn) / fullCoreVolume;
+    f.lateralColumn = (lateralLegs * v.lateralColumn) / fullCoreVolume;
     f.topYoke       =        v.topYoke       / fullCoreVolume;
     f.bottomYoke    =        v.bottomYoke    / fullCoreVolume;
 
     return f;
+}
+
+CoreReturnLayout CorePiece::calculate_return_layout(const std::vector<ColumnElement>& columns, double coreDepth) {
+    if (columns.empty()) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "The core has no columns; where its legs return the "
+                                    "flux around the wound column is undefined.");
+    }
+    if (!(coreDepth > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "The core has no positive depth; whether a leg wraps "
+                                    "round the wound column is undefined.");
+    }
+    bool lateralOnPlusSide = false, lateralOnMinusSide = false, lateralOnAxis = false, lateralWraps = false;
+    double left = std::numeric_limits<double>::max();
+    double right = std::numeric_limits<double>::lowest();
+    for (const auto& column : columns) {
+        if (column.get_coordinates().empty() || !(column.get_width() > 0) || !(column.get_depth() > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "A core column has no x coordinate, or no positive "
+                                        "width or depth; the core's plan footprint is undefined.");
+        }
+        const double x = column.get_coordinates()[0];
+        left = std::min(left, x - column.get_width() / 2.0);
+        right = std::max(right, x + column.get_width() / 2.0);
+        if (column.get_type() != ColumnType::LATERAL) continue;
+        if (column.get_depth() > coreDepth) lateralWraps = true;
+        if (x > 0) lateralOnPlusSide = true;
+        else if (x < 0) lateralOnMinusSide = true;
+        else lateralOnAxis = true;   // an EP's back wall: behind the column, across both sides
+    }
+    CoreReturnLayout layout;
+    if (!lateralWraps && !lateralOnAxis && lateralOnPlusSide != lateralOnMinusSide) {
+        layout.returnSides = 1;
+        layout.footprintCenterX = (left + right) / 2.0;
+    }
+    return layout;
 }
 
 inline void from_json(const json& j, CorePiece& x) {

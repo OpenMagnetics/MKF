@@ -205,7 +205,7 @@ struct HarmonicsEntry {
     WaveformKey waveform;
     double frequency;
     bool trimHarmonics;
-    double harmonicAmplitudeThreshold;
+    double harmonicTrimLossShare;
     size_t numberPointsSampledWaveforms;
     Harmonics value;
     size_t bytes;
@@ -449,6 +449,20 @@ double waveform_mean(const Waveform& waveform) {
 // The unipolar, flyback and dead-time shapes are not changed: there the offset is a parameter of
 // the shape (the floor, the ramp's start, the conduction levels' shift) that create_waveform reads
 // back the same way, not the mean.
+// The labels whose processed offset is the waveform's mean (see calculate_offset).
+bool offset_is_mean(WaveformLabel label) {
+    switch (label) {
+        case WaveformLabel::TRIANGULAR:
+        case WaveformLabel::RECTANGULAR:
+        case WaveformLabel::SECONDARY_RECTANGULAR:
+        case WaveformLabel::SINUSOIDAL:
+        case WaveformLabel::CUSTOM:
+            return true;
+        default:
+            return false;
+    }
+}
+
 double calculate_offset(const Waveform& waveform, WaveformLabel label) {
     throw_if_label_reads_past_the_end(waveform, label);
     switch (label) {
@@ -1946,7 +1960,8 @@ std::vector<std::complex<double>> dense_knots_exact_coefficients(const std::vect
     samples.set_data(std::vector<double>(gridValues.begin(), gridValues.begin() + static_cast<std::ptrdiff_t>(M)));
     std::vector<std::complex<double>> coefficients = uniform_samples_exact_coefficients(samples);
 
-    constexpr size_t numberMoments = 22;  // p = 0..21
+    // static: MSVC does not accept a captured local constexpr as a constant inside the lambdas below (C2131).
+    static constexpr size_t numberMoments = 22;  // p = 0..21
     static const std::pair<std::vector<double>, std::vector<double>> quadrature = [] {
         std::pair<std::vector<double>, std::vector<double>> nodesAndWeights;
         gauss_legendre_unit_interval(12, nodesAndWeights.first, nodesAndWeights.second);  // exact to degree 23 >= 1 + 21 (numberNodes)
@@ -1954,7 +1969,7 @@ std::vector<std::complex<double>> dense_knots_exact_coefficients(const std::vect
     }();
     const auto& nodes = quadrature.first;
     const auto& weights = quadrature.second;
-    constexpr size_t numberNodes = 12;
+    static constexpr size_t numberNodes = 12;
 
     // mu_p[m], stored p-major. The pieces are the segments of x cut at the grid instants.
     std::vector<double> moments(numberMoments * M, 0.0);
@@ -2252,13 +2267,66 @@ bool WaveformProcessor::harmonics_are_labelled_by_order(const Harmonics& harmoni
     return true;
 }
 
-Harmonics WaveformProcessor::calculate_harmonics_data(const Waveform& waveform, double frequency, bool trimHarmonics, double harmonicAmplitudeThreshold, size_t numberPointsSampledWaveforms) {
+Harmonics WaveformProcessor::trim_harmonics_by_loss_bound(const Harmonics& harmonics, double harmonicTrimLossShare) {
+    // ABT #3279. The winding-loss rule weighs harmonic h of a winding by w_h = I_h^2 F_R(f_h), F_R Dowell's
+    // M' + (m^2 - 1) / 3 D' for its conductor. F_R never decreases with f and grows at most as f^2 (D' ~ x^4 / 6 at low
+    // x = h / delta, the steepest of its two terms; M' and D' are slower above), whatever the conductor and its layers:
+    //     w_h <= w_r (I_h / I_r)^2 max(1, (f_h / f_r)^2) = w_r p_h / I_r^2,
+    // r the largest harmonic. The winding's total is at least w_r, so harmonics whose bounds p_h sum to at most
+    // harmonicTrimLossShare x I_r^2 carry at most that share of its AC copper loss, for any conductor. Those are dropped,
+    // smallest bound first; DC and the fundamental are always kept.
+    const auto& amplitudes = harmonics.get_amplitudes();
+    const auto& frequencies = harmonics.get_frequencies();
+    if (amplitudes.size() != frequencies.size()) {
+        throw std::invalid_argument("trim_harmonics_by_loss_bound: " + std::to_string(amplitudes.size()) + " amplitudes and " +
+                                    std::to_string(frequencies.size()) + " frequencies");
+    }
+    if (!std::isfinite(harmonicTrimLossShare) || harmonicTrimLossShare < 0 || harmonicTrimLossShare >= 1) {
+        throw std::invalid_argument("trim_harmonics_by_loss_bound: the loss share must be in [0, 1), got " + std::to_string(harmonicTrimLossShare));
+    }
+    if (amplitudes.size() <= 2) {
+        return harmonics;
+    }
+    size_t largestIndex = 1;
+    for (size_t harmonicIndex = 1; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (amplitudes[harmonicIndex] > amplitudes[largestIndex]) {
+            largestIndex = harmonicIndex;
+        }
+    }
+    const double largestAmplitude = amplitudes[largestIndex];
+    const double largestFrequency = frequencies[largestIndex];
+    std::vector<std::pair<double, size_t>> boundPerHarmonic;
+    for (size_t harmonicIndex = 2; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        double frequencyRatio = largestFrequency > 0 ? frequencies[harmonicIndex] / largestFrequency : 1;
+        boundPerHarmonic.push_back({amplitudes[harmonicIndex] * amplitudes[harmonicIndex] * std::max(1.0, frequencyRatio * frequencyRatio), harmonicIndex});
+    }
+    std::sort(boundPerHarmonic.begin(), boundPerHarmonic.end());
+    std::vector<bool> dropped(amplitudes.size(), false);
+    double droppedBound = 0;
+    for (const auto& [bound, harmonicIndex] : boundPerHarmonic) {
+        if (droppedBound + bound > harmonicTrimLossShare * largestAmplitude * largestAmplitude) {
+            break;
+        }
+        droppedBound += bound;
+        dropped[harmonicIndex] = true;
+    }
+    Harmonics trimmed;
+    for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (!dropped[harmonicIndex]) {
+            trimmed.get_mutable_amplitudes().push_back(amplitudes[harmonicIndex]);
+            trimmed.get_mutable_frequencies().push_back(frequencies[harmonicIndex]);
+        }
+    }
+    return trimmed;
+}
+
+Harmonics WaveformProcessor::calculate_harmonics_data(const Waveform& waveform, double frequency, bool trimHarmonics, double harmonicTrimLossShare, size_t numberPointsSampledWaveforms) {
     // Thousands of entries: a line-cycle record's switching cycles are transformed once per loss evaluation.
     thread_local WaveformMemo<HarmonicsEntry> memo{kWaveformMemoCycleEntries, kWaveformMemoBytes};
     const size_t hash = waveform_bits_hash(waveform);
     if (auto hit = memo.find(hash, [&](const HarmonicsEntry& entry) {
             return same_bits(entry.frequency, frequency) && entry.trimHarmonics == trimHarmonics &&
-                   same_bits(entry.harmonicAmplitudeThreshold, harmonicAmplitudeThreshold) &&
+                   same_bits(entry.harmonicTrimLossShare, harmonicTrimLossShare) &&
                    entry.numberPointsSampledWaveforms == numberPointsSampledWaveforms && entry.waveform.matches(waveform);
         })) {
         return hit->value;
@@ -2290,20 +2358,7 @@ Harmonics WaveformProcessor::calculate_harmonics_data(const Waveform& waveform, 
 
 
         if (isWaveformImported && trimHarmonics) {
-            auto mainHarmonicIndexes = get_main_harmonic_indexes(harmonics, harmonicAmplitudeThreshold);
-            Harmonics reducedHarmonics;
-            reducedHarmonics.get_mutable_amplitudes().push_back(harmonics.get_amplitudes()[0]);
-            reducedHarmonics.get_mutable_amplitudes().push_back(harmonics.get_amplitudes()[1]);
-            reducedHarmonics.get_mutable_frequencies().push_back(harmonics.get_frequencies()[0]);
-            reducedHarmonics.get_mutable_frequencies().push_back(harmonics.get_frequencies()[1]);
-            for (auto harmonicIndex : mainHarmonicIndexes) {
-                if (harmonicIndex == 0 || harmonicIndex == 1) {
-                    continue;
-                }
-                reducedHarmonics.get_mutable_amplitudes().push_back(harmonics.get_amplitudes()[harmonicIndex]);
-                reducedHarmonics.get_mutable_frequencies().push_back(harmonics.get_frequencies()[harmonicIndex]);
-            }
-            harmonics = reducedHarmonics;
+            harmonics = trim_harmonics_by_loss_bound(harmonics, harmonicTrimLossShare);
         }
 
         return harmonics;
@@ -2311,7 +2366,7 @@ Harmonics WaveformProcessor::calculate_harmonics_data(const Waveform& waveform, 
     WaveformKey key(waveform);
     size_t bytes = sizeof(HarmonicsEntry) + key.bytes() +
                    (computed.get_amplitudes().size() + computed.get_frequencies().size()) * sizeof(double);
-    memo.insert(hash, HarmonicsEntry{std::move(key), frequency, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms, computed, bytes});
+    memo.insert(hash, HarmonicsEntry{std::move(key), frequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms, computed, bytes});
     return computed;
 }
 
@@ -2442,6 +2497,17 @@ ProcessedWaveform WaveformProcessor::calculate_basic_processed_data(const Wavefo
         }
         const Waveform& labelVertices = readGivenVertices ? given : compressedWaveform;
         double offset = calculate_offset(labelVertices, label);
+        // Where the offset is the mean (ABT #2718), it is the mean of the waveform as its producer gave it, over its own
+        // time axis. The compressed copy of a 128-point sample has its edges quantised to one sample, and its mean was
+        // off by up to peak-to-peak / 128 (a balanced 0.25-duty rectangle gave -1/128 of its swing).
+        // A waveform that is itself a uniform periodic sample (the sampler's 2^n points over [0, T), its time axis stopping
+        // one step short of T) averages as its samples do: the trapezoid over that axis leaves out the closing interval
+        // (a sampled 1.2-1.8 A triangle came out at 1.5023 A instead of 1.5 A).
+        if (offset_is_mean(label)) {
+            offset = WaveformProcessor::is_waveform_sampled(given, numberPointsSampledWaveforms)
+                         ? std::accumulate(given.get_data().begin(), given.get_data().end(), 0.0) / given.get_data().size()
+                         : waveform_mean(given);
+        }
         processed.set_offset(offset);
 
         processed.set_peak_to_peak(*max_element(compressedWaveform.get_data().begin(), compressedWaveform.get_data().end()) -
@@ -2487,7 +2553,7 @@ ProcessedWaveform WaveformProcessor::calculate_processed_data(Waveform waveform,
                                             bool includeAdvancedData,
                                             std::optional<ProcessedWaveform> processed,
                                             bool trimHarmonics,
-                                            double harmonicAmplitudeThreshold,
+                                            double harmonicTrimLossShare,
                                             size_t numberPointsSampledWaveforms) {
     // A frequency is required, never derived from the time axis (ABT #1467).
     if (!std::isfinite(frequency) || frequency <= 0) {
@@ -2499,7 +2565,7 @@ ProcessedWaveform WaveformProcessor::calculate_processed_data(Waveform waveform,
         sampledWaveform = calculate_sampled_waveform(waveform, frequencyValue, std::nullopt, numberPointsSampledWaveforms);
     }
     // Harmonics from the knots themselves when there is a time axis: exact, no sampling (ABT #1460).
-    auto harmonics = calculate_harmonics_data(waveform.get_time() ? waveform : sampledWaveform, frequencyValue, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms);
+    auto harmonics = calculate_harmonics_data(waveform.get_time() ? waveform : sampledWaveform, frequencyValue, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     return calculate_processed_data(harmonics, waveform, includeAdvancedData, processed, numberPointsSampledWaveforms);
 }
 
@@ -2625,7 +2691,7 @@ ProcessedWaveform WaveformProcessor::calculate_processed_data(Harmonics harmonic
     return processedResult;
 }
 
-OperatingPointExcitation WaveformProcessor::complete_excitation(Waveform currentWaveform, Waveform voltageWaveform, double switchingFrequency, std::string name, bool trimHarmonics, double harmonicAmplitudeThreshold, size_t numberPointsSampledWaveforms) {
+OperatingPointExcitation WaveformProcessor::complete_excitation(Waveform currentWaveform, Waveform voltageWaveform, double switchingFrequency, std::string name, bool trimHarmonics, double harmonicTrimLossShare, size_t numberPointsSampledWaveforms) {
     if (switchingFrequency <= 0 || !std::isfinite(switchingFrequency)) {
         throw std::invalid_argument("complete_excitation: Invalid switchingFrequency: " + std::to_string(switchingFrequency));
     }
@@ -2634,9 +2700,9 @@ OperatingPointExcitation WaveformProcessor::complete_excitation(Waveform current
     excitation.set_frequency(switchingFrequency);
 
     SignalDescriptor current;
-    auto currentProcessed = calculate_processed_data(currentWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms);
+    auto currentProcessed = calculate_processed_data(currentWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     auto sampledCurrentWaveform = calculate_sampled_waveform(currentWaveform, switchingFrequency, std::nullopt, numberPointsSampledWaveforms);
-    auto currentHarmonics = calculate_harmonics_data(currentWaveform.get_time() ? currentWaveform : sampledCurrentWaveform, switchingFrequency, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms);
+    auto currentHarmonics = calculate_harmonics_data(currentWaveform.get_time() ? currentWaveform : sampledCurrentWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     // Store the resampled (power-of-2) waveform so downstream consumers
     // (MagnetizingInductance, harmonics derivation, FFT-based pipelines)
     // get the standardized waveform contract MKF expects. The raw
@@ -2649,9 +2715,9 @@ OperatingPointExcitation WaveformProcessor::complete_excitation(Waveform current
     current.set_harmonics(currentHarmonics);
     excitation.set_current(current);
     SignalDescriptor voltage;
-    auto voltageProcessed = calculate_processed_data(voltageWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms);
+    auto voltageProcessed = calculate_processed_data(voltageWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     auto sampledVoltageWaveform = calculate_sampled_waveform(voltageWaveform, switchingFrequency, std::nullopt, numberPointsSampledWaveforms);
-    auto voltageHarmonics = calculate_harmonics_data(voltageWaveform.get_time() ? voltageWaveform : sampledVoltageWaveform, switchingFrequency, trimHarmonics, harmonicAmplitudeThreshold, numberPointsSampledWaveforms);
+    auto voltageHarmonics = calculate_harmonics_data(voltageWaveform.get_time() ? voltageWaveform : sampledVoltageWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     voltage.set_waveform(sampledVoltageWaveform);
     voltage.set_processed(voltageProcessed);
     voltage.set_harmonics(voltageHarmonics);

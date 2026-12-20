@@ -1,3 +1,4 @@
+#include <bit>
 #include "advisers/MagneticFilter.h"
 #include "advisers/CoilAdviser.h"
 #include "advisers/WireAdviser.h"
@@ -445,12 +446,42 @@ static bool fits_in_whole_turns_per_layer(const Wire& wire, const Winding& windi
 // crosses outer layers with no lead conductor stated cannot be laid out, so such a foil is refused.
 // A COIL_WINDING_ERROR from the probe (the stations do not converge) is the refusal; any other
 // exception propagates.
+static bool real_winder_packs_section_alone_unmemoized(const Winding& probeWinding, const Section& section, std::string* refusal);
+
 static bool real_winder_packs_section_alone(const Wire& wire, const Winding& winding, const Section& section, double numberSections, std::string* refusal) {
     Winding probeWinding = winding;
     probeWinding.set_wire(wire);
     probeWinding.set_number_turns(static_cast<int64_t>(std::ceil(static_cast<double>(winding.get_number_turns()) / numberSections)));
     probeWinding.set_wound_with(std::nullopt);
     probeWinding.set_winding_window(std::nullopt);
+    auto* verdicts = real_winding_packing_verdicts();
+    if (verdicts == nullptr) {
+        return real_winder_packs_section_alone_unmemoized(probeWinding, section, refusal);
+    }
+    // Every input of the probe: its winding (wire included), the wire's outer dimensions as wound (a litz bundle's can
+    // come from a footprint that is not serialized), the section's size and layer orientation, and the Settings.
+    std::string key;
+    {
+        json inputs;
+        to_json(inputs["winding"], probeWinding);
+        to_json(inputs["wire"], wire);
+        const auto exact = [](double value) { return std::to_string(std::bit_cast<uint64_t>(value)); };
+        inputs["wireOuter"] = {exact(wire.get_maximum_outer_width()), exact(wire.get_maximum_outer_height())};
+        inputs["section"] = {exact(section.get_dimensions()[0]), exact(section.get_dimensions()[1])};
+        inputs["layersOrientation"] = static_cast<int>(section.get_layers_orientation());
+        inputs["settings"] = Settings::GetInstance().fingerprint();
+        key = inputs.dump();
+    }
+    if (const auto known = verdicts->find(key); known != verdicts->end()) {
+        *refusal = known->second.second;
+        return known->second.first;
+    }
+    const bool packs = real_winder_packs_section_alone_unmemoized(probeWinding, section, refusal);
+    verdicts->emplace(std::move(key), std::make_pair(packs, *refusal));
+    return packs;
+}
+
+static bool real_winder_packs_section_alone_unmemoized(const Winding& probeWinding, const Section& section, std::string* refusal) {
     Coil probe;
     probe.set_connection_lead_planning(false);
     probe.set_functional_description({probeWinding});

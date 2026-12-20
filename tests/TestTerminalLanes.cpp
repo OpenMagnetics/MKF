@@ -13,11 +13,14 @@
 // Every expected value is derived here from the routes' own data (coated diameters from the wires,
 // waypoints, plannedBendRadius, rampLength), independently of terminal_exit_slots.
 #include "constructive_models/Coil.h"
+#include "constructive_models/CoilLanePlanJudge.h"
+#include "constructive_models/CoilTerminalClimb.h"
 #include "constructive_models/Core.h"
 #include "constructive_models/Magnetic.h"
 #include "support/Settings.h"
 #include "support/Utils.h"
 
+#include <set>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -31,7 +34,9 @@
 #include <sstream>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1396,6 +1401,551 @@ TEST_CASE("A bifilar drum-ring's Z dragbacks are laid side by side along their l
     settings.reset();
 }
 
+// ABT #2645 (Alf, 2026-12-08, "Rise only as forced"). A return leaves its layer at its closing station, on the connection
+// plane or, for a sibling parallel, a few degrees further round (its lane). On the way there the wire has what is wound
+// next along its layer rising under it, and the bend of the sibling that left nearer the plane over it. Travelling level
+// it was met from below on a tightly packed layer (an EER 28/14/11 with two litz parallels: 4.0 um of enamel overlap);
+// keeping the layer's whole climb it stayed in contact with the sibling's bend above (flyback_transformer_complete,
+// 1.1 mm wire: 1 to 9 nm inside it). So it rises only as far as what lies under it forces it, keeping half of the room
+// under it on each side, and travels in a straight line to that height at its lane (ConnectionRoute::laneClimb).
+//
+// Every expected value is derived here from the stations of the layer, not read from the rule; only the rise of a
+// sibling that itself travels to a lane is taken from that sibling's own route, which this same check covers.
+struct LaneApproachCounts {
+    size_t returns = 0, onPlane = 0, rising = 0, level = 0;
+};
+LaneApproachCounts check_lane_approach(OpenMagnetics::Coil& coil) {
+    const auto turns = coil.get_turns_description().value();
+    const auto layout = coil.get_connection_layout();
+    const double twoPi = 2 * std::numbers::pi;
+    LaneApproachCounts counts;
+    std::map<std::string, const ConnectionRoute*> returnFrom;   // closing station -> its return
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::Z_DRAGBACK) {
+            CHECK(!route.laneApproach.has_value());
+            CHECK(!route.laneClimb.has_value());
+            continue;
+        }
+        ++counts.returns;
+        CAPTURE(route.fromTurn, route.toTurn);
+        REQUIRE(route.laneAzimuth.has_value());
+        REQUIRE(route.laneApproach.has_value());
+        REQUIRE(route.laneClimb.has_value());
+        returnFrom[route.fromTurn] = &route;
+    }
+    auto index_of = [&](const std::string& name) {
+        const auto it = std::find_if(turns.begin(), turns.end(), [&](const Turn& turn) { return turn.get_name() == name; });
+        REQUIRE(it != turns.end());
+        return static_cast<size_t>(it - turns.begin());
+    };
+    // The advance of the wrap that arrives at (before = true) or leaves (before = false) a station, on its own layer; 0 if none.
+    auto advance_at = [&](size_t t, bool before) {
+        for (size_t k = t; before ? k-- > 0 : ++k < turns.size();) {
+            if (turns[k].get_winding() != turns[t].get_winding() || turns[k].get_parallel() != turns[t].get_parallel()) continue;
+            if (turns[k].get_layer() != turns[t].get_layer()) return 0.0;
+            return before ? turns[t].get_coordinates()[1] - turns[k].get_coordinates()[1] : turns[k].get_coordinates()[1] - turns[t].get_coordinates()[1];
+        }
+        return 0.0;
+    };
+    for (const auto& [closingName, route] : returnFrom) {
+        const size_t t = index_of(closingName);
+        const double azimuth = route->laneAzimuth.value();
+        const double climb = route->laneClimb.value();
+        const double advance = advance_at(t, /*before=*/true);
+        CAPTURE(closingName, azimuth, advance, climb);
+        if (azimuth == 0) {
+            ++counts.onPlane;
+            CHECK(route->laneApproach.value() == LaneApproach::CLIMBING);
+            CHECK(climb == 0);
+            continue;
+        }
+        REQUIRE(advance != 0);
+        const double sign = advance > 0 ? 1.0 : -1.0;
+        const double station = turns[t].get_coordinates()[1];
+        const double half = turns[t].get_dimensions().value()[1] / 2;
+        // What lies under the wire past the plane: the nearest station of its layer before it along the climb, skipping
+        // the wires that left at the plane.
+        std::optional<size_t> under;
+        for (size_t k = 0; k < turns.size(); ++k) {
+            if (k == t || turns[k].get_layer() != turns[t].get_layer()) continue;
+            if (!(sign * turns[k].get_coordinates()[1] < sign * station - 1e-9)) continue;
+            if (const auto gone = returnFrom.find(turns[k].get_name()); gone != returnFrom.end() && gone->second->laneAzimuth.value() == 0) continue;
+            if (!under || sign * turns[k].get_coordinates()[1] > sign * turns[under.value()].get_coordinates()[1]) under = k;
+        }
+        double expected = 0, room = 0, rise = 0;
+        if (under) {
+            const auto& below = turns[under.value()];
+            room = sign * (station - below.get_coordinates()[1]) - half - below.get_dimensions().value()[1] / 2;
+            if (const auto leaves = returnFrom.find(below.get_name()); leaves != returnFrom.end()) {
+                rise = sign * leaves->second->laneClimb.value() * std::min(azimuth, leaves->second->laneAzimuth.value()) / leaves->second->laneAzimuth.value();
+            }
+            else {
+                rise = sign * advance_at(under.value(), /*before=*/false) * azimuth / twoPi;
+            }
+            REQUIRE(room > -1e-9);
+            expected = sign * std::max(0.0, rise - std::max(0.0, room) / 2);
+        }
+        CAPTURE(room, rise, expected);
+        CHECK_THAT(climb, WithinAbs(expected, 1e-12));
+        // What the rule is for: at the lane the wire keeps at least half of that room over what is under it, and it never
+        // rises more than the layer does over that angle.
+        CHECK(room - rise + sign * climb >= room / 2 - 1e-12);
+        CHECK(sign * climb >= 0);
+        CHECK(sign * climb <= std::abs(advance) * azimuth / twoPi + 1e-12);
+        if (climb == 0) {
+            ++counts.level;
+            CHECK(route->laneApproach.value() == LaneApproach::LEVEL);
+        }
+        else {
+            ++counts.rising;
+            CHECK(route->laneApproach.value() == LaneApproach::CLIMBING);
+        }
+    }
+    return counts;
+}
+
+// The bifilar drum-ring of the ABT #1424 test: one return per parallel, one on the plane, the other asin(od / r) further
+// round.
+TEST_CASE("A return's wire rises to its lane only as far as what is wound under it forces it (bifilar drum-ring)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("lead_exit_drumring_7332.json");
+    fixture["magnetic"]["coil"]["functionalDescription"][0]["numberTurns"] = 4;
+    fixture["magnetic"]["coil"]["functionalDescription"][0]["numberParallels"] = 2;
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] drum-ring: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns == 2);
+    CHECK(counts.onPlane == 1);
+    CHECK(counts.rising + counts.level == 1);
+    settings.reset();
+}
+
+// The MAS example 06_llc (EQ 41/28, three parallels per winding, layers packed to the flange: the design ABT #1366's
+// level rule was made for). MKF lays the sibling that lands highest on the plane, so the wire against the flange never
+// travels past its station; the ten returns off the plane are the siblings wound under it.
+TEST_CASE("The siblings wound under a layer's last wire rise to their lanes only as far as they are forced (06_llc)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto example = std::filesystem::path{__FILE__}.parent_path().append("..").append("MAS").append("examples").append("06_llc_xfmr_eq4128_3c97.json");
+    auto mas = OpenMagneticsTesting::mas_loader(example.string());
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] 06_llc: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns == 15);
+    CHECK(counts.onPlane == 5);
+    CHECK(counts.rising + counts.level == 10);
+    settings.reset();
+}
+
+// An EER 28/14/11 transformer from the adviser sweep, two litz parallels per winding, its layers packed tightly: the
+// design the rule was found on (4.0 um of enamel overlap with the wire travelling level). Here a wire past the plane IS
+// forced up by the turn that goes on winding under it, which neither design above has: with the rule taken out (every
+// climb zero) this case fails and those two still pass. The fixture is the adviser's design, unchanged (approved as an
+// MKF fixture by Alf, 2026-12-08); MVB++ draws the same file in its own test of this rule.
+TEST_CASE("A wire with a turn winding on under it is forced up on its way to its lane (EER 28/14/11, two litz parallels)",
+          "[lead-exit][constructive-model][coil][abt2645]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_transformer_eer_litz_climb_to_lane.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    const auto counts = check_lane_approach(coil);
+    std::cout << "[abt2645] EER: returns " << counts.returns << ", on the plane " << counts.onPlane << ", rising " << counts.rising
+              << ", level " << counts.level << std::endl;
+    REQUIRE(counts.returns > 0);
+    CHECK(counts.rising >= 1);
+    CHECK(counts.onPlane + counts.rising + counts.level == counts.returns);
+    settings.reset();
+}
+
+// ABT #3556. A coil the coil adviser winds again with its connection leads planned (the web's default two-winding design on
+// PQ 27/15: Primary 13 turns of litz, Secondary 13 turns x 2 parallels of 0.4 mm wire). On its way to a layout, the blocking
+// loop measures one where layer 6 of the Secondary has its two parallels widened for a radial step's clearance, which closes
+// the gap between its bundles: MKF lays them that close anyway and warns (ABT #2289, Alf, 2026-11-06). The lane rule of ABT
+// #2645 threw there ("overlap by 0.000027 m, so how its wire reaches its lane cannot be decided"), an untyped error that
+// ended the whole adviser run. The wind has to go on to its own answer: this coil does not fit, and says so.
+TEST_CASE("A layer whose bundles MKF lays closer than they need does not end the wind (PQ 27/15, bifilar secondary)",
+          "[lead-exit][constructive-model][coil][abt2645][abt3556]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3556_pq2715_bifilar_secondary_closed_bundles.json");
+    OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::ROUND);
+    coil.set_connection_lead_planning(true);
+    const auto proportions = fixture["proportions"].get<std::vector<double>>();
+    const auto pattern = fixture["pattern"].get<std::vector<size_t>>();
+    bool fits = true;
+    REQUIRE_NOTHROW(fits = coil.wind(proportions, pattern, fixture["repetitions"].get<size_t>()));
+    CHECK_FALSE(fits);
+    CHECK_FALSE(coil.get_last_fit_failure().empty());
+    settings.reset();
+}
+
+// ABT #2904 (Alf, 2026-12-08, "Exits over entrances"). A pot core's terminal leads leave the winding window through the
+// slot in its wall, whose two walls are parallel and G apart. The P 59/36 inductor of the adviser sweep: 6 turns of
+// two litz parallels of 2.116 mm. Side by side, inputs on one half and outputs on the other, its four leads take four
+// lanes, 8.46 mm of copper against the slot's 8.0 mm, and the drawing ran them through the core's wall. The lanes are
+// now planned against the slot the core states (Core::get_lead_slot): where side by side is wider than the slot, each
+// winding's exits take its entrances' half -- here one exit over one entrance on a shared lane, three lanes, 6.35 mm --
+// and the group is centred on the slot, proven by check_terminal_lanes where it then stands. The fixture is the
+// adviser's design, unchanged (approved as a fixture by Alf, 2026-12-09); MVB++ draws the same file in its own test.
+TEST_CASE("A pot core's terminal leads are planned into its wall slot: exits over entrances, the group centred (P 59/36, two litz parallels)",
+          "[lead-exit][constructive-model][coil][abt2904]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_inductor_p_litz_wall_slot.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_core_lead_slot().has_value());
+    const auto slot = coil.get_core_lead_slot().value();
+    CHECK_THAT(slot.width, WithinAbs(dimension(fixture, "G"), 1e-12));
+    CHECK_THAT(slot.wallInnerRadius, WithinAbs(dimension(fixture, "E") / 2, 1e-12));
+    CHECK_THAT(slot.wallOuterRadius, WithinAbs(dimension(fixture, "A") / 2, 1e-12));
+    const double outerDiameter = coil.get_wires()[0].get_maximum_outer_width();
+    const auto layout = coil.get_connection_layout();
+    double low = std::numeric_limits<double>::max(), high = std::numeric_limits<double>::lowest();
+    size_t terminals = 0;
+    std::set<long long> lanes;   // on the nm grid
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+            continue;
+        }
+        CAPTURE(route.winding, route.parallel, route.kind == ConnectionKind::TERMINAL_ENTRANCE);
+        ++terminals;
+        REQUIRE(route.exitSlot.has_value());
+        low = std::min(low, route.exitSlot.value() - outerDiameter / 2);
+        high = std::max(high, route.exitSlot.value() + outerDiameter / 2);
+        lanes.insert(std::llround(route.exitSlot.value() * 1e9));
+        for (const auto& finding : route.findings) {
+            CHECK(finding.kind != LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT);
+        }
+        CHECK(route.findings.empty());
+    }
+    std::cout << "[abt2904] P 59/36: slot " << slot.width * 1e3 << " mm, " << terminals << " terminal leads on " << lanes.size()
+              << " lanes, copper from " << low * 1e3 << " to " << high * 1e3 << " mm" << std::endl;
+    CHECK(terminals == 4);
+    CHECK(lanes.size() == 3);                        // one exit over one entrance
+    CHECK(high - low <= slot.width + 1e-12);         // the group fits the slot
+    CHECK_THAT(low + high, WithinAbs(0.0, 1e-9));    // and is centred on it
+    settings.reset();
+}
+
+// ABT #2904: only a pot core of subtype 1 or 2 has a slot through its wall. Subtype 3 (P 150/30) states G for the holes
+// in its back plate and subtype 4 (P 70/14.5) has no wall slot either, so neither gives the lane plan a slot.
+TEST_CASE("Only a pot core with a slot through its wall (subtypes 1 and 2) states a lead slot",
+          "[lead-exit][constructive-model][core][abt2904][abt2904-subtype]") {
+    size_t withSlot = 0, withoutSlot = 0;
+    for (const auto& name : get_core_shape_names(MAS::CoreShapeFamily::P)) {
+        INFO(name);
+        const auto shape = find_core_shape_by_name(name);
+        REQUIRE(shape.get_family_subtype());
+        auto dimensions = flatten_dimensions(shape.get_dimensions().value());
+        auto core = OpenMagneticsTesting::get_quick_core(name, json::parse("[]"), 1, "N87");
+        const auto slot = core.get_lead_slot();
+        const std::string subtype = shape.get_family_subtype().value();
+        if (subtype == "1" || subtype == "2") {
+            REQUIRE(slot);
+            CHECK_THAT(slot->width, WithinAbs(dimensions["G"], 1e-12));
+            ++withSlot;
+        }
+        else {
+            CHECK_FALSE(slot);
+            ++withoutSlot;
+        }
+    }
+    CHECK(withSlot > 0);
+    CHECK(withoutSlot > 0);   // P 150/30 (subtype 3) and P 70/14.5 (subtype 4)
+    CHECK_FALSE(OpenMagneticsTesting::get_quick_core("P 150/30", json::parse("[]"), 1, "N87").get_lead_slot());
+    CHECK_FALSE(OpenMagneticsTesting::get_quick_core("P 70/14.5", json::parse("[]"), 1, "N87").get_lead_slot());
+}
+
+// ABT #2904 (Alf, 2026-12-09: "make sure that the RS has the exit window smaller", and no pot core's slot for the round
+// half): an RS set is a slab on a closed pot round, so its terminal leads have an opening only where the slab's flats cut
+// the window, over the slab half's part of the window's height (the upper half: MKF places the slab on top).
+TEST_CASE("An RS set's opening for the terminal leads is its slab half's: the chord at the flats, over the upper half of the window",
+          "[lead-exit][constructive-model][core][abt2904][abt2904-rs]") {
+    for (const auto& name : get_core_shape_names(MAS::CoreShapeFamily::RS)) {
+        INFO(name);
+        auto core = OpenMagneticsTesting::get_quick_core(name, json::parse("[]"), 1, "N87");
+        auto dimensions = flatten_dimensions(find_core_shape_by_name(name).get_dimensions().value());
+        const auto slot = core.get_lead_slot();
+        REQUIRE(slot);
+        const double chord = 2 * std::sqrt(dimensions["E"] * dimensions["E"] / 4 - dimensions["C"] * dimensions["C"] / 4);
+        CHECK(slot->width > 0);
+        CHECK(slot->width <= chord + 1e-12);
+        if (dimensions.count("G") && dimensions["G"] > 0) {
+            CHECK(slot->width <= dimensions["G"] + 1e-12);
+            CHECK_THAT(slot->width, WithinAbs(std::min(chord, dimensions["G"]), 1e-12));
+        }
+        CHECK_THAT(slot->wallInnerRadius, WithinAbs(dimensions["C"] / 2, 1e-12));
+        CHECK_THAT(slot->wallOuterRadius, WithinAbs(dimensions["C"] / 2, 1e-12));
+        const auto windows = core.get_winding_windows();
+        REQUIRE(windows.size() >= 1);
+        const double centre = windows[0].get_coordinates().value()[1];
+        const double height = windows[0].get_height().value();
+        REQUIRE(slot->openFrom);
+        REQUIRE(slot->openTo);
+        CHECK_THAT(slot->openFrom.value(), WithinAbs(centre, 1e-12));
+        CHECK_THAT(slot->openTo.value(), WithinAbs(centre + height / 2, 1e-12));
+        CHECK_FALSE(core.get_lead_exit_refusal());
+    }
+    CHECK(get_core_shape_names(MAS::CoreShapeFamily::RS).size() == 8);
+    // A pot core's slot is open over the whole window; a double slab has no round half and keeps its open window.
+    auto pot = OpenMagneticsTesting::get_quick_core("P 30/19", json::parse("[]"), 1, "N87");
+    REQUIRE(pot.get_lead_slot());
+    CHECK_FALSE(pot.get_lead_slot()->openFrom);
+    CHECK_FALSE(pot.get_lead_slot()->openTo);
+    auto doubleSlab = OpenMagneticsTesting::get_quick_core("DS 30/19", json::parse("[]"), 1, "N87");
+    CHECK_FALSE(doubleSlab.get_lead_slot());
+}
+
+// ABT #2904 (Alf, 2026-12-09: "Route it up into the window"; 2026-12-10: "Finish the riser"). An RS set's opening for the
+// terminal leads is its slab half's, over the upper half of the window; the round half below is a closed cup. A lead
+// whose turn ends below the opening keeps its run on its row as far as a riser column that is free at its lane, climbs
+// there to the opening's nearest row and leaves on it. The column stands against the outer face of the first layer
+// outward that the riser clears; the layout does not pay for it. Two designs on an RS 30/19 with its bobbin, both
+// approved as fixtures by Alf on 2026-12-10:
+//  * one winding, 8 turns of two parallels of 0.5 mm round wire in one layer: both entrances rise on their own layer's face;
+//  * a Primary (8 turns of 0.5 mm) under a Secondary (4 turns of 1.0 mm), one layer each and no return: the Primary's
+//    entrance runs out under the Secondary and rises on the Secondary's face, the Secondary's on its own.
+// MVB++ draws the same two files in its own test.
+TEST_CASE("An RS set's terminal leads that start below its slab's opening rise into it beside the winding (RS 30/19)",
+          "[lead-exit][constructive-model][coil][abt2904][abt2904-rs][abt2904-rs-riser]") {
+    auto& settings = Settings::GetInstance();
+    for (const std::string file : {"realwinding_rs3019_round_2p_riser.json", "realwinding_rs3019_round_2w_riser.json"}) {
+        CAPTURE(file);
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        auto fixture = load_fixture(file);
+        auto magnetic = autocomplete(fixture["magnetic"]);
+        auto& coil = magnetic.get_mutable_coil();
+        REQUIRE(coil.is_real_winding_blocking_applied());
+        REQUIRE(coil.get_core_lead_slot().has_value());
+        const auto slot = coil.get_core_lead_slot().value();
+        REQUIRE(slot.openFrom);
+        REQUIRE(slot.openTo);
+        const double openFrom = slot.openFrom.value();
+        const double openTo = slot.openTo.value();
+        const auto wires = coil.get_wires();
+        auto half_of = [&](const std::string& winding) {
+            auto wire = wires[coil.get_winding_index_by_name(winding)];
+            return std::max(wire.get_maximum_outer_width(), wire.get_maximum_outer_height()) / 2;
+        };
+        // The outer face of the winding: the riser of every lead of these two designs stands against it.
+        double outerFace = 0;
+        const auto turns = coil.get_turns_description().value();
+        for (const auto& turn : turns) {
+            outerFace = std::max(outerFace, turn.get_coordinates().at(0) + half_of(turn.get_winding()));
+        }
+        const auto layout = coil.get_connection_layout();
+        REQUIRE(layout.coreLeadOpening);
+        CHECK_THAT(layout.coreLeadOpening->first, WithinAbs(openFrom, 1e-12));
+        CHECK_THAT(layout.coreLeadOpening->second, WithinAbs(openTo, 1e-12));
+        size_t terminals = 0, risers = 0;
+        for (const auto& route : layout.routes) {
+            if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+                continue;
+            }
+            const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+            CAPTURE(route.winding, route.parallel, entrance);
+            ++terminals;
+            const double half = half_of(route.winding);
+            REQUIRE(route.waypoints.size() >= 2);
+            // Every lead leaves the window on a row inside the opening, and none is reported.
+            const std::vector<double> border = entrance ? route.waypoints.front() : route.waypoints.back();
+            CHECK(border.at(1) - half >= openFrom - 1e-9);
+            CHECK(border.at(1) + half <= openTo + 1e-9);
+            CHECK(route.findings.empty());
+            const std::vector<double> attach = entrance ? route.waypoints.back() : route.waypoints.front();
+            if (attach.at(1) - half >= openFrom - 1e-9) {
+                CHECK_FALSE(route.openingRiserX);   // its turn ends inside the opening: it leaves as it always did
+                continue;
+            }
+            // Its turn ends below the opening: turn -> along its row -> up the riser column -> out on the opening's
+            // nearest row.
+            ++risers;
+            REQUIRE(route.openingRiserX);
+            REQUIRE(route.waypoints.size() >= 4);
+            const size_t last = route.waypoints.size() - 1;
+            const std::vector<double> top = entrance ? route.waypoints[1] : route.waypoints[last - 1];
+            const std::vector<double> bottom = entrance ? route.waypoints[2] : route.waypoints[last - 2];
+            const double column = route.openingRiserX.value();
+            CHECK_THAT(column, WithinAbs(outerFace + half, 1e-9));
+            CHECK_THAT(top.at(0), WithinAbs(column, 1e-12));
+            CHECK_THAT(bottom.at(0), WithinAbs(column, 1e-12));
+            CHECK_THAT(top.at(1), WithinAbs(openFrom + half, 1e-9));
+            CHECK_THAT(border.at(1), WithinAbs(openFrom + half, 1e-9));
+            CHECK(bottom.at(1) + half < openFrom);
+            CHECK(attach.at(0) < column);
+            std::cout << "[abt2904] " << file << ": " << route.winding << " parallel " << route.parallel << (entrance ? " entrance" : " exit")
+                      << " rises at " << column * 1e3 << " mm from row " << bottom.at(1) * 1e3 << " to " << top.at(1) * 1e3 << " mm" << std::endl;
+        }
+        CHECK(terminals == 4);
+        CHECK(risers == 2);   // the two entrances; the exits end at the top of their layers, inside the opening
+    }
+    settings.reset();
+}
+
+// ABT #3594 (Alf, 2026-12-13, on the EC 70 and PM 62/49 flat-wire P/S/P/S transformers of the adviser sweep: "why are you
+// producing a bump?? the connection in U between the sections"). The Primary's first section ends on the top row and its
+// second starts one row lower, because the inner Secondary's exit takes the top row further out. That one-row drop was laid
+// as a return: every turn outside it rode 2.4 to 2.7 mm further out over the whole height, the outer Secondary into the
+// core's leg. The link now runs straight out at the height its last turn ended at (ConnectionRoute::landingRow) and the
+// landing turn's own first wrap slopes from there, so nothing lays a lane and no turn rides. The fixtures are the sweep's
+// designs, unchanged.
+TEST_CASE("A link between two sections that can stay on its row lays no return lane and no turn rides over it (EC 70, PM 62/49 flat wire)",
+          "[constructive-model][coil][abt3594]") {
+    auto& settings = Settings::GetInstance();
+    for (const std::string file : {"sweep_transformer_ec_rectangular_section_link.json", "sweep_transformer_pm_rectangular_section_link.json"}) {
+        CAPTURE(file);
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        auto fixture = load_fixture(file);
+        auto magnetic = autocomplete(fixture.contains("magnetic") ? fixture["magnetic"] : fixture);
+        auto& coil = magnetic.get_mutable_coil();
+        REQUIRE(coil.is_real_winding_blocking_applied());
+        const auto turns = coil.get_turns_description().value();
+        const auto turn_of = [&](const std::string& name) {
+            const auto found = std::find_if(turns.begin(), turns.end(), [&](const auto& turn) { return turn.get_name() == name; });
+            REQUIRE(found != turns.end());
+            return *found;
+        };
+        const auto layout = coil.get_connection_layout();
+        size_t links = 0;
+        for (const auto& route : layout.routes) {
+            if (route.kind != ConnectionKind::EDGE_CONTINUATION) {
+                continue;
+            }
+            CAPTURE(route.fromTurn, route.toTurn);
+            ++links;
+            const auto from = turn_of(route.fromTurn), to = turn_of(route.toTurn);
+            const double height = coil.get_wires()[coil.get_winding_index_by_name(route.winding)].get_maximum_outer_height();
+            // The case this is about: the landing turn's station is a row or more below the turn the link leaves.
+            REQUIRE(std::abs(from.get_coordinates().at(1) - to.get_coordinates().at(1)) > 0.5 * height);
+            REQUIRE(route.landingRow);
+            CHECK_THAT(route.landingRow.value(), WithinAbs(from.get_coordinates().at(1), 1e-12));
+            REQUIRE(route.waypoints.size() == 4);
+            for (const auto& waypoint : route.waypoints) {
+                CHECK_THAT(waypoint.at(1), WithinAbs(route.landingRow.value(), 1e-12));   // it climbs nowhere
+            }
+            CHECK_THAT(route.waypoints.back().at(0), WithinAbs(to.get_coordinates().at(0), 1e-9));
+            CHECK_FALSE(route.laneAzimuth);
+        }
+        CHECK(links == 1);
+        CHECK(layout.rideLevels.empty());
+        for (const auto& turn : turns) {
+            CHECK(layout.ride_at(turn.get_coordinates().at(0), 0) == 0);
+            CHECK(layout.ride_at(turn.get_coordinates().at(0), 1) == 0);
+        }
+    }
+    settings.reset();
+}
+
+// ABT #2904 (Alf, 2026-12-10: "Finish the riser"): the refusal side. A riser is drawn as far out as the turns under it
+// ride over the returns, and it must have bent onto its exit row before the window's outer side: beyond it, below the
+// opening, is the cup's wall. The RS 30/19 litz transformer of the adviser sweep (its design unchanged; approved as a
+// fixture by Alf, 2026-12-10): the Primary's two entrances rise on the Secondary's face; the Secondary's four low
+// leads would rise at 11.25 mm, which fits the 12.5 mm window as wound but not drawn 0.94 mm further out over the
+// Primary's two returns, so they keep their rows and each is reported (LEAD_OUTSIDE_CORE_OPENING).
+TEST_CASE("An RS set's lead whose riser does not fit inside the window with its turns' ride keeps its row and is reported (RS 30/19 litz transformer)",
+          "[lead-exit][constructive-model][coil][abt2904][abt2904-rs][abt2904-rs-riser]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("sweep_transformer_rs_litz_ride.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_core_lead_slot().has_value());
+    const auto slot = coil.get_core_lead_slot().value();
+    REQUIRE(slot.openFrom);
+    REQUIRE(slot.openTo);
+    const double openFrom = slot.openFrom.value();
+    const auto wires = coil.get_wires();
+    auto half_of = [&](const std::string& winding) {
+        auto wire = wires[coil.get_winding_index_by_name(winding)];
+        return std::max(wire.get_maximum_outer_width(), wire.get_maximum_outer_height()) / 2;
+    };
+    const auto window = coil.resolve_bobbin().get_processed_description().value().get_winding_windows()[0];
+    const double windowOuter = window.get_coordinates().value()[0] + window.get_width().value() / 2;
+    double secondaryOuterLayer = 0;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        if (turn.get_winding() == "Secondary") {
+            secondaryOuterLayer = std::max(secondaryOuterLayer, turn.get_coordinates().at(0));
+        }
+    }
+    const auto layout = coil.get_connection_layout();
+    size_t risers = 0, reported = 0;
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+            continue;
+        }
+        const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+        CAPTURE(route.winding, route.parallel, entrance);
+        const double half = half_of(route.winding);
+        const std::vector<double> attach = entrance ? route.waypoints.back() : route.waypoints.front();
+        const std::vector<double> border = entrance ? route.waypoints.front() : route.waypoints.back();
+        size_t outside = 0;
+        for (const auto& finding : route.findings) {
+            if (finding.kind == LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING) {
+                ++outside;
+                CHECK_FALSE(finding.witness.empty());
+            }
+        }
+        if (attach.at(1) - half >= openFrom - 1e-9) {
+            CHECK_FALSE(route.openingRiserX);   // the Primary's exits end at the top, inside the opening
+            CHECK(outside == 0);
+            continue;
+        }
+        if (route.winding == "Primary") {
+            ++risers;
+            REQUIRE(route.openingRiserX);
+            CHECK(outside == 0);
+            CHECK_THAT(border.at(1), WithinAbs(openFrom + half, 1e-9));
+            // It stands inside the window, bend and ride included.
+            const double column = route.openingRiserX.value();
+            CHECK(column + layout.ride_at(column, route.side) + route.plannedBendRadius + half <= windowOuter + 1e-9);
+            continue;
+        }
+        // The Secondary: the column it would rise in is its outer layer's (its own turn's for an exit, its first layer's
+        // face for an entrance). As wound it fits the window; with its ride it does not.
+        ++reported;
+        CHECK_FALSE(route.openingRiserX);
+        CHECK(outside == 1);
+        CHECK(border.at(1) + half < openFrom);   // it keeps its row, below the opening
+        const double ride = layout.ride_at(secondaryOuterLayer, route.side);
+        CHECK(ride > 0);
+        CHECK(secondaryOuterLayer + route.plannedBendRadius + half <= windowOuter);
+        CHECK(secondaryOuterLayer + ride + route.plannedBendRadius + half > windowOuter);
+    }
+    CHECK(risers == 2);
+    CHECK(reported == 4);
+    std::cout << "[abt2904] RS 30/19 litz transformer: " << risers << " leads rise, " << reported << " are reported; the Secondary's column "
+              << secondaryOuterLayer * 1e3 << " mm rides " << layout.ride_at(secondaryOuterLayer, 0) * 1e3 << " mm, window to " << windowOuter * 1e3
+              << " mm" << std::endl;
+    settings.reset();
+}
+
 // The dragback rule refuses a lane that cannot hold its siblings. The same wound bifilar layout,
 // moved radially inward (every station by the same amount, so the layout's kinds -- decided by
 // the winding order and the layers -- are unchanged) until the source layer sits at 0.99 OD from
@@ -1903,6 +2453,103 @@ TEST_CASE("A terminal ramp off an IRREGULAR column is planned on the turn MKF wo
     settings.reset();
 }
 
+// ABT #3536: at the end of a turn's corner, (half + radius) - half rounds to just over the radius for some sizes, and the arc
+// sine gave NaN, which the row-end judge then searched without end (an adviser candidate on an E 30/11).
+TEST_CASE("A lane at the end of its turn's corner stands a quarter turn along it", "[terminal-lanes][abt3536-leads]") {
+    size_t roundedOver = 0;
+    for (int half = 1; half <= 100; ++half) {
+        OpenMagnetics::TerminalTurnPath path;
+        path.shape = MAS::ColumnShape::RECTANGULAR;
+        path.length = 0.05;
+        path.faceHalfStraight = half * 1.1e-4;
+        path.cornerRadius = 1.4e-3;
+        path.laneBound = path.faceHalfStraight + path.cornerRadius;
+        const double end = path.faceHalfStraight + path.cornerRadius;
+        roundedOver += (end - path.faceHalfStraight) / path.cornerRadius > 1;
+        const double quarter = path.faceHalfStraight + path.cornerRadius * std::numbers::pi / 2;
+        INFO("face half " << path.faceHalfStraight * 1e3 << " mm");
+        CHECK(OpenMagnetics::Coil::terminal_lane_along(path, end) == Catch::Approx(quarter).epsilon(1e-6));
+        CHECK(OpenMagnetics::Coil::terminal_lane_along(path, -end) == Catch::Approx(-quarter).epsilon(1e-6));
+    }
+    CHECK(roundedOver > 0);   // the premise
+}
+
+// ABT #3536: a corner no bend of the wire's radius fits is a coil that cannot be built. It was thrown as an internal error,
+// which ended a Magnetic Adviser run instead of passing over the coil.
+TEST_CASE("A terminal corner that no bend fits is a winding error", "[terminal-lanes][abt3536-leads]") {
+    OpenMagnetics::terminal_climb::Helix helix{5e-3, 0.0, 1e-4, 1};
+    try {
+        OpenMagnetics::terminal_climb::plan(false, helix, 0.0, 5e-4, 1e-3, 4e-3, 2e-4, "a lead");   // a 4 mm bend on a 1 mm run
+        FAIL("The corner was planned");
+    }
+    catch (const OpenMagnetics::OpenMagneticsException& e) {
+        CHECK(e.code() == OpenMagnetics::ErrorCode::COIL_WINDING_ERROR);
+    }
+}
+
+// ABT #3536. A candidate the coil adviser winds again with its leads planned for Alf's centre-tapped design (E 25.4/6, three
+// stacks: Primary 14 turns x 2 parallels, the two secondary halves 1 turn x 4 parallels, wound together). A one-turn
+// conductor's two leads can stand past the straight of the face, on lanes the plan marks tangential
+// (ConnectionRoute::laneTangential). The judge of a lead's row end refused to model such a neighbour and threw an untyped
+// error that ended the adviser run; the neighbour's run is the plane at its lane, as every lead's. Since the winder gives the
+// leads the room they need, none of this coil's stands there, and it comes out clean; the next case holds one that does.
+TEST_CASE("A centre-tapped candidate with one-turn secondaries comes out with every lead clear (E 25.4/6)",
+          "[lead-exit][constructive-model][coil][abt3536-leads]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3536_leads_e2546_centre_tap.json");
+    OpenMagnetics::Magnetic magnetic(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.resolve_bobbin().get_processed_description().value().get_column_shape() == ColumnShape::RECTANGULAR);
+    coil.set_connection_lead_planning(true);
+    const auto proportions = fixture["proportions"].get<std::vector<double>>();
+    const auto pattern = fixture["pattern"].get<std::vector<size_t>>();
+    bool fits = false;
+    REQUIRE_NOTHROW(fits = coil.wind(proportions, pattern, fixture["repetitions"].get<size_t>()));
+    CHECK(fits);
+    size_t terminals = 0;
+    for (const auto& route : coil.get_connection_layout().routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) continue;
+        ++terminals;
+        CAPTURE(route.winding, route.parallel);
+        CHECK(route.exitSlot.has_value());
+        CHECK(route.findings.empty());
+    }
+    CHECK(terminals == 20);
+    settings.reset();
+}
+
+// ABT #3536: the judge above on a design whose leads do stand past the straight of the face (Alf, 2026-12-14: the E 65 design
+// instead of the E 25.4/6 one). It threw while this coil was wound.
+TEST_CASE("The row-end judge models a neighbour lead on a tangential lane (E 65)",
+          "[lead-exit][constructive-model][coil][abt3536-leads]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto fixture = load_fixture("abt3279_llc600_E65_FS40.json");
+    auto magneticJson = fixture.contains("mas") ? fixture["mas"]["magnetic"] : fixture["magnetic"];
+    for (const auto* wound : {"turnsDescription", "layersDescription", "sectionsDescription", "groupsDescription"}) {
+        magneticJson["coil"].erase(wound);   // the same design, wound anew with its leads planned
+    }
+    OpenMagnetics::Magnetic magnetic;
+    REQUIRE_NOTHROW(magnetic = autocomplete(magneticJson));
+    auto coil = magnetic.get_coil();
+    REQUIRE(coil.get_turns_description());
+    size_t tangential = 0, rowEnds = 0;
+    for (const auto& route : coil.get_connection_layout().routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) continue;
+        if (route.laneTangential.value_or(false)) ++tangential;
+        if (route.rowEndX) ++rowEnds;
+    }
+    // The premise: there are both tangential lanes and row ends to judge against them.
+    CHECK(tangential > 0);
+    CHECK(rowEnds > 0);
+    settings.reset();
+}
+
 }  // namespace lead_exit_suite
 
 // ABT #1397: the seated drum-ring's coil ends are joined to their terminal legs by a BOND solid (the
@@ -2068,12 +2715,15 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         CHECK(plan.tangentPoint[1] > 0);   // off the BACK of the turn
         CHECK(std::hypot(plan.tangentPoint[0], plan.tangentPoint[1]) == Catch::Approx(radius).margin(1e-12));
         CHECK(plan.cornerCentre[0] == Catch::Approx(centre).margin(1e-15));
+        // ABT #3576: its copper up to the face line, one turn radius in front of the mid plane its corner ends on.
+        CHECK(plan.lengthToFaceLine == Catch::Approx(plan.straightLength + bend * theta + radius).margin(1e-12));
         // At exactly the turn's radius it leaves straight down the side: no straight, no corner, and
         // the same place on the turn as a lane on the face there.
         const auto side = OpenMagnetics::Coil::plan_terminal_tangential_lead(routes[0], path, radius);
         CHECK(side.cornerAngle == Catch::Approx(0.0).margin(1e-7));
         CHECK(side.straightLength == Catch::Approx(0.0).margin(1e-6));
         CHECK(side.along == Catch::Approx(OpenMagnetics::Coil::terminal_lane_along(path, radius)).margin(1e-9));
+        CHECK(side.lengthToFaceLine == Catch::Approx(radius).margin(1e-6));
         // An entrance mirrors onto the -x half.
         ConnectionRoute entrance = routes[0];
         entrance.kind = ConnectionKind::TERMINAL_ENTRANCE;
@@ -2081,6 +2731,7 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         const auto mirrored = OpenMagnetics::Coil::plan_terminal_tangential_lead(entrance, path, -lane);
         CHECK(mirrored.along == Catch::Approx(-plan.along).margin(1e-12));
         CHECK(mirrored.tangentPoint[0] == Catch::Approx(-plan.tangentPoint[0]).margin(1e-15));
+        CHECK(mirrored.lengthToFaceLine == Catch::Approx(plan.lengthToFaceLine).margin(1e-12));
         // Spec S0 (Alf, 2026-10-25, one face): an exit lane on the -x half is the FAR half for an exit,
         // and MKF plans its tangential lead too (it was refused as the "wrong half" before S0). On a
         // round turn, whose face has no straight, the turn runs on to the crossing and the lead leaves
@@ -2095,6 +2746,8 @@ TEST_CASE("terminal_exit_slots: tied members take the order whose turns clear ea
         CHECK(std::hypot(far.tangentPoint[0], far.tangentPoint[1]) == Catch::Approx(radius).margin(1e-12));
         CHECK(far.cornerAngle == Catch::Approx(std::numbers::pi / 2).margin(1e-15));
         CHECK(far.cornerEnd[0] == Catch::Approx(-lane).margin(1e-15));
+        // Its corner ends one bend radius beyond the face line, where the run counted from that line has begun already.
+        CHECK(far.lengthToFaceLine == Catch::Approx(lane - bend + bend * std::numbers::pi / 2 - bend).margin(1e-12));
         CHECK(std::hypot(far.cornerStart[0] - far.cornerCentre[0], far.cornerStart[1] - far.cornerCentre[1]) == Catch::Approx(bend).margin(1e-15));
         CHECK(std::hypot(far.cornerEnd[0] - far.cornerCentre[0], far.cornerEnd[1] - far.cornerCentre[1]) == Catch::Approx(bend).margin(1e-15));
         CHECK_THROWS_WITH(OpenMagnetics::Coil::plan_terminal_tangential_lead(routes[0], path, radius / 2),
@@ -2824,4 +3477,71 @@ TEST_CASE("Real winding: a slot ramp's closest approach to another lead is bound
         CHECK(found.distance > dense - 2e-6);   // the grid brute force overestimates by at most its station spacing
         CHECK(found.otherAlong >= 0);
     }
+}
+
+// ABT #3536: tied leads whose lanes stand still take the order that trying every order would find. Checked against exactly
+// that, on drawn margins that repeat values, so that equal worst margins are told apart by the lowest order too.
+TEST_CASE("Tied leads: the search for their order answers as trying every order does", "[lead-order][constructive-model][coil][abt3536][smoke-test]") {
+    namespace plan = OpenMagnetics::lane_plan_detail;
+    std::mt19937 random(3536);
+    size_t clearingCases = 0, closestCases = 0, reordered = 0;
+    for (size_t drawn = 0; drawn < 400; ++drawn) {
+        std::vector<size_t> counts{2 + drawn % 5};
+        if (drawn % 3 == 0) {
+            counts.push_back(2 + drawn % 2);
+        }
+        // The share of pairs that meet runs from rare (an order clears) to most (none does).
+        const double meets = 0.05 + 0.7 * double(drawn % 11) / 10;
+        std::map<std::array<size_t, 5>, double> margins;
+        for (size_t t = 0; t < counts.size(); ++t) {
+            for (size_t a = 0; a < counts[t]; ++a) {
+                for (size_t b = 0; b < counts[t]; ++b) {
+                    for (size_t p = 0; p < counts[t]; ++p) {
+                        for (size_t q = p + 1; q < counts[t]; ++q) {
+                            const bool meet = std::uniform_real_distribution<double>(0, 1)(random) < meets;
+                            margins[{t, a, p, b, q}] = (meet ? -1e-6 : 1e-6) * double(std::uniform_int_distribution<int>(1, 4)(random));
+                        }
+                    }
+                }
+            }
+        }
+        const auto margin = [&](size_t t, size_t a, size_t p, size_t b, size_t q) { return margins.at({t, a, p, b, q}); };
+        const double clearing = -1e-9;
+
+        // Every order of every tie, in rising order.
+        std::vector<std::vector<std::pair<std::vector<size_t>, double>>> every(counts.size());
+        double reachable = clearing;   // the floor the answer keeps to
+        for (size_t t = 0; t < counts.size(); ++t) {
+            std::vector<size_t> order(counts[t]);
+            std::iota(order.begin(), order.end(), size_t(0));
+            double best = -std::numeric_limits<double>::infinity();
+            do {
+                double worst = std::numeric_limits<double>::infinity();
+                for (size_t p = 0; p < order.size(); ++p) {
+                    for (size_t q = p + 1; q < order.size(); ++q) {
+                        worst = std::min(worst, margin(t, order[p], p, order[q], q));
+                    }
+                }
+                every[t].push_back({order, worst});
+                best = std::max(best, worst);
+            } while (std::next_permutation(order.begin(), order.end()));
+            reachable = std::min(reachable, best);
+        }
+
+        const auto found = plan::lowest_tie_orders(counts, margin, clearing);
+        INFO("case " << drawn);
+        CHECK(found.clearing == (reachable == clearing));
+        REQUIRE(found.orders.size() == counts.size());
+        for (size_t t = 0; t < counts.size(); ++t) {
+            const auto first = std::find_if(every[t].begin(), every[t].end(), [&](const auto& order) { return order.second >= reachable; });
+            REQUIRE(first != every[t].end());
+            CHECK(found.orders[t] == first->first);
+            reordered += first != every[t].begin() ? 1 : 0;
+        }
+        ++(found.clearing ? clearingCases : closestCases);
+    }
+    // The premise: both answers, and orders other than the leads' own, were asked for.
+    CHECK(clearingCases > 50);
+    CHECK(closestCases > 50);
+    CHECK(reordered > 100);
 }

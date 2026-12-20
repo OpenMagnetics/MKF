@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <source_location>
 
@@ -869,4 +870,108 @@ TEST_CASE("Test_Manufacturability_Findings_Carry_Their_Rule_As_An_Enum", "[advis
     CHECK(report.get_finding(ManufacturabilityRule::R18).get_rule_id() == "R18");
     CHECK(report.get_finding(ManufacturabilityRule::R22).get_rule() == ManufacturabilityRule::R22);
     CHECK_THROWS(manufacturability_rule_from_id("R23"));
+}
+
+// ABT #3579: a consumer groups what could not be checked, and shows the values in a person's units, by enum.
+TEST_CASE("Test_Manufacturability_Findings_Say_What_Is_Missing_And_What_They_Measure", "[adviser][manufacturability]" "[smoke-test]") {
+    auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, enamelledWireName});
+    auto inputs = make_inputs();
+    Manufacturability manufacturability;
+    auto report = manufacturability.calculate_report(magnetic, inputs);
+
+    for (const auto& finding : report.get_findings()) {
+        INFO("rule " << finding.get_rule_id());
+        CHECK(finding.get_missing().has_value() == (finding.get_status() == ManufacturabilityStatus::NOT_EVALUATED));
+        if (finding.get_measured_value() || finding.get_threshold_value()) {
+            CHECK(finding.get_quantity().has_value());
+        }
+        json serialized;
+        to_json(serialized, finding);
+        CHECK(serialized.contains("missing") == finding.get_missing().has_value());
+        CHECK(serialized.contains("quantity") == finding.get_quantity().has_value());
+    }
+
+    auto missing = [&](ManufacturabilityRule rule) { return report.get_finding(rule).get_missing(); };
+    CHECK(missing(ManufacturabilityRule::R2) == ManufacturabilityMissing::BOBBIN_PINS);
+    CHECK(missing(ManufacturabilityRule::R3) == ManufacturabilityMissing::BOBBIN_PINS);
+    CHECK(missing(ManufacturabilityRule::R4) == ManufacturabilityMissing::BOBBIN_PINS);
+    CHECK(missing(ManufacturabilityRule::R5) == ManufacturabilityMissing::TERMINAL_TYPE);
+    CHECK(missing(ManufacturabilityRule::R6) == ManufacturabilityMissing::TERMINAL_TYPE);
+    CHECK(missing(ManufacturabilityRule::R10) == ManufacturabilityMissing::ANOTHER_CHECK);
+    CHECK(missing(ManufacturabilityRule::R15) == ManufacturabilityMissing::TOPOLOGY);
+    CHECK(missing(ManufacturabilityRule::R22) == ManufacturabilityMissing::SIMULATION_RESULTS);
+
+    CHECK(report.get_finding(ManufacturabilityRule::R19).get_quantity() == ManufacturabilityQuantity::FRACTION);
+    CHECK(report.get_finding(ManufacturabilityRule::R21).get_quantity() == ManufacturabilityQuantity::LENGTH);
+}
+
+// ABT #3579: the texts are read by people: no %f numbers ("0.574000 mm", "10.000000 %").
+TEST_CASE("Test_Manufacturability_Messages_Print_No_Trailing_Zeros", "[adviser][manufacturability]" "[smoke-test]") {
+    auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {tripleInsulatedWireName, fineEnamelledWireName});
+    auto inputs = make_inputs(std::vector<ConnectionType>{ConnectionType::SMT}, Topology::FLYBACK_CONVERTER, true);
+    Manufacturability manufacturability;
+    auto report = manufacturability.calculate_report(magnetic, inputs);
+    for (const auto& finding : report.get_findings()) {
+        INFO("rule " << finding.get_rule_id() << ": " << finding.get_message());
+        const auto& message = finding.get_message();
+        size_t longest = 0;
+        size_t run = 0;
+        bool afterPoint = false;
+        for (char character : message) {
+            if (character == '.') { afterPoint = true; run = 0; }
+            else if (afterPoint && std::isdigit(static_cast<unsigned char>(character))) { longest = std::max(longest, ++run); }
+            else { afterPoint = false; }
+        }
+        CHECK(longest < 6);
+    }
+}
+
+// ABT #3579: three digits are not enough for a voltage ("1.23e+03 V", "750 V is above 750 Vpk").
+TEST_CASE("Test_Manufacturability_R17_Prints_High_Voltages_In_Full", "[adviser][manufacturability]" "[smoke-test]") {
+    auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, tripleInsulatedWireName});
+    auto message = [&](double peakVoltage) {
+        ProcessedWaveform processed;
+        processed.set_label(WaveformLabel::SINUSOIDAL);
+        processed.set_offset(0);
+        processed.set_peak(peakVoltage);
+        SignalDescriptor voltage;
+        voltage.set_processed(processed);
+        OperatingPointExcitation excitation;
+        excitation.set_frequency(100e3);
+        excitation.set_voltage(voltage);
+        OperatingPoint operatingPoint;
+        operatingPoint.set_excitations_per_winding(std::vector<OperatingPointExcitation>{excitation});
+        auto inputs = make_inputs();
+        inputs.set_operating_points(std::vector<OperatingPoint>{operatingPoint});
+        Manufacturability manufacturability;
+        return manufacturability.evaluate_r17_production_tests(magnetic, inputs).get_message();
+    };
+    CHECK_THAT(message(1234), Catch::Matchers::ContainsSubstring("peak working voltage 1234 V is above 750 Vpk"));
+    CHECK_THAT(message(12345.6), Catch::Matchers::ContainsSubstring("peak working voltage 12346 V is above 750 Vpk"));
+    CHECK_THAT(message(750.4), Catch::Matchers::ContainsSubstring("peak working voltage 750.4 V is above 750 Vpk"));
+    CHECK_THAT(message(325), Catch::Matchers::ContainsSubstring("peak working voltage 325 V is at or below 750 Vpk"));
+}
+
+// ABT #3579: litz and extruded insulation are terminated by hand whatever their diameter, so the warning carries no
+// diameter and limit: "0.574 mm, limit 0.32 mm" reads as the reason when it is not.
+TEST_CASE("Test_Manufacturability_R13_Gives_The_Diameter_Only_When_It_Decides", "[adviser][manufacturability]" "[smoke-test]") {
+    Manufacturability manufacturability;
+    auto evaluate = [&](const std::string& secondaryWireName) {
+        auto magnetic = make_wound_magnetic("E 25/13/7", {20, 20}, {enamelledWireName, secondaryWireName});
+        return manufacturability.evaluate_r13_manual_termination(magnetic);
+    };
+    auto insulated = evaluate(tripleInsulatedWireName);
+    CHECK(insulated.get_status() == ManufacturabilityStatus::WARNING);
+    CHECK_FALSE(insulated.get_measured_value().has_value());
+    CHECK_FALSE(insulated.get_threshold_value().has_value());
+
+    auto fine = evaluate(fineEnamelledWireName);
+    CHECK(fine.get_status() == ManufacturabilityStatus::WARNING);
+    REQUIRE(fine.get_measured_value().has_value());
+    REQUIRE(fine.get_threshold_value().has_value());
+    CHECK(fine.get_measured_value().value() < fine.get_threshold_value().value());
+
+    auto machineWound = evaluate(enamelledWireName);
+    CHECK(machineWound.get_status() == ManufacturabilityStatus::PASS);
+    CHECK(machineWound.get_measured_value().has_value());
 }

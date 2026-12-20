@@ -1,0 +1,183 @@
+{
+ "coil": {
+  "bobbin": {
+   "processedDescription": {
+    "columnCornerRadius": 0.001141087094723459,
+    "columnDepth": 0.006491087094723459,
+    "columnShape": "rectangular",
+    "columnThickness": 0.001141087094723459,
+    "columnWidth": 0.004741087094723459,
+    "coordinates": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wallThickness": 0.0009509059122695491,
+    "windingWindows": [
+     {
+      "area": 5.9605606070069886e-05,
+      "coordinates": [
+       0.00733304354736173,
+       0.0,
+       0.0
+      ],
+      "height": 0.0114981881754609,
+      "sectionsAlignment": "innerOrTop",
+      "sectionsOrientation": "overlapping",
+      "shape": "rectangular",
+      "width": 0.005183912905276541
+     }
+    ]
+   }
+  },
+  "functionalDescription": [
+   {
+    "isolationSide": "primary",
+    "name": "Primary",
+    "numberParallels": 5,
+    "numberTurns": 28,
+    "wire": {
+     "coating": {
+      "breakdownVoltage": 1020.0,
+      "grade": 1,
+      "type": "enamelled"
+     },
+     "conductingArea": {
+      "nominal": 3.563272927517883e-08
+     },
+     "conductingDiameter": {
+      "maximum": 0.000216,
+      "minimum": 0.00021099999999900002,
+      "nominal": 0.000213
+     },
+     "manufacturerInfo": {
+      "name": "Elektrisola"
+     },
+     "material": "copper",
+     "name": "Round 31.5 - Single Build",
+     "numberConductors": 1,
+     "outerDiameter": {
+      "maximum": 0.000243,
+      "minimum": 0.00022600000000000002,
+      "nominal": 0.00023400000000000002
+     },
+     "standard": "NEMA MW 1000 C",
+     "standardName": "31.5 AWG",
+     "type": "round"
+    }
+   },
+   {
+    "isolationSide": "secondary",
+    "name": "Secondary 0 Half 1",
+    "numberParallels": 1,
+    "numberTurns": 2,
+    "wire": {
+     "coating": {
+      "numberLayers": 1,
+      "type": "served"
+     },
+     "conductingArea": {
+      "nominal": 1.318032421266859e-06
+     },
+     "material": "copper",
+     "name": "Synthesized Litz 451x0.061mm",
+     "numberConductors": 451,
+     "outerDiameter": {
+      "nominal": 0.001958207051099903
+     },
+     "standard": "NEMA MW 1000 C",
+     "strand": {
+      "coating": {
+       "breakdownVoltage": 375.0,
+       "grade": 1,
+       "type": "enamelled"
+      },
+      "conductingDiameter": {
+       "maximum": 6.400000000000002e-05,
+       "minimum": 5.8e-05,
+       "nominal": 6.1e-05
+      },
+      "manufacturerInfo": {
+       "name": "Elektrisola"
+      },
+      "material": "copper",
+      "name": "Round 42.5 - Single Build",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "maximum": 7.099999999999999e-05,
+       "minimum": 6.400000000000002e-05,
+       "nominal": 6.7e-05
+      },
+      "standard": "NEMA MW 1000 C",
+      "standardName": "42.5 AWG",
+      "type": "round"
+     },
+     "type": "litz"
+    }
+   },
+   {
+    "isolationSide": "secondary",
+    "name": "Secondary 0 Half 2",
+    "numberParallels": 1,
+    "numberTurns": 2,
+    "wire": {
+     "coating": {
+      "numberLayers": 1,
+      "type": "served"
+     },
+     "conductingArea": {
+      "nominal": 1.318032421266859e-06
+     },
+     "material": "copper",
+     "name": "Synthesized Litz 451x0.061mm",
+     "numberConductors": 451,
+     "outerDiameter": {
+      "nominal": 0.001958207051099903
+     },
+     "standard": "NEMA MW 1000 C",
+     "strand": {
+      "coating": {
+       "breakdownVoltage": 375.0,
+       "grade": 1,
+       "type": "enamelled"
+      },
+      "conductingDiameter": {
+       "maximum": 6.400000000000002e-05,
+       "minimum": 5.8e-05,
+       "nominal": 6.1e-05
+      },
+      "manufacturerInfo": {
+       "name": "Elektrisola"
+      },
+      "material": "copper",
+      "name": "Round 42.5 - Single Build",
+      "numberConductors": 1,
+      "outerDiameter": {
+       "maximum": 7.099999999999999e-05,
+       "minimum": 6.400000000000002e-05,
+       "nominal": 6.7e-05
+      },
+      "standard": "NEMA MW 1000 C",
+      "standardName": "42.5 AWG",
+      "type": "round"
+     },
+     "type": "litz"
+    },
+    "woundWith": [
+     "Secondary 0 Half 1"
+    ]
+   }
+  ]
+ },
+ "pattern": [
+  1,
+  0,
+  2
+ ],
+ "proportions": [
+  0.5,
+  0.25,
+  0.25
+ ],
+ "repetitions": 1
+}

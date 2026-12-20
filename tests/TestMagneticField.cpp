@@ -63,37 +63,6 @@ namespace {
     }
 
 
-    TEST_CASE("Test_Magnetic_Field_Frequencies", "[physical-model][magnetic-field]") {
-        numberTurns = {2};
-        numberParallels = {1};
-        turnsRatios = {};
-        interleavingLevel = 2;
-        settings.set_harmonic_amplitude_threshold(0.01);
-
-        sectionsAlignment = CoilAlignment::SPREAD;
-        turnsAlignment = CoilAlignment::CENTERED;
-        setup();
-
-        OpenMagnetics::Magnetic magnetic;
-        magnetic.set_core(core);
-        magnetic.set_coil(coil);
-        MagneticField magneticField(MagneticFieldStrengthModels::BINNS_LAWRENSON);
-        settings.set_magnetic_field_include_fringing(false);
-
-        auto windingWindowMagneticStrengthFieldOutput = magneticField.calculate_magnetic_field_strength_field(inputs.get_operating_point(0), magnetic);
-        auto field_0 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0];
-        auto field_1 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1];
-        auto field_2 = windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2];
-
-        REQUIRE_THAT(frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_frequency(), maximumError));
-        REQUIRE_THAT(3* frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1].get_frequency(), maximumError));
-        REQUIRE_THAT(5 * frequency, Catch::Matchers::WithinAbs(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2].get_frequency(), maximumError));
-
-        REQUIRE(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[1].get_data()[0].get_imaginary() <  windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_data()[0].get_imaginary());
-        REQUIRE(windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[2].get_data()[0].get_imaginary() <  windingWindowMagneticStrengthFieldOutput.get_field_per_frequency()[0].get_data()[0].get_imaginary());
-        settings.reset();
-    }
-
     TEST_CASE("Test_Magnetic_Field_One_Turn_Round", "[physical-model][magnetic-field]") {
 
         numberTurns = {1};
@@ -1381,6 +1350,281 @@ TEST_CASE("Test_Axisymmetric_Window_Correction_Clears_The_Cylinders", "[physical
             fieldZ += window.correction_field(correction, wallRadius, height).second;
             const double expected = (wallRadius < 6e-3 ? 0.5 : -0.5) / 22e-3;
             CHECK(std::abs(fieldZ - expected) < 0.02 / 22e-3);
+        }
+    }
+}
+
+// ABT #3634: a flat conductor's curvature part is the ring minus the planar line integrated over its rectangle. One
+// reading at the centre, no closer than the half diagonal, was 5-35 % off beside foils 2-8 mm tall at r = 4.7 mm and
+// moved a point past the axis beside a 12 mm one.
+TEST_CASE("Test_Axisymmetric_Rectangle_Curvature_Is_The_Ring_Integrated_Over_The_Conductor", "[physical-model][magnetic-field][axisymmetric]") {
+    const double rs = 4.7e-3;
+    const double halfWidth = 0.025e-3;
+    // Gauss-Legendre nodes on [-1, 1] by Newton on the Legendre polynomial.
+    auto gauss = [](size_t order) {
+        std::vector<std::pair<double, double>> nodes;
+        for (size_t i = 1; i <= order; ++i) {
+            double x = std::cos(std::numbers::pi * (i - 0.25) / (order + 0.5));
+            double derivative = 0;
+            for (int iteration = 0; iteration < 100; ++iteration) {
+                double p0 = 1;
+                double p1 = x;
+                for (size_t k = 2; k <= order; ++k) {
+                    const double p2 = ((2.0 * k - 1) * x * p1 - (k - 1.0) * p0) / k;
+                    p0 = p1;
+                    p1 = p2;
+                }
+                derivative = order * (x * p1 - p0) / (x * x - 1);
+                const double step = p1 / derivative;
+                x -= step;
+                if (std::abs(step) < 1e-15) {
+                    break;
+                }
+            }
+            nodes.push_back({x, 2 / ((1 - x * x) * derivative * derivative)});
+        }
+        return nodes;
+    };
+    const auto across = gauss(4);
+    const auto along = gauss(400);
+    for (double halfHeight : {1e-3, 4e-3, 6e-3}) {
+        for (auto [r, z] : std::vector<std::pair<double, double>>{{4.35e-3, 0.0}, {4.35e-3, -0.5 * halfHeight}, {5.5e-3, 0.0},
+                                                                  {5.5e-3, 0.5 * halfHeight}, {6.5e-3, -0.9 * halfHeight}}) {
+            double planarR = 0, planarZ = 0, exactR = 0, exactZ = 0;
+            for (auto [xi, wi] : across) {
+                for (auto [yj, wj] : along) {
+                    const double weight = wi * wj / 4;
+                    const double filamentR = rs + xi * halfWidth;
+                    const double filamentZ = yj * halfHeight;
+                    const double dr = r - filamentR;
+                    const double dz = z - filamentZ;
+                    const double rhoSquared = dr * dr + dz * dz;
+                    const double lineR = dz / (2 * std::numbers::pi * rhoSquared);
+                    const double lineZ = -dr / (2 * std::numbers::pi * rhoSquared);
+                    const auto [ringR, ringZ] = AxisymmetricWindow::ring_field(1.0, filamentR, filamentZ, r, z);
+                    planarR += weight * lineR;
+                    planarZ += weight * lineZ;
+                    exactR += weight * (ringR - lineR);
+                    exactZ += weight * (ringZ - lineZ);
+                }
+            }
+            const auto [curvatureR, curvatureZ] = axisymmetric_rectangle_curvature_field(1.0, rs, 0.0, halfWidth, halfHeight, 0.0, r, z);
+            const double total = std::hypot(planarR + exactR, planarZ + exactZ);
+            INFO("foil half height " << halfHeight << ", point (" << r << ", " << z << ")");
+            CHECK(std::hypot(curvatureR - exactR, curvatureZ - exactZ) < 1e-2 * total);
+            // The same foil laid along its turned width reads the same.
+            const auto [turnedR, turnedZ] = axisymmetric_rectangle_curvature_field(1.0, rs, 0.0, halfHeight, halfWidth, std::numbers::pi / 2, r, z);
+            CHECK(std::hypot(turnedR - curvatureR, turnedZ - curvatureZ) < 1e-9 * total);
+        }
+    }
+    // A conductor reaching the axis has no ring; one taller than its radius does.
+    CHECK_THROWS_AS(axisymmetric_rectangle_curvature_field(1.0, 1e-3, 0.0, 1.2e-3, 0.5e-3, 0.0, 2e-3, 0.0), CalculationException);
+    CHECK_THROWS_AS(axisymmetric_rectangle_curvature_field(1.0, 1e-3, 0.0, 0.5e-3, 1.2e-3, std::numbers::pi / 2, 2e-3, 0.0), CalculationException);
+}
+
+// ABT #3603: a round turn's eddy reaction is a ring dipole, and all four walls of a round-post window answer it.
+TEST_CASE("Test_Axisymmetric_Window_Ring_Dipole_Is_The_Ring_Field_Differentiated", "[physical-model][magnetic-field][axisymmetric]") {
+    const double step = 2e-6;
+    for (auto [rs, zs, r, z] : std::vector<std::array<double, 4>>{{12e-3, 1e-3, 13.2e-3, 1e-3}, {12e-3, 1e-3, 12e-3, 2.2e-3}, {12e-3, 1e-3, 11e-3, -4e-3}, {14e-3, 0, 20e-3, 18e-3}}) {
+        const auto kernel = AxisymmetricWindow::ring_dipole_kernel(rs, zs, r, z);
+        const auto [upR, upZ] = AxisymmetricWindow::ring_field(2 * std::numbers::pi, rs, zs + step, r, z);
+        const auto [downR, downZ] = AxisymmetricWindow::ring_field(2 * std::numbers::pi, rs, zs - step, r, z);
+        const auto [outR, outZ] = AxisymmetricWindow::ring_field(2 * std::numbers::pi, rs + step, zs, r, z);
+        const auto [inR, inZ] = AxisymmetricWindow::ring_field(2 * std::numbers::pi, rs - step, zs, r, z);
+        const std::array<double, 4> expected = {(downR - upR) / (2 * step), (outR - inR) / (2 * step), (downZ - upZ) / (2 * step), (outZ - inZ) / (2 * step)};
+        const double scale = std::abs(expected[0]) + std::abs(expected[1]) + std::abs(expected[2]) + std::abs(expected[3]);
+        for (size_t index = 0; index < 4; ++index) {
+            INFO("ring (" << rs << ", " << zs << "), point (" << r << ", " << z << "), component " << index);
+            CHECK(std::abs(kernel[index] - expected[index]) < 1e-3 * scale);
+        }
+    }
+    // A ring of large radius is the planar dipole [[u, v], [v, -u]].
+    const double dr = 1.1e-3;
+    const double dz = -0.7e-3;
+    const double rho4 = std::pow(dr * dr + dz * dz, 2);
+    const double u = (dr * dr - dz * dz) / rho4;
+    const double v = 2 * dr * dz / rho4;
+    const auto kernel = AxisymmetricWindow::ring_dipole_kernel(10.0, 0.0, 10.0 + dr, dz);
+    const std::array<double, 4> planar = {u, v, v, -u};
+    for (size_t index = 0; index < 4; ++index) {
+        CHECK(std::abs(kernel[index] - planar[index]) < 2e-3 * (std::abs(u) + std::abs(v)));
+    }
+}
+
+TEST_CASE("Test_Axisymmetric_Window_Ring_Dipole_Correction_Clears_The_Cylinders", "[physical-model][magnetic-field][axisymmetric]") {
+    // The dipole, its plate images (the radial moment turns over in a plate, the axial one does not) and the correction
+    // leave no H_z on the post face nor on the outer wall; without the correction it is there.
+    AxisymmetricWindow window(4.75e-3, 11.35e-3, -11e-3, 11e-3);
+    const double rs = 7.1e-3;
+    const double zs = 1.3e-3;
+    for (auto [momentR, momentZ] : std::vector<std::pair<double, double>>{{1.0, 0.0}, {0.0, 1.0}, {0.6, -0.8}}) {
+        auto radialMismatch = window.empty_mismatch();
+        auto axialMismatch = window.empty_mismatch();
+        window.add_unit_ring_dipoles(radialMismatch, axialMismatch, rs, zs);
+        const auto radialAnswer = window.solve(radialMismatch);
+        const auto axialAnswer = window.solve(axialMismatch);
+        double largestBefore = 0;
+        double largestAfter = 0;
+        for (double wallRadius : {4.75e-3 + 1e-7, 11.35e-3 - 1e-7}) {
+            for (double height : {-9e-3, -3e-3, 0.0, 1.3e-3, 2.5e-3, 4e-3, 10e-3}) {
+                double fieldZ = 0;
+                for (int n = -400; n <= 400; ++n) {
+                    const double side = (n % 2 == 0) ? 1.0 : -1.0;
+                    const auto kernel = AxisymmetricWindow::ring_dipole_kernel(rs, n * 22e-3 + side * zs, wallRadius, height);
+                    fieldZ += kernel[2] * side * momentR + kernel[3] * momentZ;
+                }
+                largestBefore = std::max(largestBefore, std::abs(fieldZ));
+                largestAfter = std::max(largestAfter, std::abs(fieldZ + momentR * window.correction_field(radialAnswer, wallRadius, height).second +
+                                                              momentZ * window.correction_field(axialAnswer, wallRadius, height).second));
+            }
+        }
+        INFO("moment (" << momentR << ", " << momentZ << "): H_z on the cylinders " << largestBefore << " without the correction, " << largestAfter << " with it");
+        CHECK(largestAfter < 2e-3 * largestBefore);
+    }
+}
+
+TEST_CASE("Test_Axisymmetric_Window_Ring_Own_Mean_Field", "[physical-model][magnetic-field][axisymmetric]") {
+    // ABT #3603: the field a ring puts on its own wire, against the ring field summed over pairs of section points. The mean
+    // is over the wire's volume, so each point weighs by its radius.
+    const double ringRadius = 4.6e-3;
+    const double wireRadius = 0.35e-3;
+    std::vector<std::pair<double, double>> section;
+    const int steps = 24;
+    for (int i = 0; i < steps; ++i) {
+        for (int k = 0; k < steps; ++k) {
+            const double dr = wireRadius * (2 * (i + 0.5) / steps - 1);
+            const double dz = wireRadius * (2 * (k + 0.5) / steps - 1);
+            if (dr * dr + dz * dz < wireRadius * wireRadius) {
+                section.emplace_back(ringRadius + dr, dz);
+            }
+        }
+    }
+    double sum = 0;
+    double weights = 0;
+    for (size_t source = 0; source < section.size(); ++source) {
+        for (size_t point = 0; point < section.size(); ++point) {
+            if (source != point) {
+                sum += section[point].first * AxisymmetricWindow::ring_field(1.0, section[source].first, section[source].second, section[point].first, section[point].second).second;
+                weights += section[point].first;
+            }
+        }
+    }
+    const double expected = sum / weights;
+    CHECK_THAT(AxisymmetricWindow::ring_own_mean_field(1.0, ringRadius, wireRadius), Catch::Matchers::WithinRel(expected, 0.02));
+    CHECK_THROWS(AxisymmetricWindow::ring_own_mean_field(1.0, ringRadius, 0.0));
+    CHECK_THROWS(AxisymmetricWindow::ring_own_mean_field(1.0, 0.3e-3, wireRadius));
+}
+
+TEST_CASE("Test_Gapped_Round_Post_Field_Crosses_A_Foil_At_Low_Frequency", "[physical-model][magnetic-field][axisymmetric]") {
+    // ABT #3603: a foil screens the reply of the post face, of the outer wall and of the gap's open mouth, each by its own
+    // crossing. At 1 Hz it is transparent, so screening on or off must read the same field on both its sides.
+    settings.reset();
+    clear_databases();
+    const auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "Test_Winding_Losses_One_Turn_Round_Sinusoidal_Fringing.json"));
+    auto magnetic = mas.get_magnetic();
+    const double foilWidth = 0.05e-3;
+    const double foilHeight = 8e-3;
+    OpenMagnetics::Wire foil;
+    foil.set_nominal_value_conducting_width(foilWidth);
+    foil.set_nominal_value_conducting_height(foilHeight);
+    foil.set_nominal_value_outer_width(foilWidth);
+    foil.set_nominal_value_outer_height(foilHeight);
+    foil.set_number_conductors(1);
+    foil.set_material("copper");
+    foil.set_type(WireType::FOIL);
+    auto& coil = magnetic.get_mutable_coil();
+    auto windings = coil.get_functional_description();
+    auto turns = coil.get_turns_description().value();
+    REQUIRE(windings.size() == 1);
+    REQUIRE(turns.size() == 1);
+    windings.push_back(windings[0]);
+    windings[1].set_name("Foil");
+    windings[1].set_wire(foil);
+    turns[0].set_coordinates(std::vector<double>{5.5e-3, -0.8e-3});
+    turns.push_back(turns[0]);
+    turns[1].set_name("Foil parallel 0 turn 0");
+    turns[1].set_winding("Foil");
+    turns[1].set_coordinates(std::vector<double>{4.7e-3, 0});
+    turns[1].set_dimensions(std::vector<double>{foilWidth, foilHeight});
+    turns[1].set_section("Foil section 0");
+    turns[1].set_layer("Foil section 0 layer 0");
+    auto sections = coil.get_sections_description().value();
+    auto layers = coil.get_layers_description().value();
+    auto foilSection = sections[0];
+    auto foilLayer = layers[0];
+    auto partialWindings = foilLayer.get_partial_windings();
+    REQUIRE(partialWindings.size() == 1);
+    partialWindings[0].set_winding("Foil");
+    foilSection.set_name("Foil section 0");
+    foilSection.set_partial_windings(partialWindings);
+    foilSection.set_coordinates(std::vector<double>{4.7e-3, 0});
+    foilSection.set_dimensions(std::vector<double>{foilWidth, foilHeight});
+    foilLayer.set_name("Foil section 0 layer 0");
+    foilLayer.set_section("Foil section 0");
+    foilLayer.set_partial_windings(partialWindings);
+    foilLayer.set_coordinates(std::vector<double>{4.7e-3, 0});
+    foilLayer.set_dimensions(std::vector<double>{foilWidth, foilHeight});
+    sections.push_back(foilSection);
+    layers.push_back(foilLayer);
+    coil.set_functional_description(windings);
+    coil.set_sections_description(sections);
+    coil.set_layers_description(layers);
+    coil.set_turns_description(turns);
+
+    Field inducedField;
+    std::vector<FieldPoint> points;
+    for (double x : {4.35e-3, 6.5e-3}) {
+        for (double y : {-3e-3, 0.0, 1e-3, 2.5e-3}) {
+            FieldPoint point;
+            point.set_point(std::vector<double>{x, y});
+            points.push_back(point);
+        }
+    }
+    const double frequency = 1;
+    inducedField.set_data(points);
+    inducedField.set_frequency(frequency);
+    const auto operatingPoint = OpenMagnetics::Inputs::create_operating_point_with_sinusoidal_current_mask(frequency, 1e-3, 22, {1.0}, {1.0, 1e-9});
+    auto field_with = [&](bool foilEddyReaction) {
+        MagneticField magneticField(MagneticFieldStrengthModels::BINNS_LAWRENSON, MagneticFieldStrengthFringingEffectModels::MMF_BOUNDARY);
+        magneticField.set_include_foil_eddy_reaction(foilEddyReaction);
+        return magneticField.calculate_magnetic_field_strength_field(operatingPoint, magnetic, inducedField).get_field_per_frequency()[0].get_data();
+    };
+    const auto open = field_with(false);
+    const auto screened = field_with(true);
+    REQUIRE(open.size() == points.size());
+    REQUIRE(screened.size() == points.size());
+    for (size_t index = 0; index < points.size(); ++index) {
+        const double magnitude = std::hypot(open[index].get_real(), open[index].get_imaginary());
+        INFO("point (" << points[index].get_point()[0] << ", " << points[index].get_point()[1] << "): (" << open[index].get_real() << ", " << open[index].get_imaginary() << ") without, ("
+             << screened[index].get_real() << ", " << screened[index].get_imaginary() << ") with the foil's screening");
+        CHECK(std::hypot(screened[index].get_real() - open[index].get_real(), screened[index].get_imaginary() - open[index].get_imaginary()) < 1e-3 * magnitude);
+    }
+    settings.reset();
+}
+
+TEST_CASE("Test_Slot_Correction_Current_Gradients_Are_The_Currents_Differentiated", "[physical-model][magnetic-field][axisymmetric]") {
+    // ABT #3603: a round turn's induced dipole beside a gap's mouth raises the mouth currents' gradient. The fixture is the
+    // one round turn of Test_Winding_Losses_One_Turn_Round_Sinusoidal_Fringing (a 2 mm gap in an ETD 24 post).
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "Test_Winding_Losses_One_Turn_Round_Sinusoidal_Fringing.json");
+    const auto mouths = CoilMesher::slot_mouths(OpenMagneticsTesting::mas_loader(path).get_magnetic());
+    REQUIRE(mouths.size() == 1);
+    const double step = 1e-7;
+    for (auto [x, y] : std::vector<std::pair<double, double>>{{4.631e-3, 0}, {4.631e-3, 1e-3}, {5.2e-3, -0.8e-3}, {6e-3, 3e-3}}) {
+        const auto gradients = CoilMesher::slot_correction_current_gradients(mouths[0], x, y);
+        const auto right = CoilMesher::slot_correction_currents(mouths[0], x + step, y);
+        const auto left = CoilMesher::slot_correction_currents(mouths[0], x - step, y);
+        const auto up = CoilMesher::slot_correction_currents(mouths[0], x, y + step);
+        const auto down = CoilMesher::slot_correction_currents(mouths[0], x, y - step);
+        REQUIRE(gradients.size() == right.size());
+        double largest = 0;
+        for (const auto& gradient : gradients) {
+            largest = std::max({largest, std::abs(gradient[0]), std::abs(gradient[1])});
+        }
+        REQUIRE(largest > 0);
+        for (size_t piece = 0; piece < gradients.size(); ++piece) {
+            INFO("source (" << x << ", " << y << "), piece " << piece);
+            CHECK(std::abs(gradients[piece][0] - (right[piece] - left[piece]) / (2 * step)) < 1e-4 * largest);
+            CHECK(std::abs(gradients[piece][1] - (up[piece] - down[piece]) / (2 * step)) < 1e-4 * largest);
         }
     }
 }

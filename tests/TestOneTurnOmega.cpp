@@ -25,6 +25,7 @@
 #include "json.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
@@ -224,6 +225,48 @@ TEST_CASE("A one-turn winding's two legs stand mirrored across its crossing, out
         edgeBefore = std::abs(entranceLane.value()) + extent / 2;   // the next winding starts where this one ends
     }
     CHECK(legsChecked == 8);
+    OpenMagnetics::Settings::GetInstance().reset();
+}
+
+// ABT #3536 (Alf, 2026-12-12, on C-32's drawn lead: one corner square, "centred lanes"): with no winding before it on the
+// face, a one-turn wire's legs start at the crossing itself -- the rule above with nothing between them: each inner edge
+// ON the crossing, so the lanes are +-extent/2. The first leg laid used to take lane 0 and push the other a whole wire off,
+// where C-32's 2.4945 mm bend no longer fitted the 6.5 mm half straight of its face.
+TEST_CASE("A one-turn winding that is first on its face stands centred, its two legs side by side across the crossing",
+          "[constructive-model][coil][real-winding][omega]") {
+    const std::string design = GENERATE(std::string("error_C_shape"), std::string("simplest_transformer"));
+    INFO(design);
+    std::ifstream file(here / "testData" / (design + ".json"));
+    REQUIRE(file.good());
+    auto magnetic = wound_with_real_winding(json::parse(file).at("magnetic"));
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    const auto wires = coil.get_wires();
+    double edgeBefore = 0;   // where the windings before end, from the crossing: nothing stands before the first
+    size_t windingsChecked = 0;
+    const auto windings = coil.get_functional_description();
+    for (size_t windingIndex = 0; windingIndex < windings.size(); ++windingIndex) {
+        const auto& winding = windings[windingIndex];
+        REQUIRE(winding.get_number_turns() == 1);   // the premise
+        REQUIRE(winding.get_number_parallels() == 1);
+        const double extent = wires[windingIndex].get_maximum_outer_width();   // round wire: its coated diameter
+        const auto entrance = terminal_of(coil, winding.get_name(), 0, ConnectionKind::TERMINAL_ENTRANCE);
+        const auto exit = terminal_of(coil, winding.get_name(), 0, ConnectionKind::TERMINAL_EXIT);
+        INFO(winding.get_name());
+        REQUIRE(entrance.toTurn == exit.fromTurn);
+        REQUIRE(entrance.waypoints.back() == exit.waypoints.front());   // one turn, one height
+        REQUIRE(entrance.exitSlot);
+        REQUIRE(exit.exitSlot);
+        REQUIRE(entrance.wrapDirection);
+        const double towardsTheTurn = entrance.wrapDirection.value() > 0 ? 1.0 : -1.0;
+        CHECK_THAT(entrance.exitSlot.value(), Catch::Matchers::WithinAbs(towardsTheTurn * (edgeBefore + extent / 2), 1e-9));
+        CHECK_THAT(exit.exitSlot.value(), Catch::Matchers::WithinAbs(-towardsTheTurn * (edgeBefore + extent / 2), 1e-9));
+        CHECK(entrance.findings.empty());
+        CHECK(exit.findings.empty());
+        edgeBefore += extent;
+        ++windingsChecked;
+    }
+    CHECK(windingsChecked == (design == "error_C_shape" ? 1 : 2));
     OpenMagnetics::Settings::GetInstance().reset();
 }
 

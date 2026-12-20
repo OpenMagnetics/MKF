@@ -3,6 +3,7 @@
 #include "constructive_models/Bobbin.h"
 #include "constructive_models/BobbinFamilyGeometry.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1726,6 +1727,25 @@ PinRailDatum find_pin_rail_distance(const MAS::BobbinFunctionalDescription& func
     const auto family = functionalDescription.get_family();
     const auto dimensions = flatten_dimensions(functionalDescription.get_dimensions());
 
+    // ABT #3614 / #3622: pinout.railDistance states the standoff directly, for any family and
+    // orientation. A vertical PQ that also carries H1 and H3 states it twice; if the two disagree
+    // the record is broken, and picking either would hide it.
+    const auto statedPinout = functionalDescription.get_pinout();
+    if (statedPinout && statedPinout->get_rail_distance()) {
+        const double railDistance = statedPinout->get_rail_distance().value();
+        if (family == MAS::BobbinFamily::PQ && orientation == MAS::OrientationEnum::VERTICAL &&
+            dimensions.count("H1") && dimensions.count("H3")) {
+            const double fromLabels = dimensions.at("H1") / 2 + dimensions.at("H3");
+            if (std::abs(fromLabels - railDistance) > 1e-6) {
+                throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                    "The pinout's railDistance (" + format_mm(railDistance) + ") and the rail labels H1/2 + H3 (" +
+                    format_mm(fromLabels) + ") of this vertical PQ former put the pin standoff in two places.");
+            }
+        }
+        datum.distance = railDistance;
+        return datum;
+    }
+
     if (family == MAS::BobbinFamily::PQ && orientation == MAS::OrientationEnum::VERTICAL) {
         // Miles-Platts PQ0010..PQ0080 drawings (ABT #1249): H1 = flange outer face to flange outer
         // face, H3 = bottom flange outer face -> pin standoff (the rail underside). The former is
@@ -1787,6 +1807,150 @@ PinRailDatum find_pin_rail_distance(const MAS::BobbinFunctionalDescription& func
     }
     datum.missing += declared + "}";
     return datum;
+}
+
+}  // namespace
+
+namespace {
+
+// ABT #3622: a record that states its standoff only through pinout.railDistance places pins only
+// when it also draws the rail that holds them (pinout.railBlocks). Pins hung in the air, or a rail
+// invented around them, are worse than no pins. Vertical PQ formers with the H1/H3 labels keep
+// their own rule (ABT #1249): get_pin_rails reads their rail from the labels.
+std::string pin_rail_shape_missing(const MAS::BobbinFunctionalDescription& functionalDescription) {
+    const auto pinout = functionalDescription.get_pinout();
+    if (pinout && pinout->get_rail_blocks()) {
+        return "";
+    }
+    if (functionalDescription.get_family() == MAS::BobbinFamily::PQ && functionalDescription.get_orientation() &&
+        functionalDescription.get_orientation().value() == MAS::OrientationEnum::VERTICAL) {
+        const auto dimensions = flatten_dimensions(functionalDescription.get_dimensions());
+        if (dimensions.count("H1") && dimensions.count("H3")) {
+            return "";
+        }
+    }
+    return "the record locates the pin standoff (railDistance) but does not describe the pin rail that holds "
+           "the pins (pinout.railBlocks), and pins hanging in the air, or a rail invented around them, are "
+           "worse than no pins";
+}
+
+// ABT #3622: pinout.railBlocks expanded into boxes in the bobbin frame (as expand_pinout: column
+// axis Y, rows along X; rows at -+ z on a vertical former, at -+ y on a horizontal one). Each type
+// repeats as MAS defines its placement; the coordinates are those of the repetition on the
+// positive side of every axis the placement mirrors. perPin follows the pins expand_pinout placed,
+// so it holds whatever the footprint is.
+struct RailBox {
+    size_t type;
+    MAS::PinRailBlockPlacement placement;
+    std::array<double, 3> low;
+    std::array<double, 3> high;
+};
+
+std::vector<RailBox> expand_rail_blocks(const std::vector<MAS::PinRailBlock>& railBlocks,
+                                        MAS::OrientationEnum orientation,
+                                        const std::vector<MAS::Pin>& pins,
+                                        const std::string& bobbinName) {
+    const size_t across = orientation == MAS::OrientationEnum::VERTICAL ? 2 : 1;
+    std::vector<double> rowSides;
+    for (const auto& pin : pins) {
+        const double side = pin.get_coordinates().value()[across];
+        if (side == 0) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "Bobbin '" + bobbinName + "': pin '" + pin.get_name().value_or("<unnamed>") + "' sits on the column's "
+                "mid-plane, in neither of the two rows that pinout.railBlocks mirrors its blocks between.");
+        }
+        const double sign = side < 0 ? -1.0 : 1.0;
+        if (std::find(rowSides.begin(), rowSides.end(), sign) == rowSides.end()) {
+            rowSides.push_back(sign);
+        }
+    }
+    std::sort(rowSides.begin(), rowSides.end());
+    std::vector<RailBox> boxes;
+    for (size_t type = 0; type < railBlocks.size(); ++type) {
+        const auto& block = railBlocks[type];
+        const auto& size = block.get_dimensions();
+        const auto& centre = block.get_coordinates();
+        if (size.size() != 3 || centre.size() != 3 || !(size[0] > 0 && size[1] > 0 && size[2] > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "Bobbin '" + bobbinName + "': pin rail block " + std::to_string(type) + " needs three positive "
+                "dimensions and three coordinates.");
+        }
+        auto add = [&](double x, double acrossSign) {
+            RailBox box{type, block.get_placement(), {}, {}};
+            std::array<double, 3> c = {x, centre[1], centre[2]};
+            c[across] *= acrossSign;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                box.low[axis] = c[axis] - size[axis] / 2;
+                box.high[axis] = c[axis] + size[axis] / 2;
+            }
+            boxes.push_back(box);
+        };
+        switch (block.get_placement()) {
+            case MAS::PinRailBlockPlacement::PER_PIN:
+                for (const auto& pin : pins) {
+                    const auto p = pin.get_coordinates().value();
+                    add(p[0] + centre[0], p[across] < 0 ? -1.0 : 1.0);
+                }
+                break;
+            case MAS::PinRailBlockPlacement::PER_ROW:
+                for (double sign : rowSides) {
+                    add(centre[0], sign);
+                }
+                break;
+            case MAS::PinRailBlockPlacement::PER_END:
+                add(centre[0], 1.0);
+                add(-centre[0], 1.0);
+                break;
+            case MAS::PinRailBlockPlacement::PER_CORNER:
+                for (double sign : rowSides) {
+                    add(centre[0], sign);
+                    add(-centre[0], sign);
+                }
+                break;
+            case MAS::PinRailBlockPlacement::SINGLE:
+                add(centre[0], 1.0);
+                break;
+        }
+    }
+    return boxes;
+}
+
+// ABT #3622 (Alf, 2026-12-14: "pin from the tower"): a pin starts where it leaves its rail block,
+// not at the standoff. Where the drawing has the towers above the standoff, the visible piece
+// between them is where the wire is wrapped. The tip stays where the catalogue puts it (standoff
+// + stated length), so only the top end moves. The block a pin leaves is the outermost one,
+// along the pin, whose footprint holds the pin's axis.
+void start_pins_at_their_rail(std::vector<MAS::Pin>& pins, const std::vector<RailBox>& boxes,
+                              MAS::OrientationEnum orientation, const std::string& bobbinName) {
+    const size_t along = orientation == MAS::OrientationEnum::VERTICAL ? 1 : 2;
+    const size_t across = orientation == MAS::OrientationEnum::VERTICAL ? 2 : 1;
+    for (auto& pin : pins) {
+        auto coordinates = pin.get_coordinates().value();
+        auto dimensions = pin.get_dimensions();
+        const double tip = coordinates[along] - dimensions[2] / 2;
+        std::optional<double> face;
+        for (const auto& box : boxes) {
+            if (coordinates[0] >= box.low[0] && coordinates[0] <= box.high[0] &&
+                coordinates[across] >= box.low[across] && coordinates[across] <= box.high[across]) {
+                face = face ? std::min(face.value(), box.low[along]) : box.low[along];
+            }
+        }
+        if (!face) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "Bobbin '" + bobbinName + "': no block of pinout.railBlocks holds pin '" + pin.get_name().value_or("<unnamed>") +
+                "' at x = " + format_mm(coordinates[0]) + ", " + (across == 2 ? "z" : "y") + " = " +
+                format_mm(coordinates[across]) + ": the rail and the footprint disagree.");
+        }
+        if (!(face.value() > tip)) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "Bobbin '" + bobbinName + "': pin '" + pin.get_name().value_or("<unnamed>") + "' would leave its rail block at " +
+                format_mm(-face.value()) + " from the column centre, beyond its own tip at " + format_mm(-tip) + ".");
+        }
+        coordinates[along] = (face.value() + tip) / 2;
+        dimensions[2] = face.value() - tip;
+        pin.set_coordinates(coordinates);
+        pin.set_dimensions(dimensions);
+    }
 }
 
 }  // namespace
@@ -2070,10 +2234,14 @@ MAS::Pin Bobbin::get_pin(const std::string& name) {
             const auto functionalDescription = get_functional_description().value();
             const auto pinout = functionalDescription.get_pinout();
             const auto railDatum = find_pin_rail_distance(functionalDescription);
-            if (pinout && pinout->get_pitch() && pinout->get_row_distance() && pinout->get_pin_description() &&
-                !railDatum.distance) {
-                // The footprint is complete; the rail is what is missing (ABT #1207).
-                reason = railDatum.missing;
+            if (pinout && pinout->get_pitch() && pinout->get_row_distance() && pinout->get_pin_description()) {
+                // The footprint is complete; the rail is what is missing (ABT #1207, #3622).
+                if (!railDatum.distance) {
+                    reason = railDatum.missing;
+                }
+                else if (const auto shapeMissing = pin_rail_shape_missing(functionalDescription); !shapeMissing.empty()) {
+                    reason = shapeMissing;
+                }
             }
         }
         throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
@@ -2112,6 +2280,33 @@ std::vector<Bobbin::PinRailBlock> Bobbin::get_pin_rails() const {
         return {};
     }
     const auto& pins = pinsOptional.value();
+
+    // ABT #3622: a record that draws its rail (pinout.railBlocks) gets exactly those blocks, on
+    // vertical and horizontal formers alike. A block's row is the side of the column it lies on
+    // across the rows (0: negative, 1: positive); a block centred on the mid-plane counts as row 0.
+    if (get_functional_description() && get_functional_description()->get_pinout() &&
+        get_functional_description()->get_pinout()->get_rail_blocks()) {
+        const auto functionalDescription = get_functional_description().value();
+        if (!functionalDescription.get_orientation()) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "Bobbin '" + bobbinName + "' draws its pin rail but states no orientation, so the rail's axes are unknown.");
+        }
+        const auto orientation = functionalDescription.get_orientation().value();
+        const size_t across = orientation == MAS::OrientationEnum::VERTICAL ? 2 : 1;
+        const auto boxes = expand_rail_blocks(functionalDescription.get_pinout()->get_rail_blocks().value(),
+                                              orientation, pins, bobbinName);
+        std::vector<PinRailBlock> drawn;
+        for (size_t index = 0; index < boxes.size(); ++index) {
+            const auto& box = boxes[index];
+            PinRailBlock block;
+            block.row = (box.low[across] + box.high[across]) / 2 > 0 ? 1 : 0;
+            block.name = "rail " + std::to_string(block.row) + " block " + std::to_string(index);
+            block.centre = {(box.low[0] + box.high[0]) / 2, (box.low[1] + box.high[1]) / 2, (box.low[2] + box.high[2]) / 2};
+            block.halfExtents = {(box.high[0] - box.low[0]) / 2, (box.high[1] - box.low[1]) / 2, (box.high[2] - box.low[2]) / 2};
+            drawn.push_back(block);
+        }
+        return drawn;
+    }
 
     // A catalogue former stated horizontal carries only horizontal pins (expand_pinout rotates them
     // to leave along -Z); every other bobbin carries only vertical ones (no rotation, along -Y). A
@@ -2464,8 +2659,15 @@ void Bobbin::process_data() {
         else {
             const auto railDatum = find_pin_rail_distance(functionalDescriptionForPins);
             if (pinout.get_pitch() && pinout.get_row_distance() && pinout.get_pin_description() && orientation &&
-                railDatum.distance) {
-                processedDescription.set_pins(expand_pinout(pinout, orientation.value(), railDatum.distance.value()));
+                railDatum.distance && pin_rail_shape_missing(functionalDescriptionForPins).empty()) {
+                auto pins = expand_pinout(pinout, orientation.value(), railDatum.distance.value());
+                if (pinout.get_rail_blocks()) {
+                    const std::string bobbinName = get_name() ? get_name().value() : std::string("<unnamed>");
+                    start_pins_at_their_rail(pins, expand_rail_blocks(pinout.get_rail_blocks().value(), orientation.value(),
+                                                                      pins, bobbinName),
+                                             orientation.value(), bobbinName);
+                }
+                processedDescription.set_pins(pins);
             }
         }
     }

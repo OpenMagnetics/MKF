@@ -1228,3 +1228,59 @@ TEST_CASE("Test_Inductance_Matrix_Neusser_Prototype_5_Against_Measurement", "[ph
     }
     settings.reset();
 }
+
+// ABT #2760. The other eight prototypes of Neusser et al. (IEEE TPEL, accepted 2026), Tables II-IV, beside Prototype
+// 5 above. Each fixture holds the core as given (shape, material, gapping WITH its coordinates, unprocessed) and the
+// coil with every turn placed in the paper's winding blocks (Table II); the blocks are filled with round turns, not
+// the homogeneous blocks of the paper's model. The core is processed here, so the gap stays where it is given.
+//   1 ETD 34 radial, centred gap      2 EI 50 radial, gap at the end of the leg   3 ETD 49 split bobbin, 4 mm gap
+//   4 EI 50 split bobbin, end gap     6 EPC 28.9, four windings, off-centre gap   7 ETD 49 three chambers
+//   8 ETD 29, wide radial spacing, 0.2 mm gap                                     9 ETD 34 with bifilar windings
+// Shapes the catalogue lacks come from Table III: EI 50 (its 33.40 mm assembled height split evenly between the E's
+// back and the I plate, which the paper does not give) and EPC 28.9 (pole F x F2 = 11.90 x 7.30 mm). Prototype 6's
+// OGP44 is not in MAS; it is PC47 here, as the paper itself takes mu_r = 2000 for both.
+// Reference: the measured matrices (Table IV). Each bound is MKF's largest error on that prototype when the fixture
+// was added (2026-12-07, MKF 71698ae6), rounded up, plus one point; mean 4.2 % over the nine against the paper
+// model's 4.0 %, worst 12.2 % (Prototype 7, L13) against 7.2 %.
+TEST_CASE("Test_Inductance_Matrix_Neusser_Prototypes_Against_Measurement", "[physical-model][inductance][leakage-inductance]") {
+    struct Prototype {
+        std::string file;
+        std::vector<std::vector<double>> measured;  // uH
+        double tolerance;
+    };
+    const std::vector<Prototype> prototypes = {
+        {"neusser_prototype_1.json", {{187.12, 188.09}, {188.09, 195.49}}, 0.05},
+        {"neusser_prototype_2.json", {{432.32, 430.59}, {430.59, 439.23}}, 0.06},
+        {"neusser_prototype_3.json", {{138.66, 34.07, 34.58}, {34.07, 23.23, 22.11}, {34.58, 22.11, 23.93}}, 0.11},
+        {"neusser_prototype_4.json", {{410.75, 76.42, 79.41}, {76.42, 18.46, 18.47}, {79.41, 18.47, 19.91}}, 0.10},
+        {"neusser_prototype_6.json", {{540.83, 261.23, 69.66, 138.65}, {261.23, 132.51, 33.98, 67.87},
+                                      {69.66, 33.98, 13.83, 27.49}, {138.65, 67.87, 27.49, 67.93}}, 0.12},
+        {"neusser_prototype_7.json", {{127.20, 173.48, 63.73}, {173.48, 425.98, 171.47}, {63.73, 171.47, 126.59}}, 0.14},
+        {"neusser_prototype_8.json", {{281.65, 139.86}, {139.86, 71.43}}, 0.05},
+        {"neusser_prototype_9.json", {{667.46, 190.04, 190.67}, {190.04, 79.19, 80.19}, {190.67, 80.19, 82.02}}, 0.07},
+    };
+    for (const auto& prototype : prototypes) {
+        settings.reset();
+        INFO(prototype.file);
+        std::ifstream masFile(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), prototype.file));
+        REQUIRE(masFile.good());
+        json magneticJson = json::parse(masFile)["magnetic"];
+        {
+            OpenMagnetics::Core core(magneticJson["core"]);
+            json coreJson;
+            to_json(coreJson, core);
+            magneticJson["core"] = coreJson;
+        }
+        OpenMagnetics::Magnetic magnetic(magneticJson);
+
+        auto inductance = Inductance().calculate_inductance_matrix_values(magnetic, 10e3);
+        REQUIRE(inductance.size() == prototype.measured.size());
+        for (size_t i = 0; i < inductance.size(); ++i) {
+            for (size_t j = 0; j < inductance.size(); ++j) {
+                INFO("L" << i + 1 << j + 1);
+                CHECK_THAT(inductance[i][j], WithinRel(prototype.measured[i][j] * 1e-6, prototype.tolerance));
+            }
+        }
+    }
+    settings.reset();
+}

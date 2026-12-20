@@ -7,6 +7,9 @@
 #include "support/Settings.h"
 #include "support/Utils.h"
 #include <list>
+#include <bit>
+#include <memory>
+#include <unordered_map>
 #include <set>
 #include <numeric>
 #include <sstream>
@@ -17,6 +20,76 @@
 
 
 namespace OpenMagnetics {
+
+namespace {
+    struct WireAdviceMemoEntry {
+        std::vector<std::pair<Winding, double>> advisedWires;
+        double maximumOuterAreaProportion;
+        size_t realWindingPackingRefusals;
+        std::string firstRealWindingPackingRefusal;
+    };
+    struct WireAdviceMemo {
+        // Every catalogue registered while the memo lived, serialized; a catalogue is known by its index here.
+        std::vector<std::string> catalogues;
+        const std::vector<Wire>* registeredWires = nullptr;
+        size_t registeredCatalogue = 0;
+        std::unordered_map<std::string, WireAdviceMemoEntry> entries;
+        std::unordered_map<std::string, std::pair<bool, std::string>> realWindingPackingVerdicts;
+    };
+    thread_local std::unique_ptr<WireAdviceMemo> activeWireAdviceMemo;
+
+    std::string exact_double_key(double value) {
+        return std::to_string(std::bit_cast<uint64_t>(value));
+    }
+}
+
+std::unordered_map<std::string, std::pair<bool, std::string>>* real_winding_packing_verdicts() {
+    return activeWireAdviceMemo ? &activeWireAdviceMemo->realWindingPackingVerdicts : nullptr;
+}
+
+WireAdviceMemoScope::WireAdviceMemoScope() {
+    if (!activeWireAdviceMemo) {
+        activeWireAdviceMemo = std::make_unique<WireAdviceMemo>();
+        _owner = true;
+    }
+}
+
+WireAdviceMemoScope::WireAdviceMemoScope(const std::vector<Wire>* wires) {
+    // Only a memo some caller keeps alive is given the catalogue: alone, one advise has no repeats worth serializing it.
+    if (!activeWireAdviceMemo || activeWireAdviceMemo->registeredWires == wires) {
+        return;
+    }
+    // The catalogue as the advice reads it: each wire serialized, and its outer dimensions, which for a litz bundle
+    // can come from a wound footprint that is not serialized.
+    std::string catalogue;
+    for (const auto& wire : *wires) {
+        json wireJson;
+        to_json(wireJson, wire);
+        catalogue += wireJson.dump();
+        catalogue += "|" + exact_double_key(wire.get_maximum_outer_width()) + "|" + exact_double_key(wire.get_maximum_outer_height()) + "\n";
+    }
+    auto& memo = *activeWireAdviceMemo;
+    auto known = std::find(memo.catalogues.begin(), memo.catalogues.end(), catalogue);
+    size_t catalogueIndex = static_cast<size_t>(known - memo.catalogues.begin());
+    if (known == memo.catalogues.end()) {
+        memo.catalogues.push_back(std::move(catalogue));
+    }
+    _registers = true;
+    _previousWires = memo.registeredWires;
+    _previousCatalogue = memo.registeredCatalogue;
+    memo.registeredWires = wires;
+    memo.registeredCatalogue = catalogueIndex;
+}
+
+WireAdviceMemoScope::~WireAdviceMemoScope() {
+    if (_registers) {
+        activeWireAdviceMemo->registeredWires = _previousWires;
+        activeWireAdviceMemo->registeredCatalogue = _previousCatalogue;
+    }
+    if (_owner) {
+        activeWireAdviceMemo.reset();
+    }
+}
 // ABT #1496: the lead conductor a winding end is given as a connection: START and FINISH, every
 // parallel, leaving radially. An end the user already stated (a lead conductor or an exit, for any
 // parallel) is the user's and is left as it is.
@@ -28,8 +101,9 @@ static void write_lead_conductor(Winding& winding, const Wire& leadConductor) {
     for (End end : {End::START, End::FINISH}) {
         bool stated = false;
         for (const auto& connection : connections) {
+            // A junction end is spliced inside the part and has no lead: none is written for it.
             if (connection.get_end() && connection.get_end().value() == end &&
-                (connection.get_lead_conductor() || connection.get_exit())) {
+                (connection.get_lead_conductor() || connection.get_exit() || is_junction_connection(connection))) {
                 stated = true;
                 break;
             }
@@ -153,13 +227,18 @@ static void apply_order(std::vector<std::pair<Winding, double>>* coilsWithScorin
     *coilsWithScoring = std::move(reordered);
 }
 
-static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithScoring) {
+static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithScoring, bool fewestStrandsFirst = false) {
     if (coilsWithScoring->size() < 2) return;
     // Same ordering as a stable_sort of the candidates by (score desc, outer metric asc), with the
     // metric computed once per candidate instead of twice per comparison.
     std::vector<double> outerMetrics;
+    std::vector<int64_t> strands(coilsWithScoring->size(), 0);
     outerMetrics.reserve(coilsWithScoring->size());
     for (const auto& candidate : *coilsWithScoring) {
+        if (fewestStrandsFirst) {
+            const auto wire = Coil::resolve_wire(candidate.first);
+            strands[outerMetrics.size()] = wire.get_type() == WireType::LITZ ? wire.get_number_conductors().value() * candidate.first.get_number_parallels() : candidate.first.get_number_parallels();
+        }
         outerMetrics.push_back(wire_outer_metric(candidate.first));
     }
     std::vector<size_t> order(coilsWithScoring->size());
@@ -168,6 +247,7 @@ static void break_score_ties(std::vector<std::pair<Winding, double>>* coilsWithS
         const double scoreA = (*coilsWithScoring)[a].second;
         const double scoreB = (*coilsWithScoring)[b].second;
         if (scoreA != scoreB) return scoreA > scoreB;
+        if (strands[a] != strands[b]) return strands[a] < strands[b];
         return outerMetrics[a] < outerMetrics[b];
     });
     apply_order(coilsWithScoring, order);
@@ -421,7 +501,11 @@ std::vector<std::pair<Winding, double>> WireAdviser::filter_by_proximity_factor(
 
     std::list<size_t> listOfIndexesToErase;
     for (size_t coilIndex = 0; coilIndex < (*unfilteredCoils).size(); ++coilIndex){
-        auto [valid, scoring] = filter.evaluate_magnetic((*unfilteredCoils)[coilIndex].first, currentEffectiveFrequency, temperature);
+        // ABT #3476: the filter reads a skin depth, the conductor's own at the current's effective frequency (it was
+        // handed the frequency itself).
+        const auto& winding = (*unfilteredCoils)[coilIndex].first;
+        double effectiveSkinDepth = WindingSkinEffectLosses::calculate_skin_depth(Coil::resolve_wire(winding), currentEffectiveFrequency, temperature);
+        auto [valid, scoring] = filter.evaluate_magnetic(winding, effectiveSkinDepth, temperature);
 
         if (valid) {
             newScoring.push_back(scoring);
@@ -450,6 +534,42 @@ std::vector<std::pair<Winding, double>> WireAdviser::filter_by_proximity_factor(
 
     if (filteredCoilsWithScoring.size() > 0) {
         normalize_scoring(&filteredCoilsWithScoring, &newScoring, true, "proximity_factor");
+    }
+    return filteredCoilsWithScoring;
+}
+
+static bool is_polar(const Section& section) {
+    return section.get_coordinate_system() && section.get_coordinate_system().value() == CoordinateSystem::POLAR;
+}
+
+std::vector<std::pair<Winding, double>> WireAdviser::filter_by_section_losses(std::vector<std::pair<Winding, double>>* unfilteredCoils,
+                                                                              Section section,
+                                                                              uint8_t numberSections,
+                                                                              SignalDescriptor current,
+                                                                              double temperature) {
+    auto filteredCoilsWithScoring = *unfilteredCoils;
+    if (filteredCoilsWithScoring.empty()) {
+        return filteredCoilsWithScoring;
+    }
+    // Every candidate is a wire for the same winding in the same section: the current's harmonics and the field are theirs all.
+    const auto drive = MagneticFilterSectionLosses::calculate_drive(static_cast<double>(filteredCoilsWithScoring[0].first.get_number_turns()), section, numberSections, current);
+    std::vector<double> newScoring;
+    newScoring.reserve(filteredCoilsWithScoring.size());
+    for (const auto& candidate : filteredCoilsWithScoring) {
+        newScoring.push_back(MagneticFilterSectionLosses::calculate_losses_per_meter(candidate.first, drive, temperature));
+    }
+    const double lowestLosses = *std::min_element(newScoring.begin(), newScoring.end());
+    if (!(lowestLosses > 0)) {
+        // No current: no wire loses anything, and the loss says nothing about them.
+        return filteredCoilsWithScoring;
+    }
+    // Ranked by ratios of loss, which span decades, and not by differences.
+    for (auto& losses : newScoring) {
+        losses = losses <= lowestLosses * (1 + defaults.wireAdviserLossTolerance) ? lowestLosses : losses;
+    }
+    const auto normalizedScoring = OpenMagnetics::normalize_scoring(newScoring, 3, true, true);
+    for (size_t index = 0; index < filteredCoilsWithScoring.size(); ++index) {
+        filteredCoilsWithScoring[index].second += normalizedScoring[index];
     }
     return filteredCoilsWithScoring;
 }
@@ -865,6 +985,9 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
         else {
             numberParallelsNeeded = Wire::calculate_number_parallels_needed(current, temperature, wire, _maximumEffectiveCurrentDensity);
             if (numberParallelsNeeded > _maximumNumberParallels) {
+                // Over the current density at the most parallels allowed: the coil adviser refuses every coil wound
+                // with it (EFFECTIVE_CURRENT_DENSITY is strict), so it is not offered (ABT #3612: offered capped at the
+                // maximum, such wires took the coil adviser's places and it returned 1 coil of 6 on the web flyback).
                 return;
             }
         }
@@ -881,10 +1004,16 @@ std::vector<std::pair<Winding, double>> WireAdviser::create_dataset(Winding wind
             return;
         }
         const bool needsLead = adviseLeads && wire.get_type() == WireType::FOIL;
+        const double effectiveCurrentDensity = wire.calculate_effective_current_density(current, temperature);
         winding.set_wire(std::move(wire));
         // A foil candidate keeps its lead only in its own copy: the caller's winding is reused for
         // every catalogue wire.
         auto push_candidate = [&](int64_t numberParallels) {
+            // The coil adviser's EFFECTIVE_CURRENT_DENSITY filter refuses any wire type over the limit, a rectangular
+            // one included, so none is offered here (ABT #3612).
+            if (effectiveCurrentDensity / _maximumEffectiveCurrentDensity > numberParallels) {
+                return;
+            }
             Winding candidate = winding;
             candidate.set_number_parallels(numberParallels);
             if (needsLead) {
@@ -1028,6 +1157,86 @@ std::vector<std::pair<Winding, double>> WireAdviser::get_advised_wire(std::vecto
                                                                                         double temperature,
                                                                                         uint8_t numberSections,
                                                                                         size_t maximumNumberResults){
+    if (!activeWireAdviceMemo || activeWireAdviceMemo->registeredWires != wires) {
+        return compute_advised_wire(wires, winding, section, current, temperature, numberSections, maximumNumberResults);
+    }
+    auto& memo = *activeWireAdviceMemo;
+    // Every input of the advice (see WireAdviceMemoScope).
+    std::string key = std::to_string(memo.registeredCatalogue);
+    {
+        json inputs;
+        to_json(inputs["winding"], winding);
+        to_json(inputs["section"], section);
+        to_json(inputs["current"], current);
+        inputs["temperature"] = exact_double_key(temperature);
+        inputs["numberSections"] = numberSections;
+        inputs["maximumNumberResults"] = maximumNumberResults;
+        inputs["maximumEffectiveCurrentDensity"] = exact_double_key(_maximumEffectiveCurrentDensity);
+        inputs["maximumNumberParallels"] = _maximumNumberParallels;
+        if (_wireSolidInsulationRequirements) {
+            to_json(inputs["wireSolidInsulationRequirements"], _wireSolidInsulationRequirements.value());
+        }
+        inputs["commonWireStandard"] = _commonWireStandard;
+        inputs["wireToWireDistance"] = exact_double_key(_wireToWireDistance);
+        inputs["borderToWireDistance"] = exact_double_key(_borderToWireDistance);
+        inputs["synthesizeLitz"] = _synthesizeLitz;
+        if (_synthesizeLitz) {
+            // The litz create_dataset adds after the catalogue, built from the wire database.
+            json synthesizedLitz = json::array();
+            for (const auto& wire : synthesize_litz_candidates(current, temperature, _maximumEffectiveCurrentDensity, _commonWireStandard)) {
+                json wireJson;
+                to_json(wireJson, wire);
+                synthesizedLitz.push_back(wireJson);
+            }
+            inputs["synthesizedLitz"] = synthesizedLitz;
+        }
+        inputs["settings"] = Settings::GetInstance().fingerprint();
+        key += "|" + inputs.dump();
+    }
+    auto stored = memo.entries.find(key);
+    if (stored != memo.entries.end()) {
+        const auto& entry = stored->second;
+        _maximumOuterAreaProportion = entry.maximumOuterAreaProportion;
+        if (entry.realWindingPackingRefusals > 0) {
+            if (_realWindingPackingRefusals == 0) {
+                _firstRealWindingPackingRefusal = entry.firstRealWindingPackingRefusal;
+            }
+            _realWindingPackingRefusals += entry.realWindingPackingRefusals;
+        }
+        return entry.advisedWires;
+    }
+    // This call's own packing refusals, merged into the adviser's afterwards exactly as the filter merges them.
+    const size_t refusalsBefore = _realWindingPackingRefusals;
+    const std::string firstRefusalBefore = _firstRealWindingPackingRefusal;
+    _realWindingPackingRefusals = 0;
+    _firstRealWindingPackingRefusal.clear();
+    auto merge_refusals = [&]() {
+        const size_t refusalsOfThisCall = _realWindingPackingRefusals;
+        std::string firstRefusalOfThisCall = _firstRealWindingPackingRefusal;
+        _realWindingPackingRefusals = refusalsBefore + refusalsOfThisCall;
+        _firstRealWindingPackingRefusal = refusalsBefore > 0 ? firstRefusalBefore : firstRefusalOfThisCall;
+        return std::pair<size_t, std::string>{refusalsOfThisCall, std::move(firstRefusalOfThisCall)};
+    };
+    std::vector<std::pair<Winding, double>> advisedWires;
+    try {
+        advisedWires = compute_advised_wire(wires, winding, section, current, temperature, numberSections, maximumNumberResults);
+    }
+    catch (...) {
+        merge_refusals();
+        throw;
+    }
+    auto [refusalsOfThisCall, firstRefusalOfThisCall] = merge_refusals();
+    memo.entries.emplace(std::move(key), WireAdviceMemoEntry{advisedWires, _maximumOuterAreaProportion, refusalsOfThisCall, std::move(firstRefusalOfThisCall)});
+    return advisedWires;
+}
+
+std::vector<std::pair<Winding, double>> WireAdviser::compute_advised_wire(std::vector<Wire>* wires,
+                                                                          Winding winding,
+                                                                          Section section,
+                                                                          SignalDescriptor current,
+                                                                          double temperature,
+                                                                          uint8_t numberSections,
+                                                                          size_t maximumNumberResults){
     // WireAdviser instances are long-lived (CoilAdviser holds one across cores);
     // without this reset the reported maximum accumulates across advise calls.
     _maximumOuterAreaProportion = 0;
@@ -1054,17 +1263,23 @@ std::vector<std::pair<Winding, double>> WireAdviser::get_advised_wire(std::vecto
         coilsWithScoring = tempCoilsWithScoring;
     }
 
-    coilsWithScoring = filter_by_effective_resistance(&coilsWithScoring, current, temperature);
-    logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by effective resistance.", "WireAdviser", 3);
+    if (is_polar(section)) {
+        coilsWithScoring = filter_by_effective_resistance(&coilsWithScoring, current, temperature);
+        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by effective resistance.", "WireAdviser", 3);
 
-    // Skin losses density filter requires harmonics data
-    if (current.get_harmonics()) {
-        coilsWithScoring = filter_by_skin_losses_density(&coilsWithScoring, current, temperature);
-        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by skin losses density.", "WireAdviser", 3);
+        // Skin losses density filter requires harmonics data
+        if (current.get_harmonics()) {
+            coilsWithScoring = filter_by_skin_losses_density(&coilsWithScoring, current, temperature);
+            logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by skin losses density.", "WireAdviser", 3);
+        }
+
+        coilsWithScoring = filter_by_proximity_factor(&coilsWithScoring, current, temperature);
+        logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by proximity factor.", "WireAdviser", 3);
     }
-
-    coilsWithScoring = filter_by_proximity_factor(&coilsWithScoring, current, temperature);
-    logEntry("There are " + std::to_string(coilsWithScoring.size()) + " after filtering by proximity factor.", "WireAdviser", 3);
+    else {
+        coilsWithScoring = filter_by_section_losses(&coilsWithScoring, section, numberSections, current, temperature);
+        logEntry("Scored " + std::to_string(coilsWithScoring.size()) + " wires by their estimated losses in the section.", "WireAdviser", 3);
+    }
 
     // ABT #1177 (WP8, DFM rule R1): opt-in, default off. Prefers a wire that fills the section
     // in an even number of layers, so the winding does not end on a drag-back.
@@ -1073,7 +1288,7 @@ std::vector<std::pair<Winding, double>> WireAdviser::get_advised_wire(std::vecto
         logEntry("Scored " + std::to_string(coilsWithScoring.size()) + " wires by layer parity (DFM rule R1).", "WireAdviser", 3);
     }
 
-    break_score_ties(&coilsWithScoring);
+    break_score_ties(&coilsWithScoring, !is_polar(section));
 
     if (coilsWithScoring.size() > maximumNumberResults) {
         auto finalCoilsWithScoring = std::vector<std::pair<Winding, double>>(coilsWithScoring.begin(), coilsWithScoring.end() - (coilsWithScoring.size() - maximumNumberResults));

@@ -441,9 +441,16 @@ struct TangentDeparture {
     // turns it onto the radial run, which begins at cornerEnd = {lane, rowHeight, face line - cornerRadius}
     // (TerminalTangentialLead). The fields mean what they mean for OFF_THE_BACK; `face` is the lane's sign.
     // turnLengthRemoved is then -|alongTurn|: the turn's copper past the crossing is ADDED to its length.
+    // ABT #3576: in both, the lead's own copper up to the face line -- the straight, the corner and the radial run
+    // from the corner's end to the line the turn's front runs along (lengthToFaceLine, TerminalTangentialLead) -- is
+    // charged on shortenedTurn with turnLengthRemoved taken off: the straight runs along the side of the column where
+    // the turn would, in its place in the window, so its resistance, the flux it links and the field it stands in are
+    // the turn's. The route's routedLength starts at the face line, as every radial lead's. 0 for LATERAL_FACE, whose
+    // routedLength is its whole straight.
     enum class Kind { LATERAL_FACE, OFF_THE_BACK, OFF_THE_FACE_END };
     Kind kind = Kind::LATERAL_FACE;
     double alongTurn = 0;
+    double lengthToFaceLine = 0;
     double rowHeight = 0;
     double cornerRadius = 0;
     double cornerAngle = 0;
@@ -474,6 +481,25 @@ enum class LeadFindingKind {
                           // consumer refuses the part (throws with this witness) and may draw it only as a diagnostic
     NO_CONSISTENT_RAMP,   // ABT #2274 (Alf, 2026-11-09, G2): the ramp a lead needs moves its slot to where it needs another,
                           // and no standoff up to the face end moves its slot to where it needs none; drawn as planned, refused
+    LANE_TRAVEL_NO_ROOM,  // ABT #2645: on its way from its closing station to its return's lane a wire is forced along its
+                          // layer by what is wound under it, into the end of its section; stated as far as the section
+                          // lets it travel, the consumer refuses the part
+    LEADS_WIDER_THAN_CORE_SLOT,   // ABT #2904: the terminal leads do not fit the slot in a pot core's wall, side by side or
+                                  // with each winding's exits over its entrances (CoilLanePlanJudge.h lane_core_slot_width)
+    LEAD_OUTSIDE_CORE_OPENING,    // ABT #2904: the terminal lead leaves the winding window at a height where the core's
+                                  // opening for the leads is closed (CoreLeadSlot::openFrom / openTo: an RS set's round half)
+    LAYER_STEPS_COLLIDE,   // ABT #3536: two wires change layer across each other and their lanes leave no room for one to
+                           // step over the other (Coil::judge_layer_step_crossings); the consumer refuses the part
+};
+
+// ABT #3536: the room a wind left short between a turn and a terminal lead, in the winding's own terms, so that the wind
+// can be laid again with it (Coil::rewind_with_room_for_the_leads): the turn whose copper the lead meets, the turn the
+// lead belongs to, how far one copper is inside the other, and how far apart their centrelines have to be.
+struct LeadRoomShortfall {
+    std::string turn;
+    std::string leadTurn;
+    double overlap = 0;
+    double reach = 0;
 };
 
 struct LeadFinding {
@@ -482,6 +508,7 @@ struct LeadFinding {
     std::string witness;
     std::optional<LeadTurnCollision> collision;       // TURN_COLLISION
     std::optional<TangentLeadUnmodelled> unmodelled;  // ROUTE_NOT_MODELLED
+    std::optional<LeadRoomShortfall> shortfall;       // LANES_DO_NOT_FIT: a first or last turn passing another lead
 };
 
 // Alf, 2026-10-25 (draw and report; ABT #2071): copper of the drawn design that overlaps other copper,
@@ -742,12 +769,28 @@ struct TerminalTangentialLead {
     std::vector<double> cornerEnd;      // {x, z}: where the corner meets the radial run, x = lane
     double cornerAngle = 0;             // radians, in [0, pi): past pi/2 the corner is larger than the turn's own
     double straightLength = 0;
+    // The lead's copper from tangentPoint to the line the turn's front runs along (z = -(lateralHalfStraight +
+    // cornerRadius), no ride): the straight, the corner, and the radial run from cornerEnd to that line -- negative
+    // where the corner ends beyond it (farHalf). The radial run of every lead is measured from that line on.
+    double lengthToFaceLine = 0;
     bool farHalf = false;               // spec S0: an exit at x < 0 or an entrance at x > 0 (OFF_THE_FACE_END)
     // Spec section 17: the straight meets the turn past the far side of the turn (|along| > half its
     // path); planned anyway, crossing its own turn, and reported (LeadFindingKind::CROSSES_FAR_SIDE with
     // farSideWitness, the numbers) on the route.
     bool crossesFarSide = false;
     std::string farSideWitness;
+};
+
+// ABT #2645 (Alf, 2026-12-08, "Rise only as forced"): how the wire of a return travels from the closing station of the
+// layer it leaves -- where that layer's last wrap ends, on the connection plane -- to its lane, on a round column
+// where that lane lies off the plane (ConnectionRoute::laneAzimuth > 0). It travels in a straight line (uniform in
+// azimuth) and gains ConnectionRoute::laneClimb on the way: only as much as what is wound under it on its layer rises
+// over that angle, less half of the room MKF left under it (Coil::compute_ride_placement states the rule).
+enum class LaneApproach {
+    // The wire rises on its way to its lane (laneClimb is not 0), or its lane is on the plane and there is no way to go.
+    CLIMBING,
+    // Nothing under the wire forces it up: it travels to its lane at its closing station's height (laneClimb is 0).
+    LEVEL
 };
 
 // ABT #685: one connection of one conductor, as MKF drew it — the record MVB++ realises in 3D and
@@ -760,6 +803,10 @@ struct ConnectionRoute {
     std::string toTurn;
     ConnectionKind kind = ConnectionKind::U_ADJACENT;
     int side = 0;                                  // which face the out-of-plane part routes on
+    // ABT #3536, real winding, routes of windings wound together (woundWith): the band the conductor is wound in,
+    // as the name of its first winding and the conductor's place in it (Coil::get_band). The band is one bundle:
+    // its terminals take their lanes as the parallels of a single winding do. Empty on a winding wound on its own.
+    std::optional<std::pair<std::string, int64_t>> band;
     // ABT #2274 (Alf, 2026-11-05: "MKF owns the placement"): on a ROUND column, the azimuth off the
     // connection plane at which a route that lays a lane (Coil::compute_ride_placement: a Z dragback,
     // an inside edge continuation) lies, radians, >= 0. Frame: the bobbin frame of pinWaypoints with
@@ -769,6 +816,13 @@ struct ConnectionRoute {
     // envelope apart. Empty on every other route, and on every route of a non-round column, where
     // the face is flat and the ride does not depend on where along it the lane lies.
     std::optional<double> laneAzimuth;
+    // ABT #2645 (Alf, 2026-12-08, "Rise only as forced"): set with laneAzimuth. How the wire reaches that lane from its
+    // closing station (LaneApproach), and the height it gains on the way along the turn axis, metres, signed like its
+    // layer's advance; 0 where it travels level and on the plane. A consumer draws the layer's last wrap climbing to
+    // the closing station at the connection plane, and from there a straight travel (uniform in azimuth) to the
+    // closing station's height plus laneClimb at the lane.
+    std::optional<LaneApproach> laneApproach;
+    std::optional<double> laneClimb;
     // ABT #2274 (Alf, 2026-11-06: "MKF owns each return lane's x along the face"): on a FLAT-faced
     // column (rectangular, or a stadium's straight), the position along the connection face at which a
     // route that lays a lane (Coil::compute_ride_placement) runs, metres. Frame: the face of `side` in
@@ -927,6 +981,13 @@ struct ConnectionRoute {
     // 2 R sin(angle). Empty on every other route.
     std::optional<double> dragbackBendRadius;
     std::optional<double> dragbackBendAngle;
+    // ABT #3594 (Alf, 2026-12-13, EC 70 and PM 62/49: "why are you producing a bump?? the connection in U between the
+    // sections ... no dragback actually uses the bump space"), on an EDGE_CONTINUATION of a round column under real
+    // winding: the height the turn it lands on STARTS at, its last turn's own. The link runs straight out there and the turn's own first
+    // wrap slopes from it to its next crossing (2026-08-08: vertical connections are for dragbacks; a height left over is
+    // the destination turn's own helix). It climbs nowhere, so it lays no lane and no turn rides over it. The turn keeps
+    // its station in the description (the row the blocking gave it). Empty: the link climbs to its turn's station.
+    std::optional<double> landingRow;
     // ABT #1354: on a TERMINAL route, the SLOT along the flange this lead's in-window run leaves
     // the window at -- the x Coil::terminal_exit_slots decided for it, in the same frame and units
     // as `pinWaypoints`' x (metres, 0 = the crossing lane). It is MKF's own answer to "where, side
@@ -989,6 +1050,12 @@ struct ConnectionRoute {
     // enough for both its bends. A LIFT_TOO_SHORT finding when the stub has less axial room than the lift
     // and its bend onto the run need. Empty on every other route.
     std::optional<double> liftLength;
+    // ABT #2904 (Alf, 2026-12-09: "Route it up into the window"), on a TERMINAL lead of a core whose opening for the
+    // leads covers part of the window's height only (CoreLeadSlot::openFrom / openTo): the radius of the column in which
+    // the lead climbs from its row into the opening. Its waypoints then run turn -> (stub) -> along its row to this
+    // column -> up it to the opening's nearest row -> out on that row; a consumer draws the lead from them, at its lane.
+    // Equal to the turn's own radius when the lead climbs in its own turn's column. Empty on every other route.
+    std::optional<double> openingRiserX;
     // ABT #1423: set when this TERMINAL lead leaves tangentially off a lateral face straight (see
     // TangentDeparture): a consumer draws the straight lead from tangentDeparture->point along
     // ->direction and ends the turn there, and follows neither `waypoints` (then only the lead's
@@ -1222,6 +1289,9 @@ struct PinAssignmentResult {
 struct ConnectionLayoutRecords {
     std::map<std::pair<std::string, int64_t>, bool> entranceAtTop;
     std::map<std::string, std::string> outsideLinkOverflows;
+    // ABT #3536: the turns whose copper a lead met at its level row, the height its own turn has at its lane. The plan then
+    // lays that lead on its row at the crossing instead, so no route carries them.
+    std::vector<LeadRoomShortfall> levelRowShortfalls;
 };
 
 // ABT #685: the whole connection layout of a wound coil — every conductor's routes, plus the ride
@@ -1245,6 +1315,11 @@ struct ConnectionLayout {
     // ABT #2879: every turn of a toroid whose top-face run rides over a Z return (ToroidalTurnLift), in turn
     // order. Empty for every other coil, and for a toroid with no stated Z.
     std::vector<ToroidalTurnLift> toroidalTurnLifts;
+    // ABT #2904: the heights (turn axis, the window's frame) between which the core's opening for the terminal leads is
+    // open, when it covers part of the window's height only (CoreLeadSlot::openFrom / openTo: an RS set's slab half).
+    // Every terminal lead leaves on a row inside it, or carries a LEAD_OUTSIDE_CORE_OPENING finding. Empty for a core
+    // open over the window's whole height.
+    std::optional<std::pair<double, double>> coreLeadOpening;
     // Total displacement a turn at `radius` on `side` rides over.
     double ride_at(double radius, int side) const {
         double ride = 0;
@@ -1257,9 +1332,16 @@ struct ConnectionLayout {
     }
 };
 
+// A connection of type junction (PEAS connectionType "junction") has no terminal: its wire end is
+// spliced, inside the part, to every other connection carrying the same pinName, which names the
+// node. It gets no pin and no lead to the outside.
+inline bool is_junction_connection(const ConnectionElement& connection) {
+    return connection.get_type() && connection.get_type().value() == ConnectionType::JUNCTION;
+}
+
 // ABT #1175: the wire that crosses from one chamber of a split bobbin to the next. Two windings
-// placed in different chambers and connected in series (they share a pinName: one's finish/output
-// is the other's start/input, or both are `tap`s of one junction), or one winding whose sections
+// placed in different chambers and spliced in series (they share a junction node: connections of
+// type junction with one pinName, see is_junction_connection), or one winding whose sections
 // sit in two chambers, have to pass the divider between them. The crossover reserves the divider's
 // crossingSlot when the divider has one, or the gap over a divider that stops short of the flanges;
 // a full-height divider with no slot has no route and Coil::get_chamber_crossovers throws. MVB++
@@ -1338,8 +1420,11 @@ struct CoilBendJudgement {
     std::vector<WindingBendBelowFlexibility> windingsBelowFlexibility;
 };
 
+struct CoilAtAzimuth;
+
 class Coil : public MAS::Coil {
     private:
+        std::shared_ptr<const Coil> _drawnCoil;
         std::map<std::pair<size_t, size_t>, Section> _insulationSections;
         std::map<std::pair<size_t, size_t>, std::vector<Layer>> _insulationInterSectionsLayers;
         std::map<size_t, Layer> _insulationInterLayers;
@@ -1466,6 +1551,24 @@ class Coil : public MAS::Coil {
         bool _woundWithOverflowAllowed = false;
         // The last blocked fill refused a layer that holds only its own closing station (ABT #1890).
         bool _closingStationRefused = false;
+        // ABT #3536: the turns this coil holds were laid by its own last wind in real winding geometry, with or
+        // without connection lead planning: a delimit_and_compact() after that wind lays them again by its rules.
+        bool _laidInRealGeometry = false;
+        // ABT #3667: the layout the last wind handed back, when that wind compacted it in real winding geometry: a
+        // fingerprint of the coordinates and dimensions of its turns, layers and sections, taken after its last passes
+        // (layout_fingerprint). A delimit_and_compact() asked for after the wind leaves that layout as it is.
+        std::optional<size_t> _layoutCompactedByItsWind;
+        // ABT #3536: the room the terminal leads of the last finished layout still need (measure_room_for_the_leads), and
+        // the room the wind in hand gives them on top of what it plans itself (rewind_with_room_for_the_leads): the pitch
+        // inside the bundles of a band, by its first winding, and the depth of a layer's edges, by its name, {top, bottom}.
+        struct RoomForLeads {
+            std::map<size_t, double> bundlePitch;
+            std::map<std::string, std::pair<double, double>> edgeDepth;
+        };
+        RoomForLeads _roomLeadsNeed;
+        RoomForLeads _roomGivenToLeads;
+        bool _leadsShortOfRoom = false;           // a lead of the last finished layout carries a finding more room can settle
+        bool _tangentDeparturesCharged = false;   // charge_tangent_departures changed a length of this layout (ABT #3576)
         // ABT #2096: the layers of an overflowing given layout that had connection corridors on both
         // edges, crossed only by other windings' leads, and were grown past one of them over those
         // leads (drawn as laid, the lead-turn overlaps reported by judge_copper_overlaps).
@@ -1577,8 +1680,16 @@ class Coil : public MAS::Coil {
         std::shared_ptr<const Core> _coreGeometry;
         // ABT #1487 (R5): see preload_stored_section_heights_from_sections.
         std::map<std::string, double> _storedSectionHeights;
+        // ABT #3604: the conducting height MKF itself gave each winding's foil (by winding name), when it cut a
+        // foil with no stated height to its section. The cut height is written back into the wire, so this is
+        // what tells MKF's own height (re-cut when the lead corridors grow) from a height the user stated
+        // (kept, or refused with COIL_STATED_FOIL_HEIGHT_DOES_NOT_FIT when it does not fit).
+        std::map<std::string, double> _foilHeightsCutByMkf;
         // See set_core_lead_exit.
         std::optional<CoreLeadExitGeometry> _coreLeadExit;
+        // ABT #2904: the slot in a pot core's wall the terminal leads leave through (Core::get_lead_slot), empty for every
+        // other core. See set_core_lead_slot.
+        std::optional<CoreLeadSlot> _coreLeadSlot;
         std::optional<std::string> _coreLeadExitRefusal;
         // Hand-drawn section rectangles (winding studio): section name ->
         // {coordinates, dimensions}, re-imposed at the end of every wind.
@@ -1611,6 +1722,16 @@ class Coil : public MAS::Coil {
         // (_realWindingStationsPerWinding); get_number_turns(windingIndex, parallelIndex) gives each
         // parallel its own count. Empty outside a real-winding wind.
         std::vector<std::vector<size_t>> _realWindingStationsPerParallel;
+        // ABT #3536: the station tables above are the REAL windings'. While a virtualized description
+        // (windings wound together merged into one band, see _virtualBand) is wound, virtual parallel q
+        // carries the stations of the real conductor it is, and the virtual winding the most stations of
+        // any member: returns those tables, read with the band and the real description.
+        std::pair<std::vector<std::vector<size_t>>, std::vector<size_t>> virtualize_real_winding_stations() const;
+        // ABT #3536: while a virtualized description is wound, the turns each virtual parallel declares
+        // (its real conductor's, stations excluded), per virtual winding; get_number_turns(w, p) reads it.
+        // Empty outside a virtualized wind.
+        std::vector<std::vector<uint64_t>> _virtualDeclaredTurnsPerParallel;
+        std::vector<std::vector<uint64_t>> virtualize_declared_turns_per_parallel() const;
         Bobbin _bobbin;
         BobbinDataOrNameUnion bobbin;
         // MAS coil.bobbin ARRAY form (Convention A: element i is mounted on
@@ -1834,7 +1955,27 @@ class Coil : public MAS::Coil {
         // the same position (to 1e-9 of the coordinates' unit). A turn overlapping another only in part is a
         // finding (judge_copper_overlaps), not this.
         void check_no_coincident_turns() const;
+        // ABT #3574: with real winding geometry a layer of n turns is stored as its n + 1 crossings of the winding-window
+        // plane: an opening crossing of length 0 and, per turn, the crossing that turn ENDS at, which carries the turn's
+        // length. The crossings are what is drawn and routed; they are not n + 1 conductors. A turn climbs from one
+        // crossing to the next all the way round the column, so the section at a fraction f of the way round (0 = the plane
+        // itself) holds n conductors, each at (1 - f) x its opening + f x its ending crossing. The 2D models take their
+        // conductors from that section, and average what they compute over azimuthSamples.
+        bool has_opening_crossings() const;
+        CoilAtAzimuth section_at_azimuth(double fraction) const;
+        // The coil a section was taken from by section_at_azimuth (null on any other coil): its crossings are what the leads and the
+        // links between layers are routed between, so the connection copper is read from it.
+        const std::shared_ptr<const Coil>& get_drawn_coil() const { return _drawnCoil; }
+        // The two-point Gauss rule on [0, 1], equal weights.
+        static constexpr std::array<double, 2> azimuthSamples = {0.21132486540518713, 0.78867513459481287};
+        // The section a single picture of the coil shows.
+        static constexpr double azimuthShown = 0.5;
         std::vector<CopperOverlap> judge_copper_overlaps();
+        // ABT #3536: every pair of wires that change layer across each other (their routes meet in the winding-window
+        // section) on one face without the room between their lanes for one to step over the other, as a
+        // LAYER_STEPS_COLLIDE finding with the index of the route it belongs to. get_connection_layout puts them on its
+        // routes; given routes, so a test can judge lanes it changed itself.
+        std::vector<std::pair<size_t, LeadFinding>> judge_layer_step_crossings(const std::vector<ConnectionRoute>& routes);
         // The same judgement of a given connection layout (the routes and reserved spaces that
         // get_connection_reserved_spaces returns): judge_copper_overlaps() passes the coil's own. Lets a
         // test judge the coil's own layout with lanes it changed itself.
@@ -1935,6 +2076,12 @@ class Coil : public MAS::Coil {
         // slot (see ChamberCrossover). Empty for a bobbin without dividers. Throws when a crossover
         // is needed and the divider offers no route, or the slot is narrower than the wire.
         std::vector<ChamberCrossover> get_chamber_crossovers();
+        // The junction nodes of the coil (connections of type junction, grouped by pinName). Throws
+        // InvalidInputException: COIL_JUNCTION_UNNAMED for a junction without pinName,
+        // COIL_JUNCTION_SINGLE_MEMBER for a node joining fewer than two connections, and
+        // COIL_JUNCTION_NAMED_AS_TERMINAL when the node's name is a bobbin pin's or is also carried by
+        // a connection that is not a junction.
+        void validate_junctions();
         // Multi-column winding support: inject the core's columns so turn lengths
         // around non-main columns can be computed (the bobbin only describes the
         // main column). Callers that hold the core (autocomplete, advisers) must
@@ -1955,6 +2102,11 @@ class Coil : public MAS::Coil {
         // open and the leads leave through it (the default). Transient, like the core columns.
         void set_core_lead_exit(std::optional<CoreLeadExitGeometry> leadExit) { _coreLeadExit = leadExit; _coreLeadExitRefusal.reset(); }
         const std::optional<CoreLeadExitGeometry>& get_core_lead_exit() const { return _coreLeadExit; }
+        // ABT #2904: handed over by magnetic_autocomplete before wind(), as the closed core's lead exit is. The terminal lanes
+        // are then planned to fit the slot (CoilLanePlanJudge.h lane_core_slot_width). A coil that is not told plans as
+        // for an open core.
+        void set_core_lead_slot(std::optional<CoreLeadSlot> slot) { _coreLeadSlot = slot; }
+        const std::optional<CoreLeadSlot>& get_core_lead_slot() const { return _coreLeadSlot; }
         // The core encloses the winding but has no lead exit (Core::get_lead_exit_refusal,
         // a catalogue drumRing). get_connection_layout throws this message; nothing else changes.
         void set_core_lead_exit_refusal(std::string refusal) { _coreLeadExit.reset(); _coreLeadExitRefusal = refusal; }
@@ -2012,6 +2164,7 @@ class Coil : public MAS::Coil {
         Coil& operator=(const Coil&) = default;
         Coil& operator=(Coil&&) = default;
         bool fast_wind();
+        bool fast_wind_inner();
         bool unwind();
         bool wind();
         bool wind(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions=1);
@@ -2040,6 +2193,17 @@ class Coil : public MAS::Coil {
         bool is_real_winding_blocking_applied() const { return _realWindingBlockingApplied; }
         // Whether the next wind plans the connection leads under real winding geometry (see the member).
         void set_connection_lead_planning(bool value) { _connectionLeadPlanning = value; }
+        // ABT #3536: everything wind(proportionPerWinding, pattern, repetitions) reads of this coil and of the Settings, written
+        // out: two coils of one core and one set of inputs with equal keys wind alike, with the same refusal. The pattern is
+        // taken as the wind takes it, the windings wound together counted as one, so orders that only swap the halves of a
+        // pair share a key. Not in it: the core and the inputs, which the caller holds fixed, the members every wind
+        // starts by clearing, and the lookup caches.
+        std::string describe_wind_request(const std::vector<double>& proportionPerWinding, const std::vector<size_t>& pattern,
+                                          size_t repetitions) const;
+        // The same for a coil as it stands wound: the above and what its last wind left for whoever reads the layout (its
+        // leads, its ride, its losses). Two coils of one core with equal keys are the same wound coil.
+        std::string describe_wound_coil(const std::vector<double>& proportionPerWinding, const std::vector<size_t>& pattern,
+                                        size_t repetitions) const;
         bool get_connection_lead_planning() const { return _connectionLeadPlanning; }
         // ABT #624: every turn's copper inside the winding window (final wind verdict only).
         bool are_turns_inside_winding_window();
@@ -2081,11 +2245,10 @@ class Coil : public MAS::Coil {
         // ABT #1626: the turns can only change through this setter (MAS::Coil hands them out by
         // value), so it drops the turn caches built from the previous turns. get_turn_by_name kept
         // a copy of each turn and returned it unchanged after a rewind moved the turn.
-        void set_turns_description(std::optional<std::vector<Turn>> value) {
-            _turnByName.clear();
-            _turnIndexByName.clear();
-            MAS::Coil::set_turns_description(std::move(value));
-        }
+        // The three description setters move their argument into the member (MAS::Coil's copy it).
+        void set_turns_description(std::optional<std::vector<Turn>> value);
+        void set_layers_description(std::optional<std::vector<Layer>> value);
+        void set_sections_description(std::optional<std::vector<Section>> value);
 
 
         std::vector<WindingStyle> wind_by_consecutive_turns(std::vector<uint64_t> numberTurns, std::vector<uint64_t> numberParallels, std::vector<size_t> numberSlots);
@@ -2210,7 +2373,9 @@ class Coil : public MAS::Coil {
         bool wind_by_sections(std::vector<double> proportionPerWinding);
         bool wind_by_sections(std::vector<size_t> pattern, size_t repetitions);
         bool wind_by_sections(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions);
+        bool wind_by_sections_inner(std::vector<double> proportionPerWinding, std::vector<size_t> pattern, size_t repetitions);
         bool wind_by_layers();
+        bool wind_by_layers_inner();
         bool wind_by_turns();
         bool calculate_insulation(bool simpleMode = false);
         bool calculate_custom_thickness_insulation(double thickness);
@@ -2318,16 +2483,28 @@ class Coil : public MAS::Coil {
         ConnectionLayout get_connection_layout();
         // ABT #685/#1237: the ride levels the laned routes impose (see get_connection_layout).
         std::vector<ConnectionRideLevel> compute_ride_levels(const std::vector<ConnectionRoute>& routes);
+        // ABT #3004: how much longer a turn's wrap is for riding over the returns under it: on a flat-faced column the two
+        // lateral faces are longer by the ride on the connection face and by the ride on the back face, each twice. 0 on a
+        // round column, whose turn MKF charges its circle alone (terminal_turn_path).
+        double get_turn_ride_length(const Turn& turn, const ConnectionLayout& rides);
         // ABT #2274: the placement of every lane-laying return (its ConnectionRoute::laneAzimuth, one
         // entry per route, empty where the route lays no lane or the column is not round) and the
         // ride levels computed from it. compute_ride_levels returns its `levels`.
         struct RidePlacement {
             std::vector<ConnectionRideLevel> levels;
             std::vector<std::optional<double>> laneAzimuth;
+            std::vector<std::optional<LaneApproach>> laneApproach;   // ConnectionRoute::laneApproach, set with laneAzimuth
+            std::vector<std::optional<double>> laneClimb;            // ConnectionRoute::laneClimb, set with laneAzimuth
+            // ABT #2645: where the wire's travel to its lane has no room (LeadFindingKind::LANE_TRAVEL_NO_ROOM), its witness.
+            std::vector<std::optional<std::string>> laneTravelWitness;
             std::vector<std::optional<double>> laneOffset;   // ConnectionRoute::laneOffset, flat-faced columns
             std::vector<std::optional<std::pair<double, double>>> alongFace;   // ConnectionRoute::dragbackAlongFace
         };
         RidePlacement compute_ride_placement(const std::vector<ConnectionRoute>& routes);
+        // ABT #3536: per route, whether it is a link that steps straight from one layer to the next at the connection
+        // crossing and lays no lane: one radial step (is_one_radial_step) that no other conductor's layer change crosses.
+        std::vector<bool> links_stepping_without_lane(const std::vector<ConnectionRoute>& routes, const std::vector<Turn>& turns,
+                                                      const std::vector<Layer>& layers);
         // ABT #685: name every station for the turn that BEGINS there, and the station closing a
         // layer "<last turn>_ending". Real winding only; ideal winding has no closing stations.
         void name_turns_by_beginning();
@@ -2351,6 +2528,9 @@ class Coil : public MAS::Coil {
         // complete blocked layers and the remainder is pushed to the outermost section. Single
         // parallel only (bifilar needs per-parallel connections). Called in the wind() blocking pass.
         void redistribute_section_turns_for_blocking();
+        // ABT #3536: the pass itself, on the description the sections are wound with. Windings wound together are one
+        // band there, so redistribute_section_turns_for_blocking calls it on the virtualized coil.
+        void redistribute_wound_section_turns_for_blocking();
         // ABT #608 (final form, Alf 2026-08-08): in a U (serpentine) section, every layer after the
         // first receives its wire over the TANGENTIAL link from the previous layer's last turn, and
         // that landing turn "must already include the decrease of the pitch": it starts at the
@@ -2389,7 +2569,8 @@ class Coil : public MAS::Coil {
         // row (the connection layout's own `needVertical` test), and no turn of a layer between them sits in that row.
         // ABT #2274 (Alf, 2026-11-15, PSPS E16 Primary 7_ending -> 8, "MKF: level step, no lane"): a link over other
         // layers was always a band route with a lane here, while it is drawn as this one step when the row is free.
-        bool is_one_radial_step(const std::vector<Turn>& turns, const std::vector<Layer>& layers, size_t from, size_t to);
+        bool is_one_radial_step(const std::vector<Turn>& turns, const std::vector<Layer>& layers, const std::vector<Wire>& wires,
+                                size_t from, size_t to);   // wires: get_wires()
         struct RadialStepClearance {
             size_t stepFrom = 0, stepTo = 0;   // the step's two stations (turn indices)
             size_t stepEnd = 0;                // the end whose layer holds the sibling
@@ -2415,6 +2596,18 @@ class Coil : public MAS::Coil {
                                                                           const std::vector<ConnectionRoute>& routes);
         // Widens the bundles for those bends on the finished layout (the leads exist only once the turns are laid).
         void fund_terminal_bends_against_sibling_wraps();
+        // ABT #3536: what the terminal leads of a finished layout are short of, filled into _roomLeadsNeed. A first or last
+        // turn that passes the lead of a sibling in its own bundle is also returned, as a clearance the bundle's widening
+        // funds (fund_bundles_against_sibling_wraps).
+        std::vector<RadialStepClearance> measure_room_for_the_leads(const std::vector<Turn>& turns, const std::vector<Layer>& layers,
+                                                                    const std::vector<ConnectionRoute>& routes,
+                                                                    const ConnectionLayoutRecords& records);
+        // ABT #3536: the bundles laid closer than _roomGivenToLeads asks.
+        std::vector<RadialStepClearance> measure_bundles_against_the_room_for_leads(const std::vector<Turn>& turns);
+        // ABT #3536: a layout that fits but leaves its terminal leads short of room is wound again with that room reserved.
+        // It replaces the layout only when it fits and no lead is short any more; otherwise the first one stands, with its
+        // findings.
+        void rewind_with_room_for_the_leads(const std::function<bool()>& windAgain);
         // ABT #1422: logs a warning when a finished layout still has a radial step inside a sibling's
         // envelope (ABT #2289: it used to throw).
         void warn_about_radial_steps_closer_than_the_wire_to_sibling_wraps();
@@ -2426,6 +2619,9 @@ class Coil : public MAS::Coil {
                                                                const std::vector<Turn>& turns);
         // ABT #1423: take the tangent departures' cut-off copper off the revolutions that lost it.
         void charge_tangent_departures();
+        // ABT #3667: a hash of the exact coordinates, dimensions, lengths and rotations of the turns, layers and sections.
+        size_t layout_fingerprint() const;
+        bool restore_lengths_after_compaction(const std::vector<Turn>& before);
         // ABT #1496: for a coil wound without connection lead planning, the one lead refusal that does
         // not depend on planning: throws (COIL_WINDING_ERROR, from get_connection_reserved_spaces) when a
         // foil end crosses outer layers with no lead conductor stated. Applies nothing to the coil.
@@ -2716,8 +2912,11 @@ class Coil : public MAS::Coil {
          * cap of the turn's radius, its length plus the rides. Throws when the turn is unknown or was
          * charged no corner on a rectangular column.
          */
+        // `rideLevelsOfRoutes`, when given, keeps compute_ride_levels(routes) for a caller that asks several turns of the
+        // same routes: it is filled by the first turn that needs it.
         TerminalTurnPath terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
-                                            const std::vector<ConnectionRoute>& routes);
+                                            const std::vector<ConnectionRoute>& routes,
+                                            std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes = nullptr);
         /**
          * @brief ABT #1705 (Alf, 2026-10-11 / 2026-10-24; it replaces the face-bound refusal): every
          * terminal lead whose lane lies at or beyond its turn's half extent along the connection face
@@ -3009,6 +3208,7 @@ class Coil : public MAS::Coil {
 
         void preload_margins(std::vector<std::vector<double>> marginPairs);
         void add_margin_to_section_by_index(size_t sectionIndex, std::vector<double> margins);
+        void add_margin_to_section_by_index_inner(size_t sectionIndex, std::vector<double> margins);
         static double calculate_external_proportion_for_wires_in_toroidal_cores(Core core, Coil coil);
 
         void set_insulation_layers(std::map<std::pair<size_t, size_t>, std::vector<Layer>> insulationLayers);
@@ -3048,6 +3248,79 @@ class Coil : public MAS::Coil {
         std::map<size_t, std::string> _windingNames;
         std::map<size_t, std::string> _virtualWindingNames;
         std::map<size_t, std::vector<size_t>> _virtualizationMap;
+        // ABT #3536 (Alf, 2026-12-11): windings wound together are wound as ONE multifilar band, a virtual
+        // winding whose parallels are every real conductor of every member. _virtualBand[v][q] is the real
+        // (winding index, parallel index) that virtual parallel q of virtual winding v is. Order: by
+        // parallel, then member (H1p0, H2p0, H1p1, H2p1, ...), so the members alternate side by side across
+        // the band; a member with fewer parallels drops out of the later positions. When every member is
+        // wound by consecutive parallels (winding-style override), by member, then parallel (all of H1, then
+        // all of H2), so each winding's conductors sit together. Built by create_virtualization_map.
+        std::map<size_t, std::vector<std::pair<size_t, size_t>>> _virtualBand;
+        // The bands the caller asked to be wound in blocks (every member with the WIND_BY_CONSECUTIVE_PARALLELS
+        // override, Alf 2026-10-28): the pair rule below is not theirs.
+        std::set<size_t> _virtualBlockBands;
+        bool are_wound_by_consecutive_parallels(const std::vector<size_t>& windingIndexes) const;
+        // ABT #3536: the conductors (winding index, parallel index) wound side by side with a winding, in _virtualBand's
+        // order: every parallel of every winding it is wound together with. Its own parallels when it is wound on its
+        // own, and on a virtualized description, where the band is one winding.
+        std::vector<std::pair<size_t, size_t>> get_band(size_t windingIndex);
+        // The place in its band a terminal lead counts as when the lanes are dealt. A layer whose conductors are laid in the
+        // band's order keeps each one's own; in a reversed layer (get_band_laying_order) the conductor laid first takes
+        // the first place, so the lanes follow the heights the leads attach at. `first`: by the conductors' first turns
+        // in the layer (an entrance), else by their last (an exit).
+        size_t band_place_at_turn(const std::vector<std::pair<size_t, size_t>>& band, const std::vector<Turn>& turns,
+                                  const std::string& turnName, size_t ownPlace, bool first);
+        // Whether a winding of the virtualized description is a band of several windings (woundWith) laid side by side, and
+        // whether it is one laid in blocks (_virtualBlockBands).
+        bool is_wound_together(size_t windingIndex) const;
+        bool is_wound_in_blocks(size_t windingIndex) const;
+        // ABT #3536 (Alf, 2026-12-12): "two center tapped secondaries must be wound in bifilar mode, as if they were two
+        // secondaries". The wires of one parallel of every member (H1p0 H2p0) are a group that runs side by side everywhere:
+        // no section, layer or ring splits it. get_wire_groups gives the group of each conductor of the band (empty for a
+        // winding wound on its own), get_wires_per_group the wires of the largest one (1 on its own).
+        std::vector<size_t> get_wire_groups(size_t windingIndex) const;
+        // The share of each parallel that section `sectionIndex` of the winding's `numberSections` takes (the first: the
+        // section's turns). The split is made on the winding's turn count, the same for every parallel, so that a parallel's
+        // own crossing stations do not move it into another section. ABT #3536: the parallels (a band's conductors) can carry
+        // different stations, and rounding each one's equal shares of its own count can then give it a turn too many or too
+        // few (4.5 of 9 in each of two sections): such a winding is dealt every parallel's own turns, largest remainder
+        // first, over the sections in winding order.
+        std::pair<uint64_t, std::vector<double>> get_section_parallels_proportions(size_t windingIndex, size_t sectionIndex, size_t numberSections,
+                                                                                   const std::vector<double>& remainingParallelsProportion,
+                                                                                   WindingStyle windByConsecutiveTurns) const;
+        int64_t get_wires_per_group(size_t windingIndex) const;
+        // Refuses (WindingRefusedException, with reason) when a band's turns make fewer groups than the slots (sections, or
+        // the layers of one) it is split over. turnsPerConductor: the turns to split; where names the slots in the message.
+        void refuse_slots_without_wire_group(size_t windingIndex, const std::vector<uint64_t>& turnsPerConductor, uint64_t slots,
+                                             WindingRefusalReason reason, const std::string& where) const;
+        // ABT #3536 (Alf, 2026-12-12), real winding: a band split over EXACTLY two sections has another member outermost in the
+        // second, at the window end that section is packed against, so that each member is as often the outer wire as the other.
+        // Each group trades places within itself (in reverse order: with three members or more the middle ones stay). Where
+        // the same wire goes on from one section to the next its links then cross its siblings': Alf allows that here, the
+        // one exception to the rule that the wires in the hand are not twisted (ABT #849). With more sections the order of the
+        // first is kept: turning every second one over made four sections less equal (5 -> 40 % in loss). Returns the layers it
+        // changed. The ideal layout does the same while it lays the turns (wind_by_rectangular_turns).
+        std::set<std::string> start_second_band_section_with_the_other_member(std::vector<Turn>& turns, const std::vector<Layer>& layers,
+                                                                              const std::array<double, 2>& windowCenter,
+                                                                              const std::array<double, 2>& windowHalfSize);
+        // ABT #3536 (Alf, 2026-12-12): "the turns should alternate, so as to make each secondary as equal to the other as
+        // possible". The order in which the conductors of a band are laid in one layer, row by row, given the turns
+        // each has in it. Two rules:
+        //  - reversed, when the layer before ran the other way across the window (ABT #1554): H1 H2 H1 H2 in one layer, H2 H1
+        //    H2 H1 in the next, seen from the same end. Otherwise one member is a wire pitch nearer the primary in all
+        //    of them;
+        //  - a layer with room for part of a row only starts with that part, so the alternation goes on without a
+        //    break (H2 H1 H2 after H1 H2 H1).
+        // Under real winding a layer that holds whole rows of the band keeps the order of the layer before, reversed or not
+        // (keep_parallel_order_in_every_layer, ABT #849: the wires in the hand are not twisted); the reversal then holds
+        // only where a layer takes part of a row, and between the two sections of a band
+        // (start_second_band_section_with_the_other_member).
+        static std::vector<size_t> get_band_laying_order(const std::vector<int64_t>& turnsInLayer, bool reversed);
+        // The real (winding name, parallel) a conductor of the current description is: itself, or the band position's
+        // conductor while a virtualized description is wound.
+        std::pair<std::string, int64_t> real_conductor_of(size_t windingIndex, size_t parallelIndex) const;
+        // Whether two turns belong to different conductors of one band (siblings wound side by side).
+        bool are_band_siblings(const Turn& turn, const Turn& other);
         bool needs_virtualization();
         std::map<size_t, std::vector<size_t>> create_virtualization_map();
         size_t get_winding_group_minimum_index(size_t currentWindingIndex);
@@ -3055,9 +3328,13 @@ class Coil : public MAS::Coil {
         std::vector<Winding> virtualize_functional_description();
         std::vector<size_t> compress_pattern(std::vector<size_t> pattern);
         std::vector<double> virtualize_proportion_per_winding(std::vector<double> proportionPerWinding);
+        PartialWinding devirtualize_partial_winding(const PartialWinding& virtualPartialWinding, size_t virtualWindingIndex, size_t windingIndex);
+        PartialWinding virtualize_partial_winding(const std::vector<PartialWinding>& partialWindings, size_t virtualWindingIndex);
         Section devirtualize_section(Section section);
         Layer devirtualize_layer(Layer layer);
-        Turn devirtualize_turn(Turn turn, std::string virtualWindingName, std::string windingName, size_t newParallelIndex);
+        // ABT #3536: turn turnIndex of parallel parallelIndex of windingName (a turn of a virtual winding given back to one
+        // of the windings wound together in it).
+        Turn devirtualize_turn(Turn turn, const std::string& windingName, size_t parallelIndex, size_t turnIndex);
         Section virtualize_section(Section section);
         Layer virtualize_layer(Layer layer);
         Turn virtualize_turn(Turn turn, std::string virtualWindingName, std::string windingName);
@@ -3126,7 +3403,30 @@ class Coil : public MAS::Coil {
         // the last wind succeeded or the reason could not be determined. Diagnostic only.
         const std::string& get_last_fit_failure() const { return _lastFitFailure; }
 
+        // ABT #3536: the rule by which the last wind (wind, fast_wind, wind_by_sections, wind_by_layers, a margin re-wind)
+        // refused the layout: it then returned false and the coil holds no layers or turns. nullopt when that wind fitted or
+        // failed for any other reason. Decide on this value; get_last_fit_failure() has the words.
+        std::optional<WindingRefusalReason> get_winding_refusal_reason() const { return _windingRefusalReason; }
+
+    private:
+        std::optional<WindingRefusalReason> _windingRefusalReason;
+        // Runs one winding step. The outermost one turns a refusal by rule (WindingRefusedException) into false, as any
+        // layout that does not fit, and records its reason; a step inside a larger wind lets it through to that wind.
+        bool answer_refusal_as_unfit(const std::function<bool()>& step);
+
 };
+
+// The conductors of a coil with opening crossings at a fraction of the way round (Coil::section_at_azimuth): the same coil, its
+// turns description holding one turn per revolution, under the name of the crossing that revolution ends at.
+struct CoilAtAzimuth {
+    Coil coil;
+    // Per turn of `coil`, its index in the original coil.
+    std::vector<size_t> originalTurn;
+    // Per turn of the original coil, its index in `coil`; an opening crossing gives the revolution that starts at it, and a
+    // station alone in its layer (no revolution of its conductor runs there) the conductor's neighbouring revolution.
+    std::vector<size_t> turnPerOriginalTurn;
+};
+
 }
 namespace OpenMagnetics {
 

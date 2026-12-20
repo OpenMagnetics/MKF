@@ -44,6 +44,7 @@
 #include "constructive_models/Core.h"
 #include "constructive_models/Insulation.h"
 #include "physical_models/WireBend.h"
+#include "support/MasAccess.h"
 #include "support/Settings.h"
 #include "support/Exceptions.h"
 #include "support/Utils.h"
@@ -806,8 +807,16 @@ ThickEnvelope thick_lead_envelope(const ConnectionRoute& route, const TerminalTu
     }
     return envelope;
 }
+// ABT #3536: the winding whose conductors a route's is laid beside -- its own, or the first of those it is wound
+// together with -- and its place among them (ConnectionRoute::band).
+static const std::string& band_name(const ConnectionRoute& route) {
+    return route.band ? route.band->first : route.winding;
+}
+static int64_t band_place(const ConnectionRoute& route) {
+    return route.band ? route.band->second : route.parallel;
+}
 bool same_bundle(const ConnectionRoute& a, const ConnectionRoute& b) {
-    return a.winding == b.winding && a.kind == b.kind && a.side == b.side;
+    return band_name(a) == band_name(b) && a.kind == b.kind && a.side == b.side;
 }
 // Whether a parallel's entrance and exit attach to ONE turn: the same named turn at the same station in
 // the section (a turn has one station; two legs on different rows are not one turn's, whatever the names).
@@ -843,7 +852,7 @@ static bool one_turn_leg(const std::vector<ConnectionRoute>& routes, size_t inde
 // Whether a touch between two leads is contact rather than a meeting: only between two omega legs of
 // the same one-turn winding (see envelopes_meet).
 static bool omega_contact(const std::vector<ConnectionRoute>& routes, size_t a, size_t b) {
-    return routes[a].winding == routes[b].winding && one_turn_leg(routes, a) && one_turn_leg(routes, b);
+    return band_name(routes[a]) == band_name(routes[b]) && one_turn_leg(routes, a) && one_turn_leg(routes, b);
 }
 
 struct RoutedPinLead {
@@ -1021,6 +1030,7 @@ TerminalTangentialLead Coil::plan_terminal_tangential_lead(const ConnectionRoute
         lead.cornerEnd = {lane, faceLine - bend};
         lead.cornerAngle = std::numbers::pi / 2;
         lead.straightLength = reach - bend - tangentReach;
+        lead.lengthToFaceLine = lead.straightLength + bend * lead.cornerAngle + path.lateralHalfStraight + path.cornerRadius + lead.cornerEnd[1];
         lead.along = terminal_lane_along(path, sign * tangentReach);
         return lead;
     }
@@ -1080,6 +1090,7 @@ TerminalTangentialLead Coil::plan_terminal_tangential_lead(const ConnectionRoute
     lead.cornerEnd = {lane, 0.0};
     lead.cornerAngle = theta;
     lead.straightLength = std::hypot(lead.cornerStart[0] - lead.tangentPoint[0], lead.cornerStart[1] - lead.tangentPoint[1]);
+    lead.lengthToFaceLine = lead.straightLength + bend * theta + path.lateralHalfStraight + rho + lead.cornerEnd[1];
     // Path length from the crossing: the face straight, the front corner, the lateral straight, then
     // round the back corner (and, past 90 degrees, along the back face to the back-left corner).
     const double along = backLeft ? h + rho * std::numbers::pi / 2 + lateral + rho * std::numbers::pi / 2 + 2 * h +
@@ -1147,19 +1158,34 @@ double Coil::terminal_lane_along(const TerminalTurnPath& path, double laneX) {
             std::to_string((path.faceHalfStraight + path.cornerRadius) * 1e3) + " mm from the crossing.");
     }
     // Path length from the crossing: the face straight, then the arc beyond it (a round turn is all arc).
+    // At the arc's end, (half + radius) - half can round to just over the radius (ABT #3536): the reach is checked above, so
+    // the sine is 1 there.
     const double along = reach <= path.faceHalfStraight
                              ? reach
-                             : path.faceHalfStraight + path.cornerRadius * std::asin((reach - path.faceHalfStraight) / path.cornerRadius);
+                             : path.faceHalfStraight + path.cornerRadius * std::asin(std::min(1.0, (reach - path.faceHalfStraight) / path.cornerRadius));
     return x < 0 ? -along : along;
 }
 
+double Coil::get_turn_ride_length(const Turn& turn, const ConnectionLayout& rides) {
+    if (!turn.get_section()) {
+        throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+            "The turn '" + turn.get_name() + "' has no section, so its frame, and with it what it rides over, is unknown.");
+    }
+    if (get_wound_column_frame_for_section(turn.get_section().value()).shape == ColumnShape::ROUND) {
+        return 0;
+    }
+    const double turnX = std::abs(turn.get_coordinates()[0]);
+    return 2 * rides.ride_at(turnX, 0) + 2 * rides.ride_at(turnX, 1);
+}
+
 TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
-                                          const std::vector<ConnectionRoute>& routes) {
-    if (!attachTurn.get_section()) {
+                                          const std::vector<ConnectionRoute>& routes,
+                                          std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes) {
+    if (!mas_access::section_ref(attachTurn)) {
         throw CoilException(ErrorCode::COIL_WINDING_ERROR,
             "The turn '" + attachTurn.get_name() + "' of " + terminal_route_label(route) + " has no section, so its frame is unknown.");
     }
-    const auto frame = get_wound_column_frame_for_section(attachTurn.get_section().value());
+    const auto frame = get_wound_column_frame_for_section(mas_access::section_ref(attachTurn).value());
     const double turnX = std::abs(attachTurn.get_coordinates()[0]);
     const double radius = frame.axisX == 0 ? turnX : std::abs(turnX - frame.axisX);
     TerminalTurnPath path;
@@ -1208,8 +1234,16 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
     }
     // The dragback rides lengthen both lateral faces (MVB++ appendRectWrap: 2 ride0 + 2 rideBack0).
     ConnectionLayout rides;
-    rides.rideLevels = compute_ride_levels(routes);
-    const double rideLength = 2 * rides.ride_at(turnX, route.side) + 2 * rides.ride_at(turnX, 1 - route.side);
+    if (!rideLevelsOfRoutes) {
+        rides.rideLevels = compute_ride_levels(routes);
+    }
+    else {
+        if (!*rideLevelsOfRoutes) {
+            *rideLevelsOfRoutes = compute_ride_levels(routes);
+        }
+        rides.rideLevels = rideLevelsOfRoutes->value();
+    }
+    const double rideLength = get_turn_ride_length(attachTurn, rides);
     std::optional<double> length;
     if (frame.shape == ColumnShape::OBLONG) {
         length = get_turn_length_in_frame(frame, turnX);
@@ -1631,8 +1665,7 @@ double Coil::terminal_lead_length(const ConnectionRoute& route, double advance, 
         length += std::hypot(lead[k + 1][0] - lead[k][0], lead[k + 1][1] - lead[k][1]);
     }
     if (tangential) {
-        const auto plan = plan_terminal_tangential_lead(route, path, lane);
-        length += plan.straightLength + route.plannedBendRadius * plan.cornerAngle;
+        length += plan_terminal_tangential_lead(route, path, lane).lengthToFaceLine;
     }
     // The turn's own copper between the crossing and where the lead leaves it: an exit's last turn
     // arrives from +along, so it stops short of the crossing at along > 0 and runs on past it at
@@ -1738,6 +1771,23 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             }
         }
     }
+    // ABT #2904 (Alf, 2026-12-08, "Exits over entrances"): the second pass for a pot core's wall slot (see
+    // lane_core_slot_width). Each winding's exits take the half its entrances are on; a pinned lead keeps its pin's.
+    if (realWinding && lane_plan_detail::lane_fold_exits() != nullptr) {
+        for (size_t index = 0; index < routes.size(); ++index) {
+            if (!is_terminal(routes[index]) || routes[index].kind != ConnectionKind::TERMINAL_EXIT ||
+                (!pinHalves.empty() && pinHalves[index] != 0)) {
+                continue;
+            }
+            for (size_t other = 0; other < routes.size(); ++other) {
+                if (is_terminal(routes[other]) && routes[other].kind == ConnectionKind::TERMINAL_ENTRANCE &&
+                    routes[other].winding == routes[index].winding && routes[other].side == routes[index].side) {
+                    plan.halves[index] = plan.halves[other];
+                    break;
+                }
+            }
+        }
+    }
     plan.bundleRanks.assign(routes.size(), std::nullopt);
     plan.findings.assign(routes.size(), {});
     plan.overflowed.assign(routes.size(), false);
@@ -1775,8 +1825,8 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                 continue;
             }
             pitch = std::max(pitch, diameters[index]);
-            if (std::find(windingOrder.begin(), windingOrder.end(), route.winding) == windingOrder.end()) {
-                windingOrder.push_back(route.winding);
+            if (std::find(windingOrder.begin(), windingOrder.end(), band_name(route)) == windingOrder.end()) {
+                windingOrder.push_back(band_name(route));
             }
         }
         // ABT #2274 (Alf, 2026-11-06: "Primary first, move only misfits"): the leads are laid in spec S0's
@@ -1922,7 +1972,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
         auto required_gap = [&](const Occupant& occupant, size_t lead, bool leadTangential) -> std::optional<double> {
             const auto& other = routes[occupant.route];
             const bool link = other.kind == ConnectionKind::U_ADJACENT || other.kind == ConnectionKind::U_TANGENTIAL;
-            if (link && other.winding == routes[lead].winding) {
+            if (link && band_name(other) == band_name(routes[lead])) {
                 return std::nullopt;   // a winding's leads never yield to its own links
             }
             if (realWinding && is_terminal(other)) {
@@ -1932,7 +1982,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                 // Secondary p3 exit on the Primary p3 exit's lane): a placed lead of ANOTHER winding always
                 // counts, on either half and across the centre line; "lanes only where leads can meet"
                 // spares only a winding's own leads.
-                if (other.winding == routes[lead].winding && !leads_can_meet(lead, leadTangential, occupant.route, occupant.tangential)) {
+                if (band_name(other) == band_name(routes[lead]) && !leads_can_meet(lead, leadTangential, occupant.route, occupant.tangential)) {
                     return std::nullopt;
                 }
                 return (extent_of(lead, leadTangential) + occupant.extent) / 2;
@@ -1950,6 +2000,36 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             const auto requiredGap = required_gap(occupant, lead, leadTangential);
             return requiredGap && footprint_gap(footprint, occupant.footprint) < requiredGap.value() - tolerance;
         };
+        // A ONE-TURN WINDING IS A U (Alf, 2026-09-07: "a U or Omega symbol, just one crossing and the terminals, side by
+        // side, on the same height"; 2026-11-04: "instead of centred"). The wire enters and leaves the same turn at the same
+        // station (attaches_one_turn), its entrance on the half its turn runs to and its exit on the other, so the crossing
+        // is the middle of the U and no leg stands ON it: each leg stands at least half its own extent along the lane
+        // outwards. With no lead before them on the face the two legs stand side by side, centred (ABT #3536: the first one
+        // laid took lane 0, so the other stood a whole wire off the crossing and its bend did not fit the face); outward of
+        // another winding they start at its edge, as every lead (Alf, 2026-11-08). The floor of a leg whose other leg is on
+        // ITS half (a pin's, spec section 12, or a pot core's fold) is 0: their U does not straddle the crossing.
+        // In u, outwards from the crossing; 0 for every other lead.
+        std::vector<std::optional<bool>> oneTurnLegs(routes.size());
+        auto is_one_turn_leg = [&](size_t index) {
+            auto& leg = oneTurnLegs[index];
+            if (!leg) {
+                leg = one_turn_leg(routes, index);
+            }
+            return leg.value();
+        };
+        auto one_turn_floor = [&](size_t index, bool tangential) {
+            if (!realWinding || !is_one_turn_leg(index)) {
+                return 0.0;
+            }
+            for (size_t other = 0; other < routes.size(); ++other) {
+                if (is_terminal(routes[other]) && other != index && routes[other].winding == routes[index].winding &&
+                    routes[other].parallel == routes[index].parallel && routes[other].side == routes[index].side &&
+                    plan.halves[other] == plan.halves[index]) {
+                    return 0.0;
+                }
+            }
+            return extent_of(index, tangential) / 2;
+        };
         struct BundlePlacement {
             std::vector<size_t> order;
             std::vector<double> lanes;
@@ -1959,7 +2039,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
         auto place_bundle = [&](std::vector<size_t> members, const std::vector<Occupant>& placed) -> BundlePlacement {
             const auto kind = routes[members.front()].kind;
             const std::string& winding = routes[members.front()].winding;
-            std::stable_sort(members.begin(), members.end(), [&](size_t a, size_t b) { return routes[a].parallel < routes[b].parallel; });
+            std::stable_sort(members.begin(), members.end(), [&](size_t a, size_t b) { return band_place(routes[a]) < band_place(routes[b]); });
             auto attach_radius = [&](size_t index) {
                 double radius = std::numeric_limits<double>::max();
                 for (const auto& waypoint : routes[index].waypoints) {
@@ -1999,7 +2079,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             auto fixed_order = [&](std::vector<size_t> order) {
                 const int half = plan.halves[order.front()] * laneHand[order.front()];
                 std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-                    return half > 0 ? routes[a].parallel > routes[b].parallel : routes[a].parallel < routes[b].parallel;
+                    return half > 0 ? band_place(routes[a]) > band_place(routes[b]) : band_place(routes[a]) < band_place(routes[b]);
                 });
                 return order;
             };
@@ -2251,7 +2331,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                 }
                 bool flag = false;
                 while (true) {
-                    double offset = 0.0;   // in u, outwards from the crossing
+                    double offset = one_turn_floor(lead, flag);   // in u, outwards from the crossing
                     for (size_t earlier = 0; earlier < position; ++earlier) {
                         if (mirror * lanes[earlier] < -tolerance) {
                             continue;   // spec section 22: it overflowed onto the spare half
@@ -2530,7 +2610,8 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                     siblingReach = siblingPath.stubDiameter / 2;
                 }
                 const double required = memberReach + siblingReach;
-                if (std::getenv("MKF_TIE_DIAG") && closest.distance - required < -1e-12) {   // ABT #2274 agent-32 diagnostics, remove before commit
+                static const bool tieDiagnostics = std::getenv("MKF_TIE_DIAG") != nullptr;
+                if (tieDiagnostics && closest.distance - required < -1e-12) {   // ABT #2274 agent-32 diagnostics, remove before commit
                     // The same pair with the sibling's whole route at its turn's height at its lane (a level lead).
                     std::vector<std::array<double, 2>> level;
                     const double rowY = siblingWaypoints[entrance ? siblingWaypoints.size() - 1 : 0].at(1);
@@ -2574,6 +2655,78 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             BundlePlacement result;
             if (realWinding && !heightOrdered) {
                 members = fixed_order(members);   // the bundles section 25 does not order (attach radii differ, or one member)
+                // ABT #3536: a bundle whose end turns lie in several layers (a band or a set of parallels of one turn each, spread
+                // over two layers) still keeps section 25 inside each layer: a stub that climbs or falls past a sibling's
+                // end turn stands on the side of the face that turn does not cover. The members of a layer keep the lanes
+                // the fixed order gave them and share them out again. One-turn parallels need the same nesting at both
+                // ends (the turn whose stub passes the others innermost), which the fixed order, mirrored from one end to
+                // the other, gives at one end only.
+                // Judged on the stubs' own heights, not their spans: siblings' rows on the border may differ. A sibling's
+                // turn at the stub's far end is passed too (the turn next to the border stands at the row itself): within
+                // half a wire beyond it, their copper meets there.
+                auto stub_passes = [&](size_t index, size_t sibling) {
+                    double low = attachAxial[index];
+                    double high = attachAxial[index];
+                    for (const auto& waypoint : routes[index].waypoints) {
+                        low = std::min(low, waypoint.at(1));
+                        high = std::max(high, waypoint.at(1));
+                    }
+                    const double own = attachAxial[index];
+                    const double turn = attachAxial[sibling];
+                    const double reach = diameters[index] / 2;
+                    const bool above = high > own + 1e-12 && turn > own + 1e-12 && turn < high + reach;
+                    const bool below = low < own - 1e-12 && turn < own - 1e-12 && turn > low - reach;
+                    return above || below;
+                };
+                // a stands nearer the crossing than b: a passes b's turn, which covers the outward side, or b passes a's,
+                // which covers the inward side.
+                auto turn_covers_outwards = [&](size_t index) {
+                    if (!routes[index].wrapDirection) {
+                        throw InvalidInputException(ErrorCode::INVALID_INPUT,
+                            "The terminal lead of " + label_of(routes[index]) + " has no wrap direction, so the side of the "
+                            "face its turn covers, and with it its bundle's order (spec section 25), is unknown.");
+                    }
+                    const int direction = routes[index].wrapDirection.value() * plan.halves[index];
+                    return entrance ? direction > 0 : direction < 0;
+                };
+                auto stands_inside = [&](size_t a, size_t b) {
+                    return (stub_passes(a, b) && turn_covers_outwards(b)) || (stub_passes(b, a) && !turn_covers_outwards(a));
+                };
+                std::vector<bool> ordered(members.size(), false);
+                for (size_t first = 0; first < members.size(); ++first) {
+                    if (ordered[first]) {
+                        continue;
+                    }
+                    std::vector<size_t> positions;
+                    std::vector<size_t> remaining;
+                    for (size_t position = first; position < members.size(); ++position) {
+                        if (!ordered[position] &&
+                            std::abs(attach_radius(members[position]) - attach_radius(members[first])) <= diameters[members[first]] / 2) {
+                            positions.push_back(position);
+                            remaining.push_back(members[position]);
+                        }
+                    }
+                    for (size_t position : positions) {
+                        ordered[position] = true;
+                        auto free = std::find_if(remaining.begin(), remaining.end(), [&](size_t candidate) {
+                            return std::none_of(remaining.begin(), remaining.end(),
+                                                [&](size_t other) { return other != candidate && stands_inside(other, candidate); });
+                        });
+                        if (free == remaining.end()) {
+                            // Two stubs that pass each other's turns: no order clears them. Drawn in the fixed order, and reported.
+                            free = remaining.begin();
+                            for (size_t other : remaining) {
+                                if (other != *free && stands_inside(other, *free)) {
+                                    fixedOrderBreaks.push_back("The stubs of " + label_of(routes[*free]) + " and " + label_of(routes[other]) +
+                                                               " pass each other's end turns: no order of their lanes keeps them apart.");
+                                    fixedOrderBreakPairs.push_back(label_of(routes[*free]) + " | " + label_of(routes[other]));
+                                }
+                            }
+                        }
+                        members[position] = *free;
+                        remaining.erase(free);
+                    }
+                }
             }
             result.order = members;
             std::tie(result.lanes, result.tangential) = place(result.order);
@@ -2646,6 +2799,30 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                     }
                     return worst;
                 };
+                // Whether some completion of `chosen`'s first `placedCount` entries has a key below `best`'s: wheel by
+                // wheel from the most significant, the entries chosen, then the free ones at their lowest (ascending).
+                // Once an order that clears is known only a lower key can replace it, so every other prefix is cut
+                // (ABT #3536: without it the search went through every order of a bundle whose first order clears).
+                auto key_can_improve = [&](size_t placedCount) {
+                    size_t at = 0;
+                    for (size_t t = ties.size(); t-- > 0;) {
+                        const auto [begin, end] = ties[t];
+                        size_t lowestFree = 0;
+                        for (size_t position = begin; position < end; ++position, ++at) {
+                            size_t entry = chosen[position];
+                            if (position >= placedCount) {
+                                while (taken[begin + lowestFree]) {
+                                    ++lowestFree;
+                                }
+                                entry = lowestFree++;
+                            }
+                            if (entry != best->key[at]) {
+                                return entry < best->key[at];
+                            }
+                        }
+                    }
+                    return false;
+                };
                 std::function<void(size_t, std::optional<double>)> extend = [&](size_t position, std::optional<double> prefixWorst) {
                     if (position == members.size()) {
                         const auto worst = worst_tie_pair(candidate, lanes, members.size());
@@ -2675,6 +2852,13 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                         }
                         candidate[position] = members[source];
                         chosen[position] = k;
+                        taken[source] = true;
+                        const bool keyCanImprove = !best || key_can_improve(position + 1);
+                        taken[source] = false;
+                        if (!keyCanImprove && (clearing || (prefixWorst && prefixWorst.value() <= best->worst->margin))) {
+                            continue;
+                        }
+                        ++lane_plan_detail::tie_placements();
                         place_member(candidate, lanes, flags, position);
                         std::optional<double> worst = prefixWorst;
                         if (const auto added = new_pairs_worst(position)) {
@@ -2683,7 +2867,8 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                             }
                         }
                         const bool pruned = clearing ? (worst && worst.value() < -tolerance)
-                                                     : (worst && best && worst.value() < best->worst->margin);
+                                                     : (worst && best && (worst.value() < best->worst->margin ||
+                                                                          (!keyCanImprove && worst.value() == best->worst->margin)));
                         if (!pruned) {
                             taken[source] = true;
                             extend(position + 1, worst);
@@ -2691,10 +2876,140 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                         }
                     }
                 };
-                extend(0, std::nullopt);
-                if (!best) {
-                    clearing = false;
+                // ABT #3536: A PROVEN SHORT CUT TO THE SAME ANSWER. Siblings are usually alike: the lanes of the bundle's
+                // positions are then the same whichever sibling stands at each. Once that is checked (lanes_stand_still), a
+                // pair's margin depends only on who stands at which two positions, the ties no longer touch each other, and
+                // the order asked for is found tie by tie with every position still open judged against the members already
+                // placed, instead of only once it is filled (the plain search above took 1.7 million placements for 10 leads
+                // that no order clears). Where the lanes do move with the order, the plain search runs.
+                const auto lanes_stand_still = [&]() {
+                    // `candidate`, `lanes` and `flags` hold `members`' own order, placed.
+                    std::vector<size_t> blockOf(members.size());   // a tie, or a member alone
+                    for (size_t position = 0; position < members.size(); ++position) {
+                        blockOf[position] = tieOf[position] == ties.size() ? ties.size() + position : tieOf[position];
+                    }
+                    for (size_t position = 0; position < members.size(); ++position) {
+                        if (routes[members[position]].laneOverflow == true || mirror * lanes[position] < -tolerance) {
+                            return false;   // on the spare half a lane is measured from each member's own footprint
+                        }
+                        if (overflowAllowed && flags[position]) {
+                            return false;   // it looked for a lane there first
+                        }
+                    }
+                    std::map<size_t, std::set<bool>> flagsOf;   // the flags a block's positions are placed with
+                    for (size_t position = 0; position < members.size(); ++position) {
+                        flagsOf[blockOf[position]].insert(flags[position]);
+                    }
+                    for (const auto& [begin, end] : ties) {
+                        for (size_t position = begin + 1; position < end; ++position) {
+                            for (bool tangential : {false, true}) {
+                                if (extent_of(members[position], tangential) != extent_of(members[begin], tangential)) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    std::map<std::tuple<size_t, bool, size_t, bool>, bool> meets;   // per pair of blocks and flags
+                    for (size_t later = 0; later < members.size(); ++later) {
+                        for (size_t earlier = 0; earlier < members.size(); ++earlier) {
+                            if (earlier == later || (earlier > later && blockOf[earlier] != blockOf[later])) {
+                                continue;   // `earlier` never stands before `later`
+                            }
+                            std::set<bool> own = flagsOf[blockOf[later]];
+                            own.insert(false);   // every lead is first tried on the face
+                            for (bool tangentialLater : own) {
+                                for (bool tangentialEarlier : flagsOf[blockOf[earlier]]) {
+                                    const bool meet = leads_can_meet(members[later], tangentialLater, members[earlier], tangentialEarlier);
+                                    const auto [known, isNew] = meets.emplace(
+                                        std::make_tuple(blockOf[later], tangentialLater, blockOf[earlier], tangentialEarlier), meet);
+                                    if (!isNew && known->second != meet) {
+                                        return false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    std::vector<size_t> order = members;
+                    auto trialLanes = lanes;
+                    auto trialFlags = flags;
+                    for (const auto& [begin, end] : ties) {
+                        for (size_t position = begin; position < end; ++position) {
+                            for (size_t source = begin; source < end; ++source) {
+                                std::swap(order[position], order[source]);
+                                place_member(order, trialLanes, trialFlags, position);
+                                const bool same = trialLanes[position] == lanes[position] && trialFlags[position] == flags[position];
+                                trialLanes[position] = lanes[position];
+                                trialFlags[position] = flags[position];
+                                std::swap(order[position], order[source]);
+                                if (!same) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    return true;
+                };
+                // The ties' orders from that solver (lowest_tie_orders), each pair's margin measured once, when asked for.
+                auto solve_standing_ties = [&]() {
+                    std::vector<size_t> counts;
+                    std::vector<std::vector<double>> alongs;   // per tie, [a * count + p]: where a leaves its turn from p's lane
+                    for (const auto& [begin, end] : ties) {
+                        counts.push_back(end - begin);
+                        alongs.emplace_back(counts.back() * counts.back(), std::numeric_limits<double>::quiet_NaN());
+                    }
+                    const auto pair_margin = [&](size_t t, size_t a, size_t p, size_t b, size_t q) {
+                        const size_t begin = ties[t].first;
+                        auto along = [&](size_t entry, size_t position) {
+                            double& known = alongs[t][entry * counts[t] + position];
+                            if (std::isnan(known)) {
+                                known = terminal_lead_along(routes[members[begin + entry]], turnPaths[members[begin + entry]].value(), lanes[begin + position]);
+                            }
+                            return known;
+                        };
+                        double margin = std::numeric_limits<double>::infinity();
+                        for (const auto& pair : {score_tie_pair(members[begin + a], members[begin + b], along(a, p), along(b, q), lanes[begin + p], lanes[begin + q]),
+                                                 score_tie_pair(members[begin + b], members[begin + a], along(b, q), along(a, p), lanes[begin + q], lanes[begin + p])}) {
+                            if (pair) {
+                                margin = std::min(margin, pair->margin);
+                            }
+                        }
+                        return margin;
+                    };
+                    const auto solved = lane_plan_detail::lowest_tie_orders(counts, pair_margin, -tolerance);
+                    clearing = solved.clearing;
+                    for (size_t t = 0; t < ties.size(); ++t) {
+                        const size_t begin = ties[t].first;
+                        for (size_t p = 0; p < counts[t]; ++p) {
+                            chosen[begin + p] = solved.orders[t][p];
+                            candidate[begin + p] = members[begin + solved.orders[t][p]];
+                        }
+                    }
+                    for (size_t position = 0; position < members.size(); ++position) {
+                        place_member(candidate, lanes, flags, position);
+                    }
+                    best = Found{candidate, lanes, flags, rank_key(chosen), worst_tie_pair(candidate, lanes, members.size())};
+                };
+                // `members`' own order has the lowest key of all: when it clears it is the answer.
+                for (size_t position = 0; position < members.size(); ++position) {
+                    candidate[position] = members[position];
+                    chosen[position] = tieOf[position] == ties.size() ? 0 : position - ties[tieOf[position]].first;
+                }
+                lanes = result.lanes;
+                flags = result.tangential;
+                const auto ownWorst = worst_tie_pair(candidate, lanes, members.size());
+                if (!ownWorst || ownWorst->margin >= -tolerance) {
+                    best = Found{candidate, lanes, flags, rank_key(chosen), ownWorst};
+                }
+                else if (std::all_of(ties.begin(), ties.end(), [](const auto& tie) { return tie.second - tie.first <= lane_plan_detail::widestTieSolved; }) &&
+                         lanes_stand_still()) {
+                    solve_standing_ties();
+                }
+                else {
                     extend(0, std::nullopt);
+                    if (!best) {
+                        clearing = false;
+                        extend(0, std::nullopt);
+                    }
                 }
                 result.order = best->order;
                 result.lanes = best->lanes;
@@ -2767,7 +3082,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             auto members_of = [&](ConnectionKind kind) {
                 std::vector<size_t> members;
                 for (size_t index = 0; index < routes.size(); ++index) {
-                    if (routes[index].side == side && routes[index].winding == winding && routes[index].kind == kind) {
+                    if (routes[index].side == side && band_name(routes[index]) == winding && routes[index].kind == kind) {
                         members.push_back(index);
                     }
                 }
@@ -2777,107 +3092,6 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
                                                                                               : members_of(ConnectionKind::TERMINAL_ENTRANCE);
             const auto exits = only && only.value() != ConnectionKind::TERMINAL_EXIT ? std::vector<size_t>{}
                                                                                       : members_of(ConnectionKind::TERMINAL_EXIT);
-            // A ONE-TURN WINDING IS A U (Alf, 2026-09-07: "a U or Omega symbol, just one crossing and the
-            // terminals, side by side, on the same height"; 2026-11-04: "U, legs side by side"): each of its
-            // parallels enters and leaves the same turn, and its two legs stand in ADJACENT lanes. Under real
-            // winding, when its entrances and exits share a half of this face, each parallel's entrance and
-            // then its exit are placed one after the other (in 0, out 0, in 1, out 1, ...), each at the lowest
-            // lane clear of every lead already placed, so each pair is side by side; a leg the face cannot
-            // hold leaves tangentially and is drawn and reported as any other.
-            if (realWinding && !entrances.empty() && entrances.size() == exits.size() &&
-                plan.halves[entrances.front()] == plan.halves[exits.front()]) {
-                auto byParallel = [&](std::vector<size_t> members) {
-                    std::stable_sort(members.begin(), members.end(), [&](size_t a, size_t b) { return routes[a].parallel < routes[b].parallel; });
-                    return members;
-                };
-                const auto inOrder = byParallel(entrances);
-                const auto outOrder = byParallel(exits);
-                bool oneTurn = true;
-                for (size_t k = 0; k < inOrder.size(); ++k) {
-                    const auto& in = routes[inOrder[k]];
-                    const auto& out = routes[outOrder[k]];
-                    oneTurn = oneTurn && in.parallel == out.parallel && attaches_one_turn(in, out) &&
-                              plan.halves[inOrder[k]] == plan.halves[inOrder.front()] && plan.halves[outOrder[k]] == plan.halves[inOrder.front()];
-                }
-                if (oneTurn) {
-                    // THE OMEGA IS CENTRED (Alf, 2026-11-04: "there is enough space to get both terminals of the
-                    // turn through the core side hole ... instead of centred"): each parallel's two legs stand
-                    // side by side ACROSS the crossing, their two half extents along the lane apart. The entrance
-                    // stands on the side its turn runs to (wrapDirection, exitSlot frame): the turn leaves it,
-                    // runs the long way round and comes back to the exit from the other side, so it never
-                    // passes over its own exit leg. Parallels stack at their own heights on the same two lanes;
-                    // whether two legs that share the face can meet is judged afterwards on their real envelopes
-                    // (check_terminal_lanes), and any that do are drawn and reported, never moved.
-                    const int half = plan.halves[inOrder.front()];
-                    for (size_t k = 0; k < inOrder.size(); ++k) {
-                        const size_t in = inOrder[k];
-                        const size_t out = outOrder[k];
-                        if (!routes[in].wrapDirection) {
-                            throw InvalidInputException(ErrorCode::INVALID_INPUT,
-                                "The terminal lead of " + label_of(routes[in]) + " has no wrap direction, so the side of the "
-                                "face its one-turn winding's entrance leg stands on is unknown.");
-                        }
-                        const double spacing = (extent_of(in, false) + extent_of(out, false)) / 2;
-                        const double direction = routes[in].wrapDirection.value() > 0 ? 1.0 : -1.0;
-                        const int64_t rank = nextRank[half]++;
-                        // The omega fits this face only clear of every other winding's lead already on it: by
-                        // their real envelopes when that lead is another omega's leg (they stack by height), else
-                        // by the lanes rule every lead keeps. When it does not, both legs are reported as not
-                        // fitting, and the face is full for their group (Coil's lane settle moves it).
-                        std::optional<std::string> blockedBy;
-                        for (const auto& [index, lane] : {std::pair{in, direction * spacing / 2}, std::pair{out, -direction * spacing / 2}}) {
-                            const bool tangential = beyond_half_extent(index, lane);
-                            const auto footprint = footprint_at(index, lane);
-                            for (const auto& occupant : occupants) {
-                                if (blockedBy || routes[occupant.route].winding == winding) {
-                                    continue;
-                                }
-                                const bool omegaLeg = one_turn_leg(routes, occupant.route);
-                                const bool blocked = omegaLeg ? (is_terminal(routes[occupant.route]) &&
-                                                                 footprint_gap(footprint, occupant.footprint) <
-                                                                     (extent_of(index, tangential) + occupant.extent) / 2 - tolerance &&
-                                                                 leads_can_meet(index, tangential, occupant.route, occupant.tangential))
-                                                              : blocks_lead(occupant, index, tangential, footprint);
-                                if (blocked) {
-                                    std::ostringstream message;
-                                    message << std::fixed << std::setprecision(4) << "Real winding: the one-turn winding '" << winding
-                                            << "' parallel " << routes[in].parallel << " stands its two legs centred on face " << side
-                                            << " (lanes x = " << direction * spacing / 2 * 1e3 << " and " << -direction * spacing / 2 * 1e3
-                                            << " mm), but there " << label_of(routes[index]) << " meets " << label_of(routes[occupant.route])
-                                            << ", which stands on the face from x = " << occupant.footprint.first * 1e3 << " to "
-                                            << occupant.footprint.second * 1e3 << " mm: the face is full for it.";
-                                    blockedBy = message.str();
-                                }
-                            }
-                        }
-                        for (const auto& [index, lane] : {std::pair{in, direction * spacing / 2}, std::pair{out, -direction * spacing / 2}}) {
-                            if (blockedBy) {
-                                LeadFinding finding;
-                                finding.kind = LeadFindingKind::LANES_DO_NOT_FIT;
-                                finding.witness = blockedBy.value();
-                                plan.findings[index].push_back(finding);
-                            }
-                            const bool tangential = beyond_half_extent(index, lane);
-                            slots[index] = lane;
-                            plan.bundleRanks[index] = rank;
-                            plan.tangential[index] = tangential;
-                            plan.overflowed[index] = false;
-                            if (tangential) {
-                                std::ostringstream message;
-                                message << std::fixed << std::setprecision(4) << "Real winding: the terminal lead of " << label_of(routes[index])
-                                        << " stands at lane x = " << lane * 1e3 << " mm, centred with its one-turn winding's other leg, beyond "
-                                        << "its turn's half extent of " << turnPaths[index]->laneBound * 1e3 << " mm; it leaves tangentially.";
-                                LeadFinding finding;
-                                finding.kind = LeadFindingKind::LANES_DO_NOT_FIT;
-                                finding.witness = message.str();
-                                plan.findings[index].push_back(finding);
-                            }
-                            occupants.push_back({index, footprint_at(index, lane), extent_of(index, tangential), tangential});
-                        }
-                    }
-                    continue;
-                }
-            }
             // Spec S0 (Alf, 2026-10-25, "MKF picks the shorter lead"): when a winding's entrance and exit
             // bundles share a half, they are placed in the order whose leads are SHORTER in total
             // (terminal_lead_length: lead copper plus the turn copper it adds or saves between the
@@ -2993,7 +3207,7 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             for (const auto& winding : windingOrder) {
                 bool overflowed = false;
                 for (size_t index = 0; index < routes.size(); ++index) {
-                    overflowed = overflowed || (routes[index].side == side && routes[index].winding == winding && plan.overflowed[index]);
+                    overflowed = overflowed || (routes[index].side == side && band_name(routes[index]) == winding && plan.overflowed[index]);
                 }
                 (overflowed ? overflowing : settled).push_back(winding);
             }
@@ -3010,9 +3224,87 @@ TerminalLanePlan Coil::terminal_lane_plan(const std::vector<ConnectionRoute>& ro
             }
         }
     }
+    // ABT #2904: THE LANE GROUP AGAINST A POT CORE'S WALL SLOT (see lane_core_slot_width).
+    const double* slotWidth = realWinding ? lane_plan_detail::lane_core_slot_width() : nullptr;
+    double groupWidth = std::numeric_limits<double>::quiet_NaN();
+    if (slotWidth != nullptr) {
+        // The copper of the lane group along the face: each lead's own stretch at its lane (lane_footprint) and half
+        // its extent along the lane either side.
+        double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
+        bool tangential = false;
+        for (size_t index = 0; index < routes.size(); ++index) {
+            if (!is_terminal(routes[index]) || !slots[index]) {
+                continue;
+            }
+            const bool leavesTangentially = plan.tangential[index].has_value() && plan.tangential[index].value();
+            tangential = tangential || leavesTangentially;
+            const auto footprint = lane_footprint(routes[index], &turnPaths[index].value(), slots[index].value());
+            const double halfExtent = lead_lane_extent(routes[index], turnPaths[index].value(), leavesTangentially) / 2;
+            low = std::min(low, footprint.first - halfExtent);
+            high = std::max(high, footprint.second + halfExtent);
+        }
+        if (std::isfinite(low) && std::isfinite(high)) {
+            groupWidth = high - low;
+            if (groupWidth > *slotWidth + tolerance && lane_plan_detail::lane_fold_exits() == nullptr) {
+                // Side by side it is wider than the slot: each winding's exits go over its entrances.
+                const lane_plan_detail::ScopedLaneFoldExits fold(groupWidth);
+                return terminal_lane_plan(routes, diameters, attachAxial, realWinding, attachAdvance, turnPathsIn, windings, pinHalves);
+            }
+            // THE GROUP IS CENTRED ON THE SLOT. The leads run out parallel to the crossing's plane and the slot's
+            // walls are parallel to it too (a consumer turns the winding so that the crossing points at the slot's
+            // centre), so the group must lie half its width either side of the crossing: every lane moves by the
+            // same amount, and the lanes are proven where they then stand (check_terminal_lanes below). A lead that
+            // leaves its turn tangentially stands where its turn ends, which a moved lane does not describe; such a
+            // group is left where it is and judged there.
+            const double shift = -(low + high) / 2;
+            if (!tangential && std::abs(shift) > tolerance) {
+                for (size_t index = 0; index < routes.size(); ++index) {
+                    if (is_terminal(routes[index]) && slots[index]) {
+                        slots[index] = slots[index].value() + shift;
+                    }
+                }
+                low += shift;
+                high += shift;
+            }
+            groupWidth = 2 * std::max(std::abs(low), std::abs(high));   // what the slot must hold about its centre
+        }
+    }
     const auto laneFindings = check_terminal_lanes(routes, diameters, slots, realWinding, turnPaths);
     for (size_t index = 0; index < routes.size(); ++index) {
         plan.findings[index].insert(plan.findings[index].end(), laneFindings[index].begin(), laneFindings[index].end());
+    }
+    if (slotWidth != nullptr && std::isfinite(groupWidth)) {
+        const double* sideBySide = lane_plan_detail::lane_fold_exits();
+        bool clashes = false;
+        for (const auto& found : plan.findings) {
+            clashes = clashes || !found.empty();
+        }
+        const bool tooWide = groupWidth > *slotWidth + tolerance;
+        if (tooWide || (sideBySide != nullptr && clashes)) {
+            std::ostringstream witness;
+            witness << std::setprecision(6) << "Real winding: the terminal leads do not fit the slot in the core's wall they leave through ("
+                    << *slotWidth * 1e3 << " mm wide): ";
+            if (sideBySide != nullptr) {
+                witness << "side by side they are " << *sideBySide * 1e3 << " mm wide, and with each winding's exits over its entrances ";
+                if (tooWide) {
+                    witness << "they still need " << groupWidth * 1e3 << " mm about the slot's centre";
+                }
+                else {
+                    witness << "they clash (see the other findings)";
+                }
+            }
+            else {
+                witness << "they need " << groupWidth * 1e3 << " mm about the slot's centre";
+            }
+            for (size_t index = 0; index < routes.size(); ++index) {
+                if (is_terminal(routes[index])) {
+                    LeadFinding finding;
+                    finding.kind = LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT;
+                    finding.witness = witness.str();
+                    plan.findings[index].push_back(finding);
+                }
+            }
+        }
     }
     return plan;
 }
@@ -3104,7 +3396,7 @@ std::vector<std::vector<LeadFinding>> Coil::check_terminal_lanes(const std::vect
             // As terminal_lane_plan: another winding's lead always counts; only a winding's own leads that
             // cannot meet may share the face -- and the legs of one-turn windings, whose omegas are centred
             // on the face and stack at their own heights (Alf, 2026-11-04), whatever winding they belong to.
-            if (!meet && (routes[i].winding == routes[j].winding || (one_turn_leg(routes, i) && one_turn_leg(routes, j)))) {
+            if (!meet && (band_name(routes[i]) == band_name(routes[j]) || (one_turn_leg(routes, i) && one_turn_leg(routes, j)))) {
                 continue;
             }
             const double section = polyline_distance(route_polyline(routes[i]), route_polyline(routes[j]));
@@ -3878,6 +4170,7 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
         result.skippedReason = "the bobbin has no processedDescription.pins[], so winding ends stay at the window border";
         return result;
     }
+    validate_junctions();
     // ABT #1173 (WP4): a round window is a toroid on a family t base; its pins go by the toroid rule below.
     const bool toroidBase = bobbinCopy.get_winding_window_shape() == WindingWindowShape::ROUND;
     if (!get_sections_description() || !get_turns_description()) {
@@ -4106,7 +4399,12 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
                                 (parallel >= 0 ? " of parallel " + std::to_string(parallel) : std::string("")) + ".");
                         }
                         slot.connectionIndex = connectionIndex;
-                        if (connection.get_pin_name()) {
+                        if (is_junction_connection(connection)) {
+                            // Spliced inside the part to its node (pinName names the node, not a pin):
+                            // no pin, and the connection is written back as the design gave it.
+                            slot.offPin = true;
+                        }
+                        else if (connection.get_pin_name()) {
                             slot.pinName = connection.get_pin_name().value();
                             slot.userPin = true;
                         }
@@ -4129,6 +4427,9 @@ PinAssignmentResult Coil::assign_pins_impl(const Bobbin& bobbin, const Core* cor
         }
         else {
             for (const auto& connection : plan.originalConnections) {
+                if (is_junction_connection(connection)) {
+                    continue;   // a splice inside the part, not a pin to validate
+                }
                 PinSlot slot;
                 slot.pinName = connection.get_pin_name().value();
                 slot.userPin = true;
@@ -4614,6 +4915,10 @@ Coil::TerminalPinSides Coil::terminal_pin_sides() {
             if (!connection.get_pin_name() || !connection.get_end() || connection.get_end().value() == End::TAP) {
                 continue;
             }
+            // A junction is spliced inside the part: its pinName names the node, not a pin.
+            if (is_junction_connection(connection)) {
+                continue;
+            }
             const std::string pinName = connection.get_pin_name().value();
             auto found = placedByName.find(pinName);
             if (found == placedByName.end()) {
@@ -4668,6 +4973,166 @@ Coil::TerminalPinSides Coil::terminal_pin_sides() {
 
 namespace OpenMagnetics::lane_plan_detail {
 
+size_t& tie_placements() {
+    thread_local size_t placements = 0;
+    return placements;
+}
+
+namespace {
+// One tie of lowest_tie_orders: its margins, each asked once, and the search for an order that keeps to a floor.
+class StandingTie {
+  public:
+    StandingTie(size_t tie, size_t count, const TiePairMargin& ask)
+        : _tie(tie), _count(count), _ask(ask), _margins(count * count * count * count, std::numeric_limits<double>::quiet_NaN()) {}
+
+    double margin(size_t a, size_t p, size_t b, size_t q) {
+        if (p > q) {
+            std::swap(a, b);
+            std::swap(p, q);
+        }
+        double& known = _margins[(a * _count + p) * _count * _count + b * _count + q];
+        if (std::isnan(known)) {
+            known = _ask(_tie, a, p, b, q);
+        }
+        return known;
+    }
+
+    double worst(const std::vector<size_t>& order) {
+        double lowest = std::numeric_limits<double>::infinity();
+        for (size_t p = 0; p < _count; ++p) {
+            for (size_t q = p + 1; q < _count; ++q) {
+                lowest = std::min(lowest, margin(order[p], p, order[q], q));
+            }
+        }
+        return lowest;
+    }
+
+    // An order whose first entries are `prefix` and in which no pair's margin is below `floor`; nothing when there is none.
+    std::optional<std::vector<size_t>> order_with_floor(const std::vector<size_t>& prefix, double floor) {
+        _placedAt.assign(_count, _count);
+        std::vector<uint64_t> open(_count, everyone());
+        for (size_t position = 0; position < prefix.size(); ++position) {
+            if (!((open[position] >> prefix[position]) & 1) || !settle(open, position, prefix[position], floor)) {
+                return std::nullopt;
+            }
+        }
+        if (!fill(open, floor)) {
+            return std::nullopt;
+        }
+        return _placedAt;
+    }
+
+    // The lowest of the orders that keep to `floor`, which some order does.
+    std::vector<size_t> lowest_order(double floor) {
+        std::vector<size_t> order;
+        while (order.size() < _count) {
+            bool found = false;
+            for (size_t entry = 0; entry < _count && !found; ++entry) {
+                if (std::find(order.begin(), order.end(), entry) != order.end()) {
+                    continue;
+                }
+                order.push_back(entry);
+                found = order_with_floor(order, floor).has_value();
+                if (!found) {
+                    order.pop_back();
+                }
+            }
+            if (!found) {
+                throw std::logic_error("lowest_tie_orders: the tied leads lose the order that was found for them.");
+            }
+        }
+        return order;
+    }
+
+  private:
+    uint64_t everyone() const { return _count == 64 ? ~uint64_t{0} : (uint64_t{1} << _count) - 1; }
+
+    // Puts `entry` at `position` and strikes it, and everyone it stands too close to, off the open positions; false when
+    // some open position or free entry is left without the other.
+    bool settle(std::vector<uint64_t>& open, size_t position, size_t entry, double floor) {
+        ++tie_placements();
+        _placedAt[position] = entry;
+        uint64_t free = everyone();
+        for (size_t placed : _placedAt) {
+            if (placed != _count) {
+                free &= ~(uint64_t{1} << placed);
+            }
+        }
+        uint64_t covered = 0;
+        for (size_t q = 0; q < _count; ++q) {
+            if (_placedAt[q] != _count) {
+                continue;
+            }
+            open[q] &= free;
+            for (uint64_t left = open[q]; left; left &= left - 1) {
+                const auto other = static_cast<size_t>(std::countr_zero(left));
+                if (margin(entry, position, other, q) < floor) {
+                    open[q] &= ~(uint64_t{1} << other);
+                }
+            }
+            if (!open[q]) {
+                return false;
+            }
+            covered |= open[q];
+        }
+        return covered == free;
+    }
+
+    // Fills the open positions, the one with the fewest entries left first.
+    bool fill(const std::vector<uint64_t>& open, double floor) {
+        size_t next = _count;
+        for (size_t p = 0; p < _count; ++p) {
+            if (_placedAt[p] == _count && (next == _count || std::popcount(open[p]) < std::popcount(open[next]))) {
+                next = p;
+            }
+        }
+        if (next == _count) {
+            return true;
+        }
+        for (uint64_t left = open[next]; left; left &= left - 1) {
+            auto remaining = open;
+            if (settle(remaining, next, static_cast<size_t>(std::countr_zero(left)), floor) && fill(remaining, floor)) {
+                return true;
+            }
+            _placedAt[next] = _count;
+        }
+        return false;
+    }
+
+    size_t _tie;
+    size_t _count;
+    const TiePairMargin& _ask;
+    std::vector<double> _margins;      // [(a * count + p) * count * count + b * count + q], p < q; NaN: not asked yet
+    std::vector<size_t> _placedAt;     // the entry at each position; count: open
+};
+}  // namespace
+
+TieOrders lowest_tie_orders(const std::vector<size_t>& counts, const TiePairMargin& margin, double clearing) {
+    TieOrders result;
+    std::vector<StandingTie> ties;
+    double floor = clearing;   // below it when some tie cannot clear: the best that tie reaches
+    for (size_t t = 0; t < counts.size(); ++t) {
+        if (counts[t] == 0 || counts[t] > widestTieSolved) {
+            throw std::logic_error("lowest_tie_orders: a tie of " + std::to_string(counts[t]) + " leads.");
+        }
+        ties.emplace_back(t, counts[t], margin);
+        if (ties.back().order_with_floor({}, clearing)) {
+            continue;
+        }
+        result.clearing = false;
+        // Better and better orders until none beats the last: its worst margin is the best there is.
+        double reached = std::numeric_limits<double>::lowest();
+        while (const auto order = ties.back().order_with_floor({}, std::nextafter(reached, std::numeric_limits<double>::infinity()))) {
+            reached = ties.back().worst(*order);
+        }
+        floor = std::min(floor, reached);
+    }
+    for (auto& tie : ties) {
+        result.orders.push_back(tie.lowest_order(floor));
+    }
+    return result;
+}
+
 std::set<std::string>& section25_printed() {
     thread_local std::set<std::string> printed;
     return printed;
@@ -4691,6 +5156,16 @@ const LaneFloor*& lane_floor() {
 const LaneLevelLeads*& lane_level_leads() {
     thread_local const LaneLevelLeads* leads = nullptr;
     return leads;
+}
+
+const double*& lane_core_slot_width() {
+    thread_local const double* width = nullptr;
+    return width;
+}
+
+const double*& lane_fold_exits() {
+    thread_local const double* sideBySideWidth = nullptr;
+    return sideBySideWidth;
 }
 
 }  // namespace OpenMagnetics::lane_plan_detail

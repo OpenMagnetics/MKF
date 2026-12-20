@@ -3,6 +3,10 @@
 #include "constructive_models/MasMigration.h"
 #include "support/FastJsonParse.h"
 #include "physical_models/MagnetizingInductance.h"
+#include "physical_models/WindingSkinEffectLosses.h"
+#include "physical_models/WindingProximityEffectLosses.h"
+#include "physical_models/WindingLossesDowellKernels.h"
+#include "support/MasAccess.h"
 #include "processors/MagneticSimulator.h"
 #include "support/Utils.h"
 #include "support/RideOverCoreRefusal.h"
@@ -11,6 +15,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <set>
 #include <atomic>
 #include <math.h>
 #include <cmath>
@@ -2780,6 +2785,296 @@ std::vector<size_t> get_main_harmonic_indexes(OperatingPoint operatingPoint, dou
 }
 
 
+bool is_same_harmonic_frequency(double frequency, double otherFrequency) {
+    return std::abs(frequency - otherFrequency) <= harmonicFrequencyMatchRelativeTolerance * std::max(std::abs(frequency), std::abs(otherFrequency));
+}
+
+std::optional<size_t> find_harmonic_index(const Harmonics& harmonics, double frequency) {
+    const auto& frequencies = harmonics.get_frequencies();
+    for (size_t harmonicIndex = 0; harmonicIndex < frequencies.size(); ++harmonicIndex) {
+        if (is_same_harmonic_frequency(frequencies[harmonicIndex], frequency)) {
+            return harmonicIndex;
+        }
+    }
+    return std::nullopt;
+}
+
+double calculate_winding_loss_harmonic_weight_factor(const Wire& wire, double effectiveNumberLayers, double frequency) {
+    // Dowell's F_R = M' + (m^2 - 1) / 3 D' (Eq. 10), both terms from MKF's Dowell models: the skin model's M' and the
+    // proximity model's D'. At the reference temperature, so every step of a calculation weighs alike whatever the
+    // temperature it runs at; a harmonic's weight relative to another's moves little with it (delta ~ sqrt(rho)).
+    const double temperature = defaults.ambientTemperature;
+    double skinFactor = WindingSkinEffectLossesDowellModel().calculate_skin_factor(wire, frequency, temperature);
+    double proximityFunction = WindingProximityEffectLossesDowellModel::calculate_proximity_function(wire, frequency, temperature);
+    double factor = skinFactor + (effectiveNumberLayers * effectiveNumberLayers - 1) / 3 * proximityFunction;
+    if (!std::isfinite(factor) || factor < 0) {
+        throw NaNResultException("Winding-loss harmonic weight: F_R " + std::to_string(factor) + " at " + std::to_string(frequency) + " Hz");
+    }
+    return factor;
+}
+
+double calculate_winding_loss_harmonic_effective_number_layers(const Coil& coil, size_t windingIndex, const Wire& wire) {
+    const auto& layers = mas_access::layers_description_ref(coil);
+    if (!layers) {
+        throw CoilNotProcessedException("Winding-loss harmonic selection: the coil has no layers description to weigh its harmonics with");
+    }
+    const auto& windingName = coil.get_functional_description()[windingIndex].get_name();
+    double numberLayers = 0;
+    for (const auto& layer : layers.value()) {
+        if (layer.get_type() != ElectricalType::CONDUCTION) {
+            continue;
+        }
+        for (const auto& partialWinding : layer.get_partial_windings()) {
+            if (partialWinding.get_winding() == windingName) {
+                numberLayers += 1;
+                break;
+            }
+        }
+    }
+    if (numberLayers == 0) {
+        throw CoilNotProcessedException("Winding-loss harmonic selection: winding " + windingName + " lies in no conduction layer");
+    }
+    if (wire.get_type() == WireType::LITZ) {
+        if (!wire.get_number_conductors()) {
+            throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Winding-loss harmonic selection: litz wire of winding " + windingName + " has no number of strands");
+        }
+        numberLayers *= std::sqrt(static_cast<double>(wire.get_number_conductors().value()));
+    }
+    return numberLayers;
+}
+
+namespace {
+
+// One winding's input to the harmonic selection, resolved as get_winding_loss_harmonic_frequencies always resolved it:
+// its harmonics (listed, or computed from the waveform), and, from its first harmonic that carries loss, its wire and
+// the effective number of layers Dowell's F_R weighs it with.
+struct HarmonicSelectionWinding {
+    std::optional<Harmonics> computedHarmonics;
+    const Harmonics* harmonics = nullptr;
+    std::optional<Wire> wire;
+    double effectiveNumberLayers = 0;
+    // What the weights read besides the harmonics and the layers, serialised for the memo (only when wire is set): the
+    // resolved wire (type, conductor and strand dimensions) and its resolved conductor material (resistivity, permeability).
+    std::string wireKey;
+    std::string materialKey;
+};
+
+// Throws as the selection always threw, in the same order: the harmonics are read, then the wire and the layers are
+// resolved at the first harmonic that carries loss.
+HarmonicSelectionWinding resolve_harmonic_selection_winding(const Coil& coil, const OperatingPoint& operatingPoint, size_t windingIndex) {
+    HarmonicSelectionWinding winding;
+    const auto& excitation = operatingPoint.get_excitations_per_winding()[windingIndex];
+    const auto& current = mas_access::current_ref(excitation);
+    if (!current) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current");
+    }
+    if (!mas_access::harmonics_ref(*current)) {
+        if (!mas_access::waveform_ref(*current)) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " has no current harmonics or waveform");
+        }
+        auto sampledWaveform = Inputs::calculate_sampled_waveform(current->get_waveform().value(), excitation.get_frequency());
+        winding.computedHarmonics = Inputs::calculate_harmonics_data(current->get_waveform().value(), sampledWaveform, excitation.get_frequency());
+    }
+    winding.harmonics = winding.computedHarmonics ? &winding.computedHarmonics.value() : &mas_access::harmonics_ref(*current).value();
+    const auto& amplitudes = winding.harmonics->get_amplitudes();
+    const auto& frequencies = winding.harmonics->get_frequencies();
+    if (amplitudes.size() != frequencies.size()) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Winding-loss harmonic selection: winding " + std::to_string(windingIndex) + " lists " +
+                                    std::to_string(amplitudes.size()) + " amplitudes and " + std::to_string(frequencies.size()) + " frequencies");
+    }
+    for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (frequencies[harmonicIndex] <= 0 || amplitudes[harmonicIndex] == 0) {
+            continue;
+        }
+        winding.wire = Coil::resolve_wire(coil.get_functional_description()[windingIndex]);
+        winding.effectiveNumberLayers = calculate_winding_loss_harmonic_effective_number_layers(coil, windingIndex, winding.wire.value());
+        break;
+    }
+    return winding;
+}
+
+// Each harmonic's weight I_h^2 F_R(f_h) as calculate_winding_loss_harmonic_weight_factor computes it, with the material
+// and the conductor heights resolved once for all of the winding's frequencies.
+void weigh_winding_harmonics(const HarmonicSelectionWinding& winding, std::vector<std::pair<double, double>>& weightAndFrequency, double& total) {
+    const auto& amplitudes = winding.harmonics->get_amplitudes();
+    const auto& frequencies = winding.harmonics->get_frequencies();
+    const double temperature = defaults.ambientTemperature;
+    std::optional<WireMaterial> material;
+    double skinConductorHeight = 0;
+    double proximityConductorHeight = 0;
+    bool conductorHeightsResolved = false;
+    for (size_t harmonicIndex = 0; harmonicIndex < amplitudes.size(); ++harmonicIndex) {
+        if (frequencies[harmonicIndex] <= 0 || amplitudes[harmonicIndex] == 0) {
+            continue;  // DC is ohmic; a harmonic without current carries no loss
+        }
+        const Wire& wire = winding.wire.value();
+        const double frequency = frequencies[harmonicIndex];
+        // calculate_skin_factor and calculate_proximity_function each resolve the material and compute the skin depth,
+        // then their conductor height: the same steps, in that order, the material and the heights at the first frequency.
+        if (!material) {
+            material = wire.resolve_material();
+        }
+        double skinDepth = dowell_kernels::skin_depth_of_material(material.value(), frequency, temperature);
+        if (!conductorHeightsResolved) {
+            skinConductorHeight = dowell_kernels::skin_factor_conductor_height(wire);
+        }
+        double skinFactor = dowell_kernels::skin_factor_of_conductor(skinConductorHeight, skinDepth);
+        if (!conductorHeightsResolved) {
+            proximityConductorHeight = dowell_kernels::proximity_function_conductor_height(wire);
+            conductorHeightsResolved = true;
+        }
+        double proximityFunction = dowell_kernels::proximity_function_of_conductor(proximityConductorHeight, skinDepth);
+        double effectiveNumberLayers = winding.effectiveNumberLayers;
+        double factor = skinFactor + (effectiveNumberLayers * effectiveNumberLayers - 1) / 3 * proximityFunction;
+        if (!std::isfinite(factor) || factor < 0) {
+            throw NaNResultException("Winding-loss harmonic weight: F_R " + std::to_string(factor) + " at " + std::to_string(frequency) + " Hz");
+        }
+        double weight = amplitudes[harmonicIndex] * amplitudes[harmonicIndex] * factor;
+        weightAndFrequency.push_back({weight, frequency});
+        total += weight;
+    }
+}
+
+// Weighs one winding's harmonics and keeps them, heaviest first, until the rest carries at most the tolerance of its loss.
+// keptSorted holds kept's values: a frequency matches a kept one only within harmonicFrequencyMatchRelativeTolerance of it,
+// so only the kept frequencies in a window a little wider than that are tested, with is_same_harmonic_frequency itself.
+void keep_winding_harmonics(const HarmonicSelectionWinding& winding, double tolerance, std::vector<double>& kept, std::multiset<double>& keptSorted) {
+    std::vector<std::pair<double, double>> weightAndFrequency;
+    double total = 0;
+    weigh_winding_harmonics(winding, weightAndFrequency, total);
+    // Descending weight; equal weights by ascending frequency, so the selection does not depend on the list's order.
+    std::sort(weightAndFrequency.begin(), weightAndFrequency.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    double keptWeight = 0;
+    for (const auto& [weight, frequency] : weightAndFrequency) {
+        if (total - keptWeight <= tolerance * total) {
+            break;
+        }
+        keptWeight += weight;
+        // Every weighed frequency is positive. is_same_harmonic_frequency(k, f) needs |k - f| <= 1e-9 max(k, f), so k lies in
+        // [f (1 - 1e-9), f / (1 - 1e-9)], inside the window [f (1 - 4e-9), f (1 + 4e-9)] searched here.
+        static_assert(harmonicFrequencyMatchRelativeTolerance <= 1e-9);
+        bool matchesKept = false;
+        for (auto candidate = keptSorted.lower_bound(frequency * (1 - 4 * harmonicFrequencyMatchRelativeTolerance));
+             candidate != keptSorted.end() && *candidate <= frequency * (1 + 4 * harmonicFrequencyMatchRelativeTolerance); ++candidate) {
+            if (is_same_harmonic_frequency(*candidate, frequency)) {
+                matchesKept = true;
+                break;
+            }
+        }
+        if (!matchesKept) {
+            kept.push_back(frequency);
+            keptSorted.insert(frequency);
+        }
+    }
+}
+
+// The selection's memo (per thread). The selection is a pure function of the tolerance and, per winding, of its
+// harmonics, its resolved wire and conductor material and its effective number of layers: the key holds all of them. It
+// reads no Settings, and weighs at a constant reference temperature. A design evaluated at several temperatures, or
+// several times by one loss solve, is selected once.
+struct HarmonicSelectionMemoWinding {
+    std::vector<double> amplitudes;
+    std::vector<double> frequencies;
+    bool weighed;
+    std::string wireKey;
+    std::string materialKey;
+    double effectiveNumberLayers;
+};
+struct HarmonicSelectionMemoEntry {
+    double tolerance;
+    std::vector<HarmonicSelectionMemoWinding> windings;
+    std::vector<double> kept;
+};
+
+bool harmonic_selection_memo_matches(const HarmonicSelectionMemoEntry& entry, double tolerance, const std::vector<HarmonicSelectionWinding>& windings) {
+    if (entry.tolerance != tolerance || entry.windings.size() != windings.size()) {
+        return false;
+    }
+    for (size_t windingIndex = 0; windingIndex < windings.size(); ++windingIndex) {
+        const auto& stored = entry.windings[windingIndex];
+        const auto& winding = windings[windingIndex];
+        if (stored.weighed != winding.wire.has_value()) {
+            return false;
+        }
+        if (stored.weighed && (stored.effectiveNumberLayers != winding.effectiveNumberLayers || stored.wireKey != winding.wireKey ||
+                               stored.materialKey != winding.materialKey)) {
+            return false;
+        }
+        if (stored.amplitudes != winding.harmonics->get_amplitudes() || stored.frequencies != winding.harmonics->get_frequencies()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+constexpr size_t harmonicSelectionMemoCapacity = 8;
+thread_local std::vector<HarmonicSelectionMemoEntry> harmonicSelectionMemo;
+
+}  // namespace
+
+std::vector<double> get_winding_loss_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double tolerance) {
+    if (!std::isfinite(tolerance) || tolerance < 0 || tolerance >= 1) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Winding-loss harmonic selection: the tolerance is a loss share in [0, 1), got " + std::to_string(tolerance));
+    }
+    const auto& excitations = operatingPoint.get_excitations_per_winding();
+    const size_t numberWindings = coil.get_functional_description().size();
+    if (excitations.size() < numberWindings) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Winding-loss harmonic selection: " + std::to_string(excitations.size()) +
+                                    " excitations for a coil with " + std::to_string(numberWindings) + " windings");
+    }
+    // The memo's key: every winding resolved, its wire and material serialised. The selection resolves and weighs one
+    // winding after the other, so a weight that throws comes before a later winding's resolution error. When building
+    // the key throws, the selection runs unmemoised in that order, and throws (or returns) exactly as it always did.
+    std::vector<HarmonicSelectionWinding> windings;
+    bool keyed = true;
+    try {
+        windings.reserve(numberWindings);
+        for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+            windings.push_back(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex));
+            auto& winding = windings.back();
+            if (winding.wire) {
+                winding.wireKey = nlohmann::json(static_cast<const MAS::Wire&>(winding.wire.value())).dump();
+                winding.materialKey = nlohmann::json(winding.wire->resolve_material()).dump();
+            }
+        }
+    }
+    catch (...) {
+        keyed = false;
+    }
+    if (!keyed) {
+        std::vector<double> kept;
+        std::multiset<double> keptSorted;
+        for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+            keep_winding_harmonics(resolve_harmonic_selection_winding(coil, operatingPoint, windingIndex), tolerance, kept, keptSorted);
+        }
+        std::sort(kept.begin(), kept.end());
+        return kept;
+    }
+    for (const auto& entry : harmonicSelectionMemo) {
+        if (harmonic_selection_memo_matches(entry, tolerance, windings)) {
+            return entry.kept;
+        }
+    }
+    std::vector<double> kept;
+    std::multiset<double> keptSorted;
+    for (const auto& winding : windings) {
+        keep_winding_harmonics(winding, tolerance, kept, keptSorted);
+    }
+    std::sort(kept.begin(), kept.end());
+    HarmonicSelectionMemoEntry entry{tolerance, {}, kept};
+    for (const auto& winding : windings) {
+        entry.windings.push_back({winding.harmonics->get_amplitudes(), winding.harmonics->get_frequencies(), winding.wire.has_value(),
+                                  winding.wireKey, winding.materialKey, winding.effectiveNumberLayers});
+    }
+    if (harmonicSelectionMemo.size() >= harmonicSelectionMemoCapacity) {
+        harmonicSelectionMemo.erase(harmonicSelectionMemo.begin());
+    }
+    harmonicSelectionMemo.push_back(std::move(entry));
+    return kept;
+}
+
 std::vector<size_t> get_operating_point_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<size_t> mainHarmonicIndex) {
     std::vector<size_t> commonHarmonicIndexes;
     auto currentCommonHarmonicIndexes = get_main_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold, "current", mainHarmonicIndex);
@@ -3245,6 +3540,10 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
         magnetic.get_mutable_coil().set_core_columns(magnetic.get_mutable_core().get_processed_description()->get_columns());
         // ABT #1487 (R3): and the core itself, for the room its outline leaves around the build.
         magnetic.get_mutable_coil().set_core_geometry(magnetic.get_mutable_core());
+        // ABT #2893: and the opening a pot core or an RS set leaves for the terminal leads (ABT #2904). magnetic_autocomplete
+        // handed it over, this wind did not, so real_winding_refusal accepted P and RS designs whose leads do not fit the
+        // slot, and the same design was then refused when drawn.
+        magnetic.get_mutable_coil().set_core_lead_slot(magnetic.get_mutable_core().get_lead_slot());
     }
     const bool rewindForRealWinding = settings.get_coil_use_real_winding_geometry()
                                    && !magnetic.get_mutable_coil().is_planar();
@@ -3336,6 +3635,7 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
         // names). Data first, never invented: this reads the file's own structure.
         std::vector<size_t> sequence;
         bool derivable = false;
+        bool sharedSections = false;   // some section holds windings wound together
         if (magnetic.get_coil().get_sections_description()) {
             derivable = true;
             auto sections = magnetic.get_coil().get_sections_description().value();
@@ -3344,23 +3644,29 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
                 if (section.get_type() != ElectricalType::CONDUCTION) {
                     continue;
                 }
-                if (section.get_partial_windings().size() != 1) {
-                    derivable = false;
-                    break;
-                }
-                auto name = section.get_partial_windings()[0].get_winding();
-                size_t index = windings.size();
-                for (size_t w = 0; w < windings.size(); ++w) {
-                    if (windings[w].get_name() == name) {
-                        index = w;
-                        break;
+                // ABT #3536: windings wound together share their sections: such a section is their group's one entry in
+                // the pattern, by the group's first winding (Coil::virtualize_pattern). Read as "cannot be derived", an
+                // interleaved centre-tapped coil was wound again with the default pattern, without its interleaving.
+                std::set<size_t> held;
+                for (const auto& partialWinding : section.get_partial_windings()) {
+                    size_t index = windings.size();
+                    for (size_t w = 0; w < windings.size(); ++w) {
+                        if (windings[w].get_name() == partialWinding.get_winding()) {
+                            index = w;
+                            break;
+                        }
                     }
+                    held.insert(index);
                 }
-                if (index == windings.size()) {
+                const bool oneEntry = !held.empty() && *held.rbegin() < windings.size() &&
+                    std::all_of(held.begin(), held.end(), [&](size_t index) {
+                        return magnetic.get_mutable_coil().get_winding_group_minimum_index(index) == *held.begin(); });
+                if (!oneEntry) {
                     derivable = false;
                     break;
                 }
-                sequence.push_back(index);
+                sharedSections = sharedSections || held.size() > 1;
+                sequence.push_back(*held.begin());
             }
         }
         if (derivable && !sequence.empty()) {
@@ -3400,6 +3706,8 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
             // Not under real winding: there the stored sections are owned by ABT #1487 R5 (stored
             // heights above), which keeps each stored height unless the section's crossing
             // stations need more -- a crossing station is a wire slot the stated rect never held.
+            // Not where windings wound together share a section: the wind builds such a section for the group and gives
+            // each winding its part afterwards, and the stated parts are the windings' own.
             // Not in a round window: there a section is [radial height, angle], and the drawn-rect
             // re-flow only measures rectangles; a toroid's stored sections are wound by
             // wind_by_round_sections from their own margins, order and turn split.
@@ -3428,7 +3736,7 @@ bool wind_magnetic_coil_as_described(Magnetic& magnetic, json configuration, std
                 }
             }
             std::vector<std::pair<std::string, Section>> statedSections;   // {wound name, stated}
-            if (!coil.get_turns_description() && !coil.is_planar() && !rewindForRealWinding && rectangularWindows) {
+            if (!coil.get_turns_description() && !coil.is_planar() && !rewindForRealWinding && rectangularWindows && !sharedSections) {
                 std::map<std::string, std::pair<std::vector<double>, std::vector<double>>> statedRects;
                 std::map<std::string, std::vector<PartialWinding>> statedPartialWindings;
                 std::map<std::string, size_t> sectionsSoFarPerWinding;
@@ -3549,6 +3857,10 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
                 case LeadFindingKind::PIN_RUN_COLLIDES: kind = "its run to the pin collides"; break;
                 case LeadFindingKind::LIFT_TOO_SHORT: kind = "its lift off the face has no room for its bend"; break;
                 case LeadFindingKind::NO_CONSISTENT_RAMP: kind = "no ramp is consistent with its lane and no standoff moves it"; break;
+                case LeadFindingKind::LANE_TRAVEL_NO_ROOM: kind = "its wire has no room on its way to its return's lane"; break;
+                case LeadFindingKind::LEADS_WIDER_THAN_CORE_SLOT: kind = "the terminal leads do not fit the slot in the core's wall"; break;
+                case LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING: kind = "it leaves the window where the core has no opening"; break;
+                case LeadFindingKind::LAYER_STEPS_COLLIDE: kind = "it changes layer through another wire"; break;
             }
             return "real winding: the terminal lead of winding '" + route.winding + "' parallel " + std::to_string(route.parallel) +
                    " does not fit (" + kind + "): " + finding.witness;
@@ -3565,7 +3877,7 @@ std::optional<std::string> real_winding_refusal(const Magnetic& woundMagnetic, s
     return ride_over_core_refusal(coil);
 }
 
-std::optional<std::string> ride_over_core_refusal(Coil& coil) {
+RideOverCoreJudgement judge_ride_over_core(Coil& coil) {
     std::vector<RideOverCoreContact> contacts;
     try {
         contacts = coil.judge_ride_over_core_contacts();
@@ -3574,16 +3886,25 @@ std::optional<std::string> ride_over_core_refusal(Coil& coil) {
         if (e.code() != ErrorCode::COIL_WINDING_ERROR) {
             throw;
         }
-        return std::string(e.what());
+        return {RideOverCoreVerdict::NOT_KNOWN, e.what()};
     }
     if (contacts.empty()) {
-        return std::nullopt;
+        return {RideOverCoreVerdict::FITS, ""};
     }
     // The contact of the turn lifted furthest: the one the bump drives deepest into the leg.
     const auto worst = std::max_element(contacts.begin(), contacts.end(),
                                         [](const RideOverCoreContact& a, const RideOverCoreContact& b) { return a.ride < b.ride; });
-    return "real winding: the turns lifted over the returns do not fit the core: " + worst->witness + " (" +
-           std::to_string(contacts.size()) + " turn" + (contacts.size() == 1 ? "" : "s") + " meet the core this way)";
+    return {RideOverCoreVerdict::MEETS_CORE,
+            "real winding: the turns lifted over the returns do not fit the core: " + worst->witness + " (" +
+                std::to_string(contacts.size()) + " turn" + (contacts.size() == 1 ? "" : "s") + " meet the core this way)"};
+}
+
+std::optional<std::string> ride_over_core_refusal(Coil& coil) {
+    const auto judgement = judge_ride_over_core(coil);
+    if (judgement.verdict == RideOverCoreVerdict::FITS) {
+        return std::nullopt;
+    }
+    return judgement.reason;
 }
 
 Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optional<Inputs> inputs) {
@@ -4019,6 +4340,8 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
         else {
             magnetic.get_mutable_coil().set_core_lead_exit(autocompletedCore.get_lead_exit_geometry());
         }
+        // ABT #2904: a pot core's leads leave through a slot in its wall; the terminal lanes are planned to fit it.
+        magnetic.get_mutable_coil().set_core_lead_slot(autocompletedCore.get_lead_slot());
     }
 
     // ABT #646: real winding is a LAYOUT setting, not a drawing one — wind() reserves the

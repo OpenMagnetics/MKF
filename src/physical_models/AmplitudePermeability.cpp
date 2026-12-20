@@ -472,13 +472,15 @@ std::optional<double> AmplitudePermeability::get_amplitude_permeability(const Co
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Either H or B must be specified");
     }
     if (magneticFieldStrengthPeak) {
-        auto [upperPath, lowerPath] = BHLoopRoshenModel().get_hysteresis_loop(coreMaterial, temperature, std::nullopt, magneticFieldStrengthPeak.value());
-        if (upperPath.get_x_points().size() > 1){
-            double dx = fabs(upperPath.get_x_points()[1] - upperPath.get_x_points()[0]);
+        // The slope of the upper path's first two points (this runs on every grid point of a magnetisation curve).
+        auto upperPathStart = BHLoopRoshenModel().get_hysteresis_loop_upper_path_start(coreMaterial, temperature, magneticFieldStrengthPeak.value());
+        if (upperPathStart) {
+            const auto& [first, second] = upperPathStart.value();
+            double dx = fabs(second.first - first.first);
             if (dx < 1e-12) {
                 return std::nullopt;
             }
-            amplitudePermeability = fabs(upperPath.get_y_points()[1] - upperPath.get_y_points()[0]) / dx / constants.vacuumPermeability;
+            amplitudePermeability = fabs(second.second - first.second) / dx / constants.vacuumPermeability;
         }
         else {
             return std::nullopt;
@@ -763,11 +765,9 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(std::string c
     return get_hysteresis_loop(coreMaterial, temperature, magneticFluxDensityPeak, magneticFieldStrengthPeak);
 }
 
-std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMaterial& coreMaterial, 
-                                                                    double temperature, 
-                                                                    std::optional<double> magneticFluxDensityPeak, 
-                                                                    std::optional<double> magneticFieldStrengthPeak) {
-
+namespace {
+// get_hysteresis_loop's loop inputs: Hsat, Bsat, Hc, Br of the material at the temperature.
+std::array<double, 4> roshen_loop_inputs(const CoreMaterial& coreMaterial, double temperature) {
     // ABT #1736: remanence and coercive force reach zero at the Curie temperature (see
     // Core::get_remanence); at and above it there is no loop to build.
     if (coreMaterial.get_curie_temperature() && temperature >= coreMaterial.get_curie_temperature().value()) {
@@ -798,18 +798,13 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMat
             *scopedInputs = loopInputs;
         }
     }
-    double saturationMagneticFieldStrength = loopInputs[0];
-    double saturationMagneticFluxDensity = loopInputs[1];
-    double coerciveForce = loopInputs[2];
-    double remanence = loopInputs[3];
+    return loopInputs;
+}
 
-    auto majorLoopParameters = get_major_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity,
-                                                         coerciveForce, remanence);
-
-    double a1 = majorLoopParameters["a1"];
-    double b1 = majorLoopParameters["b1"];
-    double b2 = majorLoopParameters["b2"];
-
+// get_hysteresis_loop's field points: the loop's critical points, points near the origin and, with a peak, around it;
+// sorted, without near-duplicates, bounded by -Hsat and Hsat.
+std::vector<double> roshen_field_strength_points(double saturationMagneticFieldStrength, double coerciveForce,
+                                                 std::optional<double> magneticFieldStrengthPeak) {
     // OPTIMIZED: Use fewer points with adaptive spacing instead of fixed step
     std::vector<double> magneticFieldStrengthPoints;
     magneticFieldStrengthPoints.reserve(32);  // the critical, peak and bound points below
@@ -864,6 +859,42 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMat
     if (magneticFieldStrengthPoints.back() < saturationMagneticFieldStrength) {
         magneticFieldStrengthPoints.push_back(saturationMagneticFieldStrength);
     }
+    return magneticFieldStrengthPoints;
+}
+
+// The index of the field point nearest to the peak (the first of equally near ones).
+size_t roshen_index_nearest_to_peak(const std::vector<double>& magneticFieldStrengthPoints, double H_peak) {
+    size_t indexOfDesiredHPeak = 0;
+    double minDiff = fabs(magneticFieldStrengthPoints[0] - H_peak);
+    for (size_t i = 1; i < magneticFieldStrengthPoints.size(); ++i) {
+        double diff = fabs(magneticFieldStrengthPoints[i] - H_peak);
+        if (diff < minDiff) {
+            minDiff = diff;
+            indexOfDesiredHPeak = i;
+        }
+    }
+    return indexOfDesiredHPeak;
+}
+}  // namespace
+
+std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMaterial& coreMaterial, 
+                                                                    double temperature, 
+                                                                    std::optional<double> magneticFluxDensityPeak, 
+                                                                    std::optional<double> magneticFieldStrengthPeak) {
+    const auto loopInputs = roshen_loop_inputs(coreMaterial, temperature);
+    double saturationMagneticFieldStrength = loopInputs[0];
+    double saturationMagneticFluxDensity = loopInputs[1];
+    double coerciveForce = loopInputs[2];
+    double remanence = loopInputs[3];
+
+    auto majorLoopParameters = get_major_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity,
+                                                         coerciveForce, remanence);
+
+    double a1 = majorLoopParameters["a1"];
+    double b1 = majorLoopParameters["b1"];
+    double b2 = majorLoopParameters["b2"];
+
+    std::vector<double> magneticFieldStrengthPoints = roshen_field_strength_points(saturationMagneticFieldStrength, coerciveForce, magneticFieldStrengthPeak);
 
     auto calculate_magnetic_flux_density = [&](double magneticFieldStrength, bool loop_is_upper = true) {
         return major_loop_flux_density(magneticFieldStrength, loop_is_upper, coerciveForce, a1, b1, b2);
@@ -896,15 +927,7 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMat
     if (magneticFieldStrengthPeak) {
         // OPTIMIZED: Find index with binary search instead of min_element
         double H_peak = magneticFieldStrengthPeak.value();
-        size_t indexOfDesiredHPeak = 0;
-        double minDiff = fabs(magneticFieldStrengthPoints[0] - H_peak);
-        for (size_t i = 1; i < magneticFieldStrengthPoints.size(); ++i) {
-            double diff = fabs(magneticFieldStrengthPoints[i] - H_peak);
-            if (diff < minDiff) {
-                minDiff = diff;
-                indexOfDesiredHPeak = i;
-            }
-        }
+        size_t indexOfDesiredHPeak = roshen_index_nearest_to_peak(magneticFieldStrengthPoints, H_peak);
         
         double differenceAtDesiredHPeak = fabs(upperMagneticFluxDensityWaveform[indexOfDesiredHPeak] - 
                                                 lowerMagneticFluxDensityWaveform[indexOfDesiredHPeak]);
@@ -985,6 +1008,45 @@ std::pair<Curve2D, Curve2D> BHLoopRoshenModel::get_hysteresis_loop(const CoreMat
     }
 
     return {upperPath, lowerPath};
+}
+
+std::optional<std::array<std::pair<double, double>, 2>> BHLoopRoshenModel::get_hysteresis_loop_upper_path_start(const CoreMaterial& coreMaterial,
+                                                                                                                double temperature,
+                                                                                                                double magneticFieldStrengthPeak) {
+    const auto loopInputs = roshen_loop_inputs(coreMaterial, temperature);
+    double saturationMagneticFieldStrength = loopInputs[0];
+    double saturationMagneticFluxDensity = loopInputs[1];
+    double coerciveForce = loopInputs[2];
+    double remanence = loopInputs[3];
+
+    auto majorLoopParameters = get_major_loop_parameters(saturationMagneticFieldStrength, saturationMagneticFluxDensity,
+                                                         coerciveForce, remanence);
+
+    double a1 = majorLoopParameters["a1"];
+    double b1 = majorLoopParameters["b1"];
+    double b2 = majorLoopParameters["b2"];
+
+    const std::vector<double> magneticFieldStrengthPoints = roshen_field_strength_points(saturationMagneticFieldStrength, coerciveForce, magneticFieldStrengthPeak);
+    // get_hysteresis_loop: both branches shifted by half their gap at the point nearest to the peak, then the points
+    // within [-peak, peak] kept in order. The first two kept points of the upper branch.
+    size_t indexOfDesiredHPeak = roshen_index_nearest_to_peak(magneticFieldStrengthPoints, magneticFieldStrengthPeak);
+    double differenceAtDesiredHPeak = fabs(major_loop_flux_density(magneticFieldStrengthPoints[indexOfDesiredHPeak], true, coerciveForce, a1, b1, b2) -
+                                           major_loop_flux_density(magneticFieldStrengthPoints[indexOfDesiredHPeak], false, coerciveForce, a1, b1, b2));
+    std::array<std::pair<double, double>, 2> start;
+    size_t found = 0;
+    for (size_t i = 0; i < magneticFieldStrengthPoints.size() && found < 2; i++) {
+        auto elemH = magneticFieldStrengthPoints[i];
+        if (elemH <= magneticFieldStrengthPeak && elemH >= -magneticFieldStrengthPeak) {
+            double elemB = major_loop_flux_density(elemH, true, coerciveForce, a1, b1, b2);
+            elemB -= differenceAtDesiredHPeak / 2;
+            start[found] = {elemH, elemB};
+            ++found;
+        }
+    }
+    if (found < 2) {
+        return std::nullopt;
+    }
+    return start;
 }
 
 } // namespace OpenMagnetics

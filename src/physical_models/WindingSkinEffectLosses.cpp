@@ -2,6 +2,7 @@
 #include <map>
 #include <tuple>
 #include "physical_models/WindingSkinEffectLosses.h"
+#include "physical_models/WindingLossesDowellKernels.h"
 #include "support/MasAccess.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/MagneticField.h"
@@ -145,8 +146,7 @@ std::shared_ptr<WindingSkinEffectLossesModel> WindingSkinEffectLosses::get_model
 }
 
 double WindingSkinEffectLosses::calculate_skin_depth(WireMaterialDataOrNameUnion material, double frequency, double temperature) {
-    // Read in place (a material record) or found by name; the constants once per process (they are constants).
-    static const Constants constants;
+    // Read in place (a material record) or found by name.
     std::optional<WireMaterial> resolvedWireMaterial;
     const WireMaterial* wireMaterialPointer;
     if (std::holds_alternative<WireMaterial>(material)) {
@@ -160,7 +160,12 @@ double WindingSkinEffectLosses::calculate_skin_depth(WireMaterialDataOrNameUnion
         resolvedWireMaterial.emplace();
         wireMaterialPointer = &resolvedWireMaterial.value();
     }
-    const WireMaterial& wireMaterial = *wireMaterialPointer;
+    return dowell_kernels::skin_depth_of_material(*wireMaterialPointer, frequency, temperature);
+};
+
+double dowell_kernels::skin_depth_of_material(const WireMaterial& wireMaterial, double frequency, double temperature) {
+    // The constants once per process (they are constants).
+    static const Constants constants;
     auto& resistivityModel = get_cached_resistivity_model(); // PERF-003: cached
     auto resistivity = (*resistivityModel).get_resistivity(wireMaterial, temperature);
 
@@ -223,18 +228,26 @@ std::pair<double, std::vector<std::pair<double, double>>> WindingSkinEffectLosse
 
 // ABT #1314: the share of each harmonic of its winding's current that the strand of `turnIndex` carries, |I_strand,h| /
 // |I_winding,h|, from the parallel current split. Harmonic 0 (DC) and harmonics without current keep the DC divider.
+// splitIndexPerFrequency: the split's frequency_index of each harmonic frequency already searched by this call of
+// calculate_skin_effect_losses (one split), searched once per distinct frequency value instead of once per turn.
 static std::vector<double> split_current_divider_per_harmonic(const ParallelCurrentSplit& split, size_t turnIndex, size_t windingIndex,
-                                                              const SignalDescriptor& current, double dcDivider) {
-    if (!current.get_harmonics()) {
+                                                              const SignalDescriptor& current, double dcDivider,
+                                                              std::map<double, size_t>& splitIndexPerFrequency) {
+    if (!mas_access::harmonics_ref(current)) {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Skin effect losses: current is missing harmonics");
     }
-    const auto harmonics = current.get_harmonics().value();
+    const auto& harmonics = mas_access::harmonics_ref(current).value();
     std::vector<double> divider(harmonics.get_amplitudes().size(), dcDivider);
     for (size_t harmonicIndex = 1; harmonicIndex < divider.size(); ++harmonicIndex) {
         if (harmonics.get_amplitudes()[harmonicIndex] == 0) {
             continue;
         }
-        const size_t splitIndex = split.frequency_index(harmonics.get_frequencies()[harmonicIndex]);
+        const double harmonicFrequency = harmonics.get_frequencies()[harmonicIndex];
+        auto foundSplitIndex = splitIndexPerFrequency.find(harmonicFrequency);
+        if (foundSplitIndex == splitIndexPerFrequency.end()) {
+            foundSplitIndex = splitIndexPerFrequency.emplace(harmonicFrequency, split.frequency_index(harmonicFrequency)).first;
+        }
+        const size_t splitIndex = foundSplitIndex->second;
         if (split.zeroHarmonicPerWindingPerFrequency.at(splitIndex).at(windingIndex)) {
             // ABT #1880: zero both in the list and in the waveform. The split carries the zero phasor: so does the strand.
             divider[harmonicIndex] = 0;
@@ -251,7 +264,8 @@ static std::vector<double> split_current_divider_per_harmonic(const ParallelCurr
     return divider;
 }
 
-WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicAmplitudeThreshold, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit) {
+WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, double windingLossesHarmonicTolerance, std::optional<WindingSkinEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingSkinEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit,
+    std::optional<std::vector<std::vector<double>>>* connectionLength) {
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
     }
@@ -269,7 +283,7 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Input has no waveform. TODO: get waveform from processed data");
     }
-    operatingPoint = Inputs::prune_harmonics(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    operatingPoint = Inputs::prune_harmonics(coil, operatingPoint, windingLossesHarmonicTolerance);
 
     // calculate_skin_effect_losses_per_meter and split_current_divider_per_harmonic read only the current's
     // harmonics: each winding's current is handed to them as its harmonics alone, built once, instead of a copy of the
@@ -283,6 +297,8 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     }
     // The wire of each winding, resolved at its first turn.
     std::vector<std::optional<Wire>> wirePerWinding;
+    // The parallel current split's index of each harmonic frequency, searched once (split_current_divider_per_harmonic).
+    std::map<double, size_t> splitIndexPerFrequency;
 
     auto windingLossesPerTurn = windingLossesOutput.get_winding_losses_per_turn().value();
 
@@ -348,7 +364,8 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
 
         std::optional<std::vector<double>> splitDivider;
         if (parallelCurrentSplit && coil.get_number_parallels(windingIndex) > 1) {
-            splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnIndex, windingIndex, current, currentDividerPerTurn[turnIndex]);
+            splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnIndex, windingIndex, current, currentDividerPerTurn[turnIndex],
+                                                              splitIndexPerFrequency);
         }
         // The losses per meter of a turn depend only on its winding (wire, current, model) and its current divider:
         // the turns of a winding that share a divider (every turn of a single-strand winding) are evaluated once.
@@ -393,8 +410,9 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
     // perpendicular to the winding and outside the window field region. Reported on the
     // per-WINDING element (connections are not turns, and per-turn consumers map elements by turn
     // name); zero-length windings (ideal mode, or no connection routing) are left untouched.
-    auto connectionLengthPerWindingPerParallel =
-        WindingOhmicLosses::calculate_connection_length_per_winding_per_parallel(coil);
+    std::optional<std::vector<std::vector<double>>> ownConnectionLength;
+    const auto& connectionLengthPerWindingPerParallel =
+        WindingOhmicLosses::resolve_connection_length(coil, connectionLength ? *connectionLength : ownConnectionLength);
     std::map<std::pair<size_t, int64_t>, double> dividerPerParallel;
     // ABT #1314: a parallel's connection copper is in series with its strand: it carries the strand's split current.
     std::map<std::pair<size_t, int64_t>, size_t> turnPerParallel;
@@ -426,7 +444,7 @@ WindingLossesOutput WindingSkinEffectLosses::calculate_skin_effect_losses(Coil c
             std::optional<std::vector<double>> splitDivider;
             if (parallelCurrentSplit && coil.get_number_parallels(windingIndex) > 1) {
                 splitDivider = split_current_divider_per_harmonic(*parallelCurrentSplit, turnPerParallel.at({windingIndex, int64_t(parallelIndex)}), windingIndex,
-                                                                  current, dividerFound->second);
+                                                                  current, dividerFound->second, splitIndexPerFrequency);
             }
             auto lossesPerMeterPerHarmonic = calculate_skin_effect_losses_per_meter(coil.resolve_wire(windingIndex), current, temperature, dividerFound->second, modelOverrideForWinding(windingIndex),
                                                                                     splitDivider ? &splitDivider.value() : nullptr).second;
@@ -1104,6 +1122,10 @@ double WindingSkinEffectLossesKutkutModel::calculate_turn_losses(const Wire& wir
 // ============================================================================
 double WindingSkinEffectLossesDowellModel::calculate_skin_factor(const Wire& wire, double frequency, double temperature) {
     double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wire, frequency, temperature);
+    return dowell_kernels::skin_factor_of_conductor(dowell_kernels::skin_factor_conductor_height(wire), skinDepth);
+}
+
+double dowell_kernels::skin_factor_conductor_height(const Wire& wire) {
     double conductorHeight;
 
     if (wire.get_type() == WireType::PLANAR || wire.get_type() == WireType::RECTANGULAR || wire.get_type() == WireType::FOIL) {
@@ -1121,11 +1143,20 @@ double WindingSkinEffectLossesDowellModel::calculate_skin_factor(const Wire& wir
     else {
         throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA, "Unknown type of wire");
     }
+    return conductorHeight;
+}
 
+double dowell_kernels::skin_factor_of_conductor(double conductorHeight, double skinDepth) {
     double zeta = conductorHeight / skinDepth;
     if (zeta < 1e-10) return 1.0;
 
     // Dowell Eq. (10), m=1: M' = ζ·(sinh 2ζ + sin 2ζ)/(cosh 2ζ − cos 2ζ)
+    if (zeta > 300) {
+        // ABT #3279: the same expression divided through by cosh 2ζ. The plain one overflows from ζ ~ 354 (ζ·sinh 2ζ is
+        // inf) and returned inf; this one is finite for every ζ. Used only above ζ = 300, so every value below it
+        // stays bit-identical.
+        return zeta * (tanh(2 * zeta) + sin(2 * zeta) / cosh(2 * zeta)) / (1 - cos(2 * zeta) / cosh(2 * zeta));
+    }
     return zeta * (sinh(2 * zeta) + sin(2 * zeta)) / (cosh(2 * zeta) - cos(2 * zeta));
 }
 

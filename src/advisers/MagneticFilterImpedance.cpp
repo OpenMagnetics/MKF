@@ -368,7 +368,8 @@ std::pair<bool, double> MagneticFilterProximityFactor::evaluate_magnetic(Magneti
         auto winding = magnetic->get_coil().get_functional_description()[windingIndex];
         auto maximumEffectiveFrequency = inputs->get_maximum_current_effective_frequency(windingIndex);
         auto temperature = inputs->get_maximum_temperature();
-        double effectiveSkinDepth = WindingSkinEffectLosses::calculate_skin_depth("copper", maximumEffectiveFrequency, temperature);
+        // ABT #3476: the skin depth of the winding's own conductor material, not copper's whatever the wire.
+        double effectiveSkinDepth = WindingSkinEffectLosses::calculate_skin_depth(Coil::resolve_wire(winding), maximumEffectiveFrequency, temperature);
         auto [auxValid, auxScoring] = evaluate_magnetic(winding, effectiveSkinDepth, temperature);
         valid &= auxValid;
         scoring += auxScoring;

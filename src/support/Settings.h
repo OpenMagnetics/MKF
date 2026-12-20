@@ -208,7 +208,7 @@ class Settings
         double _coilMesherInsideTurnsFactor = 1.05;
 
         bool _leakageInductanceGridAutoScaling = true;
-        double _leakageInductanceGridPrecisionLevelPlanar = 3;
+        double _leakageInductanceGridPrecisionLevelPlanar = 1;
         double _leakageInductanceGridPrecisionLevelWound = 1;
 
         size_t _coilAdviserMaximumNumberWires = 30;  // Keep in sync with reset() (reduced from 100 for web frontend performance)
@@ -285,8 +285,8 @@ class Settings
         // with no feedback into the losses (Alf, 2026-10-22). Advisers run the loop: while any adviser
         // object exists the getter reads true whatever this holds (the adviser barrier below). The one
         // exception (Alf, 2026-10-28, ABT #2124): the catalogue search (MagneticAdviser on a catalogue,
-        // calculate_advised_magnetics_from_cache) runs ONE pass, its filters and the final simulation of the
-        // hits it returns alike, inside a CatalogueSearchOnePassScope on the searching thread. Keep in sync
+        // calculate_advised_magnetics_from_cache) runs ONE pass in its filters, inside a CatalogueSearchOnePassScope
+        // on the searching thread; the hits it returns are simulated with the loop (ABT #3528). Keep in sync
         // with reset().
         bool   _simulatorLossTemperatureLoop = true;
         // MagneticSimulator::simulate leaves out the leakage inductance of a magnetic with more than one winding
@@ -312,6 +312,7 @@ class Settings
 
         bool _harmonicAmplitudeThresholdQuickMode = true;
         double _harmonicAmplitudeThreshold;
+        double _windingLossesHarmonicTolerance;
 
         // Memory the magnetic field may keep for the turn-field sums of recently evaluated
         // meshes, so re-evaluating a part (a catalogue search, an operating-point sweep) skips
@@ -763,8 +764,17 @@ class Settings
         size_t get_magnetic_field_turn_sums_cache_bytes() const;
         void set_magnetic_field_turn_sums_cache_bytes(size_t value);
 
+        // ABT #3279: the "main harmonics" share for spectrum readers outside the winding losses (a harmonic is main when
+        // amplitude x sqrt(f) reaches this share of the largest), e.g. ripple detection by MKF's consumers. No winding-loss
+        // step reads it any more: those use the winding-loss harmonic tolerance below.
         double get_harmonic_amplitude_threshold() const;
         void set_harmonic_amplitude_threshold(double value);
+        // ABT #3279: the loss share the harmonics a winding-loss calculation drops may carry, per winding (see
+        // Defaults::windingLossesHarmonicTolerance). Every winding-loss step (the parallel-current split, the field step,
+        // the skin and proximity models, the adviser filters) selects its harmonics with it; the input waveform trimming
+        // drops at most a tenth of it. Doubled in the quick mode (more than 1000 physical turns).
+        double get_winding_losses_harmonic_tolerance() const;
+        void set_winding_losses_harmonic_tolerance(double value);
 
         std::vector<CoreLossesModels> get_core_losses_model_names() const;
         // The default preference: `value` heads the PROPRIETARY/LOSS_FACTOR/LOSS_FACTOR_HYSTERESIS/STEINMETZ/ROSHEN cascade,
@@ -880,8 +890,8 @@ public:
 
 // ABT #2124 (Alf, 2026-10-28): the catalogue search evaluates its losses in ONE pass (the
 // simulatorLossTemperatureLoop = false semantics: losses at the operating point's ambient temperature, the hottest
-// point estimated once, no feedback), its filters and the final simulation of the hits it returns alike (Alf first
-// kept the loop for the hits, then decided one pass for them too, the same day). Its LOSSES_NO_PROXIMITY filter
+// point estimated once, no feedback) while it filters. The final simulation of the few hits it returns runs the loop,
+// outside this scope (ABT #3528, Alf, 2026-12-13): their losses and winding temperature are judged. Its LOSSES_NO_PROXIMITY filter
 // builds no thermal network at all (MagneticSimulator's LossSolveWithoutThermalNetworkScope). Every other adviser
 // path (CoreAdviser, CoilAdviser, MagneticAdviser designing from scratch) keeps the forced loop, and material data
 // stays non-extrapolated in all of them (MaterialDataExtrapolationBarrier is untouched).

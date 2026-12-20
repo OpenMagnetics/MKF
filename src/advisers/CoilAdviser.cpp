@@ -1,3 +1,4 @@
+#include "processors/CurrentSignConvention.h"
 #include "physical_models/MagneticShunt.h"
 #include "support/StableSortByIndex.h"
 #include "processors/Inputs.h"
@@ -625,8 +626,15 @@ namespace OpenMagnetics {
     std::vector<Mas> CoilAdviser::get_advised_coil(std::vector<Wire>* wires, Mas mas, size_t maximumNumberResults){
         logEntry("Starting Coil Adviser", "CoilAdviser", 3);
         // Exact repeats of a loss solve (the per-pattern loss ranking, then the temperature gate, ABT #1394, on the
-        // same wound coil) are answered from this call's memo.
-        LossSolveMemoScope lossSolveMemoScope;
+        // same wound coil) are answered from this call's memo. ABT #3536: it is this call's own layer even under a
+        // caller's scope, so the solves of the candidates it does not return are freed when it returns; the core
+        // adviser's coil stage check calls it on every core it keeps, and the run kept every wound candidate's solve.
+        LossSolveMemoScope lossSolveMemoScope(LossSolveMemoScope::Layer{});
+        // ABT #3036: under a caller's WireAdviceMemoScope (the core adviser's coil stage check), the wire adviser's
+        // answers on this catalogue are kept for the next cores. ABT #3536: alone they are kept for this call, whose
+        // patterns, insulation combinations and retry ask the same of the same sections again and again.
+        WireAdviceMemoScope wireAdviceMemo;
+        WireAdviceMemoScope wireAdviceMemoScope(wires);
         // ABT #415: fresh diagnosis per call; composed into _lastNoResultsReason on an empty return.
         _diagnosisWireCandidates = 0;
         _diagnosisWindAttempts = 0;
@@ -637,6 +645,11 @@ namespace OpenMagnetics {
         _diagnosisBestFailure.clear();
         _diagnosisRealWindingRefusals = 0;
         _diagnosisRealWindingRefusal.clear();
+        _lastWindingRefusals.clear();
+        _refusedPlannedWinds.clear();
+        _unrankableCoils.clear();
+        _rankedCoilLosses.clear();
+        _retryBeyondWireLimitsDeferred = false;
         _diagnosisInsulationOutsideWindow = 0;
         _diagnosisInsulationOutsideWindowReason.clear();
         _diagnosisTemperatureRejections = 0;
@@ -644,6 +657,7 @@ namespace OpenMagnetics {
         _diagnosisSaturationRejections = 0;
         _diagnosisSaturationRejection.clear();
         _temperatureRejections.clear();
+        _insulationClassRejections.clear();
         _wireAdviser.reset_real_winding_packing_diagnosis();
         _lastNoResultsReason = std::nullopt;
         auto core = mas.get_magnetic().get_core();
@@ -660,6 +674,7 @@ namespace OpenMagnetics {
             }
             Inputs::check_adviser_inputs_volt_second_balance(inputs, coil.get_isolation_sides(), primaryWindingName,
                                                              core.get_shape_family(), coreType);
+            CurrentSignConvention::check_adviser_inputs(inputs, coil);  // ABT #3527
         }
         load_filter_flow(_defaultCustomMagneticFilterFlow, inputs);
         auto patterns = Coil::get_patterns(inputs, coreType);
@@ -889,7 +904,11 @@ namespace OpenMagnetics {
             ~RelaxedWireLimitsGuard() { flag = false; }
         };
         bool searchedBeyondWireLimits = false;
-        if (masesWithCoil.empty()) {
+        if (masesWithCoil.empty() && !_retryBeyondWireLimits) {
+            logEntry("No coil fits within the wire limits; the search beyond them waits until no core winds validly", "CoilAdviser", 2);
+            _retryBeyondWireLimitsDeferred = true;
+        }
+        else if (masesWithCoil.empty()) {
             // No coil fits this core within the wire limits. Search again beyond them, so the caller
             // still learns what the core would need, and mark every such coil INVALID with the limit
             // it breaks: they rank below any valid design and MagneticAdviser only falls back to
@@ -998,6 +1017,10 @@ namespace OpenMagnetics {
         if (settings.get_core_adviser_enable_temperature_filter()) {
             masMagneticsWithScoring = reject_coils_above_temperature_limit(std::move(masMagneticsWithScoring));
         }
+        else {
+            // ABT #3528: no limit, but no coil whose winding runs above every insulation class either.
+            masMagneticsWithScoring = reject_coils_above_insulation_classes(std::move(masMagneticsWithScoring));
+        }
 
         masesWithoutScoring.clear();
         for (auto [mas, scoring] : masMagneticsWithScoring) {
@@ -1016,6 +1039,9 @@ namespace OpenMagnetics {
             if (settings.get_core_adviser_enable_temperature_filter()) {
                 invalidMagneticsWithScoring = reject_coils_above_temperature_limit(std::move(invalidMagneticsWithScoring));
             }
+            else {
+                invalidMagneticsWithScoring = reject_coils_above_insulation_classes(std::move(invalidMagneticsWithScoring));
+            }
             size_t numToReturn = std::min(invalidMagneticsWithScoring.size(), maximumNumberResults);
             for (size_t i = 0; i < numToReturn; ++i) {
                 auto mas = invalidMagneticsWithScoring[i].first;
@@ -1024,7 +1050,9 @@ namespace OpenMagnetics {
             }
         }
 
-        if (!masesWithoutScoring.empty() || !earlyTerminated || !settings.get_core_adviser_enable_temperature_filter()) {
+        // Without the temperature filter only the insulation classes can have rejected coils here (ABT #3528).
+        const bool temperatureRejectedCoils = settings.get_core_adviser_enable_temperature_filter() || !_insulationClassRejections.empty();
+        if (!masesWithoutScoring.empty() || !earlyTerminated || !temperatureRejectedCoils) {
             break;
         }
         logEntry("The temperature limit rejected all " + std::to_string(masesWithCoil.size()) +
@@ -1149,6 +1177,13 @@ namespace OpenMagnetics {
             _lastNoResultsReason = reason;
             logEntry("WARNING: " + reason, "CoilAdviser", 1);
         }
+
+        // The caller evaluates the returned coils again (the magnetic adviser's scoring): their solves stay in its memo.
+        std::vector<std::string> returnedReferences;
+        for (auto& returned : masesWithoutScoring) {
+            returnedReferences.push_back(returned.get_mutable_magnetic().get_reference());
+        }
+        lossSolveMemoScope.keep_references(returnedReferences);
 
         return masesWithoutScoring;
     }
@@ -1378,7 +1413,9 @@ namespace OpenMagnetics {
         }
     }
 
-    std::vector<Mas> CoilAdviser::get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference){
+    std::vector<Mas> CoilAdviser::get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference,
+                                                               std::optional<std::vector<Section>> sectionsForWires){
+        const Mas masAsGiven = mas;
         bool filterMode = bool(mas.get_mutable_inputs().get_design_requirements().get_minimum_impedance());
         // The declared role: the topology or the subApplication.
         const auto declaredRole = declared_magnetic_role(mas.get_inputs());
@@ -1403,12 +1440,43 @@ namespace OpenMagnetics {
         coil.set_inputs(mas.get_inputs());
         coil.clear();
         coil.set_groups_description(std::nullopt);
+        // ABT #3536: a pattern the winder refuses by rule at its sections (windings wound together with fewer pairs of wires
+        // than sections) is this pattern's verdict, as one whose section would hold no turn is (ABT #2908); the others go on.
         coil.wind_by_sections(sectionProportions, pattern, repetitions);
+        if (const auto refusalReason = coil.get_winding_refusal_reason()) {
+            const std::string sectionsRefusal = coil.get_last_fit_failure();
+            _lastWindingRefusals.emplace(refusalReason.value(), sectionsRefusal);
+            if (_diagnosisRealWindingRefusals++ == 0) {
+                _diagnosisRealWindingRefusal = sectionsRefusal;
+            }
+            logEntry("Pattern refused by the winder: " + sectionsRefusal, "CoilAdviser", 2);
+            return {};
+        }
 
-        auto sections = get_advised_sections(mas, pattern, repetitions, needsMargin);
+        auto sections = sectionsForWires ? sectionsForWires.value() : get_advised_sections(mas, pattern, repetitions, needsMargin);
         if (sections.size() == 0) {
             return {};
         }
+        // ABT #3612: the sections above are built before any wire is known, with the simplest insulation between them.
+        // The wind lays the insulation its wires need, which can be more (four tapes where one was assumed, between a
+        // bare litz and an enamelled wire), and wires that fill the assumed sections then do not fit. At the first
+        // wire combination that does not fit, the sections that combination's own insulation leaves are built; when
+        // they are narrower, the walk is run again on them (once) if it returns fewer coils than asked.
+        std::optional<std::vector<Section>> narrowedSections;
+        // A few misfitting combinations whose sections can be laid are measured, the first walked (the best scored); none in
+        // the second pass.
+        const size_t kNarrowedSectionsTries = sectionsForWires ? 0 : 3;
+        size_t narrowedSectionsTries = 0;
+        // The room the sections leave the copper: insulation and margin both take from it.
+        auto conduction_area_of = [](const std::vector<Section>& sectionsToMeasure) {
+            double area = 0;
+            for (const auto& section : sectionsToMeasure) {
+                if (section.get_type() == ElectricalType::CONDUCTION) {
+                    area += section.get_dimensions()[0] * section.get_dimensions()[1];
+                }
+            }
+            return area;
+        };
         coil.set_sections_description(sections);
 
         for (auto section : sections) {
@@ -1674,13 +1742,23 @@ namespace OpenMagnetics {
         // blocking when the leads are planned, do not converge). That is the candidate's verdict, the
         // same one real_winding_refusal returns for it, not the adviser's: it comes back in
         // `realWinderRefusal` and the walk goes on. Any other exception, and this one with the
-        // setting off, propagates.
+        // setting off, propagates. ABT #3536: a layout the winder refuses by rule does not fit
+        // (Coil::get_winding_refusal_reason), and its reason comes back the same way, in both modes.
         auto windCandidate = [&](Coil& candidateCoil, const std::vector<double>& proportions, std::string* realWinderRefusal) -> bool {
+            // The setting is read before the try: in the WASM build (-fwasm-exceptions) a handler that reads
+            // the thread_local Settings compiled to '__cxa_begin_catch; unreachable', so every real-winder
+            // refusal trapped the web's core and magnetic advisers (same pattern as ABT #2542).
+            const bool realWindingGeometry = settings.get_coil_use_real_winding_geometry();
             try {
-                return candidateCoil.wind(proportions, pattern, repetitions);
+                const bool fits = candidateCoil.wind(proportions, pattern, repetitions);
+                if (const auto refusalReason = candidateCoil.get_winding_refusal_reason()) {
+                    *realWinderRefusal = candidateCoil.get_last_fit_failure();
+                    _lastWindingRefusals.emplace(refusalReason.value(), *realWinderRefusal);
+                }
+                return fits;
             }
             catch (const CoilException& e) {
-                if (e.code() != ErrorCode::COIL_WINDING_ERROR || !settings.get_coil_use_real_winding_geometry()) {
+                if (e.code() != ErrorCode::COIL_WINDING_ERROR || !realWindingGeometry) {
                     throw;
                 }
                 *realWinderRefusal = e.what();
@@ -1741,10 +1819,24 @@ namespace OpenMagnetics {
             std::string reason;
         };
         auto evaluate_ranking_losses = [&](Mas& woundMas) -> RankingLosses {
+            // A solve that ended without losses to rank by says the same of the same coil (_unrankableCoils).
+            const std::string solveKey = woundMas.get_magnetic().get_coil().describe_wound_coil(sectionProportions, pattern, repetitions);
+            if (const auto unrankable = _unrankableCoils.find(solveKey); unrankable != _unrankableCoils.end()) {
+                return {unrankable->second.saturates ? RankingLosses::Kind::REJECTED : RankingLosses::Kind::UNRANKED, 0, unrankable->second.reason};
+            }
+            if (const auto ranked = _rankedCoilLosses.find(solveKey); ranked != _rankedCoilLosses.end()) {
+                return {RankingLosses::Kind::RANKED, ranked->second, ""};
+            }
             // The same evaluation the temperature gate (ABT #1394) makes, from one shared helper.
             std::vector<Outputs> lossesOutputs;
             auto evaluation = evaluate_wound_coil_losses(lossesFilter, woundMas, lossesOutputs);
+            // A reason that names the coil is its own.
+            if (evaluation.kind != WoundCoilLosses::Kind::EVALUATED &&
+                evaluation.reason.find(woundMas.get_mutable_magnetic().get_reference()) == std::string::npos) {
+                _unrankableCoils.emplace(solveKey, UnrankableCoil{evaluation.kind == WoundCoilLosses::Kind::SATURATES, evaluation.reason});
+            }
             if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
+                _rankedCoilLosses.emplace(solveKey, evaluation.losses);
                 return {RankingLosses::Kind::RANKED, evaluation.losses, ""};
             }
             if (evaluation.kind == WoundCoilLosses::Kind::SATURATES) {
@@ -1827,14 +1919,18 @@ namespace OpenMagnetics {
                 throw std::logic_error("CoilAdviser: pooled coil '" + reference + "' has no record of the proportions it was wound with");
             }
             candidateCoil.reset_insulation();
+            const std::string windKey = candidateCoil.describe_wind_request(woundProportions->second, pattern, repetitions);
+            if (const auto refused = _refusedPlannedWinds.find(windKey); refused != _refusedPlannedWinds.end()) {
+                return refused->second;   // its typed reason, if it had one, is in _lastWindingRefusals since the first time
+            }
             std::string realWinderRefusal;
             if (!windCandidate(candidateCoil, woundProportions->second, &realWinderRefusal)) {
-                if (!realWinderRefusal.empty()) {
-                    return realWinderRefusal;
-                }
-                return "with its connection leads planned it does not fit: " +
-                       (candidateCoil.get_last_fit_failure().empty() ? std::string("the winder returned no fitting layout")
-                                                                    : candidateCoil.get_last_fit_failure());
+                const std::string refusal = !realWinderRefusal.empty() ? realWinderRefusal
+                    : "with its connection leads planned it does not fit: " +
+                      (candidateCoil.get_last_fit_failure().empty() ? std::string("the winder returned no fitting layout")
+                                                                   : candidateCoil.get_last_fit_failure());
+                _refusedPlannedWinds.emplace(windKey, refusal);
+                return refusal;
             }
             if (auto refusal = woundCoilRefusal(candidate)) {
                 return "with its connection leads planned, " + refusal.value();
@@ -1961,6 +2057,29 @@ namespace OpenMagnetics {
             }
             else {
                 consecutiveFailures++;
+                if (packable && !narrowedSections && narrowedSectionsTries < kNarrowedSectionsTries) {
+                    // The sections this combination's own insulation leaves: built as the wind builds them for these
+                    // wires, on the shares the sections were advised with. A combination whose insulation leaves no
+                    // section at all (its margin fills the window) is not counted.
+                    auto coilOfTheseWires = mas.get_magnetic().get_coil();
+                    coilOfTheseWires.set_turns_description(std::nullopt);
+                    coilOfTheseWires.set_layers_description(std::nullopt);
+                    coilOfTheseWires.set_sections_description(std::nullopt);
+                    coilOfTheseWires.set_groups_description(std::nullopt);
+                    coilOfTheseWires.reset_insulation();
+                    coilOfTheseWires.set_strict(false);
+                    coilOfTheseWires.calculate_insulation();
+                    const bool laidSections = coilOfTheseWires.wind_by_sections(sectionProportions, pattern, repetitions);
+                    if (laidSections && coilOfTheseWires.get_sections_description()) {
+                        narrowedSectionsTries++;
+                        coilOfTheseWires.delimit_and_compact();
+                        auto sectionsOfTheseWires = coilOfTheseWires.get_sections_description().value();
+                        if (sectionsOfTheseWires.size() == sections.size() &&
+                            conduction_area_of(sectionsOfTheseWires) < conduction_area_of(sections) * (1 - 1e-9)) {
+                            narrowedSections = sectionsOfTheseWires;
+                        }
+                    }
+                }
                 // ABT #415: keep the failing constraint of the CLOSEST losing candidate — the one
                 // whose worst over-subscription is smallest — so an empty result can name what
                 // defeated the best attempt instead of "Managed to wind 0 coils".
@@ -2104,11 +2223,28 @@ namespace OpenMagnetics {
         // returned, walking the ranking until enough pass, so each candidate costs one real wind
         // only when it would otherwise be returned. With the setting off the returned coils are the
         // first maximumNumberResults, as before.
+        auto with_narrowed_sections = [&](std::vector<Mas> found) {
+            if (!narrowedSections || found.size() >= maximumNumberResults) {
+                return found;
+            }
+            logEntry("Advising the wires again on the sections the first misfitting wires' insulation leaves", "CoilAdviser", 2);
+            auto more = get_advised_coil_for_pattern(wires, masAsGiven, pattern, repetitions, solidInsulationRequirementsForWires,
+                                                     maximumNumberResults - found.size(), reference, narrowedSections);
+            // Numbered on from this walk's own coils, so no two coils of the pattern share a reference.
+            size_t nextIndex = wiresIndex;
+            for (auto& coil : more) {
+                auto info = coil.get_mutable_magnetic().get_manufacturer_info().value();
+                info.set_reference(reference + std::to_string(nextIndex++));
+                coil.get_mutable_magnetic().set_manufacturer_info(info);
+                found.push_back(std::move(coil));
+            }
+            return found;
+        };
         if (!planLeadsOnlyForReturnedCoils) {
             rank_pool(masesWithCoil);
             masesWithCoil = select_real_windable(std::move(masesWithCoil), maximumNumberResults);
             logEntry("Managed to wind " + std::to_string(masesWithCoil.size()) + " coils", "CoilAdviser", 3);
-            return masesWithCoil;
+            return with_narrowed_sections(std::move(masesWithCoil));
         }
         // The last pool, not full when the wire walk ended.
         if (!masesWithCoil.empty()) {
@@ -2130,7 +2266,7 @@ namespace OpenMagnetics {
         }
         logEntry("Managed to wind " + std::to_string(acceptedCoils.size()) + " coils", "CoilAdviser", 3);
 
-        return acceptedCoils;
+        return with_narrowed_sections(std::move(acceptedCoils));
     }
 
     std::vector<std::pair<Mas, double>> CoilAdviser::reject_coils_above_temperature_limit(std::vector<std::pair<Mas, double>> scoredMases) {
@@ -2147,9 +2283,19 @@ namespace OpenMagnetics {
                 const double maximumTemperature = resolve_maximum_design_temperature(scoredMas.get_mutable_inputs());
                 MagneticFilterTemperature temperatureFilter(scoredMas.get_inputs(), maximumTemperature);
                 auto [withinLimit, hotSpot] = temperatureFilter.evaluate_solved_outputs(lossesOutputs);
+                const auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(lossesOutputs);
                 if (withinLimit) {
-                    kept.push_back({std::move(scoredMas), scoring});
+                    // ABT #3528: within the limit, but not if its winding runs above every insulation class.
+                    if (!aboveInsulation) {
+                        kept.push_back({std::move(scoredMas), scoring});
+                        continue;
+                    }
+                    record_insulation_class_rejection(coilDescription, scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value());
                     continue;
+                }
+                // Refused by the limit below; that its winding is also above every insulation class is recorded, typed.
+                if (aboveInsulation) {
+                    _insulationClassRejections.push_back({scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value()});
                 }
                 // Alf, 2026-11-01: a core held at its material's data limit is reported as held, with the losses that
                 // drove it there (the iterate before the hold), not those of the held state (at its Curie point,
@@ -2207,6 +2353,39 @@ namespace OpenMagnetics {
             if (_diagnosisTemperatureRejections++ == 0) {
                 _diagnosisTemperatureRejection = coilDescription + ": " + rejection;
             }
+        }
+        return kept;
+    }
+
+    void CoilAdviser::record_insulation_class_rejection(const std::string& coilDescription, const std::string& reference,
+                                                        const WindingAboveInsulationClasses& verdict) {
+        const std::string rejection = "its winding runs above every insulation class: " + verdict.describe();
+        logEntry(coilDescription + " rejected: " + rejection, "CoilAdviser", 2);
+        _insulationClassRejections.push_back({reference, verdict});
+        _temperatureRejections.push_back({reference, "rejected: " + rejection});
+        if (_diagnosisTemperatureRejections++ == 0) {
+            _diagnosisTemperatureRejection = coilDescription + ": " + rejection;
+        }
+    }
+
+    std::vector<std::pair<Mas, double>> CoilAdviser::reject_coils_above_insulation_classes(std::vector<std::pair<Mas, double>> scoredMases) {
+        MagneticFilterLosses lossesFilter;
+        std::vector<std::pair<Mas, double>> kept;
+        for (auto& [scoredMas, scoring] : scoredMases) {
+            std::vector<Outputs> lossesOutputs;
+            // Evaluated on a copy, as order_coils_by_losses does: the coil kept is the coil as it was wound and scored.
+            auto evaluatedMas = scoredMas;
+            auto evaluation = evaluate_wound_coil_losses(lossesFilter, evaluatedMas, lossesOutputs);
+            if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
+                if (auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(lossesOutputs)) {
+                    const std::string coilDescription = "Wound coil '" + scoredMas.get_mutable_magnetic().get_reference() + "' (material " +
+                        scoredMas.get_mutable_magnetic().get_mutable_core().resolve_material().get_name() + ", " +
+                        describe_operating_frequencies(scoredMas.get_inputs()) + ")";
+                    record_insulation_class_rejection(coilDescription, scoredMas.get_mutable_magnetic().get_reference(), aboveInsulation.value());
+                    continue;
+                }
+            }
+            kept.push_back({std::move(scoredMas), scoring});
         }
         return kept;
     }

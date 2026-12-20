@@ -3939,16 +3939,19 @@ RoshenDynamicBhLoop CoreLossesRoshenModel::get_dynamic_bh_loop(const Core& core,
     // A DC bias (ABT #1737): the threshold is the one below which MKF treats a flux density as unbiased
     // (calculate_dc_bias_factor). An unbiased excitation takes exactly the path it always took.
     const double unbiasedMagneticFluxDensityLimit = 1e-6;
-    double processedOffset = magneticFluxDensity.get_processed()->get_offset();
+    // The loop's DC point is the centre of the swing (below). Since ABT #2718 the processed offset is the waveform's
+    // MEAN, which is not that centre: a sampled 66-point cell flux swinging +-0.334 T about 0 has a mean of 2.2e-5 T, and
+    // reading it here flagged an unbiased transformer's loop as biased (a DC point drawn at the origin). The centre
+    // decides, as it did when the offset was the midpoint.
     double waveformCentre = (maximumMagneticFluxDensity + minimumMagneticFluxDensity) / 2;
-    const bool biased = std::abs(processedOffset) > unbiasedMagneticFluxDensityLimit || std::abs(waveformCentre) > unbiasedMagneticFluxDensityLimit;
+    const bool biased = std::abs(waveformCentre) > unbiasedMagneticFluxDensityLimit;
 
     // Biased, the loop is the unbiased Roshen loop of the AC part, B - B_dc with B_dc the waveform's centre, moved to
     // (B_dc, H_dc) and widened by F (the Roshen-Esguerra law, get_dc_bias_point). The Roshen terms are priced on that
     // AC excitation: its peak is half the swing (the processed peak is the largest |B|, so peak - offset is not the
     // AC amplitude of a negative bias). PLOTTING MODEL: compute_core_losses does not apply F (ABT #1737).
     OperatingPointExcitation acExcitation = excitation;
-    double loopCentre = processedOffset;
+    double loopCentre = 0;
     RoshenDcBiasPoint dcBiasPoint{0, 1};
     if (biased) {
         loopCentre = waveformCentre;
@@ -4009,7 +4012,7 @@ RoshenDynamicBhLoop CoreLossesRoshenModel::get_dynamic_bh_loop(const Core& core,
     // The static loop of get_bh_loop: the same major-loop parameters and minor-loop shift.
     double coerciveForce = parameters.at("coerciveForce");
     double magneticFluxDensityAcPeak = biased ? (maximumMagneticFluxDensity - minimumMagneticFluxDensity) / 2
-                                              : magneticFluxDensity.get_processed()->get_peak().value() - processedOffset;
+                                              : magneticFluxDensity.get_processed()->get_peak().value() - waveformCentre;
     auto majorLoopParameters = get_major_loop_parameters(parameters.at("saturationMagneticFieldStrength"),
                                                          parameters.at("saturationMagneticFluxDensity"),
                                                          coerciveForce, parameters.at("remanence"));

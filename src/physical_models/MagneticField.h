@@ -66,6 +66,12 @@ struct ScreenedFieldSum {
 std::vector<uint32_t> strips_between(const std::vector<ScreeningStrip>& strips, double sourceX, double sourceY, double pointX, double pointY,
                                      std::optional<int64_t> excludedSourceTurn, std::optional<int64_t> excludedInducedTurn);
 
+// A flat conductor in a round-post window (ABT #3634): the ring's curvature part (the ring minus MKF's planar line
+// current), summed over the conductor's rectangle (half sides halfWidth, halfHeight, turned by angle) cut into pieces
+// no longer than a tenth of its radius. Throws if the rectangle reaches the axis.
+std::pair<double, double> axisymmetric_rectangle_curvature_field(double current, double ringRadius, double ringHeight, double halfWidth,
+                                                                 double halfHeight, double angle, double pointX, double pointY);
+
 class MagneticFieldStrengthModel {
     public:
         std::vector<Wire> _wirePerWinding;
@@ -400,6 +406,11 @@ class MagneticField {
         // conductors (losses, the Painter); off for a magnetostatic quantity such as the leakage inductance, defined by
         // the turns' nominal currents alone.
         bool _includeRoundTurnEddyReaction = true;
+        // ABT #3563: the foil turns' eddy reaction (ScreeningStrip, ABT #1645) in the field. On and off with the round
+        // turns' above, for the same reasons. The strip factor is built for the field AT a conductor behind the foil: it
+        // scales each source's contribution by itself, so contributions that cancel across an unscreened window no longer
+        // do, and the window's stored energy cannot be integrated from it.
+        bool _includeFoilEddyReaction = true;
         // ABT #2758: return the window's net ampere-turns on its walls. The conductors' image lattice (CENTER mesher,
         // complete cells) cannot hold a net current: Ampere round the window would need H inside the mu -> inf walls, and
         // the truncated lattice sums to a spurious field that depends on where the lattice is cut (it is centred on the
@@ -445,6 +456,7 @@ class MagneticField {
     public:
         void set_window_wall_field_cache(std::shared_ptr<WindowWallFieldCache> cache) { _windowWallFieldCache = std::move(cache); }
         void set_include_round_turn_eddy_reaction(bool value) { _includeRoundTurnEddyReaction = value; }
+        void set_include_foil_eddy_reaction(bool value) { _includeFoilEddyReaction = value; }
         void set_return_net_mmf_on_window_walls(bool value) { _returnNetMmfOnWindowWalls = value; }
         std::vector<Wire> _wirePerWinding;
         std::vector<double> _wireMaxOuterWidth;  // Precomputed for performance

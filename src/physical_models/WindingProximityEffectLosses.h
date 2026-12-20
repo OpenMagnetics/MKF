@@ -64,17 +64,17 @@ class WindingProximityEffectLosses {
     static std::shared_ptr<WindingProximityEffectLossesModel> get_model(WireType wireType, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt);
     // Phasor field (MagneticField::calculate_magnetic_field_strength_field): the loss of every
     // harmonic is that of the in-phase plus the quadrature field.
-    static WindingLossesOutput calculate_proximity_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, WindingWindowMagneticStrengthFieldPhasorOutput windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType = std::nullopt, const ParallelCurrentSplit* parallelCurrentSplit = nullptr);
+    static WindingLossesOutput calculate_proximity_effect_losses(const Coil& coil, double temperature, const WindingLossesOutput& windingLossesOutput, const WindingWindowMagneticStrengthFieldPhasorOutput& windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType = std::nullopt, const ParallelCurrentSplit* parallelCurrentSplit = nullptr);
     // A plain (real, single-phase) field: there is no quadrature component.
-    static WindingLossesOutput calculate_proximity_effect_losses(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, WindingWindowMagneticStrengthFieldOutput windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType = std::nullopt, const ParallelCurrentSplit* parallelCurrentSplit = nullptr);
+    static WindingLossesOutput calculate_proximity_effect_losses(const Coil& coil, double temperature, const WindingLossesOutput& windingLossesOutput, const WindingWindowMagneticStrengthFieldOutput& windingWindowMagneticStrengthFieldOutput, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType = std::nullopt, const ParallelCurrentSplit* parallelCurrentSplit = nullptr);
     // quadratureFields, when given, must match fields harmonic by harmonic and point by point.
     static std::pair<double, std::vector<std::pair<double, double>>> calculate_proximity_effect_losses_per_meter(const Wire& wire, double temperature, std::vector<ComplexField> fields, std::optional<WindingProximityEffectLossesModels> modelOverride = std::nullopt, std::optional<std::vector<ComplexField>> quadratureFields = std::nullopt, std::optional<double> perpendicularOutlineFactor = std::nullopt, std::optional<double> stackSharingNumber = std::nullopt);
-  private:
     // The per-meter losses with the model already chosen: the coil's loop hands every turn of a winding the same
     // model instance, so its proximity-factor memo serves that winding's turns (one wire, so one key per frequency
     // and temperature) instead of starting empty for each turn.
     static std::pair<double, std::vector<std::pair<double, double>>> calculate_proximity_effect_losses_per_meter(const std::shared_ptr<WindingProximityEffectLossesModel>& model, const Wire& wire, double temperature, std::vector<ComplexField> fields, std::optional<std::vector<ComplexField>> quadratureFields, std::optional<double> perpendicularOutlineFactor, std::optional<double> stackSharingNumber);
-    static WindingLossesOutput calculate_proximity_effect_losses_impl(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, const std::vector<ComplexField>& fieldPerFrequency, const std::optional<std::vector<ComplexField>>& quadratureFieldPerFrequency, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit);
+  private:
+    static WindingLossesOutput calculate_proximity_effect_losses_impl(Coil coil, double temperature, WindingLossesOutput windingLossesOutput, const std::vector<ComplexField>& fieldPerFrequency, const std::vector<ComplexField>* quadratureFieldPerFrequency, std::optional<WindingProximityEffectLossesModels> modelOverride, std::optional<std::map<WireType, WindingProximityEffectLossesModels>> modelPerWireType, const ParallelCurrentSplit* parallelCurrentSplit);
 
 };
 
@@ -326,6 +326,9 @@ class WindingProximityEffectLossesDowellModel : public WindingProximityEffectLos
     // results read through the base pointer, so every result reported "Default" (ABT #956).
     WindingProximityEffectLossesDowellModel() { methodName = "Dowell"; }
     static double calculate_proximity_factor(const Wire& wire, double frequency, double temperature);
+    // Dowell's proximity function D' = Re[2 alpha h tanh(alpha h / 2)] of the wire (of a strand for litz): the layer term
+    // of his F_R = M' + (m^2 - 1) / 3 D' (Eq. 10). Dimensionless.
+    static double calculate_proximity_function(const Wire& wire, double frequency, double temperature);
     double calculate_turn_losses(const Wire& wire, double frequency, std::vector<ComplexFieldPoint> data, double temperature);
 };
 

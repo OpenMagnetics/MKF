@@ -38,15 +38,15 @@ class LeakageInductance{
                                                        std::optional<std::vector<double>> relativePermeabilityPerShunt = std::nullopt);
     ComplexField calculate_leakage_magnetic_field(Magnetic magnetic, double frequency, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1);
     LeakageInductanceOutput calculate_leakage_inductance_all_windings(Magnetic magnetic, double frequency, size_t sourceIndex = 0, size_t harmonicIndex = 1);
-    // In-phase field only (see calculate_magnetic_field_phasor) and the grid cell area.
-    std::pair<ComplexField, double> calculate_magnetic_field(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt);
+    // In-phase field only (see calculate_magnetic_field_phasor) and the area of each point's grid cell.
+    std::pair<ComplexField, std::vector<double>> calculate_magnetic_field(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt);
     // The window field as a phasor (MAS excitation convention, 2026-09-24): in-phase and
     // quadrature components on the same grid (WindingWindowMagneticStrengthFieldPhasorOutput).
     // Stored energy is the in-phase energy plus the quadrature energy.
     struct PhasorField {
         ComplexField inPhase;
         ComplexField quadrature;
-        double dA;
+        std::vector<double> cellAreas;  // m2, of each point's grid cell
     };
     // returnNetMmfOnWindowWalls: see MagneticField::set_return_net_mmf_on_window_walls (ABT #2758).
     PhasorField calculate_magnetic_field_phasor(const OperatingPoint& operatingPoint, Magnetic magnetic, size_t sourceIndex = 0, size_t destinationIndex = 1, size_t harmonicIndex = 1, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt,
@@ -57,7 +57,23 @@ class LeakageInductance{
     // term that goes with it must not (Inductance::calculate_inductance_matrix_values). Elsewhere a net MMF still sits in
     // an image lattice that cannot hold it.
     static bool returns_net_mmf_on_window_walls(Magnetic& magnetic);
+    // Points of a toroid's leakage field (calculate_leakage_magnetic_field; its leakage energy is closed form, no grid).
     std::pair<size_t, size_t> calculate_number_points_needed_for_leakage(Coil coil);
+    // The cells of a rectangular window [xStart, xEnd] x [yStart, yEnd] (metres), aligned to the coil's layers
+    // (ABT #3517, GitHub MKF #60). The field changes across the layers, at their faces, so every layer face is a cell
+    // edge and the cell size is set by what each stretch between two edges holds: a fixed number of cells across a
+    // conductor layer and across an insulation layer, one or so per turn along the layers, and a share of the window
+    // where there is nothing. A uniform grid takes the pitch of the thinnest layer, so one 25 um tape set it for the
+    // whole window. The layers stack in x (OVERLAPPING) or y (CONTIGUOUS), each by its own orientation.
+    // precisionLevel multiplies the cells everywhere.
+    static CoilMesher::GridCellEdges calculate_layer_aligned_cell_edges(const Coil& coil, double xStart, double xEnd, double yStart, double yEnd, double precisionLevel = 1);
+    // The counts below keep every case of the 2026-12-12 convergence study (22 rectangular windows, with tape and with foil)
+    // within 1.1 % of a grid about four times finer on both axes.
+    static constexpr double CELLS_ACROSS_CONDUCTOR_LAYER = 4;
+    static constexpr double CELLS_ACROSS_INSULATION_LAYER = 1;
+    static constexpr double CELLS_ALONG_TURN = 1;
+    static constexpr double CELLS_ACROSS_WINDOW = 10;  // of the window's smaller dimension, where nothing asks for finer
+    static constexpr double MAXIMUM_CELL_SIZE = 1e-3;  // m, the same in a large window
 
     // Leakage magnetic-field energy (Joules, peak stored energy) in the winding window for an
     // arbitrary signed per-winding current vector. The sign of each entry encodes current
@@ -161,7 +177,6 @@ class LeakageInductance{
         static constexpr double SINUSOIDAL_DUTY_CYCLE = 0.5;
         static constexpr double SINUSOIDAL_OFFSET = 0.0;
         static constexpr double DEGREES_IN_CIRCLE = 360.0;
-        static constexpr double MINIMUM_PRECISION_LEVEL = 1.0;
 
         OperatingPoint create_leakage_operating_point(Magnetic& magnetic, size_t sourceIndex, size_t destinationIndex, double frequency);
         // Build an operating point that drives every winding with the requested signed RMS
@@ -169,11 +184,13 @@ class LeakageInductance{
         OperatingPoint create_excitation_operating_point(Magnetic& magnetic, const std::vector<double>& currentsRmsSigned, double frequency);
         // Integrate the leakage magnetic-field energy over the winding window from a computed
         // field. Extracted from calculate_leakage_inductance so the energy core is reusable.
-        double integrate_leakage_energy(Magnetic& magnetic, ComplexField& field, double dA);
+        double integrate_leakage_energy(Magnetic& magnetic, ComplexField& field, const std::vector<double>& cellAreas);
         // Peak amplitude of the excitation's current harmonic at the frequency the field was solved at:
         // the amplitude the field model drove the turns with (throws when there is none).
         static double harmonic_peak_current_at_field_frequency(const OperatingPointExcitation& excitation, double fieldFrequency);
-        std::pair<size_t, size_t> calculate_grid_points(Magnetic& magnetic, double frequency);
+        // The grid the leakage field is computed on, and the area of each point's cell.
+        std::pair<Field, std::vector<double>> generate_leakage_grid(Magnetic& magnetic, double frequency);
+        double resolve_grid_precision_level(Magnetic& magnetic);
         static double cached_body_of_revolution_effective_height(double innerRadius, double outerRadius, double height, size_t mode);
         // ABT #2758: the wall field per unit net ampere-turn, shared by the field solves of one leakage matrix (set for
         // the duration of calculate_leakage_inductance_matrix, see MagneticField::WindowWallFieldCache).

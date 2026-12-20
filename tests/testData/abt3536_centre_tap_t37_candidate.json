@@ -1,0 +1,686 @@
+{
+ "magnetic": {
+  "coil": {
+   "bobbin": {
+    "distributorsInfo": null,
+    "functionalDescription": null,
+    "manufacturerInfo": null,
+    "name": null,
+    "processedDescription": {
+     "columnCornerRadius": 0.0003,
+     "columnDepth": 0.011,
+     "columnShape": "rectangular",
+     "columnThickness": 0.0,
+     "columnWidth": 0.0038025000000000003,
+     "coordinates": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "dividers": null,
+     "pins": null,
+     "wallThickness": 0.0,
+     "windingWindows": [
+      {
+       "angle": 360.0,
+       "area": 0.0003630503010304704,
+       "column": null,
+       "coordinates": [
+        0.01075,
+        0.0,
+        0.0
+       ],
+       "height": null,
+       "radialHeight": 0.01075,
+       "sectionsAlignment": "spread",
+       "sectionsOrientation": "contiguous",
+       "shape": "round",
+       "width": null,
+       "windingOrder": null
+      }
+     ]
+    }
+   },
+   "functionalDescription": [
+    {
+     "connections": null,
+     "isolationSide": "primary",
+     "name": "Primary",
+     "numberParallels": 1,
+     "numberTurns": 28,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": null,
+       "grade": null,
+       "material": null,
+       "numberLayers": 1,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "served"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 1.791461794783044e-07,
+       "unit": null
+      },
+      "conductingDiameter": null,
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": null,
+      "material": "copper",
+      "name": "Synthesized Litz 99x0.048mm",
+      "numberConductors": 99,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.0007642069949180255,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": null,
+      "strand": {
+       "coating": {
+        "breakdownVoltage": 300.0,
+        "grade": 1,
+        "material": null,
+        "numberLayers": null,
+        "temperatureRating": null,
+        "thickness": null,
+        "thicknessLayers": null,
+        "type": "enamelled"
+       },
+       "conductingArea": null,
+       "conductingDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 5.1e-05,
+        "minimum": 4.6e-05,
+        "nominal": 4.8e-05,
+        "unit": null
+       },
+       "manufacturerInfo": {
+        "datasheetUrl": null,
+        "description": null,
+        "family": null,
+        "name": "Elektrisola",
+        "orderCode": null,
+        "orderableCodes": null,
+        "provenance": null,
+        "reference": null,
+        "series": null,
+        "spiceModel": null,
+        "status": null
+       },
+       "material": "copper",
+       "name": "Round 44.5 - Single Build",
+       "numberConductors": 1,
+       "outerDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 5.6500000000000025e-05,
+        "minimum": 4.9900000000000014e-05,
+        "nominal": 5.3200000000000006e-05,
+        "unit": null
+       },
+       "provenance": null,
+       "standard": "NEMA MW 1000 C",
+       "standardName": "44.5 AWG",
+       "type": "round"
+      },
+      "twistPitch": null,
+      "type": "litz"
+     },
+     "woundWith": null
+    },
+    {
+     "connections": null,
+     "isolationSide": "secondary",
+     "name": "Secondary 0 Half 1",
+     "numberParallels": 1,
+     "numberTurns": 2,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": null,
+       "grade": null,
+       "material": null,
+       "numberLayers": 1,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "served"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 1.318032421266859e-06,
+       "unit": null
+      },
+      "conductingDiameter": null,
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": null,
+      "material": "copper",
+      "name": "Synthesized Litz 451x0.061mm",
+      "numberConductors": 451,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.001958207051099903,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": null,
+      "strand": {
+       "coating": {
+        "breakdownVoltage": 375.0,
+        "grade": 1,
+        "material": null,
+        "numberLayers": null,
+        "temperatureRating": null,
+        "thickness": null,
+        "thicknessLayers": null,
+        "type": "enamelled"
+       },
+       "conductingArea": null,
+       "conductingDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 6.400000000000002e-05,
+        "minimum": 5.8e-05,
+        "nominal": 6.1e-05,
+        "unit": null
+       },
+       "manufacturerInfo": {
+        "datasheetUrl": null,
+        "description": null,
+        "family": null,
+        "name": "Elektrisola",
+        "orderCode": null,
+        "orderableCodes": null,
+        "provenance": null,
+        "reference": null,
+        "series": null,
+        "spiceModel": null,
+        "status": null
+       },
+       "material": "copper",
+       "name": "Round 42.5 - Single Build",
+       "numberConductors": 1,
+       "outerDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 7.099999999999999e-05,
+        "minimum": 6.400000000000002e-05,
+        "nominal": 6.7e-05,
+        "unit": null
+       },
+       "provenance": null,
+       "standard": "NEMA MW 1000 C",
+       "standardName": "42.5 AWG",
+       "type": "round"
+      },
+      "twistPitch": null,
+      "type": "litz"
+     },
+     "woundWith": null
+    },
+    {
+     "connections": null,
+     "isolationSide": "secondary",
+     "name": "Secondary 0 Half 2",
+     "numberParallels": 1,
+     "numberTurns": 2,
+     "windingWindow": null,
+     "wire": {
+      "coating": {
+       "breakdownVoltage": null,
+       "grade": null,
+       "material": null,
+       "numberLayers": 1,
+       "temperatureRating": null,
+       "thickness": null,
+       "thicknessLayers": null,
+       "type": "served"
+      },
+      "conductingArea": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 1.318032421266859e-06,
+       "unit": null
+      },
+      "conductingDiameter": null,
+      "conductingHeight": null,
+      "conductingWidth": null,
+      "edgeRadius": null,
+      "manufacturerInfo": null,
+      "material": "copper",
+      "name": "Synthesized Litz 451x0.061mm",
+      "numberConductors": 451,
+      "outerDiameter": {
+       "excludeMaximum": null,
+       "excludeMinimum": null,
+       "maximum": null,
+       "minimum": null,
+       "nominal": 0.001958207051099903,
+       "unit": null
+      },
+      "outerHeight": null,
+      "outerWidth": null,
+      "provenance": null,
+      "standard": "NEMA MW 1000 C",
+      "standardName": null,
+      "strand": {
+       "coating": {
+        "breakdownVoltage": 375.0,
+        "grade": 1,
+        "material": null,
+        "numberLayers": null,
+        "temperatureRating": null,
+        "thickness": null,
+        "thicknessLayers": null,
+        "type": "enamelled"
+       },
+       "conductingArea": null,
+       "conductingDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 6.400000000000002e-05,
+        "minimum": 5.8e-05,
+        "nominal": 6.1e-05,
+        "unit": null
+       },
+       "manufacturerInfo": {
+        "datasheetUrl": null,
+        "description": null,
+        "family": null,
+        "name": "Elektrisola",
+        "orderCode": null,
+        "orderableCodes": null,
+        "provenance": null,
+        "reference": null,
+        "series": null,
+        "spiceModel": null,
+        "status": null
+       },
+       "material": "copper",
+       "name": "Round 42.5 - Single Build",
+       "numberConductors": 1,
+       "outerDiameter": {
+        "excludeMaximum": null,
+        "excludeMinimum": null,
+        "maximum": 7.099999999999999e-05,
+        "minimum": 6.400000000000002e-05,
+        "nominal": 6.7e-05,
+        "unit": null
+       },
+       "provenance": null,
+       "standard": "NEMA MW 1000 C",
+       "standardName": "42.5 AWG",
+       "type": "round"
+      },
+      "twistPitch": null,
+      "type": "litz"
+     },
+     "woundWith": [
+      "Secondary 0 Half 1"
+     ]
+    }
+   ],
+   "groupsDescription": [
+    {
+     "coordinateSystem": "polar",
+     "coordinates": [
+      0.01075,
+      0.0
+     ],
+     "dimensions": [
+      0.01075,
+      360.0
+     ],
+     "name": "Default group",
+     "partialWindings": [
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Primary"
+      },
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Secondary 0 Half 1"
+      },
+      {
+       "connections": null,
+       "parallelsProportion": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "winding": "Secondary 0 Half 2"
+      }
+     ],
+     "pcb": null,
+     "sectionsOrientation": "contiguous",
+     "type": "wound",
+     "windingWindow": null
+    }
+   ]
+  },
+  "core": {
+   "functionalDescription": {
+    "gapping": [],
+    "material": {
+     "alternatives": [
+      "MP 125",
+      "TMSA 125",
+      "MP 147",
+      "SP 90",
+      "MS 147",
+      "MS 125",
+      "TMSA 90",
+      "SP 60",
+      "MS 160",
+      "MSL125"
+     ],
+     "application": [
+      "power",
+      "interferenceSuppression"
+     ],
+     "coerciveForce": [
+      {
+       "magneticField": 55.7,
+       "magneticFluxDensity": 0.0,
+       "temperature": 25.0
+      }
+     ],
+     "curieTemperature": 500.0,
+     "density": 5720.0,
+     "family": "SH",
+     "manufacturerInfo": {
+      "datasheetUrl": "https://s3.amazonaws.com/micrometals-production/filer_public/2f/ad/2fad2370-24fc-405b-8cb4-b29c248937d9/sh-125-datasheet.pdf",
+      "name": "Micrometals"
+     },
+     "material": "powder",
+     "materialComposition": "FeSiAl",
+     "name": "SH 125",
+     "permeability": {
+      "initial": {
+       "modifiers": {
+        "default": {
+         "frequencyFactor": {
+          "a": 0.008,
+          "b": 1.01e-11,
+          "c": 1.16971563074139,
+          "d": 0.0
+         },
+         "magneticFieldDcBiasFactor": {
+          "a": 0.01,
+          "b": 3.148636835512125e-08,
+          "c": 1.58660314460873,
+          "d": 0.0
+         },
+         "magneticFluxDensityFactor": {
+          "a": 1763.58737316733,
+          "b": 205676.72827093228,
+          "c": 1.38634534493031,
+          "d": 90.04128886741786,
+          "e": -1.913719749502949,
+          "f": 106.011105975733
+         },
+         "method": "micrometals",
+         "temperatureFactor": {
+          "a": -1.542522,
+          "b": -0.005545968,
+          "c": 0.1277557,
+          "d": 0.0001828176,
+          "e": -0.0025892
+         }
+        }
+       },
+       "value": 125.0
+      }
+     },
+     "provenance": [
+      {
+       "fields": [
+        "permeability.initial",
+        "saturation.magneticFluxDensity",
+        "density",
+        "volumetricLosses.default",
+        "permeability.initial.modifiers.default.magneticFieldDcBiasFactor",
+        "permeability.initial.modifiers.default.magneticFluxDensityFactor",
+        "permeability.initial.modifiers.default.frequencyFactor",
+        "permeability.initial.modifiers.default.temperatureFactor"
+       ],
+       "retrievedDate": "2026-11-02",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Micrometals datasheet sh-125-datasheet.pdf (Revision 20200519)",
+       "sourceUrl": "https://s3.amazonaws.com/micrometals-production/filer_public/2f/ad/2fad2370-24fc-405b-8cb4-b29c248937d9/sh-125-datasheet.pdf",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "Datasheet \"High Frequency Sendust 125\u00b5 Toroid\", header \"Revision 20200519 - Generated 2020-May-26\": mu(reference) 125; Bsat 9.0 kG; density 5.7 g/cm3; core loss vs Bpk and f fit (a=7.985E+09, b=1.378E+09, c=4.041E+06, d=7.891E-15); %perm vs DC bias fit (a=1.000E-02, b=3.265E-05, c=1.587E+00, d=0.000E+00); %perm vs peak AC flux density fit (a=1.764E+03, b=5.859E-01, c=1.386E+00, d=4.067E+09, e=-1.914E+00, f=1.060E+02); perm vs frequency fit (a=8.000E-03, b=1.010E-11, c=1.170E+00, d=0.000E+00); perm vs temperature fit (a=-1.543E+00, b=-5.546E-03, c=1.278E-01, d=1.828E-04, e=-2.589E-03). Fit coefficients compared in the sheet's own units (gauss, oersted, hertz, mW/cm3) to the printed significant figures. Bsat is printed with no temperature."
+      },
+      {
+       "fields": [
+        "materialComposition"
+       ],
+       "retrievedDate": "2026-11-02",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Micrometals material page \"SH\" on micrometals.com",
+       "sourceUrl": "https://www.micrometals.com/products/materials/sh/",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "Material description line: \"Iron, Silicon, Aluminum alloy powder material\"."
+      },
+      {
+       "derivation": "field at which the maker's percent-initial-permeability vs DC-bias fit falls to 10 % of initial permeability",
+       "fields": [
+        "saturation.magneticField"
+       ],
+       "source": "derived",
+       "verification": "valuesReadFromSource",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "Re-derived from the %perm vs DC bias fit printed in sh-125-datasheet.pdf (a=0.01, b=3.265e-05, c=1.587, d=0, H in Oe): H10 147.2 Oe = 11712 A/m vs stored 11712 A/m."
+      },
+      {
+       "retrievedDate": "2026-11-02",
+       "source": "manufacturerDatasheet",
+       "sourceName": "Micrometals datasheet sh-125-datasheet.pdf",
+       "sourceUrl": "https://s3.amazonaws.com/micrometals-production/filer_public/2f/ad/2fad2370-24fc-405b-8cb4-b29c248937d9/sh-125-datasheet.pdf",
+       "verification": "partNamed",
+       "verificationDate": "2026-11-02",
+       "verificationMethod": "NOT PUBLISHED: curieTemperature, resistivity, remanence, coerciveForce. searched the material datasheet (sh-125-datasheet.pdf), the micrometals.com material page https://www.micrometals.com/products/materials/sh/; none gives these for SH 125. The stored values have no Micrometals source."
+      }
+     ],
+     "recommendations": {
+      "maximumFrequency": 5000000.0,
+      "minimumFrequency": 0.0
+     },
+     "remanence": [
+      {
+       "magneticField": 0.0,
+       "magneticFluxDensity": 0.0088,
+       "temperature": 25.0
+      }
+     ],
+     "resistivity": [
+      {
+       "temperature": 25.0,
+       "value": 100.0
+      }
+     ],
+     "saturation": [
+      {
+       "magneticField": 11712.0,
+       "magneticFluxDensity": 0.9023,
+       "temperature": 100.0
+      }
+     ],
+     "type": "commercial",
+     "volumetricLosses": {
+      "default": [
+       {
+        "a": 7.985141947039401e-06,
+        "b": 0.000869455079502,
+        "c": 0.001015059001692,
+        "d": 0.0007891119773530001,
+        "method": "micrometals"
+       }
+      ]
+     }
+    },
+    "numberStacks": 1,
+    "shape": {
+     "aliases": [],
+     "dimensions": {
+      "A": {
+       "nominal": 0.03671
+      },
+      "B": {
+       "nominal": 0.0215
+      },
+      "C": {
+       "nominal": 0.022
+      }
+     },
+     "family": "t",
+     "magneticCircuit": "closed",
+     "name": "T 37/22/22",
+     "type": "standard"
+    },
+    "type": "toroidal"
+   },
+   "name": "SH 125 T 37/22/22",
+   "processedDescription": {
+    "columns": [
+     {
+      "area": 0.00016731,
+      "coordinates": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "depth": 0.022,
+      "height": 0.09143605418273093,
+      "shape": "rectangular",
+      "type": "central",
+      "width": 0.007605000000000001
+     }
+    ],
+    "depth": 0.022,
+    "effectiveParameters": {
+     "effectiveArea": 0.00016337583167474838,
+     "effectiveLength": 0.08721561568994272,
+     "effectiveVolume": 1.4248923748369628e-05,
+     "minimumArea": 0.00016731
+    },
+    "height": 0.03671,
+    "width": 0.03671,
+    "windingWindows": [
+     {
+      "angle": 360.0,
+      "area": 0.0003630503010304704,
+      "coordinates": [
+       0.007605000000000001,
+       0.0
+      ],
+      "radialHeight": 0.01075
+     }
+    ]
+   }
+  },
+  "distributorsInfo": null,
+  "manufacturerInfo": {
+   "datasheetInfo": null,
+   "datasheetUrl": null,
+   "description": null,
+   "family": null,
+   "name": "",
+   "orderCode": null,
+   "orderableCodes": null,
+   "provenance": null,
+   "reference": "SH 125 T 37/22/22, Turns: 28, Order: 012, Non-Interleaved, Margin Taped 02",
+   "series": null,
+   "spiceModel": null,
+   "status": null
+  },
+  "rotation": null
+ },
+ "proportions": [
+  0.5,
+  0.25,
+  0.25
+ ],
+ "pattern": [
+  0,
+  1,
+  2
+ ],
+ "repetitions": 1
+}

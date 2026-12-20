@@ -7,6 +7,7 @@
 #include "Defaults.h"
 #include "Definitions.h"
 #include "CorePiece.h"
+#include "constructive_models/InsulationMaterial.h"
 
 #include <vector>
 
@@ -47,6 +48,23 @@ struct CoreLeadExitGeometry {
     Kind kind;
     std::optional<RingNotch> ringNotch;   // set for RING_NOTCH only
     std::optional<LeadFrame> leadFrame;   // set for LEAD_FRAME only
+};
+
+// ABT #2904: the slot in a pot core's wall (family P) through which the terminal leads leave the winding window. Its
+// two walls are parallel, `width` apart (dimension G), and it crosses the core's wall from `wallInnerRadius` (E / 2) to
+// `wallOuterRadius` (A / 2), measured from the column axis. Metres.
+// An RS set (Alf, 2026-12-09: "make sure that the RS has the exit window smaller", no pot core's slot for its round half):
+// the slab half is open where its flats cut the window, the round half is a closed pot. The opening is then `width`
+// across at the flat (the chord of the window's circle E there, or the slab's stated opening G where that is narrower),
+// lies C / 2 from the column axis (both radii: the wall has no thickness along the leads there), and is open only
+// between the heights `openFrom` and `openTo` on the turn axis, in the winding window's frame: the slab half's part of
+// the window. Both empty for a slot that is open over the whole window height (a pot core).
+struct CoreLeadSlot {
+    double width;
+    double wallInnerRadius;
+    double wallOuterRadius;
+    std::optional<double> openFrom = std::nullopt;
+    std::optional<double> openTo = std::nullopt;
 };
 
 // Fill factor of a tape-wound core with the source it was taken from (see Core::get_tape_wound_fill_factor).
@@ -179,6 +197,13 @@ class Core : public MAS::MagneticCore {
     // seated on a base plate (letter M); LEAD_FRAME for a molded body. THROWS for a drumRing with
     // no M: the catalogue ring-around-both-flanges construction has no lead exit.
     std::optional<CoreLeadExitGeometry> get_lead_exit_geometry();
+    // ABT #2904: the slot in the wall of a POT core (family P) that the terminal leads leave the winding window through
+    // (CoreLeadSlot); the slot is open over the whole window height. nullopt for every other family (an open window, a
+    // closed core with its own lead exit) and for a P shape that states no slot through its wall (no G, or a subtype
+    // other than 1 and 2: subtype 3's G is the width of the holes in its back plate).
+    // For an RS set (a slab on a closed pot round): the slab half's opening, open over that half's part of the window
+    // only (CoreLeadSlot::openFrom / openTo); it needs the processed winding window.
+    std::optional<CoreLeadSlot> get_lead_slot();
     // Why this core has NO lead exit although its winding is enclosed -- the message
     // get_lead_exit_geometry throws (a drumRing with no base plate M). nullopt otherwise.
     std::optional<std::string> get_lead_exit_refusal();
@@ -214,9 +239,10 @@ class Core : public MAS::MagneticCore {
     // Fit/envelope checks (does the coated ring fit a base?) pass MAXIMUM; the dielectric
     // and winding-geometry paths use the NOMINAL default.
     double get_coating_thickness(DimensionalValues preferredValue = DimensionalValues::NOMINAL) const;
-    // Relative permittivity of the coating dielectric, from its insulation material.
-    // Explicit CoreCoating.material wins; otherwise the datasheet default material for
-    // the coating type. Throws if the core has no coating or the type has no material.
+    // The insulation material of the coating. Explicit CoreCoating.material wins; otherwise the datasheet
+    // default material for the coating type. Throws if the core has no coating or the type has no material.
+    InsulationMaterial get_coating_material() const;
+    // Relative permittivity of the coating dielectric: get_coating_material's. Throws when it states none.
     double get_coating_relative_permittivity() const;
     // Whether this core is pressed from ferrite rather than powder/tape. Decides which
     // vendor's coating specification applies; false when no material can be resolved.

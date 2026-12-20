@@ -1627,10 +1627,39 @@ bool Core::process_gap() {
             return true;
         }
 
+        // Every gap given. Two gaps given at different x/z that land in the same column (the web sends an EP/UR's
+        // residuals E-style, at +x and -x, while MKF models one lateral column), or two gaps that overlap once
+        // kept, are not a placement of this core's columns: the gapping is laid out again by the distributor, as
+        // before ABT #2759. Gaps given at one position (a distributed gap's pieces in its column) stay.
+        std::vector<int> givenColumnIndexes;
+        for (auto& givenGap : gapping) {
+            givenColumnIndexes.push_back(find_closest_column_index_by_coordinates(columns, *givenGap.get_coordinates()));
+        }
+        for (size_t a = 0; a < gapping.size(); ++a) {
+            for (size_t b = a + 1; b < gapping.size(); ++b) {
+                if (givenColumnIndexes[a] != givenColumnIndexes[b]) {
+                    continue;
+                }
+                // By value: get_coordinates() returns a copy, and a reference into it would dangle (ABT #1098).
+                const std::vector<double> first = gapping[a].get_coordinates().value();
+                const std::vector<double> second = gapping[b].get_coordinates().value();
+                // Same position: x/z (y is the height in the column) within 1 % of the column's width, the tolerance
+                // find_exact_column_index_by_coordinates allows a gap against its column.
+                double planeDistance = fabs(first[0] - second[0]);
+                if (first.size() > 2 && second.size() > 2) {
+                    planeDistance += fabs(first[2] - second[2]);
+                }
+                const bool givenAtDifferentPositions = planeDistance > 0.01 * columns[givenColumnIndexes[a]].get_width();
+                const bool overlap = roundFloat(fabs(first[1] - second[1]) - (gapping[a].get_length() + gapping[b].get_length()) / 2) < 0;
+                if (givenAtDifferentPositions || overlap) {
+                    return distribute_and_process_gap();
+                }
+            }
+        }
+
         for (size_t i = 0; i < gapping.size(); ++i) {
             CoreGap gap;
-            auto columnIndex = find_closest_column_index_by_coordinates(columns, *gapping[i].get_coordinates());
-            if (!processGivenGap(gapping[i], columnIndex, gap)) {
+            if (!processGivenGap(gapping[i], givenColumnIndexes[i], gap)) {
                 return false;
             }
             newGapping.push_back(gap);
@@ -1685,6 +1714,62 @@ std::optional<CoreLeadExitGeometry> Core::get_lead_exit_geometry() {
     geometry.leadFrame = CoreLeadExitGeometry::LeadFrame{dimensions["A"], dimensions["C"], dimensions["E"], windowFloor,
                                                           (dimensions["B"] - dimensions["D"]) / 2};
     return geometry;
+}
+
+std::optional<CoreLeadSlot> Core::get_lead_slot() {
+    if (get_shape_family() == CoreShapeFamily::RS) {
+        // The slab is the half MKF places on top (create_geometrical_description; Temperature.cpp books the flat-cut
+        // plate on the top yoke), the closed pot round the one below: the leads' opening is the upper half of the window.
+        auto dimensions = flatten_dimensions(resolve_shape().get_dimensions().value());
+        for (const char* needed : {"C", "E"}) {
+            if (dimensions.find(needed) == dimensions.end() || !(dimensions[needed] > 0)) {
+                throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                    std::string("An RS core does not state its dimension ") + needed + ", so where its slab half opens the winding window is unknown.");
+            }
+        }
+        const double flat = dimensions["C"] / 2;
+        const double window = dimensions["E"] / 2;
+        if (!(flat < window)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                "An RS core's flats (C) do not cut into its winding window (E), so its slab half has no opening for the terminal leads.");
+        }
+        // Across the opening at the flat: the chord of the window's circle there.
+        double width = 2 * std::sqrt(window * window - flat * flat);
+        if (const auto stated = dimensions.find("G"); stated != dimensions.end() && stated->second > 0) {
+            width = std::min(width, stated->second);   // two statements of one opening: the leads must pass both
+        }
+        auto windows = get_winding_windows();
+        if (windows.empty() || !windows[0].get_height() || !windows[0].get_coordinates()) {
+            throw CoreNotProcessedException("the lead opening of an RS core needs its processed winding window");
+        }
+        const double centre = windows[0].get_coordinates().value()[1];
+        return CoreLeadSlot{width, flat, flat, centre, centre + windows[0].get_height().value() / 2};
+    }
+    if (get_shape_family() != CoreShapeFamily::P) {
+        return std::nullopt;
+    }
+    // Only a pot core of subtype 1 or 2 has a slot G wide through its wall. Subtype 3 states G for the holes through
+    // its back plate (P 150/30) and subtype 4 for an opening that is not a wall slot either (P 70/14.5): their wall is
+    // whole, so they state no slot for the lanes to be planned into.
+    const auto shape = resolve_shape();
+    if (!shape.get_family_subtype() || (shape.get_family_subtype().value() != "1" && shape.get_family_subtype().value() != "2")) {
+        return std::nullopt;
+    }
+    auto dimensions = flatten_dimensions(shape.get_dimensions().value());
+    const auto slot = dimensions.find("G");
+    if (slot == dimensions.end() || !(slot->second > 0)) {
+        return std::nullopt;
+    }
+    for (const char* needed : {"A", "E"}) {
+        if (dimensions.find(needed) == dimensions.end() || !(dimensions[needed] > 0)) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                std::string("A pot core states its wall slot (G) but not its dimension ") + needed + ", so where the slot crosses the wall is unknown.");
+        }
+    }
+    if (!(dimensions["A"] > dimensions["E"])) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "A pot core's wall has its outer diameter A at or below its inner diameter E.");
+    }
+    return CoreLeadSlot{slot->second, dimensions["E"] / 2, dimensions["A"] / 2};
 }
 
 void Core::process_gap_or_throw() {
@@ -2196,15 +2281,15 @@ double Core::get_coating_thickness(DimensionalValues preferredValue) const {
         "Core coating type '" + name + "' has no known default thickness; provide an explicit coating thickness");
 }
 
-double Core::get_coating_relative_permittivity() const {
+InsulationMaterial Core::get_coating_material() const {
     if (!get_functional_description().get_coating()) {
         // Mirror get_coating_thickness(): a core that declares no coating is bare, so it has
         // no coating dielectric to ask about (its thickness is 0 and callers stop there).
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-            "Core has no coating; cannot resolve coating relative permittivity");
+            "Core has no coating; cannot resolve its material");
     }
     auto coating = get_functional_description().get_coating().value();
-    throw_if_magnetic_shell_coating(coating, "an insulating coating permittivity");
+    throw_if_magnetic_shell_coating(coating, "an insulating coating material");
     auto defaults = Defaults();
 
     // The coating type as a lowercase name, used to pick the default insulation
@@ -2215,18 +2300,13 @@ double Core::get_coating_relative_permittivity() const {
         // An explicit material overrides the per-type default.
         if (coreCoating.get_material()) {
             auto materialUnion = coreCoating.get_material().value();
-            InsulationMaterial material = std::holds_alternative<MAS::InsulationMaterial>(materialUnion)
+            return std::holds_alternative<MAS::InsulationMaterial>(materialUnion)
                 ? InsulationMaterial(std::get<MAS::InsulationMaterial>(materialUnion))
                 : find_insulation_material_by_name(std::get<std::string>(materialUnion));
-            if (!material.get_relative_permittivity()) {
-                throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-                    "Core coating material has no relative permittivity");
-            }
-            return material.get_relative_permittivity().value();
         }
         if (!coreCoating.get_type()) {
             throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-                "Core coating has neither material nor type; cannot resolve relative permittivity");
+                "Core coating has neither material nor type; cannot resolve its material");
         }
         switch (coreCoating.get_type().value()) {
             case CoatingType::EPOXY:    typeName = "epoxy"; break;
@@ -2239,7 +2319,7 @@ double Core::get_coating_relative_permittivity() const {
         typeName = std::get<std::string>(coating);
     }
 
-    // Map the coating type to the insulation material that carries its permittivity.
+    // Map the coating type to its default insulation material.
     std::string materialName;
     if (typeName == "epoxy") {
         materialName = defaults.defaultEpoxyCoreCoatingMaterial;
@@ -2254,10 +2334,14 @@ double Core::get_coating_relative_permittivity() const {
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
             "Core coating type '" + typeName + "' has no default insulation material; provide an explicit coating material");
     }
-    auto material = find_insulation_material_by_name(materialName);
+    return find_insulation_material_by_name(materialName);
+}
+
+double Core::get_coating_relative_permittivity() const {
+    const auto material = get_coating_material();
     if (!material.get_relative_permittivity()) {
         throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-            "Coating insulation material '" + materialName + "' has no relative permittivity in the database");
+            "Core coating material '" + material.get_name() + "' has no relative permittivity");
     }
     return material.get_relative_permittivity().value();
 }

@@ -1,4 +1,6 @@
+#include <numeric>
 #include "support/CoilMesher.h"
+#include "processors/CurrentSignConvention.h"
 #include "physical_models/AxisymmetricWindow.h"
 #include "support/MasAccess.h"
 #include "physical_models/Reluctance.h"
@@ -40,9 +42,10 @@ std::shared_ptr<CoilMesherModel> CoilMesherModel::factory(CoilMesherModels model
 }
 
 
-std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold) {
-    auto commonHarmonicIndexes = get_main_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
-    if (commonHarmonicIndexes.empty()) {
+std::vector<double> CoilMesher::get_common_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double windingLossesHarmonicTolerance) {
+    // The one selection of every winding-loss step (ABT #3279).
+    auto commonHarmonicFrequencies = get_winding_loss_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    if (commonHarmonicFrequencies.empty()) {
         // An empty selection means every winding's current has zero AC content
         // (a DC-only excitation, e.g. a choke bias point). That is a valid
         // operating point whose AC inducing field — and thus proximity losses —
@@ -52,27 +55,17 @@ std::vector<size_t> CoilMesher::get_common_harmonic_indexes(OperatingPoint opera
         // Only degrade this way when a fundamental with a real frequency exists;
         // otherwise the excitation is genuinely malformed and the mesher throws.
         for (auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            auto current = excitation.get_current();
-            if (!current || !current->get_harmonics()) {
+            const auto& current = mas_access::current_ref(excitation);
+            if (!current || !mas_access::harmonics_ref(*current)) {
                 continue;
             }
-            auto frequencies = current->get_harmonics().value().get_frequencies();
+            const auto& frequencies = mas_access::harmonics_ref(*current)->get_frequencies();
             if (frequencies.size() > 1 && frequencies[1] > 0) {
-                return {1};
+                return {frequencies[1]};
             }
         }
-        return commonHarmonicIndexes;
     }
-    if (!operatingPoint.get_excitations_per_winding()[0].get_current() ||
-        !operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics()) {
-        throw InvalidInputException(ErrorCode::MISSING_DATA, "Primary excitation current is missing harmonics in Coil Mesher");
-    }
-    if (commonHarmonicIndexes.size() > operatingPoint.get_excitations_per_winding()[0].get_current()->get_harmonics().value().get_amplitudes().size() * _quickModeForManyHarmonicsThreshold) {
-        return get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold * 3);
-    }
-    else {
-        return commonHarmonicIndexes;
-    }
+    return commonHarmonicFrequencies;
 }
 
 bool is_point_inside_turn(const Turn& turn, double pointX, double pointY, double factor = 1.0) {
@@ -172,7 +165,51 @@ bool is_passed_from_all_turns(const std::vector<Turn>& turns, double pointX, dou
     return noTurnsBelow ^ noTurnsAbove;
 }
 
-std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns, bool includeInsideTurns, bool meshAllWindows) {
+std::vector<double> CoilMesher::uniform_cell_edges(double start, double end, size_t numberCells) {
+    if (numberCells == 0) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs at least one point per axis");
+    }
+    if (!std::isfinite(start) || !std::isfinite(end) || !(end > start)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs a region of positive size, got " + std::to_string(start) + " m to " + std::to_string(end) + " m");
+    }
+    std::vector<double> edges(numberCells + 1);
+    for (size_t index = 0; index < numberCells; ++index) {
+        edges[index] = start + (end - start) * static_cast<double>(index) / static_cast<double>(numberCells);
+    }
+    edges[numberCells] = end;
+    return edges;
+}
+
+namespace {
+// The cells must be ascending and tile [start, end]: the energy integral is over the whole region.
+void check_cell_edges(const std::vector<double>& edges, double start, double end) {
+    if (edges.size() < 2) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "A field grid needs at least one cell per axis");
+    }
+    double tolerance = 1e-9 * (end - start);
+    if (!(std::abs(edges.front() - start) <= tolerance) || !(std::abs(edges.back() - end) <= tolerance)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "The cells of a field grid do not span its region");
+    }
+    for (size_t index = 0; index + 1 < edges.size(); ++index) {
+        if (!(edges[index + 1] > edges[index])) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "The cell edges of a field grid are not ascending");
+        }
+    }
+}
+
+std::pair<std::vector<double>, std::vector<double>> cell_centres_and_sizes(const std::vector<double>& edges) {
+    std::vector<double> centres;
+    std::vector<double> sizes;
+    for (size_t index = 0; index + 1 < edges.size(); ++index) {
+        centres.push_back((edges[index] + edges[index + 1]) / 2);
+        sizes.push_back(edges[index + 1] - edges[index]);
+    }
+    return {centres, sizes};
+}
+}  // namespace
+
+std::pair<Field, std::vector<double>> CoilMesher::generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns, bool includeInsideTurns, bool meshAllWindows,
+                                                                             const std::optional<GridCellEdges>& cellEdges) {
     auto bobbin = magnetic.get_mutable_coil().resolve_bobbin();
 
     std::vector<FieldPoint> points;
@@ -182,11 +219,16 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
     std::vector<std::pair<std::vector<double>, std::vector<double>>> regionGrids;
     double coreWidth = magnetic.get_mutable_core().get_width();
     double coreHeight = magnetic.get_mutable_core().get_height();
-    double dA;
+    double dA = 0;
+    std::vector<double> cellSizesX;  // with cellEdges only: the cells are not equal
+    std::vector<double> cellSizesY;
 
     auto bobbinWindingWindows = bobbin.get_processed_description().value().get_winding_windows();
     if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR &&
         meshAllWindows && bobbinWindingWindows.size() > 1) {
+        if (cellEdges) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Cell edges describe one winding window, not a mesh of all of them");
+        }
         // Multi-column cores: mesh every DISTINCT winding-window region. Windows
         // sharing one region (the same region wound from two different columns)
         // are meshed once; the regions of today's multi-window cores are congruent
@@ -237,18 +279,29 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
         double coreColumnWidth = magnetic.get_mutable_core().get_columns()[0].get_width();
         double coreColumnHeight = magnetic.get_mutable_core().get_columns()[0].get_height();
 
-        double totalWidthInGrid = bobbinWidthStart + bobbinWidth - coreColumnWidth / 2;
-        double pixelXDimension = totalWidthInGrid / numberPointsX;
-        double pixelYDimension = coreColumnHeight / numberPointsY;
+        if (cellEdges) {
+            check_cell_edges(cellEdges->x, coreColumnWidth / 2, bobbinWidthStart + bobbinWidth);
+            check_cell_edges(cellEdges->y, -coreColumnHeight / 2, coreColumnHeight / 2);
+            std::vector<double> centresX;
+            std::vector<double> centresY;
+            std::tie(centresX, cellSizesX) = cell_centres_and_sizes(cellEdges->x);
+            std::tie(centresY, cellSizesY) = cell_centres_and_sizes(cellEdges->y);
+            regionGrids.push_back({centresX, centresY});
+        }
+        else {
+            double totalWidthInGrid = bobbinWidthStart + bobbinWidth - coreColumnWidth / 2;
+            double pixelXDimension = totalWidthInGrid / numberPointsX;
+            double pixelYDimension = coreColumnHeight / numberPointsY;
 
-        regionGrids.push_back({linspace(coreColumnWidth / 2 + pixelXDimension / 2, bobbinWidthStart + bobbinWidth - pixelXDimension / 2, numberPointsX),
-                               linspace(-coreColumnHeight / 2 + pixelYDimension / 2, coreColumnHeight / 2 - pixelYDimension / 2, numberPointsY)});
-
-        double dx = totalWidthInGrid / numberPointsX;
-        double dy = coreColumnHeight / numberPointsY;
-        dA = dx * dy;
+            regionGrids.push_back({linspace(coreColumnWidth / 2 + pixelXDimension / 2, bobbinWidthStart + bobbinWidth - pixelXDimension / 2, numberPointsX),
+                                   linspace(-coreColumnHeight / 2 + pixelYDimension / 2, coreColumnHeight / 2 - pixelYDimension / 2, numberPointsY)});
+            dA = pixelXDimension * pixelYDimension;
+        }
     }
     else {
+        if (cellEdges) {
+            throw InvalidInputException(ErrorCode::INVALID_INPUT, "Cell edges describe a rectangular winding window, this one is round");
+        }
         // For toroidal cores with round winding windows, use standard Cartesian grid
         // This provides consistent behavior across all core types
         regionGrids.push_back({linspace(-coreWidth / 2 * extraDimension, coreWidth / 2 * extraDimension, numberPointsX),
@@ -257,6 +310,7 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
         double dy = coreHeight * extraDimension / numberPointsY;
         dA = dx * dy;
     }
+    std::vector<double> cellAreas;
     auto isPlanar = magnetic.get_wires()[0].get_type() == WireType::PLANAR;
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
@@ -294,6 +348,7 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
                 FieldPoint fieldPoint;
                 fieldPoint.set_point(std::vector<double>{bobbinPointsX[i], bobbinPointsY[j]});
                 points.push_back(fieldPoint);
+                cellAreas.push_back(cellEdges ? cellSizesX[i] * cellSizesY[j] : dA);
             }
         }
     }
@@ -301,14 +356,11 @@ std::pair<Field, double> CoilMesher::generate_mesh_induced_grid(Magnetic magneti
     inducedField.set_data(points);
     inducedField.set_frequency(frequency);
 
-    return {inducedField, dA};
+    return {inducedField, cellAreas};
 }
 
 
-std::pair<Field, double> CoilMesher::generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY) {
-    if (numberPointsX == 0 || numberPointsY == 0) {
-        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core winding window grid needs at least one point per axis");
-    }
+std::pair<Field, std::vector<double>> CoilMesher::generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, const GridCellEdges& cellEdges) {
     auto core = magnetic.get_core();
     if (!core.get_processed_description()) {
         throw CoreNotProcessedException("needed to grid the winding window");
@@ -328,23 +380,27 @@ std::pair<Field, double> CoilMesher::generate_mesh_core_winding_window_grid(Magn
     double windowLeftEdgeX = core.get_columns()[0].get_width() / 2;
     double windowWidth = windingWindows[0].get_width().value();
     double windowHeight = windingWindows[0].get_height().value();
-    double pixelXDimension = windowWidth / static_cast<double>(numberPointsX);
-    double pixelYDimension = windowHeight / static_cast<double>(numberPointsY);
+    check_cell_edges(cellEdges.x, windowLeftEdgeX, windowLeftEdgeX + windowWidth);
+    check_cell_edges(cellEdges.y, -windowHeight / 2, windowHeight / 2);
+    auto [centresX, cellSizesX] = cell_centres_and_sizes(cellEdges.x);
+    auto [centresY, cellSizesY] = cell_centres_and_sizes(cellEdges.y);
 
     std::vector<FieldPoint> points;
-    points.reserve(numberPointsX * numberPointsY);
-    for (size_t j = 0; j < numberPointsY; ++j) {
-        double y = -windowHeight / 2 + (static_cast<double>(j) + 0.5) * pixelYDimension;
-        for (size_t i = 0; i < numberPointsX; ++i) {
+    std::vector<double> cellAreas;
+    points.reserve(centresX.size() * centresY.size());
+    cellAreas.reserve(centresX.size() * centresY.size());
+    for (size_t j = 0; j < centresY.size(); ++j) {
+        for (size_t i = 0; i < centresX.size(); ++i) {
             FieldPoint fieldPoint;
-            fieldPoint.set_point(std::vector<double>{windowLeftEdgeX + (static_cast<double>(i) + 0.5) * pixelXDimension, y});
+            fieldPoint.set_point(std::vector<double>{centresX[i], centresY[j]});
             points.push_back(fieldPoint);
+            cellAreas.push_back(cellSizesX[i] * cellSizesY[j]);
         }
     }
     Field inducedField;
     inducedField.set_data(points);
     inducedField.set_frequency(frequency);
-    return {inducedField, pixelXDimension * pixelYDimension};
+    return {inducedField, cellAreas};
 }
 
 size_t CoilMesher::get_reference_winding_index(Coil coil) {
@@ -371,6 +427,10 @@ std::vector<int8_t> CoilMesher::calculate_current_direction_per_winding(Coil coi
     return currentDirectionPerWinding;
 }
 
+std::vector<int8_t> CoilMesher::calculate_current_direction_per_winding(const Magnetic& magnetic, const OperatingPoint& operatingPoint) {
+    return CurrentSignConvention::resolve_current_directions(operatingPoint, magnetic);
+}
+
 std::complex<double> CoilMesher::calculate_harmonic_phasor(const Waveform& waveform, double excitationFrequency, double harmonicFrequency) {
     // The same Fourier coefficients the MAS amplitudes come from (ABT #1880), never a second,
     // resampled DFT: that one added its own resampling error and, at noise-level harmonics,
@@ -378,7 +438,7 @@ std::complex<double> CoilMesher::calculate_harmonic_phasor(const Waveform& wavef
     return WaveformProcessor::calculate_harmonic_phasor(waveform, excitationFrequency, harmonicFrequency, settings.get_inputs_number_points_sampled_waveforms());
 }
 
-std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<size_t>& harmonicIndexes, std::vector<std::optional<double>>* gaugePhasePerHarmonic, std::vector<std::vector<double>>* currentAmplitudePerHarmonic) {
+std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<double>& harmonicFrequencies, std::vector<std::optional<double>>* gaugePhasePerHarmonic, std::vector<std::vector<double>>* currentAmplitudePerHarmonic) {
     size_t numberWindings = coil.get_functional_description().size();
     const auto& excitations = operatingPoint.get_excitations_per_winding();
     if (excitations.size() < numberWindings) {
@@ -392,7 +452,7 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
     std::vector<double> largestHarmonicAmplitudePerWinding(numberWindings, 0.0);
 
     std::vector<std::vector<double>> phasePerHarmonicPerWinding;
-    for (auto harmonicIndex : harmonicIndexes) {
+    for (double frequency : harmonicFrequencies) {
         std::vector<double> phasePerWinding(numberWindings, 0.0);
         std::vector<double> amplitudePerWinding(numberWindings, 0.0);
         std::vector<bool> excitedPerWinding(numberWindings, false);
@@ -403,9 +463,12 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
                 throw InvalidInputException(ErrorCode::MISSING_DATA, "Current for winding " + std::to_string(windingIndex) + " is missing harmonics in Coil Mesher");
             }
             const auto& harmonics = mas_access::harmonics_ref(*current).value();
-            if (harmonicIndex >= harmonics.get_amplitudes().size() || harmonics.get_amplitudes()[harmonicIndex] == 0) {
+            // By frequency (ABT #3279): a winding that does not list this harmonic carries none of it.
+            auto foundIndex = find_harmonic_index(harmonics, frequency);
+            if (!foundIndex || harmonics.get_amplitudes().at(foundIndex.value()) == 0) {
                 continue;  // no current at this harmonic: its phase is irrelevant
             }
+            size_t harmonicIndex = foundIndex.value();
             double amplitude = harmonics.get_amplitudes()[harmonicIndex];
             double harmonicFrequency = harmonics.get_frequencies()[harmonicIndex];
             if (!mas_access::waveform_ref(*current)) {
@@ -474,11 +537,27 @@ std::vector<std::vector<double>> CoilMesher::calculate_current_phase_per_winding
     return phasePerHarmonicPerWinding;
 }
 
-std::vector<Field> CoilMesher::generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel) {
-    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicAmplitudeThreshold, customCurrentDirectionPerWinding, coilMesherModel).fieldPerHarmonic;
+std::vector<Field> CoilMesher::generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel) {
+    return generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, windingLossesHarmonicTolerance, customCurrentDirectionPerWinding, coilMesherModel).fields_per_harmonic();
 }
 
-InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, bool unitCurrentForSilentParallels) {
+std::vector<Field> InducingCoilMesh::fields_per_harmonic() const {
+    std::vector<Field> fieldPerHarmonic;
+    fieldPerHarmonic.reserve(valuePerHarmonic.size());
+    for (size_t harmonicIndex = 0; harmonicIndex < valuePerHarmonic.size(); ++harmonicIndex) {
+        auto& field = fieldPerHarmonic.emplace_back();
+        field.set_frequency(frequencyPerHarmonic[harmonicIndex]);
+        auto& data = field.get_mutable_data();
+        data.reserve(points.size());
+        for (size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex) {
+            data.push_back(points[pointIndex]);
+            data.back().set_value(valuePerHarmonic[harmonicIndex][pointIndex]);
+        }
+    }
+    return fieldPerHarmonic;
+}
+
+InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, bool unitCurrentForSilentParallels) {
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
@@ -489,7 +568,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
 
     std::vector<int8_t> currentDirectionPerWinding;
     if (!customCurrentDirectionPerWinding) {
-        currentDirectionPerWinding = calculate_current_direction_per_winding(coil);
+        currentDirectionPerWinding = calculate_current_direction_per_winding(magnetic, operatingPoint);
     }
     else {
         currentDirectionPerWinding = customCurrentDirectionPerWinding.value();
@@ -542,20 +621,22 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
         breakdownModelPerWinding.push_back(model);
     }
 
-    auto commonHarmonicIndexes = get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    // By frequency (ABT #3279): each common harmonic is one frequency, every winding's current there read from its own
+    // list at that frequency (none where it does not list it). Keyed by position in the ascending frequencies.
+    const auto commonHarmonicFrequencies = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    std::vector<size_t> commonHarmonicIndexes(commonHarmonicFrequencies.size());
+    std::iota(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), 0);
 
     std::map<size_t, Field> tempFieldPerHarmonic;
     std::map<size_t, std::vector<double>> amplitudePerWindingPerHarmonic;
+    // The mesh's points once, and per harmonic their values (see InducingCoilMesh).
+    std::vector<FieldPoint> meshPoints;
+    std::map<size_t, std::vector<double>> valuePerHarmonicIndex;
     for (auto harmonicIndex : commonHarmonicIndexes) {
+        valuePerHarmonicIndex[harmonicIndex];
         amplitudePerWindingPerHarmonic[harmonicIndex].assign(coil.get_functional_description().size(), 0.0);
         Field field;
-        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            const auto& frequencies = mas_access::harmonics_ref(*(mas_access::current_ref(excitation))).value().get_frequencies();
-            if (harmonicIndex < frequencies.size()) {
-                field.set_frequency(frequencies[harmonicIndex]);
-                break;
-            }
-        }
+        field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
         if (field.get_frequency() == 0) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, "0 frequency found in Coil Mesher");
         }
@@ -568,7 +649,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
     // (ABT #1880: a harmonic zero both in the list and in the waveform contributes nothing, whatever its phase).
     std::vector<std::optional<double>> gaugePhasePerCommonHarmonic;
     std::vector<std::vector<double>> currentAmplitudePerCommonHarmonic;
-    auto phasePerCommonHarmonic = calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicIndexes, &gaugePhasePerCommonHarmonic, &currentAmplitudePerCommonHarmonic);
+    auto phasePerCommonHarmonic = calculate_current_phase_per_winding(coil, operatingPoint, commonHarmonicFrequencies, &gaugePhasePerCommonHarmonic, &currentAmplitudePerCommonHarmonic);
 
     // Hoisted: the MAS getter copies the whole Core (cached material datasets included);
     // fetching it per turn dominated this loop's cost.
@@ -593,11 +674,12 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
         }
 
         auto fieldPoints = breakdownModelPerWinding[windingIndex]->generate_mesh_inducing_turn(turn, wire, turnIndex, turn.get_length(), meshCore);
-        // MAS classes declare a destructor, so they have no move constructor: every reallocation of a harmonic's
-        // point list copies each point. Room for every turn meshed like the first one is made once.
+        // MAS classes declare a destructor, so they have no move constructor: every reallocation of the point list
+        // copies each point. Room for every turn meshed like the first one is made once.
         if (turnIndex == 0) {
-            for (auto& [harmonicIndex, field] : tempFieldPerHarmonic) {
-                field.get_mutable_data().reserve(turns.size() * fieldPoints.size());
+            meshPoints.reserve(turns.size() * fieldPoints.size());
+            for (auto& [harmonicIndex, values] : valuePerHarmonicIndex) {
+                values.reserve(turns.size() * fieldPoints.size());
             }
         }
 
@@ -613,62 +695,57 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
                 throw NaNResultException("NaN found in harmonicCurrentPeakInTurn value");
             }
             harmonicCurrentPeakInTurn *= currentDirectionPerWinding[windingIndex];
-            auto& harmonicData = tempFieldPerHarmonic[harmonicIndex].get_mutable_data();
+            auto& values = valuePerHarmonicIndex[harmonicIndex];
             for (auto& fieldPoint : fieldPoints) {
-                FieldPoint fieldPointThisHarmonic(fieldPoint);
-                fieldPointThisHarmonic.set_value(fieldPoint.get_value() * harmonicCurrentPeakInTurn);
-                harmonicData.push_back(std::move(fieldPointThisHarmonic));
+                values.push_back(fieldPoint.get_value() * harmonicCurrentPeakInTurn);
             }
         }
+        meshPoints.insert(meshPoints.end(), fieldPoints.begin(), fieldPoints.end());
     }
-    std::vector<Field> fieldPerHarmonic;
-    std::vector<std::vector<double>> phasePerHarmonicPerWinding;
-    std::vector<std::optional<double>> gaugePhasePerHarmonic;
-    std::vector<std::vector<double>> amplitudePerHarmonicPerWinding;
-    std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
-    // In ascending harmonic order. A Field has no move constructor (see above): its points are handed over by swapping
-    // the point lists, into a list with room for every harmonic.
-    fieldPerHarmonic.reserve(tempFieldPerHarmonic.size());
+    InducingCoilMesh mesh;
+    // In ascending harmonic order; a harmonic whose mesh holds no point is left out.
+    mesh.frequencyPerHarmonic.reserve(tempFieldPerHarmonic.size());
+    mesh.valuePerHarmonic.reserve(tempFieldPerHarmonic.size());
     for (auto& [harmonicIndex, meshedField] : tempFieldPerHarmonic) {
-        if (meshedField.get_data().size() > 0) {
-            fieldPerHarmonic.emplace_back();
-            fieldPerHarmonic.back().set_frequency(meshedField.get_frequency());
-            fieldPerHarmonic.back().get_mutable_data().swap(meshedField.get_mutable_data());
+        auto& values = valuePerHarmonicIndex.at(harmonicIndex);
+        if (values.size() > 0) {
+            mesh.frequencyPerHarmonic.push_back(meshedField.get_frequency());
+            mesh.valuePerHarmonic.push_back(std::move(values));
             auto commonPosition = std::find(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), harmonicIndex);
             if (commonPosition == commonHarmonicIndexes.end()) {
                 throw CalculationException(ErrorCode::CALCULATION_ERROR, "generate_mesh_inducing_coil: meshed harmonic " + std::to_string(harmonicIndex) +
                                            " is not one of the common harmonics");
             }
-            phasePerHarmonicPerWinding.push_back(phasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
-            gaugePhasePerHarmonic.push_back(gaugePhasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
-            amplitudePerHarmonicPerWinding.push_back(amplitudePerWindingPerHarmonic.at(harmonicIndex));
-            currentAmplitudePerHarmonicPerWinding.push_back(currentAmplitudePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.currentPhasePerHarmonicPerWinding.push_back(phasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.gaugePhasePerHarmonic.push_back(gaugePhasePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
+            mesh.amplitudePerHarmonicPerWinding.push_back(amplitudePerWindingPerHarmonic.at(harmonicIndex));
+            mesh.currentAmplitudePerHarmonicPerWinding.push_back(currentAmplitudePerCommonHarmonic[static_cast<size_t>(commonPosition - commonHarmonicIndexes.begin())]);
         }
     }
 
-    // Guard the harmonic[0] access — if every tempFieldPerHarmonic
-    // entry had zero data the vector is empty and the loop below
+    // Guard the harmonic[0] access — if every harmonic's mesh
+    // had no point the list is empty and the loop below
     // SEGVs. Triggered by isolated_buck whose primary-loop excitation
     // produced no usable harmonic content with the picked core.
-    if (fieldPerHarmonic.empty()) {
+    if (mesh.valuePerHarmonic.empty()) {
         throw CoilNotProcessedException(
             "generate_mesh_inducing_coil: no harmonic produced inducing-field data "
             "(every tempFieldPerHarmonic[i].get_data() was empty) — the picked "
             "core / operating-point combination does not excite the mesh");
     }
 
-    for (auto& inducingFieldPoint : fieldPerHarmonic[0].get_data()) {
+    for (double value : mesh.valuePerHarmonic[0]) {
 
-        if (std::isnan(inducingFieldPoint.get_value())) {
+        if (std::isnan(value)) {
             throw NaNResultException("NaN found in inducingFieldPoint value");
         }
     }
 
-    return {std::move(fieldPerHarmonic), std::move(phasePerHarmonicPerWinding), std::move(gaugePhasePerHarmonic), std::move(amplitudePerHarmonicPerWinding),
-            std::move(currentAmplitudePerHarmonicPerWinding)};
+    mesh.points = std::move(meshPoints);
+    return mesh;
 }
 
-std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold) {
+std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
@@ -711,19 +788,15 @@ std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, Ope
         breakdownModelPerWinding.push_back(model);
     }
 
-    auto commonHarmonicIndexes = get_common_harmonic_indexes(operatingPoint, windingLossesHarmonicAmplitudeThreshold);
+    // The inducing mesh's harmonics, by frequency (ABT #3279), keyed by position in the ascending frequencies.
+    const auto commonHarmonicFrequencies = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
+    std::vector<size_t> commonHarmonicIndexes(commonHarmonicFrequencies.size());
+    std::iota(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), 0);
 
     std::map<size_t, Field> tempFieldPerHarmonic;
     for (auto harmonicIndex : commonHarmonicIndexes) {
         Field field;
-        // Read in place: each excitation (its waveforms included) was copied per harmonic.
-        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
-            const auto& frequencies = mas_access::harmonics_ref(*mas_access::current_ref(excitation)).value().get_frequencies();
-            if (harmonicIndex < frequencies.size()) {
-                field.set_frequency(frequencies[harmonicIndex]);
-                break;
-            }
-        }
+        field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
         tempFieldPerHarmonic[harmonicIndex] = field;
     }
 
@@ -1766,12 +1839,13 @@ std::complex<double> CoilMesher::slot_map(std::complex<double> t, bool atWindowC
     return A * (s + j * std::log((1.0 + j * s) / t));
 }
 
+std::complex<double> CoilMesher::slot_map_derivative(std::complex<double> t, bool atWindowCorner) {
+    const std::complex<double> A = -std::complex<double>(0, 1) / std::numbers::pi;
+    return atWindowCorner ? A * std::sqrt(t - 1.0) / t : A * std::sqrt(t - 1.0) * std::sqrt(t + 1.0) / t;
+}
+
 std::complex<double> CoilMesher::slot_map_inverse(std::complex<double> z, bool atWindowCorner, std::optional<std::complex<double>> start) {
     const std::complex<double> j(0, 1);
-    const std::complex<double> A = -j / std::numbers::pi;
-    auto derivative = [&](std::complex<double> t) {
-        return atWindowCorner ? A * std::sqrt(t - 1.0) / t : A * std::sqrt(t - 1.0) * std::sqrt(t + 1.0) / t;
-    };
     // Far from the mouth the two-corner map is z ~ (t / (j pi)) + j / 2 and the window-corner one grows like sqrt(t):
     // start on the imaginary axis at the matching size and take damped Newton steps that stay in the upper half plane.
     std::vector<std::complex<double>> starts = {
@@ -1785,7 +1859,7 @@ std::complex<double> CoilMesher::slot_map_inverse(std::complex<double> z, bool a
             t = std::complex<double>(t.real(), 0.5);
         }
         for (int iteration = 0; iteration < 300; ++iteration) {
-            const std::complex<double> step = (slot_map(t, atWindowCorner) - z) / derivative(t);
+            const std::complex<double> step = (slot_map(t, atWindowCorner) - z) / slot_map_derivative(t, atWindowCorner);
             double damping = 1;
             while ((t - damping * step).imag() <= 0 && damping > 1e-12) {
                 damping /= 2;
@@ -1907,6 +1981,30 @@ std::vector<double> CoilMesher::slot_correction_currents(const SlotMouth& mouth,
         currents[k] = change / (2 * std::numbers::pi);
     }
     return currents;
+}
+
+std::vector<std::array<double, 2>> CoilMesher::slot_correction_current_gradients(const SlotMouth& mouth, double x, double y) {
+    const double mapX = mouth.towardsWindow * (x - mouth.wallX) / mouth.width;
+    const double mapY = mouth.alongSlot * (y - mouth.cornerY) / mouth.width;
+    if (!(mapX > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Slot correction: a conductor at (" + std::to_string(x) + ", " + std::to_string(y) +
+                                    ") is not on the window side of the column face x = " + std::to_string(mouth.wallX));
+    }
+    const std::complex<double> t0 = slot_map_inverse(std::complex<double>(mapX, mapY), mouth.atWindowCorner);
+    const std::complex<double> perMap = 1.0 / slot_map_derivative(t0, mouth.atWindowCorner);
+    const std::array<std::complex<double>, 2> shifts{perMap * mouth.towardsWindow / mouth.width, perMap * std::complex<double>(0, mouth.alongSlot / mouth.width)};
+    std::vector<std::array<double, 2>> gradients(slotCorrectionPieces);
+    for (size_t k = 0; k < slotCorrectionPieces; ++k) {
+        // arg((b - t0) / (a - t0)) + arg((b - conj t0) / (a - conj t0)) moved by dt0.
+        const auto& a = mouth.boundaryT[k];
+        const auto& b = mouth.boundaryT[k + 1];
+        const std::complex<double> direct = 1.0 / (a - t0) - 1.0 / (b - t0);
+        const std::complex<double> mirrored = 1.0 / (a - std::conj(t0)) - 1.0 / (b - std::conj(t0));
+        for (size_t axis = 0; axis < 2; ++axis) {
+            gradients[k][axis] = (direct * shifts[axis] + mirrored * std::conj(shifts[axis])).imag() / (2 * std::numbers::pi);
+        }
+    }
+    return gradients;
 }
 
 std::vector<WindowWallSheet> CoilMesher::slot_correction_pieces(const SlotMouth& mouth) {

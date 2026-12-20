@@ -1277,7 +1277,12 @@ TEST_CASE("Test_Rectangle_Label_Volt_Second_Balance_Is_Relative_To_Amplitude", "
         CHECK(WaveformProcessor::try_guess_waveform_label(sampledBalanced) == WaveformLabel::RECTANGULAR);
         auto processedBalanced = WaveformProcessor::calculate_processed_data(sampledBalanced, frequency);
         CHECK(processedBalanced.get_label() == WaveformLabel::RECTANGULAR);
-        CHECK(processedBalanced.get_offset() == 0);
+        // ABT #2718: the offset is the mean of the samples it was given. The sampler takes the pre-edge value at t = 0 (see
+        // above), so 31 of the 128 samples are high instead of 32 and their mean is -1/128 of the swing; that is the
+        // sampler's, not the label's.
+        const auto& samples = sampledBalanced.get_data();
+        CHECK_THAT(processedBalanced.get_offset(),
+                   Catch::Matchers::WithinAbs(std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size(), 1e-12 * amplitude));
 
         Waveform unipolar;
         unipolar.set_data({0, amplitude, amplitude, 0, 0});

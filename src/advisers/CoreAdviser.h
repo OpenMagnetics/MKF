@@ -156,6 +156,7 @@ class CoreAdviser {
     protected:
         std::map<std::string, std::string> _models;
         bool _uniqueCoreShapes = false;
+        bool _checkRealWinding = true;
         std::map<CoreAdviserFilters, double> _weights;
         MagneticSimulator _magneticSimulator;
         WindingOhmicLosses _windingOhmicLosses;
@@ -186,7 +187,97 @@ class CoreAdviser {
                 { CoreAdviserFilters::DIMENSIONS,            { {"invert", true}, {"log", false} } },
                 { CoreAdviserFilters::TURN_COUNT,         { {"invert", true}, {"log", false} } }
             };
+        // Batch-relative trace: per bucket, the last normalised score a filter wrote for a candidate.
+        // It is NOT what the adviser ranks on (several filters write the EFFICIENCY bucket and each
+        // overwrites the previous one, normalised over a different pool). The ranking and
+        // get_scorings() read _filterScorings below.
         std::map<CoreAdviserFilters, std::map<std::string, double>> _scorings;
+
+        // ABT #3066: the pool a filter's scores are normalised over. The standard-cores pipeline
+        // ranks its gapped cores and its toroids as two lists (gapped ones first), each searched in
+        // batches (the first pass and the walk to larger cores); a filter both lists run (dimensions,
+        // inductance, losses, temperature) is normalised over each list on its own. Filters run before
+        // the split (area product) belong to ALL_CANDIDATES and count in both.
+        enum class RankingGroup : int {
+            ALL_CANDIDATES,
+            GAPPED_CORES,
+            TOROIDAL_CORES
+        };
+        // ABT #3066: one filter's RAW values over every candidate it scored in one advise, under the
+        // filter's own key, with how they become a score (bucket weight, invert, log). A filter
+        // normalises over the batch it is handed, so a total built in one batch could not be compared
+        // with a total built in another: the first pass gave the coolest of the 4 cores passing the
+        // 130 C gate the full temperature credit (U 41/12/12 at 107 C), while E 41/17/13 at 80 C, scored
+        // in the batch of larger cores, got less. The returned parts are ranked on these raw values,
+        // each filter normalised once over every candidate it scored, so a candidate's score no longer
+        // depends on the batch it came in. Over one batch the numbers are the ones the batch gave.
+        struct FilterScoring {
+            CoreAdviserFilters bucket;
+            double weight;
+            bool invert;
+            bool log;
+            // TURN_COUNT gives half its weight when every candidate has the same value; the others the
+            // full weight (normalize_scoring).
+            bool halfWeightWhenAllEqual;
+            std::map<std::string, double> rawValues;
+        };
+        struct FilterScoringStore {
+            RankingGroup group = RankingGroup::ALL_CANDIDATES;
+            // In the order the filters first scored, per group: a total is summed in this order, the
+            // order the filters added to the candidate's score, so one batch gives the same bits.
+            std::map<RankingGroup, std::vector<MagneticFilters>> order;
+            std::map<RankingGroup, std::map<MagneticFilters, FilterScoring>> records;
+            // How many pools (the first pass, each batch of the walk, a retry) each filter scored, per group.
+            std::map<RankingGroup, std::map<MagneticFilters, size_t>> numberPools;
+
+            void record(MagneticFilters filter, CoreAdviserFilters bucket, double weight,
+                        std::map<std::string, bool> configuration, bool halfWeightWhenAllEqual,
+                        const std::vector<std::string>& references, const std::vector<double>& rawValues);
+            // A candidate renamed when it is given a material carries the scores of the one it came from.
+            void inherit(const std::string& parentReference, const std::string& childReference);
+            // Each filter's weighted, normalised score per candidate, normalised over every candidate
+            // that filter scored in its group.
+            std::map<RankingGroup, std::map<MagneticFilters, std::map<std::string, double>>> normalised() const;
+            // The candidate's total: the ALL_CANDIDATES filters, then its group's, in scoring order.
+            // Throws when no filter scored the candidate.
+            double total(const std::string& reference,
+                         const std::map<RankingGroup, std::map<MagneticFilters, std::map<std::string, double>>>& normalisedScorings) const;
+            void clear() { group = RankingGroup::ALL_CANDIDATES; order.clear(); records.clear(); numberPools.clear(); }
+        };
+        FilterScoringStore _filterScorings;
+        // Sets the store's group for a scope (the pipeline's gapped and toroidal branches).
+        class RankingGroupScope {
+            public:
+                RankingGroupScope(FilterScoringStore& store, RankingGroup group) : _store(store), _previous(store.group) { _store.group = group; }
+                ~RankingGroupScope() { _store.group = _previous; }
+                RankingGroupScope(const RankingGroupScope&) = delete;
+                RankingGroupScope& operator=(const RankingGroupScope&) = delete;
+            private:
+                FilterScoringStore& _store;
+                RankingGroup _previous;
+        };
+        // Each filter's score for every candidate of the last advise, on the common scale the returned
+        // parts are ranked on, under the filter's own key (a losses score and a temperature score are
+        // two entries). Returned parts are listed under their returned reference too.
+        std::map<std::string, std::map<MagneticFilters, double>> get_filter_scorings();
+        // How many pools `filter` scored in `group` in the last advise: more than one means the
+        // ranking combined batches (the walk to larger cores, a retry, a stacked search).
+        size_t get_number_scored_pools(RankingGroup group, MagneticFilters filter) const;
+    private:
+        // ABT #3066: the reference a returned part was scored under (post_process_core renames it to
+        // its core's name), keyed by result_identity: a stock core and its stacked variant both come
+        // back named after the core, so the reference alone does not tell them apart.
+        struct ScoredResult {
+            std::string resultReference;
+            std::string scoringReference;
+        };
+        std::map<std::string, ScoredResult> _scoringReferenceOfResult;
+        static std::string result_identity(const Magnetic& magnetic);
+        void note_scoring_reference(const Magnetic& result, const std::string& scoringReference);
+    public:
+        // ABT #3066: replaces the scores of results[begin, end) by their totals on the common scale
+        // and sorts that range by them (stable, best first).
+        void rank_on_common_scale(std::vector<std::pair<Mas, double>>& results, size_t begin, size_t end);
     private:
         // ABT #1620: _scorings describes ONE advise. The outermost get_advised_core starts it empty;
         // the overloads it calls (the batches of a batched advise, the stacked retry) fill it in.
@@ -195,6 +286,12 @@ class CoreAdviser {
         // ABT #2692: the steps that left a search branch of the last advise with nothing, and the pool size the
         // previous step left (note_stage records a step only where the pool goes from some candidates to none).
         std::vector<EmptyAdviceCause> _emptyAdvice;
+        // ABT #2893: the type constraints of the running get_advised_core. The coil stage check (ABT #3036) winds its trial
+        // coils with the wire types the caller allows: a core is kept or dropped for the coil that will be asked of it, not
+        // for whichever wire type the trial happened to pick.
+        AdviserConstraints _coilStageConstraints;
+        // ABT #3528: the cores this run refused because the loss solve puts their winding above every insulation class.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         size_t _stagePool = 0;
         void note_stage(const std::string& stage, size_t count, std::optional<EmptyAdviceCause> cause = std::nullopt);
         void note_pool(size_t count) { _stagePool = count; }
@@ -204,7 +301,10 @@ class CoreAdviser {
                 explicit AdviseScoringScope(CoreAdviser& coreAdviser) : _coreAdviser(coreAdviser) {
                     if (_coreAdviser._adviseDepth == 0) {
                         _coreAdviser._scorings.clear();
+                        _coreAdviser._filterScorings.clear();
+                        _coreAdviser._scoringReferenceOfResult.clear();
                         _coreAdviser._emptyAdvice.clear();
+                        _coreAdviser._insulationClassRejections.clear();
                         _coreAdviser._stagePool = 0;
                     }
                     ++_coreAdviser._adviseDepth;
@@ -240,8 +340,19 @@ class CoreAdviser {
          */
         const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
 
+        // ABT #3528: the cores the last get_advised_core call refused because the loss solve puts the winding wound on
+        // them above every insulation class, as (core name, typed verdict) pairs.
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
+
         void set_unique_core_shapes(bool value);
         bool get_unique_core_shapes();
+        // ABT #3536: with real winding geometry on, whether a core is returned only once the coil adviser has wound a coil on it
+        // with the real geometry (the default). Off, the check stops at the ideal geometry: for a caller that winds the coil
+        // itself and drops a core on which none fits.
+        void set_check_real_winding(bool value) { _checkRealWinding = value; }
+        bool get_check_real_winding() const { return _checkRealWinding; }
         void set_application(MAS::MagneticApplication value);
         MAS::MagneticApplication get_application();
         void set_mode(CoreAdviserModes value);
@@ -479,6 +590,20 @@ class CoreAdviser {
             void set_scorings(std::map<CoreAdviserFilters, std::map<std::string, double>>* scorings) {
                 _scorings = scorings;
             }
+            // ABT #3066: where this filter keeps its raw values (CoreAdviser::_filterScorings), under
+            // its own key. Without a store (a caller using a filter on its own), nothing is kept.
+            FilterScoringStore* _filterScoringStore = nullptr;
+            void set_filter_scoring_store(FilterScoringStore* store) {
+                _filterScoringStore = store;
+            }
+            void record_raw_scoring(MagneticFilters filter, CoreAdviser::CoreAdviserFilters bucket, double weight,
+                                    const std::vector<std::string>& references, const std::vector<double>& rawValues,
+                                    bool halfWeightWhenAllEqual = false) {
+                if (_filterScoringStore != nullptr) {
+                    _filterScoringStore->record(filter, bucket, weight, (*_filterConfiguration)[bucket], halfWeightWhenAllEqual,
+                                                references, rawValues);
+                }
+            }
             void set_filter_configuration(std::map<CoreAdviserFilters, std::map<std::string, bool>>* filterConfiguration) {
                 _filterConfiguration = filterConfiguration;
             }
@@ -491,9 +616,10 @@ class CoreAdviser {
 
             // Shared min-max normalized scoring for the given bucket, then sort (abt #103:
             // extracted from the 11 copy-pasted filter_magnetics tails).
+            // ABT #3066: `filter` is the key the raw values are kept under (its own, not the bucket's).
             void apply_normalized_scoring(std::vector<std::pair<Magnetic, double>>* filteredMagneticsWithScoring,
                                           std::vector<double>& newScoring, double weight,
-                                          CoreAdviser::CoreAdviserFilters bucket);
+                                          CoreAdviser::CoreAdviserFilters bucket, MagneticFilters filter);
     };
     
     class MagneticCoreFilterAreaProduct : public MagneticCoreFilter {

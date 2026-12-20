@@ -66,6 +66,20 @@ bool terminal_types_contain(const Inputs& inputs, ConnectionType wanted) {
     return std::find(terminalTypes->begin(), terminalTypes->end(), wanted) != terminalTypes->end();
 }
 
+// Numbers as a person reads them: three significant digits, four from 100 on, and whole from 1000 on, where
+// a stream would turn to "1.2e+03" (ABT #3579).
+std::string plain_number(double value) {
+    if (std::abs(value) >= 1000) {
+        return std::to_string(std::llround(value));
+    }
+    std::ostringstream stream;
+    stream.precision(std::abs(value) >= 100 ? 4 : 3);
+    stream << value;
+    return stream.str();
+}
+std::string millimetres(double length) { return plain_number(length * 1e3) + " mm"; }
+std::string percent(double fraction) { return plain_number(fraction * 100.) + " %"; }
+
 } // namespace
 
 ManufacturabilityRule manufacturability_rule_from_id(const std::string& ruleId) {
@@ -98,6 +112,12 @@ void to_json(json& j, const ManufacturabilityFinding& x) {
     }
     if (x.get_unit()) {
         j["unit"] = x.get_unit().value();
+    }
+    if (x.get_quantity()) {
+        j["quantity"] = std::string(magic_enum::enum_name(x.get_quantity().value()));
+    }
+    if (x.get_missing()) {
+        j["missing"] = std::string(magic_enum::enum_name(x.get_missing().value()));
     }
     if (x.get_scope()) {
         j["scope"] = x.get_scope().value();
@@ -202,6 +222,7 @@ ManufacturabilityFinding Manufacturability::not_evaluated_rule(const std::string
     finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
     finding.set_message(_rules.at("notEvaluated").at(ruleId).get<std::string>());
     finding.set_reason(_rules.at("notEvaluated").at(ruleId).get<std::string>());
+    finding.set_missing(ManufacturabilityMissing::ANOTHER_CHECK);
     return finding;
 }
 
@@ -277,11 +298,12 @@ bool Manufacturability::is_enamelled_magnet_wire(Wire& wire) {
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r1_layer_parity(Magnetic& magnetic) {
     auto finding = make_finding("R1");
-    finding.set_unit("layers");
+    finding.set_quantity(ManufacturabilityQuantity::LAYERS, "layers");
 
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there are no layers to count");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Layer parity not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -290,6 +312,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r1_layer_parity(Magnetic& m
     if (!coil.get_sections_description() || !coil.get_layers_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the coil has not been wound (no sections or layers description), so no layer count exists");
+        finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
         finding.set_message("Layer parity not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -322,15 +345,15 @@ ManufacturabilityFinding Manufacturability::evaluate_r1_layer_parity(Magnetic& m
     if (oddSections.empty()) {
         finding.set_status(ManufacturabilityStatus::PASS);
         finding.set_measured_value(static_cast<double>(maximumLayerCount));
-        finding.set_message("Every wound section ends on an even layer count (or a single layer); no drag-back is forced.");
+        finding.set_message("Every section has an even number of layers, or only one, so no wire is brought back over the winding.");
         return finding;
     }
 
     finding.set_status(ManufacturabilityStatus::WARNING);
     finding.set_measured_value(static_cast<double>(worstLayerCount));
     finding.set_scope(join(oddSections, ", "));
-    finding.set_message("An odd layer count forces a drag-back on: " + join(oddSections, ", ") +
-                        ". Adjust the wire diameter or the strand count so the layer fills exactly and the section winds in an even number of layers.");
+    finding.set_message("An odd number of layers leaves the wire at the far side, so it has to be brought back over the winding (a drag-back): " + join(oddSections, ", ") +
+                        ". Choose a wire that fills an even number of layers.");
     return finding;
 }
 
@@ -339,11 +362,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r1_layer_parity(Magnetic& m
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R5");
-    finding.set_unit("outer diameter / pin pitch");
+    finding.set_quantity(ManufacturabilityQuantity::PIN_PITCHES, "outer diameter / pin pitch");
 
     if (!inputs.get_design_requirements().get_terminal_type()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("designRequirements has no terminalType, so it is unknown whether the part is surface mounted");
+        finding.set_missing(ManufacturabilityMissing::TERMINAL_TYPE);
         finding.set_message("SMT heavy-wire check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -355,6 +379,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic&
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there is no wire to measure");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("SMT heavy-wire check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -364,6 +389,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic&
         !bobbin.get_functional_description()->get_pinout()->get_pitch()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin record carries no pinout pitch, so the pin pitch the wire has to clear is unknown");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
         finding.set_message("SMT heavy-wire check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -378,6 +404,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic&
         if (pitches.empty()) {
             finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
             finding.set_reason("the bobbin pinout pitch list is empty");
+            finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
             finding.set_message("SMT heavy-wire check not evaluated: " + finding.get_reason().value());
             return finding;
         }
@@ -386,6 +413,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic&
     if (!(pinPitch > 0)) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin pinout pitch is not a positive length");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_PINS);
         finding.set_message("SMT heavy-wire check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -414,8 +442,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r5_smt_heavy_wire(Magnetic&
 
     finding.set_status(ManufacturabilityStatus::WARNING);
     finding.set_scope(join(heavyWindings, ", "));
-    finding.set_message("Heavy wire on a surface-mount part risks coplanarity and height failures at the terminals (" +
-                        join(heavyWindings, ", ") + "). Split the winding into parallels and add terminals.");
+    finding.set_message("The wire of " + join(heavyWindings, ", ") + " is thick for the pin pitch, so the terminals of this surface-mount part may not sit flat. Split the winding into parallels and add terminals.");
     return finding;
 }
 
@@ -428,6 +455,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
     if (!inputs.get_design_requirements().get_terminal_type()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("designRequirements has no terminalType, so it is unknown whether the part goes through a reflow oven");
+        finding.set_missing(ManufacturabilityMissing::TERMINAL_TYPE);
         finding.set_message("Bobbin material class not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -439,6 +467,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so it names no bobbin");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Bobbin material class not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -447,6 +476,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
     if (!bobbin.get_functional_description() || !bobbin.get_functional_description()->get_material()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("unknown: the bobbin record carries no material, and this rule never assumes one");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_MATERIAL);
         finding.set_message("Bobbin material class unknown: the bobbin record carries no material. A reflowed part must use a thermoset bobbin; record the bobbin material before this can be checked.");
         return finding;
     }
@@ -455,6 +485,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
     if (!materialName) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("unknown: the bobbin material object carries no name, and this rule never assumes one");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_MATERIAL);
         finding.set_message("Bobbin material class unknown: the bobbin material object carries no name.");
         return finding;
     }
@@ -476,6 +507,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
             finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
             finding.set_reason("unknown: the bobbin material '" + materialName.value() +
                                "' is in neither the thermoplastic nor the thermoset table of src/data/dfm_rules.json");
+            finding.set_missing(ManufacturabilityMissing::BOBBIN_MATERIAL);
             finding.set_message("Bobbin material class unknown for '" + materialName.value() +
                                 "'. Add it to the classification tables in src/data/dfm_rules.json rather than assuming a class.");
             return finding;
@@ -487,7 +519,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r6_thermoset_bobbin(Magneti
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r7_size_heuristic(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R7");
-    finding.set_unit("m (core effective length)");
+    finding.set_quantity(ManufacturabilityQuantity::LENGTH, "m (core effective length)");
 
     if (!inputs.has_insulation_coordination_requirements()) {
         finding.set_status(ManufacturabilityStatus::NOT_APPLICABLE);
@@ -497,12 +529,14 @@ ManufacturabilityFinding Manufacturability::evaluate_r7_size_heuristic(Magnetic&
     if (!magnetic.has_core() || !magnetic.get_core().get_processed_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the core has no processed description, so its effective length is unknown");
+        finding.set_missing(ManufacturabilityMissing::CORE);
         finding.set_message("Size heuristic not evaluated: " + finding.get_reason().value());
         return finding;
     }
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so the insulation strategy in use is unknown");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Size heuristic not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -511,6 +545,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r7_size_heuristic(Magnetic&
     if (!coil.get_sections_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the coil has not been wound, so it is unknown whether margin tape is in use");
+        finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
         finding.set_message("Size heuristic not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -547,21 +582,21 @@ ManufacturabilityFinding Manufacturability::evaluate_r7_size_heuristic(Magnetic&
         finding.set_status(ManufacturabilityStatus::WARNING);
         finding.set_threshold_value(marginTapeTransition);
         finding.set_message("This core is at or above the EE25/ER28 transition size (effective length " +
-                            std::to_string(effectiveLength) + " m), where Wuerth achieve safety with magnet wire plus margin tape. The design uses insulated wire instead, which is billed by length and costs winding window.");
+                            millimetres(effectiveLength) + "), where enamelled wire with margin tape is the usual way to safety. The design uses insulated wire instead, which is paid by length and takes winding space.");
         return finding;
     }
     if (effectiveLength <= insulatedWireTransition && usesMarginTape && !usesInsulatedWire) {
         finding.set_status(ManufacturabilityStatus::WARNING);
         finding.set_threshold_value(insulatedWireTransition);
-        finding.set_message("This core is at or below the EE20 size (effective length " + std::to_string(effectiveLength) +
-                            " m), which is almost too small to achieve the safety distances with margin tape. Insulated wire is preferred there, to keep the copper area up.");
+        finding.set_message("This core is at or below the EE20 size (effective length " + millimetres(effectiveLength) +
+                            "), almost too small for the safety distances with margin tape. Insulated wire leaves more room for copper there.");
         return finding;
     }
 
     finding.set_status(ManufacturabilityStatus::PASS);
     finding.set_threshold_value(marginTapeTransition);
-    finding.set_message("The insulation strategy in use matches Wuerth's size heuristic for a core of effective length " +
-                        std::to_string(effectiveLength) + " m.");
+    finding.set_message("The way this design is insulated suits a core of this size (effective length " +
+                        millimetres(effectiveLength) + ").");
     return finding;
 }
 
@@ -570,11 +605,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r7_size_heuristic(Magnetic&
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic& magnetic) {
     auto finding = make_finding("R8");
-    finding.set_unit("outer-diameter growth over the enamelled equivalent, as a fraction");
+    finding.set_quantity(ManufacturabilityQuantity::FRACTION, "outer-diameter growth over the enamelled equivalent, as a fraction");
 
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Insulated-wire rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -621,8 +657,8 @@ ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic&
 
     std::vector<std::string> messages;
     if (anyGrowthMeasured) {
-        messages.push_back("Insulated wire grows the outer diameter by up to " + std::to_string(worstGrowth * 100.) +
-                           " % over the enamelled equivalent (Wuerth quote basic 15 %, supplementary 40 %, triple insulated 65 %).");
+        messages.push_back("Insulated wire grows the outer diameter by up to " + percent(worstGrowth) +
+                           " over the same wire enamelled (typically 15 % for basic, 40 % for supplementary and 65 % for triple insulation).");
     }
 
     // Cost: insulated wire is billed by length, so it belongs on the lowest-turn winding.
@@ -644,7 +680,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic&
         }
     }
     if (misplaced) {
-        messages.push_back("Insulated wire is billed by length, so it belongs on the lowest-turn winding ('" +
+        messages.push_back("Insulated wire is paid by length, so it belongs on the lowest-turn winding ('" +
                            windings[lowestTurnIndex].get_name() + "', " + std::to_string(lowestTurns) +
                            " turns), not on " + join(misplacedWindings, ", ") + ".");
     }
@@ -653,6 +689,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic&
     if (!coil.get_sections_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the coil has not been wound, so the insulated-to-enamelled contact check has no section order to walk");
+        finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
         messages.push_back("Contact check not evaluated: " + finding.get_reason().value() + ".");
         finding.set_message(join(messages, " "));
         return finding;
@@ -674,6 +711,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic&
         if (!windingName) {
             finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
             finding.set_reason("section '" + section.get_name() + "' names no winding, so its wire cannot be identified");
+            finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
             messages.push_back("Contact check not evaluated: " + finding.get_reason().value() + ".");
             finding.set_message(join(messages, " "));
             return finding;
@@ -721,11 +759,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r8_insulated_wire(Magnetic&
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& magnetic) {
     auto finding = make_finding("R9");
-    finding.set_unit("fraction of the winding window area lost to margin tape");
+    finding.set_quantity(ManufacturabilityQuantity::FRACTION, "fraction of the winding window area lost to margin tape");
 
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -733,6 +772,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
     if (!coil.get_sections_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the coil has not been wound, so it carries no sections and no margins");
+        finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
         finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -750,6 +790,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
             finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
             finding.set_reason("section '" + section.get_name() +
                                "' is described in a polar coordinate system; this rule only measures the window loss of concentric (cartesian) coils");
+            finding.set_missing(ManufacturabilityMissing::UNSUPPORTED_LAYOUT);
             finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
             return finding;
         }
@@ -781,6 +822,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
     if (!bobbin.get_processed_description() || bobbin.get_processed_description()->get_winding_windows().empty()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin has no processed winding window, so the fraction of window lost to margin tape cannot be computed");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_WINDOW);
         finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -788,6 +830,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
     if (!windingWindow.get_area()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin winding window carries no area");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_WINDOW);
         finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -795,6 +838,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
     if (!(windowArea > 0)) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the bobbin winding window area is not positive");
+        finding.set_missing(ManufacturabilityMissing::BOBBIN_WINDOW);
         finding.set_message("Margin tape rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -806,19 +850,19 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
     double failRatio = rule_number("R9", "windowWidthLossFailRatio");
 
     std::vector<std::string> messages;
-    messages.push_back("Margin tape on " + std::to_string(numberMarginedSections) + " section(s) consumes " +
-                       std::to_string(lossRatio * 100.) + " % of the winding window area.");
+    messages.push_back("Margin tape on " + std::to_string(numberMarginedSections) + " section(s) takes " +
+                       percent(lossRatio) + " of the winding window.");
     if (layerCountKnown) {
-        messages.push_back("The thickest margin is " + std::to_string(maximumLayersPerSide) + " tape layers per side (Wuerth quote 10 to 20 per side per winding).");
+        messages.push_back("The thickest margin is " + std::to_string(maximumLayersPerSide) + " tape layers per side (10 to 20 is typical).");
         auto typicalMaximum = static_cast<int64_t>(rule_number("R9", "typicalLayersPerSideMaximum"));
         if (maximumLayersPerSide > typicalMaximum) {
-            messages.push_back("That is above the 10 to 20 layers per side Wuerth quote as typical.");
+            messages.push_back("That is more than is typical.");
         }
     }
     else {
-        messages.push_back("The number of tape layers per side is not recorded: the sections carry bare margin widths rather than a marginInfo, and this rule does not infer a layer count.");
+        messages.push_back("The number of tape layers is not recorded, only the width of the margins.");
     }
-    messages.push_back("The leakage-inductance delta caused by the margins is not reported here: MKF's leakage model would have to re-wind the coil without margins, which is an FEM-scale computation, not a report-time one.");
+    messages.push_back("Margins also raise the leakage inductance; by how much is not computed here.");
 
     if (lossRatio >= failRatio) {
         finding.set_status(ManufacturabilityStatus::FAIL);
@@ -841,7 +885,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r9_margin_tape(Magnetic& ma
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r11_termination_protection(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R11");
-    finding.set_unit("sleeved leads");
+    finding.set_quantity(ManufacturabilityQuantity::COUNT, "sleeved leads");
     std::vector<std::string> costOrder;
     for (auto& protection : rule("R11").at("protectionCostOrder")) {
         costOrder.push_back(protection.get<std::string>());
@@ -851,6 +895,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r11_termination_protection(
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there are no leads to protect");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Termination protection rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -858,6 +903,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r11_termination_protection(
     if (!coil.get_sections_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the coil has not been wound, so it carries no margins for its leads to cross");
+        finding.set_missing(ManufacturabilityMissing::WOUND_COIL);
         finding.set_message("Termination protection rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -881,6 +927,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r11_termination_protection(
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_scope(join(sleevedLeads, ", "));
         finding.set_reason("leads are sleeved but the design states no insulation requirement to judge the sleeves against");
+        finding.set_missing(ManufacturabilityMissing::INSULATION_REQUIREMENT);
         finding.set_message("Termination protection rule not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -949,6 +996,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r11_termination_protection(
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r12_flying_leads(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R12");
+    finding.set_quantity(ManufacturabilityQuantity::COUNT, "windings with flying leads");
 
     std::vector<std::string> flyingLeadWindings;
     if (magnetic.has_coil()) {
@@ -972,6 +1020,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r12_flying_leads(Magnetic& 
         if (!inputs.get_design_requirements().get_terminal_type() && !magnetic.has_coil()) {
             finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
             finding.set_reason("neither designRequirements.terminalType nor a coil connection says how the part is terminated");
+            finding.set_missing(ManufacturabilityMissing::TERMINAL_TYPE);
             finding.set_message("Flying-lead check not evaluated: " + finding.get_reason().value());
             return finding;
         }
@@ -986,7 +1035,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r12_flying_leads(Magnetic& 
     if (!flyingLeadWindings.empty()) {
         finding.set_scope(join(flyingLeadWindings, ", "));
     }
-    finding.set_message("Flying leads are Wuerth's least preferred termination: the leads are damaged by the remaining winding, soldering, taping, testing and varnishing steps and by PCB insertion, they must be inserted by hand, and being unshielded they emit and absorb noise." +
+    finding.set_message("Flying leads are the least preferred way to terminate a part: they are easily damaged while the part is made, they are inserted into the board by hand, and they pick up and radiate noise." +
                         std::string(flyingLeadWindings.empty() ? " The design requirements ask for a flying-lead terminal."
                                                                : " Affected windings: " + join(flyingLeadWindings, ", ") + "."));
     return finding;
@@ -997,29 +1046,30 @@ ManufacturabilityFinding Manufacturability::evaluate_r12_flying_leads(Magnetic& 
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r13_manual_termination(Magnetic& magnetic) {
     auto finding = make_finding("R13");
-    finding.set_unit("m (conducting diameter)");
+    finding.set_quantity(ManufacturabilityQuantity::LENGTH, "m (conducting diameter)");
 
     if (!magnetic.has_coil()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no coil, so there is no wire to terminate");
+        finding.set_missing(ManufacturabilityMissing::COIL);
         finding.set_message("Manual-termination check not evaluated: " + finding.get_reason().value());
         return finding;
     }
 
     double finestDiameterLimit = rule_number("R13", "finestAutomaticallySolderableConductingDiameter");
-    finding.set_threshold_value(finestDiameterLimit);
 
     std::vector<std::string> reasons;
     double finestDiameter = std::numeric_limits<double>::max();
     bool anyDiameterKnown = false;
+    bool tooFine = false;
     for (auto& winding : magnetic.get_coil().get_functional_description()) {
         auto wire = Coil::resolve_wire(winding);
         if (wire.get_type() == WireType::LITZ) {
-            reasons.push_back("'" + winding.get_name() + "' is litz, which needs crimp terminals or a special bobbin");
+            reasons.push_back("'" + winding.get_name() + "' is litz wire: it needs crimp terminals or a special bobbin");
         }
         if (is_insulated_wire(wire)) {
             reasons.push_back("'" + winding.get_name() +
-                              "' uses extruded insulation (TIW/TEX-E), which must be pre-stripped on a single-arbor machine");
+                              "' has extruded insulation: it must be pre-stripped before soldering");
         }
         // The conductor of a litz wire is its strand, whose fineness says nothing about how the
         // bundle is terminated; only solid wire is measured here.
@@ -1028,28 +1078,31 @@ ManufacturabilityFinding Manufacturability::evaluate_r13_manual_termination(Magn
             anyDiameterKnown = true;
             finestDiameter = std::min(finestDiameter, conductingDiameter);
             if (conductingDiameter < finestDiameterLimit) {
+                tooFine = true;
                 reasons.push_back("'" + winding.get_name() + "' is finer than " +
                                   std::to_string(static_cast<int>(rule_number("R13", "finestAutomaticallySolderableAwg"))) +
-                                  " AWG (conducting diameter " + std::to_string(conductingDiameter) +
-                                  " m), past the automatic-soldering limit");
+                                  " AWG (its conductor is " + millimetres(conductingDiameter) +
+                                  "), too fine to solder automatically");
             }
         }
     }
-    if (anyDiameterKnown) {
-        finding.set_measured_value(finestDiameter);
+    // The diameter and its limit are the finding's values only when they decide it: a litz or an extruded wire is
+    // terminated by hand whatever its diameter.
+    if (reasons.empty() || tooFine) {
+        finding.set_threshold_value(finestDiameterLimit);
+        if (anyDiameterKnown) {
+            finding.set_measured_value(finestDiameter);
+        }
     }
 
     if (reasons.empty()) {
         finding.set_status(ManufacturabilityStatus::PASS);
-        finding.set_message("Every winding can be wound and terminated automatically on a multi-arbor machine.");
+        finding.set_message("Every winding can be wound and terminated by machine.");
         return finding;
     }
 
     finding.set_status(ManufacturabilityStatus::WARNING);
-    finding.set_message("Manual termination is needed: " + join(reasons, "; ") +
-                        ". The solder bath runs at " + std::to_string(static_cast<int>(rule_number("R6", "solderBathTemperatureMinimum"))) +
-                        " to " + std::to_string(static_cast<int>(rule_number("R6", "solderBathTemperatureMaximum"))) +
-                        " degrees Celsius, so the dwell time a thermoplastic bobbin tolerates is limited.");
+    finding.set_message("Some wires are terminated by hand: " + join(reasons, "; ") + ".");
     return finding;
 }
 
@@ -1058,12 +1111,13 @@ ManufacturabilityFinding Manufacturability::evaluate_r13_manual_termination(Magn
 // ---------------------------------------------------------------------------------------
 ManufacturabilityFinding Manufacturability::evaluate_r15_lateral_gaps(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R15");
-    finding.set_unit("number of additive gaps outside the central column");
+    finding.set_quantity(ManufacturabilityQuantity::COUNT, "number of additive gaps outside the central column");
     finding.set_threshold_value(0);
 
     if (!inputs.get_design_requirements().get_topology()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("designRequirements has no topology, and this rule only applies to gapped isolated converters");
+        finding.set_missing(ManufacturabilityMissing::TOPOLOGY);
         finding.set_message("Lateral-gap EMI check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -1083,6 +1137,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r15_lateral_gaps(Magnetic& 
     if (!magnetic.has_core()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the magnetic carries no core");
+        finding.set_missing(ManufacturabilityMissing::CORE);
         finding.set_message("Lateral-gap EMI check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -1090,6 +1145,7 @@ ManufacturabilityFinding Manufacturability::evaluate_r15_lateral_gaps(Magnetic& 
     if (!core.get_processed_description()) {
         finding.set_status(ManufacturabilityStatus::NOT_EVALUATED);
         finding.set_reason("the core has no processed description, so its columns are unknown and a gap cannot be placed in one");
+        finding.set_missing(ManufacturabilityMissing::CORE);
         finding.set_message("Lateral-gap EMI check not evaluated: " + finding.get_reason().value());
         return finding;
     }
@@ -1109,13 +1165,13 @@ ManufacturabilityFinding Manufacturability::evaluate_r15_lateral_gaps(Magnetic& 
 
     if (numberLateralAdditiveGaps == 0) {
         finding.set_status(ManufacturabilityStatus::PASS);
-        finding.set_message("Every additive gap is in the central column, where the winding shields it.");
+        finding.set_message("Every gap is in the centre leg, where the winding shields it.");
         return finding;
     }
 
     finding.set_status(ManufacturabilityStatus::WARNING);
     finding.set_message("This " + topologyName + " has " + std::to_string(numberLateralAdditiveGaps) +
-                        " additive gap(s) in a lateral column. An EI-style build with a spacer exposes three unshielded gaps and radiates; gap the centre leg only.");
+                        " gap(s) in an outer leg, where nothing shields them and they radiate. Gap the centre leg only.");
     return finding;
 }
 
@@ -1125,12 +1181,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r15_lateral_gaps(Magnetic& 
 ManufacturabilityFinding Manufacturability::evaluate_r17_production_tests(Magnetic& magnetic, Inputs& inputs) {
     auto finding = make_finding("R17");
     finding.set_status(ManufacturabilityStatus::INFORMATIONAL);
-    finding.set_unit("fraction (inductance tolerance)");
+    finding.set_quantity(ManufacturabilityQuantity::FRACTION, "fraction (inductance tolerance)");
 
     std::vector<std::string> messages;
     messages.push_back("Production hipot test: " + std::to_string(static_cast<int>(rule_number("R17", "hipotDurationMinimum"))) +
                        " to " + std::to_string(static_cast<int>(rule_number("R17", "hipotDurationMaximum"))) +
-                       " s, test voltage may be reduced by " + std::to_string(rule_number("R17", "hipotVoltageReduction") * 100.) + " %.");
+                       " s; its voltage may be reduced by " + percent(rule_number("R17", "hipotVoltageReduction")) + ".");
 
     bool usesSpecialInsulatedWire = false;
     if (magnetic.has_coil()) {
@@ -1151,14 +1207,14 @@ ManufacturabilityFinding Manufacturability::evaluate_r17_production_tests(Magnet
     }
     else {
         double peakVoltage = inputs.get_maximum_voltage_peak();
-        finding.set_scope("peak working voltage " + std::to_string(peakVoltage) + " V");
+        finding.set_scope("peak working voltage " + plain_number(peakVoltage) + " V");
         if (peakVoltage > partialDischargeVoltage) {
             messages.push_back("Partial-discharge test: REQUIRED. The coil uses FIW/TIW and the peak working voltage " +
-                               std::to_string(peakVoltage) + " V is above " + std::to_string(static_cast<int>(partialDischargeVoltage)) + " Vpk.");
+                               plain_number(peakVoltage) + " V is above " + std::to_string(static_cast<int>(partialDischargeVoltage)) + " Vpk.");
         }
         else {
             messages.push_back("Partial-discharge test: not required. The coil uses FIW/TIW but the peak working voltage " +
-                               std::to_string(peakVoltage) + " V is at or below " + std::to_string(static_cast<int>(partialDischargeVoltage)) + " Vpk.");
+                               plain_number(peakVoltage) + " V is at or below " + std::to_string(static_cast<int>(partialDischargeVoltage)) + " Vpk.");
         }
     }
 
@@ -1169,12 +1225,12 @@ ManufacturabilityFinding Manufacturability::evaluate_r17_production_tests(Magnet
         magnetizingInductance.get_nominal().value() > 0) {
         double requestedTolerance = magnetizingInductance.get_maximum().value() / magnetizingInductance.get_nominal().value() - 1.;
         finding.set_measured_value(requestedTolerance);
-        messages.push_back("Inductance tolerance requested: " + std::to_string(requestedTolerance * 100.) +
-                           " % (Wuerth quote plus or minus " + std::to_string(typicalTolerance * 100.) + " % as typical).");
+        messages.push_back("Inductance tolerance requested: " + percent(requestedTolerance) +
+                           " (plus or minus " + percent(typicalTolerance) + " is typical).");
     }
     else {
-        messages.push_back("Inductance tolerance requested: not specified as a nominal-and-maximum pair; Wuerth quote plus or minus " +
-                           std::to_string(typicalTolerance * 100.) + " % as typical.");
+        messages.push_back("Inductance tolerance requested: not stated as a nominal and a maximum value; plus or minus " +
+                           percent(typicalTolerance) + " is typical.");
     }
 
     finding.set_message(join(messages, " "));

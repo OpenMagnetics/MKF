@@ -1252,12 +1252,12 @@ TEST_CASE("A quick E 42/21/15 bobbin's rails come from the table and hold its sy
         CHECK_THAT(y1, Catch::Matchers::WithinAbs(flangeFace, 1e-12));
         // Pins start 42.0/2 + 2.372 = 23.372 mm below the column centre.
         CHECK_THAT(y0, Catch::Matchers::WithinAbs(-0.023372, 1e-9));
-        // Along the row: outermost pins at -+3.5 x 5.08 = 17.78 mm, + 0.455 + 1.467 = 19.702 mm.
-        CHECK_THAT(x0, Catch::Matchers::WithinAbs(-0.019702, 1e-9));
-        CHECK_THAT(x1, Catch::Matchers::WithinAbs(0.019702, 1e-9));
-        // Across: row at 12.7 mm; inner edge 12.7 - 0.455 - 2.83 = 9.415, outer 12.7 + 0.455 + 1.325 = 14.48 mm.
-        CHECK_THAT(rail.row == 1 ? z0 : -z1, Catch::Matchers::WithinAbs(0.009415, 1e-9));
-        CHECK_THAT(rail.row == 1 ? z1 : -z0, Catch::Matchers::WithinAbs(0.01448, 1e-9));
+        // Along the row: outermost pins at -+3.5 x 5.08 = 17.78 mm, + 0.44 + 1.467 = 19.687 mm (pin table rederived from MAS 3.1, approved by Alf 2026-12-16, ABT #3622).
+        CHECK_THAT(x0, Catch::Matchers::WithinAbs(-0.019687, 1e-9));
+        CHECK_THAT(x1, Catch::Matchers::WithinAbs(0.019687, 1e-9));
+        // Across: row at 12.7 mm; inner edge 12.7 - 0.44 - 2.83 = 9.43, outer 12.7 + 0.44 + 1.325 = 14.465 mm.
+        CHECK_THAT(rail.row == 1 ? z0 : -z1, Catch::Matchers::WithinAbs(0.00943, 1e-9));
+        CHECK_THAT(rail.row == 1 ? z1 : -z0, Catch::Matchers::WithinAbs(0.014465, 1e-9));
         CHECK(y0 < y1);
         CHECK(rail_clears_core_box(rail, core.get_width() / 2, core.get_height() / 2, core.get_depth() / 2));
     }
@@ -1663,4 +1663,96 @@ TEST_CASE("Test_Autocompleted_Bobbin_Winding_Windows_Carry_Coordinates", "[const
         }
     }
     settings.reset();
+}
+
+// ABT #3622: Norwe formers draw their pin rail in pinout.railBlocks (MAS 3.0), and the pins
+// start where they leave their tower (Alf, 2026-12-14: "pin from the tower"), so the wire is
+// wrapped on the visible piece between the tower and the standoff, as on the real part.
+// Expected values are read off Norwe's drawings 90644a01 and 90575a01, not from the code.
+namespace {
+struct DrawnRailCase {
+    std::string name;
+    bool vertical;
+    double towerFace;   // distance from the column centre to where a pin leaves its tower, m
+    double tip;         // standoff + stated pin length, m
+    size_t blocks;      // 16 towers + the other types repeated by their placement
+};
+
+double pin_top_distance(const MAS::Pin& pin, bool vertical) {
+    const auto c = pin.get_coordinates().value();
+    return -(vertical ? c[1] : c[2]) - pin.get_dimensions()[2] / 2;
+}
+
+double pin_tip_distance(const MAS::Pin& pin, bool vertical) {
+    const auto c = pin.get_coordinates().value();
+    return -(vertical ? c[1] : c[2]) + pin.get_dimensions()[2] / 2;
+}
+
+json catalogue_record_without_processing(const std::string& name) {
+    json record;
+    to_json(record, static_cast<MAS::Bobbin>(OpenMagnetics::find_bobbin_by_name(name)));
+    record.erase("processedDescription");
+    return record;
+}
+}  // namespace
+
+TEST_CASE("Pin rails as drawn: Norwe formers place their pins from their towers and get the drawn blocks (ABT #3622)",
+          "[constructive-model][bobbin][pins][pinrail][abt3622]") {
+    const std::vector<DrawnRailCase> cases = {
+        {"Bobbin ETD 39 vertical 16-pin (Norwe 90644-186)", true, 0.0256, 0.02873 + 0.0045, 16 + 2 + 2 + 2 + 2},
+        {"Bobbin ETD 39 horizontal lr 16-pin (Norwe 90575-186)", false, 0.0130, 0.0165 + 0.0045, 16 + 2 + 2 + 4},
+    };
+    for (const auto& c : cases) {
+        INFO(c.name);
+        auto bobbin = OpenMagnetics::find_bobbin_by_name(c.name);
+        REQUIRE(bobbin.get_processed_description());
+        REQUIRE(bobbin.get_processed_description()->get_pins());
+        const auto pins = bobbin.get_processed_description()->get_pins().value();
+        REQUIRE(pins.size() == 16);
+        const auto rails = bobbin.get_pin_rails();
+        CHECK(rails.size() == c.blocks);
+        const size_t along = c.vertical ? 1 : 2;
+        const size_t across = c.vertical ? 2 : 1;
+        for (const auto& pin : pins) {
+            INFO("pin " << pin.get_name().value());
+            CHECK_THAT(pin_top_distance(pin, c.vertical), Catch::Matchers::WithinAbs(c.towerFace, 1e-6));
+            CHECK_THAT(pin_tip_distance(pin, c.vertical), Catch::Matchers::WithinAbs(c.tip, 1e-6));
+            // The pin leaves the underside of a block whose footprint holds its axis.
+            const auto p = pin.get_coordinates().value();
+            bool held = false;
+            for (const auto& rail : rails) {
+                const bool inside = std::abs(p[0] - rail.centre[0]) <= rail.halfExtents[0] &&
+                                    std::abs(p[across] - rail.centre[across]) <= rail.halfExtents[across];
+                if (inside && std::abs(-(rail.centre[along] - rail.halfExtents[along]) - c.towerFace) < 1e-6) {
+                    held = true;
+                }
+            }
+            CHECK(held);
+        }
+        // Lying formers no longer refuse their rails because the pins are rotated.
+        CHECK(pins.front().get_rotation().has_value() == !c.vertical);
+    }
+}
+
+TEST_CASE("Pin rails as drawn: what the record does not draw places no pins, and contradictions throw (ABT #3622)",
+          "[constructive-model][bobbin][pins][pinrail][abt3622]") {
+    auto record = catalogue_record_without_processing("Bobbin ETD 39 horizontal lr 16-pin (Norwe 90575-186)");
+    SECTION("a standoff without a drawn rail places no pins, and get_pin says the rail is missing") {
+        record["functionalDescription"]["pinout"].erase("railBlocks");
+        OpenMagnetics::Bobbin bobbin(record);
+        CHECK_FALSE(bobbin.get_processed_description()->get_pins());
+        CHECK_THROWS_WITH(bobbin.get_pin("1"), Catch::Matchers::ContainsSubstring("pinout.railBlocks"));
+    }
+    SECTION("a rail with no block where a pin is throws") {
+        record["functionalDescription"]["pinout"]["railBlocks"] =
+            json::parse(R"([{"placement": "single", "dimensions": [0.002, 0.002, 0.002], "coordinates": [0.0, 0.03, -0.01]}])");
+        CHECK_THROWS_AS(OpenMagnetics::Bobbin(record), OpenMagnetics::InvalidInputException);
+        CHECK_THROWS_WITH(OpenMagnetics::Bobbin(record), Catch::Matchers::ContainsSubstring("no block of pinout.railBlocks holds pin"));
+    }
+    SECTION("a vertical PQ whose railDistance disagrees with H1/2 + H3 throws") {
+        auto pq = catalogue_record_without_processing("Bobbin PQ 26/25");
+        REQUIRE(pq["functionalDescription"]["pinout"].contains("railDistance"));
+        pq["functionalDescription"]["pinout"]["railDistance"] = pq["functionalDescription"]["pinout"]["railDistance"].get<double>() + 0.001;
+        CHECK_THROWS_WITH(OpenMagnetics::Bobbin(pq), Catch::Matchers::ContainsSubstring("put the pin standoff in two places"));
+    }
 }

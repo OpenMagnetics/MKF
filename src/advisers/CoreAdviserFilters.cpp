@@ -155,9 +155,18 @@ evaluate_and_cull_from(const std::vector<std::pair<Magnetic, double>>& source,
 // (Member of the base filter so it can reach add_scoring / _filterConfiguration.)
 void CoreAdviser::MagneticCoreFilter::apply_normalized_scoring(
         std::vector<std::pair<Magnetic, double>>* filteredMagneticsWithScoring,
-        std::vector<double>& newScoring, double weight, CoreAdviser::CoreAdviserFilters bucket) {
+        std::vector<double>& newScoring, double weight, CoreAdviser::CoreAdviserFilters bucket, MagneticFilters filter) {
     if (filteredMagneticsWithScoring->size() == 0) {
         return;
+    }
+    // ABT #3066: the raw values too, under this filter's own key, for the ranking on the common scale.
+    {
+        std::vector<std::string> references;
+        references.reserve(filteredMagneticsWithScoring->size());
+        for (const auto& [magnetic, scoring] : *filteredMagneticsWithScoring) {
+            references.push_back(magnetic.get_reference());
+        }
+        record_raw_scoring(filter, bucket, weight, references, newScoring);
     }
     auto normalizedScoring = normalize_scoring(filteredMagneticsWithScoring, newScoring, weight,
                                                (*_filterConfiguration)[bucket]);
@@ -180,7 +189,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterAreaProd
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/false, "AreaProduct");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::AREA_PRODUCT);
     }
     return filteredMagneticsWithScoring;
 }
@@ -205,6 +214,15 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterAreaProd
     std::vector<size_t> order(survivors.size());
     std::iota(order.begin(), order.end(), size_t(0));
     if (weight > 0 && !survivors.empty()) {
+        {
+            std::vector<std::string> references;
+            references.reserve(survivors.size());
+            for (size_t survivor : survivors) {
+                references.push_back(source[survivor].first.get_reference());
+            }
+            record_raw_scoring(MagneticFilters::AREA_PRODUCT, CoreAdviser::CoreAdviserFilters::EFFICIENCY, weight,
+                               references, newScoring);  // ABT #3066
+        }
         auto normalizedScoring = normalize_scoring(newScoring, weight,
                                                    (*_filterConfiguration)[CoreAdviser::CoreAdviserFilters::EFFICIENCY]);
         if (normalizedScoring.size() != survivors.size()) {
@@ -244,7 +262,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterEnergySt
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/true, "EnergyStored");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::ENERGY_STORED);
     }
     return filteredMagneticsWithScoring;
 }
@@ -263,7 +281,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterFringing
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/true, "FringingFactor");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::FRINGING_FACTOR);
     }
     return filteredMagneticsWithScoring;
 }
@@ -281,7 +299,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterCost::fi
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/false, "Cost");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::COST);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::COST, MagneticFilters::ESTIMATED_COST);
     }
     return filteredMagneticsWithScoring;
 }
@@ -399,7 +417,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterLosses::
     };
     auto [filteredMagneticsWithScoring, newScoring] = evaluate_and_cull(
         unfilteredMagnetics, inputs, evaluate, /*writeBack=*/true, "Losses");
-    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::CORE_DC_AND_SKIN_LOSSES);
     return filteredMagneticsWithScoring;
 }
 
@@ -412,7 +430,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterDimensio
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/false, "Dimensions");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::DIMENSIONS);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::DIMENSIONS, MagneticFilters::DIMENSIONS);
     }
     return filteredMagneticsWithScoring;
 }
@@ -432,6 +450,15 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterTurnCoun
         /*writeBack=*/false, "TurnCount");
 
     if (filteredMagneticsWithScoring.size() > 0) {
+        {
+            std::vector<std::string> references;
+            references.reserve(filteredMagneticsWithScoring.size());
+            for (const auto& [magnetic, scoring] : filteredMagneticsWithScoring) {
+                references.push_back(magnetic.get_reference());
+            }
+            record_raw_scoring(MagneticFilters::TURN_COUNT, CoreAdviser::CoreAdviserFilters::TURN_COUNT, weight,
+                               references, newScoring, /*halfWeightWhenAllEqual=*/true);  // ABT #3066
+        }
         // Compute inverted linear score directly to avoid the all-equal fallback (+1 ignoring
         // weight) in OpenMagnetics::normalize_scoring.  Fewer turns → higher score → ranked first.
         // Raw score = totalTurns (higher is worse); we invert explicitly: contribution = weight*(1 - (N-min)/(max-min)).
@@ -473,7 +500,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterMinimumI
         unfilteredMagnetics, inputs,
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/true, "MinimumImpedance");
-    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::CORE_MINIMUM_IMPEDANCE);
     return filteredMagneticsWithScoring;
 }
 
@@ -493,7 +520,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterMagnetic
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/true, "MagneticInductance");
     if (weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::MAGNETIZING_INDUCTANCE);
     }
     return filteredMagneticsWithScoring;
 }
@@ -509,7 +536,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterSaturati
         /*writeBack=*/true, "Saturation");
     // Saturation only contributes a headroom SCORE when it is not the first (gating) pass.
     if (!firstFilter && weight > 0) {
-        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+        apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::SATURATION);
     }
     return filteredMagneticsWithScoring;
 }
@@ -539,7 +566,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterTemperat
         unfilteredMagnetics, inputs,
         [this](Magnetic* m, Inputs* i) { return _filter.evaluate_magnetic(m, i); },
         /*writeBack=*/true, "Temperature");
-    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY);
+    apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::TEMPERATURE);
     return filteredMagneticsWithScoring;
 }
 

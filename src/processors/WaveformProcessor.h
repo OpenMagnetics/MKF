@@ -134,18 +134,24 @@ class WaveformProcessor {
     //    0..N/2-1, as before.
     // The coefficients come from calculate_fourier_series, the same ones that give the phases
     // (calculate_harmonic_phasor): amplitude and phase of a harmonic are one complex number.
+    // ABT #3279: an imported waveform's list is trimmed (trimHarmonics) only of harmonics whose winding-loss share is
+    // provably below harmonicTrimLossShare for ANY conductor (trim_harmonics_by_loss_bound), so it never drops a harmonic
+    // the winding-loss rule (get_winding_loss_harmonic_frequencies) needs. MKF passes one tenth of its winding-loss
+    // tolerance (Inputs::calculate_harmonics_data); the default here is that tenth of the default tolerance.
+    static constexpr double harmonicTrimShareOfWindingLossTolerance = 0.1;
+    static MAS::Harmonics trim_harmonics_by_loss_bound(const MAS::Harmonics& harmonics, double harmonicTrimLossShare);
     static MAS::Harmonics calculate_harmonics_data(const MAS::Waveform& waveform,
                                                    double frequency,
                                                    bool trimHarmonics = true,
-                                                   double harmonicAmplitudeThreshold = 0.05,
+                                                   double harmonicTrimLossShare = 1e-4,
                                                    size_t numberPointsSampledWaveforms = 128);
 
     // RMS of the harmonics at or above minimumFrequency (Hz, > 0): sqrt(sum a_k^2 / 2) over the
     // listed harmonics with f_k >= minimumFrequency, a_k their MAS (peak) amplitudes. A line-
     // frequency choke's switching ripple is the RMS of its current's harmonics from N times the
     // line frequency up. With harmonicAmplitudeThreshold, only the main harmonics count: those
-    // get_main_harmonic_indexes keeps (amplitude x sqrt(f) at least the threshold times the largest),
-    // the rule calculate_harmonics_data trims an imported waveform's list with. Throws
+    // get_main_harmonic_indexes keeps (amplitude x sqrt(f) at least the threshold times the largest).
+    // Throws
     // CalculationException(HARMONICS_NONE_AT_OR_ABOVE_FREQUENCY) when no harmonic counts: the list
     // has none at or above minimumFrequency, or none of those is a main harmonic.
     static double calculate_harmonics_rms(const MAS::Harmonics& harmonics,
@@ -157,7 +163,7 @@ class WaveformProcessor {
                                                            bool includeAdvancedData = true,
                                                            std::optional<MAS::ProcessedWaveform> processed = std::nullopt,
                                                            bool trimHarmonics = true,
-                                                           double harmonicAmplitudeThreshold = 0.05,
+                                                           double harmonicTrimLossShare = 1e-4,
                                                            size_t numberPointsSampledWaveforms = 128);
     static MAS::ProcessedWaveform calculate_processed_data(MAS::SignalDescriptor excitation,
                                                            MAS::Waveform sampledWaveform,
@@ -210,7 +216,7 @@ class WaveformProcessor {
                                                              double switchingFrequency,
                                                              std::string name = "",
                                                              bool trimHarmonics = true,
-                                                             double harmonicAmplitudeThreshold = 0.05,
+                                                             double harmonicTrimLossShare = 1e-4,
                                                              size_t numberPointsSampledWaveforms = 128);
 };
 

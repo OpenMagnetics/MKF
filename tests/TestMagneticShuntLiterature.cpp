@@ -493,5 +493,7 @@ TEST_CASE("Magnetic shunt literature: rewriting a planar stack to the coordinate
     double woundLeakage = LeakageInductance().calculate_leakage_inductance(wound, 1e6, 0, 1).get_leakage_inductance_per_winding()[0].get_nominal().value();
     double rebuiltLeakage = LeakageInductance().calculate_leakage_inductance(rebuilt, 1e6, 0, 1).get_leakage_inductance_per_winding()[0].get_nominal().value();
     std::printf("[shunt-literature] fixture guard, Li 2018 stack without the sheet: wound %.4g uH, rebuilt %.4g uH\n", woundLeakage * 1e6, rebuiltLeakage * 1e6);
-    CHECK_THAT(rebuiltLeakage, Catch::Matchers::WithinRel(woundLeakage, 1e-6));
+    // 1e-4, not 1e-6: the rebuild leaves the insulation layers where its own winding put them, and the leakage grid follows
+    // the layer faces (ABT #3517), so the same turns are integrated on slightly different cells (3.4e-5 apart).
+    CHECK_THAT(rebuiltLeakage, Catch::Matchers::WithinRel(woundLeakage, 1e-4));
 }

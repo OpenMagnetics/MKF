@@ -239,25 +239,21 @@ TEST_CASE("Test_Self_Resonant_Frequency_Many_Turns", "[physical-model][impedance
     magnetic = magnetic_autocomplete(magnetic);
     REQUIRE(magnetic.get_coil().get_turns_description());
 
-    // Anchor: 137.246 kHz, the |Z_CM| peak of the part's WE S-parameter file (744821039.s4p, rev20a,
-    // 26/02/2020, mixed-mode Scc21; the value the coated-anchor table below uses). The single-winding
-    // SRF with the other winding open is the common-mode resonance: unity coupling makes the open
-    // winding mirror the driven one (see Impedance::calculate_self_resonant_frequency).
-    //
-    // Tolerance, from the measurements alone. The part has a second record: the Heimdall measurement
-    // DB (measurements.measurement, origin CMChokesPower, common_mode_impedance, two bit-identical
-    // rows) peaks at 125.893 kHz. Nothing records whether the two are the same sample, so their gap,
-    // |ln(137246/125893)| = 0.0863 (9.0%), is the measured spread of this part's SRF. Both are read
-    // on the same logarithmic grid of ratio 1.01742 (1.74% per point), each peak +-half a step, so
-    // the two readings add one full step, ln(1.01742) = 0.0173. The band is ln(f/137246) within
-    // +-0.1036, i.e. 123.7 to 152.2 kHz; it contains the measDB peak by construction.
-    const double s4pPeak = 137246;
-    const double measurementDatabasePeak = 125893;
-    const double gridStep = std::log(1.01742);
-    const double tolerance = std::abs(std::log(s4pPeak / measurementDatabasePeak)) + gridStep;
+    // The single-winding SRF with the other winding open is the common-mode resonance: unity coupling makes the open
+    // winding mirror the driven one. Its capacitance is checked against a field solve of the layout MKF itself winds
+    // (Alf, 2026-12-13, ABT #1738): 2D OMFEM fa0ecdf, planar electrostatics of the ring's section, every turn on the
+    // winding's voltage ramp, the core floating at the turns' mean potential; the bore and the outside solved apart,
+    // over the straight part of the turns, and their mean over the radial part. OMFEM: 1338.7 pF/m in the bore and
+    // 3912.4 pF/m outside, 54.9 pF in all, the same within 1 % on three meshes (run dir .mkf-triage-runs/srf1738,
+    // omcap2.py). MKF reads 61.7 pF, 12 % high; the 15 % limit is Alf's (2026-12-13).
+    // The measured peak (137.2 kHz, 30.2 pF) is not the reference here: the field solve of the stored layout does not
+    // give it either. The measured-anchor test below compares this part and 16 others with their measurements.
+    const double omfemCapacitance = 54.9e-12;
     auto selfResonantFrequency = OpenMagnetics::Impedance().calculate_self_resonant_frequency(magnetic);
-    INFO("model SRF " << selfResonantFrequency << " Hz, ln(model/anchor) " << std::log(selfResonantFrequency / s4pPeak) << ", tolerance " << tolerance);
-    REQUIRE(std::abs(std::log(selfResonantFrequency / s4pPeak)) <= tolerance);
+    double magnetizingInductance = OpenMagnetics::MagnetizingInductance("ZHANG").calculate_inductance_from_number_turns_and_gapping(magnetic.get_core(), magnetic.get_coil(), nullptr).get_magnetizing_inductance().get_nominal().value();
+    double capacitance = 1 / (std::pow(2 * std::numbers::pi * selfResonantFrequency, 2) * magnetizingInductance);
+    INFO("SRF " << selfResonantFrequency << " Hz with " << magnetizingInductance << " H: " << capacitance << " F");
+    CHECK_THAT(capacitance, Catch::Matchers::WithinRel(omfemCapacitance, 0.15));
 
 }
 TEST_CASE("Test_Self_Resonant_Frequency_Uses_Settings_Stray_Capacitance_Model", "[physical-model][impedance][abt-1221]") {
@@ -1087,7 +1083,9 @@ TEST_CASE("Toroidal CMC inter-winding capacitance with screened turn-to-core ele
     // 82.2 deg of the bore ring (4.12 mm between centres) instead of 92.0 deg (4.51 mm), and the
     // inter-winding capacitance rises. It was already above both measured values; this widens the
     // overestimate (1.70x the 1.57 pF resonance value, 1.35x the 1.97 pF fit), which stays open.
-    CHECK_THAT(parameters.interWindingCapacitance, Catch::Matchers::WithinRel(2.667e-12, 0.02));
+    // Re-pinned 2026-12-19 (ABT #3675), 2.667 -> 2.577 pF: turn centres at the wire's mean potential (N-k-1/2)/N and the
+    // energy reduced against the terminal voltages; 1.64x the 1.57 pF resonance value, 1.31x the 1.97 pF fit.
+    CHECK_THAT(parameters.interWindingCapacitance, Catch::Matchers::WithinRel(2.577e-12, 0.02));
     // Within 2x of both measured values, and well below the unscreened 4.54 pF.
     CHECK(parameters.interWindingCapacitance < 2 * 1.57e-12);
     CHECK(parameters.interWindingCapacitance > 0.5 * 1.97e-12);
@@ -1099,7 +1097,8 @@ TEST_CASE("Toroidal CMC inter-winding capacitance with screened turn-to-core ele
     // but its CM peak is flagged weak/low-Q, so it is not used as an anchor here.
     // Re-pinned 2026-10-03, 14.033 -> 12.806 pF, with the flat-bar winding above (11 + 7 turns per
     // winding in the two rings instead of 10 + 8): 4.4% under that s4p value instead of 4.7% over it.
-    CHECK_THAT(commonModeModel.tanks[0].capacitance, Catch::Matchers::WithinRel(12.806e-12, 0.02));
+    // Re-pinned 2026-12-19 (ABT #3675), 12.806 -> 11.429 pF, same cause as C_iw above: 15% under the weak s4p 13.4 pF.
+    CHECK_THAT(commonModeModel.tanks[0].capacitance, Catch::Matchers::WithinRel(11.429e-12, 0.02));
 
     // The DM path honours the magnetic's core electrical reference: a GROUNDED core diverts the
     // through-core path to the reference, and these sectored windings have no adjacent turns,
@@ -1247,14 +1246,13 @@ TEST_CASE("Test_Impedance_Differential_Mode_Capacitance_Is_The_DM_Port_Energy", 
     auto voltages = StrayCapacitance::calculate_voltages_per_turn(coil, voltageRmsPerWinding).get_voltage_per_turn().value();
     auto turns = coil.get_turns_description().value();
     std::vector<double> portPotential(turns.size());
-    double maximumFirst = std::numeric_limits<double>::lowest();
-    double maximumSecond = std::numeric_limits<double>::lowest();
     for (size_t i = 0; i < turns.size(); ++i) {
         bool first = turns[i].get_winding() == firstName;
         portPotential[i] = first ? voltages[i] : -voltages[i];
-        (first ? maximumFirst : maximumSecond) = std::max(first ? maximumFirst : maximumSecond, voltages[i]);
     }
-    const double portVoltage = maximumFirst + maximumSecond;
+    // ABT #3675: the port is across the two start TERMINALS (each winding's full voltage); the turn centres sit half a
+    // turn inside them, so their extremes are not the port voltage.
+    const double portVoltage = voltageRmsPerWinding.at(firstName) + voltageRmsPerWinding.at(secondName);
     double turnToTurnEnergy = 0;
     size_t intraWindingPairs = 0;
     for (const auto& [key, capacitance] : strayCapacitance.calculate_capacitance_among_turns(coil)) {

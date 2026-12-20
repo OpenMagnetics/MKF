@@ -1,6 +1,7 @@
 #pragma once
 #include "support/Settings.h"
 #include "support/Utils.h"
+#include "support/Exceptions.h"
 #include "advisers/MagneticFilter.h"
 #include "advisers/CoreAdviser.h"
 #include "advisers/CoilAdviser.h"
@@ -129,6 +130,15 @@ namespace OpenMagnetics {
  * @see CoilAdviser For winding optimization details
  * @see MagneticFilter For available filter types
  */
+// ABT #3536: a core the designed-magnetic search dropped because the winder refused its coils. Callers decide on code
+// (an ErrorCode, COIL_WINDING_ERROR) and reason (when the winder states one); message is for people.
+struct WindingRefusal {
+    std::string core;
+    ErrorCode code;
+    std::optional<WindingRefusalReason> reason;
+    std::string message;
+};
+
 class MagneticAdviser{
     private:
         // ABT #1652: first member, so no adviser code runs without it: while this adviser exists,
@@ -167,7 +177,12 @@ class MagneticAdviser{
         /// with no thermal operating point that its temperature filter rejects (ABT #1942).
         /// A vector, not a map: two catalogue parts may share a reference.
         std::vector<std::pair<std::string, std::string>> _failedCandidates;
+        /// @brief ABT #3528: of _failedCandidates, the ones refused because the loss solve puts their winding above
+        /// every insulation class, with the typed verdict. Filled and cleared with _failedCandidates.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         std::vector<EmptyAdviceCause> _emptyAdvice;
+        /// @brief Cores the designed-magnetic search dropped because the winder refused their coils (ABT #3536).
+        std::vector<WindingRefusal> _windingRefusals;
         /// @brief Requirement frequencies each ranked candidate was judged on, reference -> filter -> Hz.
         ///
         /// Filled for filters with a frequency-wise requirement (MagneticFilter::get_judged_frequencies):
@@ -348,12 +363,28 @@ class MagneticAdviser{
         const std::vector<std::pair<std::string, std::string>>& get_failed_candidates() const { return _failedCandidates; }
 
         /**
+         * @brief Candidates of the last run refused because their winding runs above every insulation class (ABT #3528).
+         * @return (reference, typed verdict) pairs: the operating point, its winding temperature and the highest class.
+         *         Callers decide on this list, not on the text of get_failed_candidates(), which names them too.
+         */
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
+
+        /**
          * @brief Why the last get_advised_magnetic answered with nothing (ABT #2692), as enums: the step that left
          *        each search branch empty (no cores of the kind in the catalogue, none eligible, the filter that
          *        rejected the last ones, ...), or that cores were found but no coil wound on them, or that every wound
          *        candidate failed the final checks (get_failed_candidates then says why). Empty when it returned designs.
          */
         const std::vector<EmptyAdviceCause>& get_empty_advice() const { return _emptyAdvice; }
+
+        /**
+         * @brief Cores the last designed-magnetic get_advised_magnetic dropped because the coil adviser's winder refused
+         *        their coils with a typed winding refusal (CoilException, ErrorCode::COIL_WINDING_ERROR) (ABT #3536). The
+         *        search went on with the next core; any other error aborts it. Decide on code, never on message.
+         */
+        const std::vector<WindingRefusal>& get_winding_refusals() const { return _windingRefusals; }
 
         /**
          * @brief Requirement frequencies each candidate of the last catalogue run was judged on.

@@ -647,6 +647,11 @@ int64_t Impedance::calculate_minimum_number_turns(Magnetic magnetic, Inputs inpu
         auto numberTurnsCombination = numberTurns.get_next_number_turns_combination();
         calculatedNumberTurns = numberTurnsCombination[0];
         magnetic.get_mutable_coil().get_mutable_functional_description()[0].set_number_turns(calculatedNumberTurns);
+        // The winding belongs to the previous number of turns: without it, calculate_self_resonant_frequency winds the
+        // candidate. Kept, its turns got the voltages of a winding with another number of turns (ABT #1098).
+        magnetic.get_mutable_coil().set_turns_description(std::nullopt);
+        magnetic.get_mutable_coil().set_layers_description(std::nullopt);
+        magnetic.get_mutable_coil().set_sections_description(std::nullopt);
         auto selfResonantFrequency = calculate_self_resonant_frequency(magnetic);
 
         bool validDesign = true;
@@ -728,11 +733,9 @@ double Impedance::calculate_self_resonant_frequency(Core core, Coil coil, double
         // per-turn potential profile (a 1:1 transformer), so each one's turn-to-core
         // elements charge identically and add in parallel. Multiplying the single-winding
         // self term by the winding count is that mirror (ABT #848: the bare single-winding
-        // term sat ~1.7x high). The 110-turn anchor of Test_Self_Resonant_Frequency_Many_Turns
-        // is the measured s4p common-mode peak of WE-CMB 744821039, 137.2 kHz (it used to read
-        // 180 kHz, which no measurement of the part gives). The model currently reads 103.0 kHz
-        // there: its inter-layer turn-to-turn capacitance puts C_CM at 59.4 pF, about 2x the
-        // 30.2 pF the measurement implies (1/((2 pi 137246)^2 * 44.59 mH)). Under investigation.
+        // term sat ~1.7x high). On WE-CMB 744821039 (110 + 110 turns, three layers) it gives
+        // 61.7 pF, a 2D OMFEM solve of the same layout 54.9 pF (Test_Self_Resonant_Frequency_Many_Turns);
+        // the part's measured common-mode peak, 137.2 kHz, implies 30.2 pF (ABT #1738).
         capacitance *= static_cast<double>(coil.get_functional_description().size());
     }
 

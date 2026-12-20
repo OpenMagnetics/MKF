@@ -576,7 +576,7 @@ OpenMagnetics::Magnetic rewind_like_the_builder(const OpenMagnetics::Mas& autoco
     settings.set_coil_wind_even_if_not_fit(true);
     settings.set_coil_delimit_and_compact(true);
     settings.set_coil_include_additional_coordinates(true);
-    auto windings = std::vector<OpenMagnetics::Winding>(coilJson["functionalDescription"]);
+    auto windings = coilJson["functionalDescription"].get<std::vector<OpenMagnetics::Winding>>();
     OpenMagnetics::Coil coil;
     coil.set_bobbin_from_json(coilJson["bobbin"]);
     coil.set_functional_description(windings);

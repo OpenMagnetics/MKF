@@ -667,23 +667,44 @@ StrayCapacitanceOutput StrayCapacitance::calculate_voltages_per_turn(Coil coil, 
     std::vector<double> voltageDividerEndPerTurn;
     std::vector<double> voltagePerTurn;
     StrayCapacitanceOutput strayCapacitanceOutput;
+    const bool hasOpeningCrossings = coil.has_opening_crossings();
     for (auto turn : turns) {
         auto turnWinding = turn.get_winding();
         auto turnParallel = turn.get_parallel();
 
-        double voltageDividerCenterThisTurn;
+        // ABT #3574: the turns of a coil with opening crossings are points of the wire, the crossings of one plane, and n
+        // turns have n + 1 of them: each is at the potential the wire has after the turns wound before it. The turn it ends
+        // (none for an opening crossing) runs from one turn's voltage above to it.
+        if (hasOpeningCrossings) {
+            const double numberTurns = static_cast<double>(numberTurnsPerWinding[turnWinding]);
+            auto& turnsWound = turnIndexPerWindingPerParallel[turnWinding][turnParallel];
+            const double dividerBefore = (numberTurns - static_cast<double>(turnsWound)) / numberTurns;
+            if (turn.get_length() != 0) {
+                ++turnsWound;
+            }
+            const double divider = (numberTurns - static_cast<double>(turnsWound)) / numberTurns;
+            voltageDividerStartPerTurn.push_back(dividerBefore);
+            voltageDividerEndPerTurn.push_back(divider);
+            voltagePerTurn.push_back(voltageRmsPerWinding[turnWinding] * divider);
+            continue;
+        }
+
+        // The potential is linear along the wire: turn k of N runs from (N-k)/N of the winding voltage at its start to
+        // (N-k-1)/N at its end, and its centre is the mean of the two, (N-k-1/2)/N. ABT #3675: the centre used to be
+        // (N-1-k)/(N-1), which put the first and last turns' centres AT the terminals; with the energy reduced by the
+        // terminal voltage that stretched every potential difference by N/(N-1) and every self-capacitance by
+        // (N/(N-1))^2 (toroid buck, N = 8: 1.31x) against a 3D FEM whose potential is linear along the real wire.
         double voltageDividerStartThisTurn;
         double voltageDividerEndThisTurn;
         if (numberTurnsPerWinding[turnWinding] > 1) {
-            voltageDividerCenterThisTurn = (double(numberTurnsPerWinding[turnWinding] - 1) - turnIndexPerWindingPerParallel[turnWinding][turnParallel]) / (numberTurnsPerWinding[turnWinding] - 1);
             voltageDividerStartThisTurn = (double(numberTurnsPerWinding[turnWinding]) - turnIndexPerWindingPerParallel[turnWinding][turnParallel]) / numberTurnsPerWinding[turnWinding];
             voltageDividerEndThisTurn = (double(numberTurnsPerWinding[turnWinding]) - turnIndexPerWindingPerParallel[turnWinding][turnParallel] - 1) / numberTurnsPerWinding[turnWinding];
         }
         else  {
-            voltageDividerCenterThisTurn = 0.5;
             voltageDividerStartThisTurn = 1;
             voltageDividerEndThisTurn = 0;
         }
+        const double voltageDividerCenterThisTurn = (voltageDividerStartThisTurn + voltageDividerEndThisTurn) / 2;
         voltageDividerStartPerTurn.push_back(voltageDividerStartThisTurn);
         voltageDividerEndPerTurn.push_back(voltageDividerEndThisTurn);
         double voltage = voltageRmsPerWinding[turnWinding] * voltageDividerCenterThisTurn;
@@ -3439,6 +3460,26 @@ static std::vector<TurnToCoreFace> turn_to_core_air_gaps(Coil& coil, const Core&
     // the air is whatever the turn stands off the window edge by. Their sum is the gap the old
     // code returned; only the split is new.
     double columnThickness = processed.get_column_thickness();
+    // ABT #3670: the radial AIR between the bobbin's bore and the core column. column_thickness is the plastic wall,
+    // and a catalogue former's bore (d3) clears its leg (MAS catalogue median 0.25 mm on round legs). That air is in
+    // series with the wall and the turn's own stand-off, so it joins the column face's air gap; leaving it out made
+    // the turn-to-core term about 2x high on single-layer bobbin designs against 3D FEM. A bore inside the leg is
+    // refused, not clamped.
+    double boreClearance = 0;
+    {
+        const auto coreColumns = core.get_processed_description()->get_columns();
+        if (coreColumns.empty()) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "The core has no columns for the turns to face");
+        }
+        boreClearance = windowInnerEdge - columnThickness - coreColumns[0].get_width() / 2;
+        if (boreClearance < -1e-9 * std::max(1e-3, coreColumns[0].get_width())) {
+            throw InvalidInputException(ErrorCode::INVALID_BOBBIN_DATA,
+                "The bobbin's winding window starts " + std::to_string(windowInnerEdge) + " m from the axis with a " +
+                std::to_string(columnThickness) + " m wall, inside the core column's half-width " +
+                std::to_string(coreColumns[0].get_width() / 2) + " m");
+        }
+        boreClearance = std::max(0.0, boreClearance);   // rounding only: anything below it threw above
+    }
     std::vector<TurnToCoreFace> faces;
 
     // Neighbour screening, as in the ROUND branch's rowPitches: the turn-to-core element of a turn
@@ -3550,7 +3591,7 @@ static std::vector<TurnToCoreFace> turn_to_core_air_gaps(Coil& coil, const Core&
     };
     if (!screenedRadially) {
         auto [above, below] = rectangularRowPitches(true);
-        faces.push_back(placed({std::max(0.0, turnInsulationSurface - windowInnerEdge), columnThickness, 1.0, above, below}, Surface::COLUMN, turnHalfWidth));
+        faces.push_back(placed({std::max(0.0, turnInsulationSurface - windowInnerEdge) + boreClearance, columnThickness, 1.0, above, below}, Surface::COLUMN, turnHalfWidth));
     }
 
     // ABT #948, third correction: a turn faces the core on more than one side. A winding WINDOW
@@ -4183,7 +4224,59 @@ static double winding_pair_to_core_energy_from_elements(const std::vector<Turn>&
     return energy;
 }
 
+// The mean of one quantity computed at several sections of the way round (ABT #3574): numbers are averaged, maps and vectors
+// entry by entry; every section must have the same entries.
+static double average_over_sections(const std::vector<double>& values) {
+    double sum = 0;
+    for (double value : values) {
+        sum += value;
+    }
+    return sum / static_cast<double>(values.size());
+}
+static DimensionWithTolerance average_over_sections(const std::vector<DimensionWithTolerance>& values) {
+    std::vector<double> nominals;
+    for (const auto& value : values) {
+        nominals.push_back(value.get_nominal().value());
+    }
+    DimensionWithTolerance average;
+    average.set_nominal(average_over_sections(nominals));
+    return average;
+}
+template <typename Value> static std::map<std::string, Value> average_over_sections(const std::vector<std::map<std::string, Value>>& maps);
+static ScalarMatrixAtFrequency average_over_sections(const std::vector<ScalarMatrixAtFrequency>& matrices) {
+    std::vector<std::map<std::string, std::map<std::string, DimensionWithTolerance>>> magnitudes;
+    for (const auto& matrix : matrices) {
+        magnitudes.push_back(matrix.get_magnitude());
+    }
+    ScalarMatrixAtFrequency average = matrices.front();
+    average.set_magnitude(average_over_sections(magnitudes));
+    return average;
+}
+template <typename Value> static std::map<std::string, Value> average_over_sections(const std::vector<std::map<std::string, Value>>& maps) {
+    std::map<std::string, Value> average;
+    for (const auto& [name, value] : maps.front()) {
+        std::vector<Value> values;
+        for (const auto& map : maps) {
+            const auto found = map.find(name);
+            if (map.size() != maps.front().size() || found == map.end()) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Stray capacitance: the sections of the coil do not all have an entry for " + name);
+            }
+            values.push_back(found->second);
+        }
+        average[name] = average_over_sections(values);
+    }
+    return average;
+}
+
 double StrayCapacitance::calculate_winding_to_core_capacitance(Coil coil, Core core, std::string windingName, std::optional<double> frequency) {
+    // ABT #3574: averaged over the sections the turns climb through round the column.
+    if (coil.has_opening_crossings()) {
+        std::vector<double> capacitances;
+        for (double fraction : Coil::azimuthSamples) {
+            capacitances.push_back(calculate_winding_to_core_capacitance(coil.section_at_azimuth(fraction).coil, core, windingName, frequency));
+        }
+        return average_over_sections(capacitances);
+    }
     complete_turn_geometry(coil);
     // Total capacitance from one whole winding to the (equipotential) ferrite core,
     // = the parallel sum of every turn's turn-to-core element (all turns of the
@@ -4431,6 +4524,14 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
     // 1/2 sum C_i (V_i - V_ref)^2.) The lumped capacitance the port sees is the one storing the
     // same energy at the port voltage, C_DM = 2 W / V_port^2 (energy method, as in
     // calculate_capacitance_with_voltages; Massarini & Kazimierczuk 1997, Kovacic et al. 2012).
+    // ABT #3574: averaged over the sections the turns climb through round the column.
+    if (coil.has_opening_crossings()) {
+        std::vector<double> capacitances;
+        for (double fraction : Coil::azimuthSamples) {
+            capacitances.push_back(calculate_differential_mode_capacitance(coil.section_at_azimuth(fraction).coil, core, frequency, coreElectricalReference));
+        }
+        return average_over_sections(capacitances);
+    }
     complete_turn_geometry(coil);
     auto windings = coil.get_functional_description();
     if (windings.size() != 2) {
@@ -4460,16 +4561,12 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
     auto turns = coil.get_turns_description().value();
 
     std::vector<double> portPotential(turns.size(), 0.0);
-    double maximumFirst = std::numeric_limits<double>::lowest();
-    double minimumSecond = std::numeric_limits<double>::max();
     for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
         if (turns[turnIndex].get_winding() == firstWindingName) {
             portPotential[turnIndex] = voltagesPerTurn[turnIndex];
-            maximumFirst = std::max(maximumFirst, portPotential[turnIndex]);
         }
         else if (turns[turnIndex].get_winding() == secondWindingName) {
             portPotential[turnIndex] = -voltagesPerTurn[turnIndex];
-            minimumSecond = std::min(minimumSecond, portPotential[turnIndex]);
         }
         else {
             throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION,
@@ -4477,7 +4574,9 @@ double StrayCapacitance::calculate_differential_mode_capacitance(Coil coil, Core
                 "', which is not one of the coil's two windings");
         }
     }
-    const double portVoltage = maximumFirst - minimumSecond;
+    // ABT #3675: across the two START terminals (full voltage each, opposed), not the extreme turn centres, which no
+    // longer reach the terminals (calculate_voltages_per_turn).
+    const double portVoltage = voltageRmsPerWinding.at(firstWindingName) + voltageRmsPerWinding.at(secondWindingName);
     if (!(portVoltage > 0)) {
         throw InvalidInputException(ErrorCode::CALCULATION_INVALID_RESULT,
             "Differential-mode port voltage is not positive: the two windings carry no ramp");
@@ -4744,6 +4843,75 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance(Coil coil, Operat
 }
 
 StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coil coil, std::map<std::string, double> voltageRmsPerWinding, std::optional<Core> core, std::optional<double> frequency, std::optional<CoreElectricalReference> coreElectricalReference) {
+    // ABT #3574: the capacitances of the sections the turns climb through round the column, averaged. The outputs per turn are
+    // given for the crossings the coil is drawn with: an opening crossing is no conductor and has no capacitance.
+    if (coil.has_opening_crossings()) {
+        const auto crossings = coil.get_turns_description().value();
+        std::vector<StrayCapacitanceOutput> outputs;
+        std::set<std::string> methodsUsed;
+        for (double fraction : Coil::azimuthSamples) {
+            outputs.push_back(calculate_capacitance_with_voltages(coil.section_at_azimuth(fraction).coil, voltageRmsPerWinding, core, frequency, coreElectricalReference));
+            methodsUsed.insert(_methodsUsed.begin(), _methodsUsed.end());
+        }
+        _methodsUsed.clear();
+        _methodsUsed.insert(methodsUsed.begin(), methodsUsed.end());
+        auto average = [&](auto get) {
+            std::vector<std::remove_cvref_t<decltype(get(outputs.front()).value())>> values;
+            for (const auto& output : outputs) {
+                values.push_back(get(output).value());
+            }
+            return average_over_sections(values);
+        };
+        auto with_opening_crossings = [&](std::map<std::string, std::map<std::string, double>> valuePerTurns) {
+            for (const auto& first : crossings) {
+                for (const auto& second : crossings) {
+                    valuePerTurns[first.get_name()].try_emplace(second.get_name(), 0.0);
+                }
+            }
+            return valuePerTurns;
+        };
+        const auto capacitanceAmongWindings = average([](const auto& output) { return output.get_capacitance_among_windings(); });
+        auto averagedOutput = calculate_voltages_per_turn(coil, voltageRmsPerWinding);
+        averagedOutput.set_capacitance_among_windings(capacitanceAmongWindings);
+        averagedOutput.set_capacitance_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_capacitance_among_turns(); })));
+        averagedOutput.set_electric_energy_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_electric_energy_among_turns(); })));
+        averagedOutput.set_voltage_drop_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_voltage_drop_among_turns(); })));
+        averagedOutput.set_capacitance_matrix(average([](const auto& output) { return output.get_capacitance_matrix(); }));
+        averagedOutput.set_maxwell_capacitance_matrix(calculate_maxwell_capacitance_matrix(coil, capacitanceAmongWindings));
+        auto sixCapacitors = outputs.front().get_six_capacitor_network_per_winding().value();
+        auto tripoles = outputs.front().get_tripole_capacitance_per_winding().value();
+        for (auto& [firstWindingName, networks] : sixCapacitors) {
+            for (auto& [secondWindingName, network] : networks) {
+                const auto found = capacitanceAmongWindings.at(firstWindingName).find(secondWindingName);
+                const double between = found != capacitanceAmongWindings.at(firstWindingName).end() ? found->second : capacitanceAmongWindings.at(secondWindingName).at(firstWindingName);
+                network = calculate_six_capacitor_network(between);
+            }
+        }
+        for (auto& [firstWindingName, networks] : tripoles) {
+            for (auto& [secondWindingName, tripole] : networks) {
+                std::vector<double> c1, c2, c3;
+                for (const auto& output : outputs) {
+                    const auto ofSection = output.get_tripole_capacitance_per_winding()->at(firstWindingName).at(secondWindingName);
+                    c1.push_back(ofSection.get_c1());
+                    c2.push_back(ofSection.get_c2());
+                    c3.push_back(ofSection.get_c3());
+                }
+                tripole.set_c1(average_over_sections(c1));
+                tripole.set_c2(average_over_sections(c2));
+                tripole.set_c3(average_over_sections(c3));
+            }
+        }
+        averagedOutput.set_six_capacitor_network_per_winding(sixCapacitors);
+        averagedOutput.set_tripole_capacitance_per_winding(tripoles);
+        averagedOutput.set_origin(ResultOrigin::SIMULATION);
+        std::string used;
+        for (const auto& name : _methodsUsed) {
+            used += (used.empty() ? "" : "+") + name;
+        }
+        averagedOutput.set_method_used(used.empty() ? _model->methodName : used);
+        return averagedOutput;
+    }
+
     complete_turn_geometry(coil);
     // Per-call, not per-object: the same StrayCapacitance is reused across magnetics (the SPICE
     // export calls it twice, once to estimate resonance and once refined), and a stale entry would
@@ -4759,6 +4927,8 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
 
     auto strayCapacitanceOutput = StrayCapacitance::calculate_voltages_per_turn(coil, voltageRmsPerWinding);
     auto voltagesPerTurn = strayCapacitanceOutput.get_voltage_per_turn().value();
+    const auto voltageDividerStartPerTurn = strayCapacitanceOutput.get_voltage_divider_start_per_turn().value();
+    const auto voltageDividerEndPerTurn = strayCapacitanceOutput.get_voltage_divider_end_per_turn().value();
     // ABT #1167: nullopt = the core floats (charge-balanced node), which is what an absent
     // reference means and what every result before this ticket assumed. A value means the core
     // is bonded and HELD there, which both fixes the self term's core potential and diverts the
@@ -4786,10 +4956,6 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 continue;
             }
 
-            double minVoltageInFirstWinding = std::numeric_limits<double>::max();
-            double maxVoltageInFirstWinding = std::numeric_limits<double>::lowest();
-            double minVoltageInSecondWinding = std::numeric_limits<double>::max();
-            double maxVoltageInSecondWinding = std::numeric_limits<double>::lowest();
 
             // ABT #1166: the gap classification is pure geometry -- the gapping, the columns and
             // where the two windings sit relative to the gap plane -- so it is the same on every
@@ -4819,16 +4985,12 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 for (auto turnInFirstWinding : turnsInFirstWinding) {
 
                     auto firstTurnVoltage = voltagesPerTurn[turnInFirstWinding];
-                    minVoltageInFirstWinding = std::min(minVoltageInFirstWinding, firstTurnVoltage);
-                    maxVoltageInFirstWinding = std::max(maxVoltageInFirstWinding, firstTurnVoltage);
                     for (auto turnInSecondWinding : turnsInSecondWinding) {
 
                         auto secondTurnVoltage = voltagesPerTurn[turnInSecondWinding];
                         if (firstWindingName != secondWindingName) {
                             secondTurnVoltage = -secondTurnVoltage;
                         }
-                        minVoltageInSecondWinding = std::min(minVoltageInSecondWinding, secondTurnVoltage);
-                        maxVoltageInSecondWinding = std::max(maxVoltageInSecondWinding, secondTurnVoltage);
                         auto turnsKey = std::make_pair(turnInFirstWinding, turnInSecondWinding);
                         auto inverseTurnsKey = std::make_pair(turnInSecondWinding, turnInFirstWinding);
 
@@ -4840,6 +5002,16 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                             windingAreNotAdjacent = false;
                             double voltageDropAmongTurns = V3 + firstTurnVoltage - secondTurnVoltage;
                             double energyBetweenTurns = 0.5 * capacitanceAmongTurns[turnsKey] * pow(voltageDropAmongTurns, 2);
+                            if (firstWindingName != secondWindingName) {
+                                // ABT #3681: along the pair the difference is not constant. The first turn falls by its span
+                                // V1/N1 and the second, negated, rises by V2/N2, so the difference ramps by their sum about
+                                // the centre drop above and adds the mean square of that ramp, delta^2/12. Two turns of one
+                                // winding fall side by side (equal spans), so for them the term is zero.
+                                const double rampDifference =
+                                    voltageRmsPerWinding.at(firstWindingName) * (voltageDividerStartPerTurn[turnInFirstWinding] - voltageDividerEndPerTurn[turnInFirstWinding]) +
+                                    voltageRmsPerWinding.at(secondWindingName) * (voltageDividerStartPerTurn[turnInSecondWinding] - voltageDividerEndPerTurn[turnInSecondWinding]);
+                                energyBetweenTurns += 0.5 * capacitanceAmongTurns[turnsKey] * rampDifference * rampDifference / 12;
+                            }
                             energyInBetweenTheseWindings += energyBetweenTurns;
                             electricEnergyBetweenTurnsMap[turnsKey] = energyBetweenTurns;
                             voltageDropBetweenTurnsMap[turnsKey] = voltageDropAmongTurns;
@@ -4870,6 +5042,18 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                     if (firstWindingName == secondWindingName) {
                         energyInBetweenTheseWindings += winding_to_core_self_energy_from_elements(
                             turnsFacingCore, turnCoreElements, firstWindingName, voltagesPerTurn, fixedCorePotential);
+                        // ABT #3675: along one turn the potential itself falls by V/N (start to end divider), so against
+                        // the core each turn also stores the energy of that spread about its centre, 1/2 c (V/N)^2 / 12
+                        // (the mean square of a linear ramp about its mean). Zero for a turn-to-turn pair, whose two
+                        // ramps run side by side at a constant difference.
+                        const double windingVoltage = voltageRmsPerWinding.at(firstWindingName);
+                        for (size_t turnIndex = 0; turnIndex < turnsFacingCore.size(); ++turnIndex) {
+                            if (turnsFacingCore[turnIndex].get_winding() != firstWindingName) {
+                                continue;
+                            }
+                            const double turnSpan = windingVoltage * (voltageDividerStartPerTurn[turnIndex] - voltageDividerEndPerTurn[turnIndex]);
+                            energyInBetweenTheseWindings += 0.5 * turnCoreElements[turnIndex] * turnSpan * turnSpan / 12;
+                        }
                     }
                     // ABT #1165: the turn -> core -> turn path between two DIFFERENT windings
                     // exists whether or not they have adjacent turns. It used to be computed
@@ -4894,19 +5078,31 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                         energyInBetweenTheseWindings += winding_pair_to_core_energy_from_elements(
                             turnsFacingCore, turnCoreElements, firstWindingName, secondWindingName, voltagesPerTurn, V3,
                             gapSplit);
+                        // ABT #3681: as in the self term (#3675), each turn of either winding also stores the spread of its own
+                        // ramp about its centre against the (constant) core potential, 1/2 c (V/N)^2 / 12, whichever body it faces.
+                        for (size_t turnIndex = 0; turnIndex < turnsFacingCore.size(); ++turnIndex) {
+                            const auto& windingName = turnsFacingCore[turnIndex].get_winding();
+                            if (windingName != firstWindingName && windingName != secondWindingName) {
+                                continue;
+                            }
+                            const double turnSpan = voltageRmsPerWinding.at(windingName) * (voltageDividerStartPerTurn[turnIndex] - voltageDividerEndPerTurn[turnIndex]);
+                            energyInBetweenTheseWindings += 0.5 * turnCoreElements[turnIndex] * turnSpan * turnSpan / 12;
+                        }
                     }
                 }
 
-                voltageDropBetweenWindings = maxVoltageInFirstWinding - minVoltageInSecondWinding + V3;
+                // ABT #3675: the energy is reduced against the TERMINAL voltages: the first winding's start terminal (its
+                // full voltage) and the second's, negated, or for a winding with itself its own end terminal (0). The turn
+                // centres no longer reach the terminals (calculate_voltages_per_turn), so their extremes are not them.
+                const double firstTerminalVoltage = voltageRmsPerWinding.at(firstWindingName);
+                const double secondTerminalVoltage = firstWindingName == secondWindingName ? 0.0 : -voltageRmsPerWinding.at(secondWindingName);
+                voltageDropBetweenWindings = firstTerminalVoltage - secondTerminalVoltage + V3;
                 if (windingAreNotAdjacent && firstWindingName == secondWindingName) {
-                    // A winding none of whose turns neighbours another turn of the same winding
-                    // (a single-turn winding, or one the winder has scattered): no turn-to-turn
-                    // chain, and no voltage drop across the pair either, so the 2E/dV^2 reduction
-                    // below has nothing to divide by. Reported as zero self-capacitance, which is
-                    // what this branch did before ABT #1165 -- unchanged here deliberately, since
-                    // giving a one-turn winding the core term it also drops is a separate
-                    // question from the inter-winding path this ticket is about.
-                    capacitanceMapPerWindings[windingsKey] = 0;
+                    // A winding none of whose turns neighbours another turn of the same winding (a single-turn winding,
+                    // or one the winder has scattered, as most transformer secondaries): no turn-to-turn chain, but its
+                    // turns still face the core at different potentials. ABT #2741: that energy, folded in above, is
+                    // its self-capacitance; it used to be dropped and the winding reported at exactly 0.
+                    capacitanceMapPerWindings[windingsKey] = voltageDropBetweenWindings > 0 ? energyInBetweenTheseWindings * 2 / pow(voltageDropBetweenWindings, 2) : 0;
                     continue;
                 }
 
@@ -4935,7 +5131,7 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                 relativeTurnsRatio = static_cast<double>(firstWinding.get_number_turns()) / secondWinding.get_number_turns(); 
                 capacitanceMatrixBetweenWindings = calculate_capacitance_matrix_between_windings(energyInBetweenTheseWindings, voltageDropBetweenWindings, relativeTurnsRatio);
                 if (firstWindingName != secondWindingName) {
-                    V3calculated = fabs(-(resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["1"]["3"]) * maxVoltageInFirstWinding + resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["2"]["3"]) * fabs(minVoltageInSecondWinding)) / resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["3"]["3"]));
+                    V3calculated = fabs(-(resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["1"]["3"]) * firstTerminalVoltage + resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["2"]["3"]) * fabs(secondTerminalVoltage)) / resolve_dimensional_values(capacitanceMatrixBetweenWindings.get_mutable_magnitude()["3"]["3"]));
                 }
                 // ABT #278: a single-turn winding has no intra-winding turn pairs, so its
                 // self-capacitance term has zero energy AND zero voltage drop — the formula's 0/0

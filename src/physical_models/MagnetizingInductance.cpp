@@ -739,8 +739,40 @@ double MagnetizingInductance::calculate_bias_flux_density(const SignalDescriptor
     return envelopePeak;
 }
 
+namespace {
+// The turns solve's trial evaluations (calculate_number_turns_at_operating_point) read only the inductance; of the flux
+// density, the solve reads only its answer's processed peak. A line-cycle record's flux density in those evaluations
+// skips its harmonics (one FFT of the whole record per evaluation) when computing them cannot throw: its samples are all
+// finite and an earlier evaluation of the same solve computed them on the same time axis, sample count, frequency and
+// harmonics settings, which are everything their checks read besides the finiteness of the samples. The solve computes
+// its answer's harmonics before it reads the flux density.
+struct LineCycleHarmonicsSignature {
+    std::vector<double> time;
+    size_t numberSamples;
+    double frequency;
+    bool trimHarmonics;
+    double windingLossesHarmonicTolerance;
+    size_t numberPointsSampledWaveforms;
+    bool operator==(const LineCycleHarmonicsSignature&) const = default;
+};
+struct LineCycleHarmonicsDeferral {
+    // The model whose turns solve is running on this thread: only its evaluations may skip.
+    const MagnetizingInductance* model = nullptr;
+    std::optional<LineCycleHarmonicsSignature> computedOn;
+    // Set by every calculate_inductance_and_magnetic_flux_density(Core, Coil, ...) of that model: whether the flux density it
+    // returned lacks its harmonics, and the frequency to compute them at.
+    bool lastSkipped = false;
+    double lastFrequency = 0;
+};
+thread_local LineCycleHarmonicsDeferral lineCycleHarmonicsDeferral;
+}  // namespace
+
 std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::calculate_inductance_and_magnetic_flux_density(Core core, Coil coil, OperatingPoint* operatingPoint) {
     _lastDcBiasPoint.reset();
+    const bool harmonicsDeferrable = lineCycleHarmonicsDeferral.model == this;
+    if (harmonicsDeferrable) {
+        lineCycleHarmonicsDeferral.lastSkipped = false;
+    }
     // Every path below reads the effective area / columns from the processed
     // description. A core deserialized as a Magnetic member (from_json never
     // processes it) can arrive without one; `->` on the empty optional was UB and
@@ -1543,7 +1575,25 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
             fluxDensityWaveform.set_time(time);
             fluxDensityWaveform.set_data(std::move(fluxDensityData));
             SignalDescriptor magneticFluxDensity;
-            magneticFluxDensity.set_harmonics(Inputs::calculate_harmonics_data(fluxDensityWaveform, frequency));
+            bool skipHarmonics = false;
+            std::optional<LineCycleHarmonicsSignature> harmonicsSignature;
+            if (harmonicsDeferrable) {
+                harmonicsSignature = LineCycleHarmonicsSignature{time, fluxDensityWaveform.get_data().size(), frequency, settings.get_inputs_trim_harmonics(),
+                                                                 settings.get_winding_losses_harmonic_tolerance(), settings.get_inputs_number_points_sampled_waveforms()};
+                const auto& samples = fluxDensityWaveform.get_data();
+                skipHarmonics = lineCycleHarmonicsDeferral.computedOn && lineCycleHarmonicsDeferral.computedOn.value() == harmonicsSignature.value() &&
+                                std::all_of(samples.begin(), samples.end(), [](double sample) { return std::isfinite(sample); });
+            }
+            if (skipHarmonics) {
+                lineCycleHarmonicsDeferral.lastSkipped = true;
+                lineCycleHarmonicsDeferral.lastFrequency = frequency;
+            }
+            else {
+                magneticFluxDensity.set_harmonics(Inputs::calculate_harmonics_data(fluxDensityWaveform, frequency));
+                if (harmonicsSignature) {
+                    lineCycleHarmonicsDeferral.computedOn = std::move(harmonicsSignature);
+                }
+            }
             magneticFluxDensity.set_processed(Inputs::calculate_basic_processed_data(fluxDensityWaveform));
             magneticFluxDensity.set_waveform(std::move(fluxDensityWaveform));
             result.second = std::move(magneticFluxDensity);
@@ -1582,6 +1632,9 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
                     operatingPoint->get_mutable_excitations_per_winding()[0].get_magnetizing_current().value(),
                     drivingPointReluctance, numberTurnsPrimary, operatingPoint->get_mutable_excitations_per_winding()[0].get_frequency());
                 result.second = OpenMagnetics::MagneticField::calculate_magnetic_flux_density(magneticFlux, drivenColumnArea);
+                if (harmonicsDeferrable) {
+                    lineCycleHarmonicsDeferral.lastSkipped = false;
+                }
             }
         }
     }
@@ -1958,7 +2011,23 @@ int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, 
         MagnetizingInductanceOutput inductance;
         SignalDescriptor magneticFluxDensity;
         std::optional<DcBiasPoint> dcBiasPoint;
+        // The flux density's harmonics were skipped (a line-cycle record, see LineCycleHarmonicsDeferral), to be computed
+        // at this frequency if the count is the solve's answer.
+        bool harmonicsSkipped;
+        double harmonicsFrequency;
     };
+    // This solve's evaluations may skip a line-cycle flux density's harmonics; restored on the way out.
+    struct LineCycleHarmonicsScope {
+        LineCycleHarmonicsDeferral previous;
+        explicit LineCycleHarmonicsScope(const MagnetizingInductance* model) : previous(std::move(lineCycleHarmonicsDeferral)) {
+            lineCycleHarmonicsDeferral = LineCycleHarmonicsDeferral{};
+            lineCycleHarmonicsDeferral.model = model;
+        }
+        ~LineCycleHarmonicsScope() { lineCycleHarmonicsDeferral = std::move(previous); }
+        LineCycleHarmonicsScope(const LineCycleHarmonicsScope&) = delete;
+        LineCycleHarmonicsScope& operator=(const LineCycleHarmonicsScope&) = delete;
+    };
+    LineCycleHarmonicsScope lineCycleHarmonicsScope(this);
     std::map<int, TurnsEvaluation> evaluationsByTurns;
     bool evaluationsRepeatable = false;
     {
@@ -1978,7 +2047,8 @@ int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, 
         }
         coil.get_mutable_functional_description()[0].set_number_turns(static_cast<int64_t>(n));
         auto [inductanceOutput, magneticFluxDensity] = calculate_inductance_and_magnetic_flux_density(core, coil, operatingPointPtr);
-        TurnsEvaluation evaluation{std::move(inductanceOutput), std::move(magneticFluxDensity), _lastDcBiasPoint};
+        TurnsEvaluation evaluation{std::move(inductanceOutput), std::move(magneticFluxDensity), _lastDcBiasPoint,
+                                   lineCycleHarmonicsDeferral.lastSkipped, lineCycleHarmonicsDeferral.lastFrequency};
         if (!evaluationsRepeatable) {
             evaluationsByTurns.clear();
         }
@@ -2079,7 +2149,13 @@ int MagnetizingInductance::calculate_number_turns_at_operating_point(Core core, 
              << desiredMagnetizingInductance * 1e6 << " uH";
         return text.str();
     };
-    const TurnsEvaluation finalEvaluation = evaluateAtTurns(numberTurnsPrimary);
+    TurnsEvaluation finalEvaluation = evaluateAtTurns(numberTurnsPrimary);
+    if (finalEvaluation.harmonicsSkipped) {
+        // The answer's flux density whole, as its evaluation would have computed it.
+        const auto& fluxDensityWaveform = mas_access::waveform_ref(finalEvaluation.magneticFluxDensity).value();
+        finalEvaluation.magneticFluxDensity.set_harmonics(Inputs::calculate_harmonics_data(fluxDensityWaveform, finalEvaluation.harmonicsFrequency));
+        finalEvaluation.harmonicsSkipped = false;
+    }
     const auto& finalInductanceOutput = finalEvaluation.inductance;
     const auto& finalFluxDensity = finalEvaluation.magneticFluxDensity;
     const auto finalDcBiasPoint = get_last_dc_bias_point();

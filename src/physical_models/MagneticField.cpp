@@ -37,12 +37,14 @@ namespace std {
 #include <sstream>
 #include <numbers>
 #include <complex>
+#include <condition_variable>
 #include <streambuf>
 #include <vector>
 #include <list>
 #include <set>
 #include <array>
 #include "support/EigenPrivate.h"
+#include "support/BorderedBlockLu.h"
 #include "support/HierarchicalMatrix.h"
 #include <memory>
 #include <mutex>
@@ -237,12 +239,10 @@ struct RectangleFieldKernel {
     double a = 0;
     double b = 0;
     double farRadiusSquared = 0;
-    double halfDiagonal = 0;  // std::hypot(a, b): a round-post window reads the ring's curvature part no closer than this
     double moments[numberMoments] = {};
     RectangleFieldKernel() = default;
     RectangleFieldKernel(double halfWidth, double halfHeight) : a(halfWidth), b(halfHeight) {
         farRadiusSquared = 16.0 * (a * a + b * b);
-        halfDiagonal = std::hypot(a, b);
         for (size_t index = 0; index < numberMoments; ++index) {
             const int k = 2 * static_cast<int>(index);
             double moment = 0;
@@ -287,27 +287,25 @@ struct RectangleFieldKernel {
         }
         const double us[2] = {x - a, x + a};
         const double vs[2] = {y - b, y + b};
-        double sumX = 0;
-        double sumY = 0;
-        for (size_t i = 0; i < 2; ++i) {
-            for (size_t j = 0; j < 2; ++j) {
-                const double u = us[i];
-                const double v = vs[j];
-                const double cornerSign = (i == j) ? 1.0 : -1.0;
-                const double squaredRadius = u * u + v * v;
-                const double logarithm = squaredRadius > 0 ? log(squaredRadius) : 0.0;
-                const double arctangentUOverV = v != 0 ? atan(u / v) : 0.0;
-                // P(u, v) for Hx, P(v, u) for Hy, as in the direct form.
-                const double primitiveX = 0.5 * u * logarithm + (v != 0 ? v * arctangentUOverV : 0.0);
-                double arctangentVOverU = 0;
-                if (u != 0 && v != 0) {
-                    arctangentVOverU = std::copysign(std::numbers::pi / 2, u * v) - arctangentUOverV;
-                }
-                const double primitiveY = 0.5 * v * logarithm + (u != 0 ? u * arctangentVOverU : 0.0);
-                sumX += cornerSign * primitiveX;
-                sumY += cornerSign * primitiveY;
+        // One corner's signed (P(u, v), P(v, u)), as in the direct form; on an axis the arctangent terms are zero. A function
+        // of its own, not the body of a loop over the corners: optimising that loop, MSVC 19.52 drops the u atan(v / u) term of
+        // Hy at every point (ABT #1098: the foil transformer's F_R read 1.207 on Windows, 1.880 elsewhere).
+        auto corner = [](double u, double v, double cornerSign) {
+            const double squaredRadius = u * u + v * v;
+            const double logarithm = squaredRadius > 0 ? log(squaredRadius) : 0.0;
+            if (u == 0 || v == 0) {
+                return std::pair<double, double>{cornerSign * 0.5 * u * logarithm, cornerSign * 0.5 * v * logarithm};
             }
-        }
+            const double arctangentUOverV = atan(u / v);
+            const double arctangentVOverU = std::copysign(std::numbers::pi / 2, u * v) - arctangentUOverV;
+            return std::pair<double, double>{cornerSign * (0.5 * u * logarithm + v * arctangentUOverV), cornerSign * (0.5 * v * logarithm + u * arctangentVOverU)};
+        };
+        const auto [x00, y00] = corner(us[0], vs[0], 1.0);
+        const auto [x01, y01] = corner(us[0], vs[1], -1.0);
+        const auto [x10, y10] = corner(us[1], vs[0], -1.0);
+        const auto [x11, y11] = corner(us[1], vs[1], 1.0);
+        const double sumX = x00 + x01 + x10 + x11;
+        const double sumY = y00 + y01 + y10 + y11;
         const double currentDensityOver2Pi = current / (4.0 * a * b) / (2.0 * std::numbers::pi);
         return {currentDensityOver2Pi * sumX, -currentDensityOver2Pi * sumY};
     }
@@ -704,6 +702,22 @@ std::pair<double, double> axisymmetric_ring_field(double current, double ringRad
     return {0.0, current * ringRadius * ringRadius / (2 * distanceSquared * std::sqrt(distanceSquared))};
 }
 
+// The ring dipole of a round turn's eddy reaction (AxisymmetricWindow::ring_dipole_kernel), on either side of the axis and on it.
+std::array<double, 4> axisymmetric_ring_dipole_kernel(double ringRadius, double ringHeight, double pointX, double pointY) {
+    if (pointX > 0) {
+        return AxisymmetricWindow::ring_dipole_kernel(ringRadius, ringHeight, pointX, pointY);
+    }
+    if (pointX < 0) {
+        const auto kernel = AxisymmetricWindow::ring_dipole_kernel(ringRadius, ringHeight, -pointX, pointY);
+        return {-kernel[0], -kernel[1], kernel[2], kernel[3]};
+    }
+    // The loop formula of axisymmetric_ring_field, differentiated by the ring's position.
+    const double dz = pointY - ringHeight;
+    const double squared = ringRadius * ringRadius + dz * dz;
+    const double scale = std::numbers::pi * ringRadius / (squared * squared * std::sqrt(squared));
+    return {0.0, 0.0, -3 * ringRadius * dz * scale, (2 * dz * dz - ringRadius * ringRadius) * scale};
+}
+
 // A flat conductor in a round-post window: its planar rectangle's exact field plus this, the ring's curvature part at
 // its centre (the ring minus MKF's planar line current there), read no closer than minimumDistance.
 std::pair<double, double> axisymmetric_curvature_field(double current, double ringRadius, double ringHeight, double pointX, double pointY, double minimumDistance) {
@@ -731,6 +745,42 @@ void add_rectangle_to_wall_mismatch(const AxisymmetricWindow& window, Axisymmetr
     }
 }
 }  // namespace
+
+// A flat conductor's whole curvature part (ABT #3634): the ring minus the planar line, summed over the rectangle cut
+// into pieces no longer than a tenth of its radius, each read no closer than its own half diagonal. One reading at the
+// centre, no closer than the whole half diagonal, was 5-35 % off beside a foil 2-8 mm tall at r = 4.7 mm, and moved a
+// point past the axis beside a taller one. Pieces of r/10 read the exact integral to about 0.3 %.
+std::pair<double, double> axisymmetric_rectangle_curvature_field(double current, double ringRadius, double ringHeight, double halfWidth,
+                                                                 double halfHeight, double angle, double pointX, double pointY) {
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+    const double radialHalfExtent = std::abs(halfWidth * cosine) + std::abs(halfHeight * sine);
+    if (!(ringRadius > radialHalfExtent)) {
+        throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Axisymmetric window: a conductor reaching " +
+                                   std::to_string(radialHalfExtent) + " m to each side of r = " + std::to_string(ringRadius) +
+                                   " m reaches the axis");
+    }
+    constexpr double pieceHalfLengthPerRadius = 0.05;
+    const size_t piecesAcross = static_cast<size_t>(std::ceil(halfWidth / (pieceHalfLengthPerRadius * ringRadius)));
+    const size_t piecesAlong = static_cast<size_t>(std::ceil(halfHeight / (pieceHalfLengthPerRadius * ringRadius)));
+    const double pieceHalfWidth = halfWidth / static_cast<double>(piecesAcross);
+    const double pieceHalfHeight = halfHeight / static_cast<double>(piecesAlong);
+    const double pieceCurrent = current / static_cast<double>(piecesAcross * piecesAlong);
+    const double pieceHalfDiagonal = std::hypot(pieceHalfWidth, pieceHalfHeight);
+    double fieldX = 0;
+    double fieldY = 0;
+    for (size_t across = 0; across < piecesAcross; ++across) {
+        const double u = -halfWidth + pieceHalfWidth * static_cast<double>(2 * across + 1);
+        for (size_t along = 0; along < piecesAlong; ++along) {
+            const double v = -halfHeight + pieceHalfHeight * static_cast<double>(2 * along + 1);
+            auto [pieceX, pieceY] = axisymmetric_curvature_field(pieceCurrent, ringRadius + u * cosine - v * sine, ringHeight + u * sine + v * cosine,
+                                                                 pointX, pointY, pieceHalfDiagonal);
+            fieldX += pieceX;
+            fieldY += pieceY;
+        }
+    }
+    return {fieldX, fieldY};
+}
 
 // ABT #1304: field of a uniform current sheet on the segment start -> end, total current `current` per unit depth, in
 // the sign convention of the Binns-Lawrenson filament kernel (Hx = -I dy / (2 pi r^2), dy = source - point). With u, v
@@ -1727,7 +1777,182 @@ struct SlotCorrection {
         return {fieldX, fieldY};
     }
 };
+
+// The same reply in a round-post window (ABT #3603), where the post face and the outer wall answer through AxisymmetricWindow
+// instead of the lattice: each mouth piece is a band of the cylinder it lies on, met by the window's correction field.
+// It answers the turns' currents and, differentiated by their position, the round turns' induced dipoles.
+struct RingSlotCorrection {
+    std::vector<CoilMesher::SlotMouth> mouths;
+    std::vector<AxisymmetricWindow::WallSources> piecePerUnitCurrent;
+    Eigen::MatrixXd coefficients;  // 2 x modes by pieces: each piece's correction (p and q of each mode)
+
+    static std::optional<RingSlotCorrection> of(Magnetic magnetic, const AxisymmetricWindow& window) {
+        RingSlotCorrection correction;
+        correction.mouths = CoilMesher::slot_mouths(magnetic);
+        if (correction.mouths.empty()) {
+            return std::nullopt;
+        }
+        for (const auto& mouth : correction.mouths) {
+            for (const auto& piece : CoilMesher::slot_correction_pieces(mouth)) {
+                correction.piecePerUnitCurrent.push_back(window.wall_sources({piece}));
+            }
+        }
+        correction.coefficients = Eigen::MatrixXd::Zero(2 * window.modes(), correction.piecePerUnitCurrent.size());
+        for (size_t piece = 0; piece < correction.piecePerUnitCurrent.size(); ++piece) {
+            const auto& answer = correction.piecePerUnitCurrent[piece].correction;
+            for (size_t mode = 1; mode <= answer.modes; ++mode) {
+                correction.coefficients(2 * mode - 2, piece) = answer.p[mode];
+                correction.coefficients(2 * mode - 1, piece) = answer.q[mode];
+            }
+        }
+        return correction;
+    }
+    size_t number_pieces() const {
+        return piecePerUnitCurrent.size();
+    }
+    // Per piece, its current per ampere of a ring at (radius, height).
+    Eigen::VectorXd currents_per_ampere(double radius, double height) const {
+        Eigen::VectorXd currents(number_pieces());
+        size_t piece = 0;
+        for (const auto& mouth : mouths) {
+            for (double current : CoilMesher::slot_correction_currents(mouth, radius, height)) {
+                currents[piece++] = current;
+            }
+        }
+        return currents;
+    }
+    // Per piece, its current per unit radial and per unit axial moment of a round turn's induced dipole there
+    // (AxisymmetricWindow::ring_dipole_kernel's moments: I dz = -2 pi mR, I dr = 2 pi mZ).
+    Eigen::MatrixX2d currents_per_moment(double radius, double height) const {
+        Eigen::MatrixX2d currents(number_pieces(), 2);
+        size_t piece = 0;
+        for (const auto& mouth : mouths) {
+            for (const auto& gradient : CoilMesher::slot_correction_current_gradients(mouth, radius, height)) {
+                currents(piece, 0) = -2 * std::numbers::pi * gradient[1];
+                currents(piece, 1) = 2 * std::numbers::pi * gradient[0];
+                ++piece;
+            }
+        }
+        return currents;
+    }
+    // {Hr, Hz} at a point of the window, whose basis is given, of each piece with unit current.
+    Eigen::Matrix2Xd piece_fields(const AxisymmetricWindow& window, const AxisymmetricWindow::PointBasis& basis, double radius, double height) const {
+        Eigen::MatrixXd read(2, 2 * basis.modes);
+        for (size_t mode = 1; mode <= basis.modes; ++mode) {
+            read(0, 2 * mode - 2) = basis.radialP[mode];
+            read(0, 2 * mode - 1) = basis.radialQ[mode];
+            read(1, 2 * mode - 2) = basis.axialP[mode];
+            read(1, 2 * mode - 1) = basis.axialQ[mode];
+        }
+        Eigen::Matrix2Xd fields = read * coefficients.topRows(2 * basis.modes);
+        for (size_t piece = 0; piece < number_pieces(); ++piece) {
+            const auto tail = window.band_tail(piecePerUnitCurrent[piece], radius, height);
+            fields(0, piece) += tail.post.first + tail.outer.first;
+            fields(1, piece) += piecePerUnitCurrent[piece].correction.uniform + tail.post.second + tail.outer.second;
+        }
+        return fields;
+    }
+    // The same of several sets of piece currents (one per column), split by the wall that answers as
+    // AxisymmetricWindow::wall_field_parts splits it: a foil between the point and one wall screens that wall's part only.
+    std::vector<AxisymmetricWindow::WallParts> fields_by_wall(const AxisymmetricWindow& window, const AxisymmetricWindow::PointBasis& basis, double radius,
+                                                              double height, const Eigen::MatrixXd& currentsPerSet) const {
+        std::vector<AxisymmetricWindow::WallParts> partsPerSet(currentsPerSet.cols());
+        for (size_t piece = 0; piece < number_pieces(); ++piece) {
+            const auto parts = AxisymmetricWindow::correction_field_by_wall(piecePerUnitCurrent[piece].correction, basis);
+            const auto tail = window.band_tail(piecePerUnitCurrent[piece], radius, height);
+            for (size_t set = 0; set < partsPerSet.size(); ++set) {
+                const double current = currentsPerSet(piece, set);
+                partsPerSet[set].post.first += current * (parts.post.first + tail.post.first);
+                partsPerSet[set].post.second += current * (parts.post.second + tail.post.second);
+                partsPerSet[set].outer.first += current * (parts.outer.first + tail.outer.first);
+                partsPerSet[set].outer.second += current * (parts.outer.second + tail.outer.second);
+            }
+        }
+        return partsPerSet;
+    }
+};
 }  // namespace
+
+namespace {
+// The calling thread's caches of split and field operators, emptied (each set by the function that holds the cache).
+thread_local void (*releaseSplitOperatorCache)() = nullptr;
+thread_local void (*releaseFieldOperatorCache)() = nullptr;
+// A job of BandThreads ends as the new thread each job had before ended: with no split or field operators kept for a later
+// job on its thread (their caches' keys leave out inputs the operators read, ABT #2691), nor their memory held.
+void release_operator_caches() {
+    if (releaseSplitOperatorCache) {
+        releaseSplitOperatorCache();
+    }
+    if (releaseFieldOperatorCache) {
+        releaseFieldOperatorCache();
+    }
+}
+
+// Long-lived threads for the independent jobs of a banded solve: the bands of a parallel current split and the passes of a
+// banded field (ABT #2897). A thread that ends leaves what it freed in its allocator's caches, where no other thread reuses
+// it: hundreds of MB per band of a split (the near-field preconditioner's LU fill), piling up over a run. A thread that
+// waits for its next job reuses that memory. Every job still gets a thread of its own at once (an idle one, or a new one
+// when none is idle), so as many jobs run at a time as on one new thread per job.
+class BandThreads {
+  public:
+    struct Job {
+        std::function<void()> run;  // must not throw
+        bool done = false;          // under the threads' mutex
+    };
+    // Never destroyed: its idle threads wait until the process ends.
+    static BandThreads& instance() {
+        static BandThreads* threads = new BandThreads();
+        return *threads;
+    }
+    // Hands `job` to an idle thread, or to a new one. Starting a new thread may throw (std::system_error); `job` has then
+    // not started.
+    void start(Job& job) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_idle.empty()) {
+            auto worker = std::make_unique<Worker>();
+            worker->job = &job;
+            Worker* started = worker.get();
+            worker->thread = std::thread([this, started]() { work(*started); });
+            _workers.push_back(std::move(worker));
+            return;
+        }
+        Worker* worker = _idle.back();
+        _idle.pop_back();
+        worker->job = &job;
+        worker->wake.notify_one();
+    }
+    // Returns when `job` has run.
+    void wait(Job& job) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        _finished.wait(lock, [&job]() { return job.done; });
+    }
+
+  private:
+    struct Worker {
+        std::thread thread;
+        std::condition_variable wake;
+        Job* job = nullptr;  // under the threads' mutex
+    };
+    void work(Worker& worker) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        while (true) {
+            worker.wake.wait(lock, [&worker]() { return worker.job != nullptr; });
+            Job* job = worker.job;
+            lock.unlock();
+            job->run();
+            lock.lock();
+            worker.job = nullptr;
+            job->done = true;
+            _idle.push_back(&worker);
+            _finished.notify_all();
+        }
+    }
+    std::mutex _mutex;
+    std::condition_variable _finished;
+    std::vector<std::unique_ptr<Worker>> _workers;
+    std::vector<Worker*> _idle;
+};
+} // namespace
 
 WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, std::optional<ParallelCurrentSplit> parallelCurrentSplit) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
@@ -1785,33 +2010,38 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     auto fresh_field = [this]() {
                         MagneticField field(_magneticFieldStrengthModel, _magneticFieldStrengthFringingEffectModel);
                         field._includeRoundTurnEddyReaction = _includeRoundTurnEddyReaction;
+                        field._includeFoilEddyReaction = _includeFoilEddyReaction;
                         field._returnNetMmfOnWindowWalls = _returnNetMmfOnWindowWalls;
                         field._windowWallFieldCache = _windowWallFieldCache;
                         return field;
                     };
-                    std::vector<std::thread> passThreads;
-                    auto join_all = [&passThreads]() {
-                        for (auto& passThread : passThreads) {
-                            passThread.join();
+                    std::vector<BandThreads::Job> passJobs(passes);
+                    size_t startedPasses = 2;
+                    auto wait_all = [&]() {
+                        for (size_t geometry = 2; geometry < startedPasses; ++geometry) {
+                            BandThreads::instance().wait(passJobs[geometry]);
                         }
                     };
                     try {
                         for (size_t geometry = 2; geometry < passes; ++geometry) {
-                            passThreads.emplace_back([&, geometry]() {
+                            passJobs[geometry].run = [&, geometry]() {
                                 Settings::GetInstance() = settings;
                                 FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                                 MagneticField field = fresh_field();
                                 run_pass(field, geometry);
-                            });
+                                release_operator_caches();
+                            };
+                            BandThreads::instance().start(passJobs[geometry]);
+                            startedPasses = geometry + 1;
                         }
                     }
                     catch (...) {
-                        join_all();  // the threads started so far, before the exception leaves
+                        wait_all();  // the passes started so far, before the exception leaves
                         throw;
                     }
                     MagneticField field = fresh_field();
                     run_pass(field, 1);
-                    join_all();
+                    wait_all();
                 }
                 else {
                     for (size_t geometry = 1; geometry < passes && !thrownPerGeometry[geometry - 1]; ++geometry) {
@@ -1874,7 +2104,11 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     }
 
     CoilMesher coilMesher; 
-    std::vector<Field> inducingFields;
+    // The inducing mesh: its points once (the same at every harmonic) and, per harmonic, its frequency and the value
+    // of every point (see InducingCoilMesh).
+    std::vector<FieldPoint> inducingPoints;
+    std::vector<double> inducingFrequencies;
+    std::vector<std::vector<double>> inducingValues;
     auto core = magnetic.get_core();
 
     // A core supplied as functionalDescription-only (e.g. a MAS file saved
@@ -2033,28 +2267,34 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         mesherToUse.value() == CoilMesherModels::CENTER) {
         slotCorrection = SlotCorrection::of(magnetic);
     }
+    std::optional<RingSlotCorrection> ringSlotCorrection;
+    if (axisymmetricWindow) {
+        ringSlotCorrection = RingSlotCorrection::of(magnetic, axisymmetricWindow.value());
+    }
 
     // MAS excitation convention (2026-09-24): direction by isolation side, not by index.
     std::vector<int8_t> currentDirectionPerWinding;
     if (!customCurrentDirectionPerWinding) {
-        currentDirectionPerWinding = CoilMesher::calculate_current_direction_per_winding(magnetic.get_coil());
+        currentDirectionPerWinding = CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint);
     }
     else {
         currentDirectionPerWinding = customCurrentDirectionPerWinding.value();
     }
 
-    // Phase of each winding's current per inducing harmonic, aligned with inducingFields.
+    // Phase of each winding's current per inducing harmonic, aligned with inducingValues.
     std::vector<std::vector<double>> currentPhasePerHarmonicPerWinding;
     std::vector<std::optional<double>> gaugePhasePerHarmonic;
     std::vector<std::vector<double>> meshAmplitudePerHarmonicPerWinding;
     std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
     if (externalInducedField){
-        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold(), currentDirectionPerWinding, mesherToUse,
+        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
         // We only process the harmonic that comes from the external field
-        for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
-            if (aux.fieldPerHarmonic[auxIndex].get_frequency() == externalInducedField.value().get_frequency()) {
-                inducingFields.push_back(aux.fieldPerHarmonic[auxIndex]);
+        inducingPoints = std::move(aux.points);
+        for (size_t auxIndex = 0; auxIndex < aux.frequencyPerHarmonic.size(); ++auxIndex) {
+            if (aux.frequencyPerHarmonic[auxIndex] == externalInducedField.value().get_frequency()) {
+                inducingFrequencies.push_back(aux.frequencyPerHarmonic[auxIndex]);
+                inducingValues.push_back(std::move(aux.valuePerHarmonic[auxIndex]));
                 currentPhasePerHarmonicPerWinding.push_back(aux.currentPhasePerHarmonicPerWinding[auxIndex]);
                 gaugePhasePerHarmonic.push_back(aux.gaugePhasePerHarmonic[auxIndex]);
                 meshAmplitudePerHarmonicPerWinding.push_back(aux.amplitudePerHarmonicPerWinding[auxIndex]);
@@ -2064,21 +2304,26 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
     }
     else {
-        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold(), currentDirectionPerWinding, mesherToUse,
+        auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
                                                                        parallelCurrentSplit.has_value());
-        for (size_t auxIndex = 0; auxIndex < aux.fieldPerHarmonic.size(); ++auxIndex) {
-            if (_bandedSplit && !in_banded_pass(aux.fieldPerHarmonic[auxIndex].get_frequency())) {
+        // The mesh's points once; per harmonic of this pass, its frequency and the values of the points.
+        inducingPoints = std::move(aux.points);
+        inducingFrequencies.reserve(aux.frequencyPerHarmonic.size());
+        inducingValues.reserve(aux.valuePerHarmonic.size());
+        for (size_t auxIndex = 0; auxIndex < aux.frequencyPerHarmonic.size(); ++auxIndex) {
+            if (_bandedSplit && !in_banded_pass(aux.frequencyPerHarmonic[auxIndex])) {
                 continue;
             }
-            inducingFields.push_back(std::move(aux.fieldPerHarmonic[auxIndex]));
+            inducingFrequencies.push_back(aux.frequencyPerHarmonic[auxIndex]);
+            inducingValues.push_back(std::move(aux.valuePerHarmonic[auxIndex]));
             currentPhasePerHarmonicPerWinding.push_back(std::move(aux.currentPhasePerHarmonicPerWinding.at(auxIndex)));
             gaugePhasePerHarmonic.push_back(aux.gaugePhasePerHarmonic.at(auxIndex));
             meshAmplitudePerHarmonicPerWinding.push_back(std::move(aux.amplitudePerHarmonicPerWinding.at(auxIndex)));
             currentAmplitudePerHarmonicPerWinding.push_back(std::move(aux.currentAmplitudePerHarmonicPerWinding.at(auxIndex)));
         }
     }
-    if (currentPhasePerHarmonicPerWinding.size() != inducingFields.size() || gaugePhasePerHarmonic.size() != inducingFields.size()) {
-        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducingFields.size()) + " inducing harmonics but " +
+    if (currentPhasePerHarmonicPerWinding.size() != inducingValues.size() || gaugePhasePerHarmonic.size() != inducingValues.size()) {
+        throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducingValues.size()) + " inducing harmonics but " +
                                    std::to_string(currentPhasePerHarmonicPerWinding.size()) + " sets of winding current phases");
     }
 
@@ -2134,9 +2379,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     }
 
     // ABT #1645: every foil turn is a thin strip that screens the field crossing it (see ScreeningStrip). Without
-    // foil the list is empty and nothing below changes.
+    // foil, or with the foil eddy reaction off (ABT #3563), the list is empty and nothing below changes.
     std::vector<ScreeningStrip> screeningStrips;
-    for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+    for (size_t turnIndex = 0; _includeFoilEddyReaction && turnIndex < turns.size(); ++turnIndex) {
         size_t windingIndex = windingIndexPerTurn[turnIndex];
         const auto& wire = _wirePerWinding[windingIndex];
         if (wire.get_type() != WireType::FOIL) {
@@ -2213,9 +2458,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
 
     std::vector<ComplexField> complexFieldPerHarmonic;
     std::vector<ComplexField> quadratureComplexFieldPerHarmonic;
-    for (auto& fieldPerHarmonic : inducingFields) {
+    for (double inducingFrequency : inducingFrequencies) {
         ComplexField field;
-        field.set_frequency(fieldPerHarmonic.get_frequency());
+        field.set_frequency(inducingFrequency);
         complexFieldPerHarmonic.push_back(field);
         quadratureComplexFieldPerHarmonic.push_back(field);
     }
@@ -2225,15 +2470,21 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         inducedFields.push_back(externalInducedField.value());
     }
     else {
-        inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_harmonic_amplitude_threshold());
+        inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
         if (_bandedSplit) {
             std::erase_if(inducedFields, [&](const Field& inducedField) { return !in_banded_pass(inducedField.get_frequency()); });
-            if (inducedFields.size() != inducingFields.size()) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
-                                           std::to_string(inducingFields.size()) + " inducing harmonics in a pass over one cut of the flat turns");
+            if (inducedFields.size() != inducingFrequencies.size()) {
+                throw HarmonicSelectionMismatchException("Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
+                                                         std::to_string(inducingFrequencies.size()) + " inducing harmonics in a pass over one cut of the flat turns");
+            }
+            // ABT #3279: every cut holds a harmonic the field step evaluates, since the split's bands are cut from the field
+            // step's own harmonics. A pass with none is that invariant broken.
+            if (inducingFrequencies.empty()) {
+                throw HarmonicSelectionMismatchException("Magnetic field: the pass over cut " + std::to_string(_bandedGeometry) +
+                                                         " of the flat turns has no harmonic the field step evaluates");
             }
             for (size_t harmonicIndex = 0; harmonicIndex < inducedFields.size(); ++harmonicIndex) {
-                if (inducedFields[harmonicIndex].get_frequency() != inducingFields[harmonicIndex].get_frequency()) {
+                if (inducedFields[harmonicIndex].get_frequency() != inducingFrequencies[harmonicIndex]) {
                     throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: the induced and inducing harmonics of a pass are not the same");
                 }
             }
@@ -2583,61 +2834,41 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         std::vector<std::vector<ScreenedFieldSum>> screenedPerInducedPoint;
     };
     std::optional<TurnFieldSums> turnFieldSums;
-    // Per harmonic, from the one scan of the inducing mesh that build_turn_field_sums makes: the indices of the turn
-    // points that are conductors, not images (the window's net ampere-turns sum them), and of the points that are not
-    // turns (the per-induced-point loop sums them). The per-harmonic loop read every point of the mesh twice more for these.
-    std::vector<std::vector<size_t>> conductorPointsPerHarmonic;
-    std::vector<std::vector<size_t>> nonTurnPointsPerHarmonic;
+    // From the one scan of the inducing mesh that build_turn_field_sums makes: the indices of the turn points that are
+    // conductors, not images (the window's net ampere-turns sum them), and of the points that are not turns (the
+    // per-induced-point loop sums them).
+    std::vector<size_t> conductorPoints;
+    std::vector<size_t> nonTurnPoints;
     auto build_turn_field_sums = [&]() -> TurnFieldSums {
-        size_t numberHarmonics = inducingFields.size();
+        size_t numberHarmonics = inducingValues.size();
         size_t numberWindings = magnetic.get_coil().get_functional_description().size();
         // ABT #1314: the turns are summed per current group -- a winding, or each strand of a winding split between parallels.
         const size_t numberGroups = numberCurrentGroups;
 
-        // The turn filaments of each harmonic, which must be the same filaments in the same order.
-        std::vector<std::vector<size_t>> turnPointsPerHarmonic(numberHarmonics);
-        conductorPointsPerHarmonic.assign(numberHarmonics, {});
-        nonTurnPointsPerHarmonic.assign(numberHarmonics, {});
-        for (size_t harmonicIndex = 0; harmonicIndex < numberHarmonics; ++harmonicIndex) {
-            const auto& data = inducingFields[harmonicIndex].get_data();
-            for (size_t pointIndex = 0; pointIndex < data.size(); ++pointIndex) {
-                if (data[pointIndex].get_turn_index()) {
-                    turnPointsPerHarmonic[harmonicIndex].push_back(pointIndex);
-                    // Read in place: get_label() copies the string.
-                    const auto& label = mas_access::label_ref(data[pointIndex]);
-                    if (!is_image_label(label)) {
-                        conductorPointsPerHarmonic[harmonicIndex].push_back(pointIndex);
-                    }
+        // The turn filaments: the mesh holds its points once, so every harmonic has the same filaments in the same order.
+        std::vector<size_t> turnPoints;
+        conductorPoints.clear();
+        nonTurnPoints.clear();
+        for (size_t pointIndex = 0; pointIndex < inducingPoints.size(); ++pointIndex) {
+            if (inducingPoints[pointIndex].get_turn_index()) {
+                turnPoints.push_back(pointIndex);
+                // Read in place: get_label() copies the string.
+                const auto& label = mas_access::label_ref(inducingPoints[pointIndex]);
+                if (!is_image_label(label)) {
+                    conductorPoints.push_back(pointIndex);
                 }
-                else {
-                    nonTurnPointsPerHarmonic[harmonicIndex].push_back(pointIndex);
-                }
+            }
+            else {
+                nonTurnPoints.push_back(pointIndex);
             }
         }
-        const auto& firstData = inducingFields[0].get_data();
-        const auto& firstTurnPoints = turnPointsPerHarmonic[0];
-        for (size_t harmonicIndex = 1; harmonicIndex < numberHarmonics; ++harmonicIndex) {
-            const auto& data = inducingFields[harmonicIndex].get_data();
-            const auto& turnPoints = turnPointsPerHarmonic[harmonicIndex];
-            if (turnPoints.size() != firstTurnPoints.size()) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: the coil mesh has " + std::to_string(turnPoints.size()) + " turn filaments at " +
-                                           std::to_string(inducingFields[harmonicIndex].get_frequency()) + " Hz but " + std::to_string(firstTurnPoints.size()) + " at the first harmonic");
-            }
-            for (size_t position = 0; position < turnPoints.size(); ++position) {
-                const auto& point = data[turnPoints[position]];
-                const auto& firstPoint = firstData[firstTurnPoints[position]];
-                if (point.get_point() != firstPoint.get_point() || point.get_turn_index() != firstPoint.get_turn_index()) {
-                    throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: turn filament " + std::to_string(position) + " of the coil mesh moves between harmonics");
-                }
-            }
-        }
-        size_t numberPositions = firstTurnPoints.size();
+        size_t numberPositions = turnPoints.size();
         std::vector<size_t> groupPerPosition(numberPositions);
         for (size_t position = 0; position < numberPositions; ++position) {
-            groupPerPosition[position] = groupPerTurn[static_cast<size_t>(firstData[firstTurnPoints[position]].get_turn_index().value())];
+            groupPerPosition[position] = groupPerTurn[static_cast<size_t>(inducingPoints[turnPoints[position]].get_turn_index().value())];
         }
         auto value_at = [&](size_t harmonicIndex, size_t position) {
-            return inducingFields[harmonicIndex].get_data()[turnPointsPerHarmonic[harmonicIndex][position]].get_value();
+            return inducingValues[harmonicIndex][turnPoints[position]];
         };
 
         // The induced points must also be the same at every harmonic.
@@ -2681,7 +2912,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
         key.numbers.push_back(static_cast<double>(numberPositions));
         for (size_t position = 0; position < numberPositions; ++position) {
-            add_point(firstData[firstTurnPoints[position]]);
+            add_point(inducingPoints[turnPoints[position]]);
             key.numbers.push_back(static_cast<double>(groupPerPosition[position]));
         }
         key.numbers.push_back(static_cast<double>(inducedData.size()));
@@ -2699,6 +2930,12 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         key.numbers.push_back(slotCorrection ? static_cast<double>(slotCorrection->mouths.size()) : 0.0);
         if (slotCorrection) {
             for (const auto& mouth : slotCorrection->mouths) {
+                key.numbers.insert(key.numbers.end(), {mouth.wallX, mouth.cornerY, mouth.width, mouth.towardsWindow, mouth.alongSlot, mouth.atWindowCorner ? 1.0 : 0.0});
+            }
+        }
+        key.numbers.push_back(ringSlotCorrection ? static_cast<double>(ringSlotCorrection->mouths.size()) : 0.0);
+        if (ringSlotCorrection) {
+            for (const auto& mouth : ringSlotCorrection->mouths) {
                 key.numbers.insert(key.numbers.end(), {mouth.wallX, mouth.cornerY, mouth.width, mouth.towardsWindow, mouth.alongSlot, mouth.atWindowCorner ? 1.0 : 0.0});
             }
         }
@@ -2834,17 +3071,23 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         };
         std::vector<InducingSource> sources;
         sources.reserve(numberPositions);
+        // Each source point as the kernels read it: the mesh point carrying its value at its winding's reference harmonic.
+        // Room for every position is made once, so the sources' pointers into it stay valid.
+        std::vector<FieldPoint> sourcePoints;
+        sourcePoints.reserve(numberPositions);
         for (size_t position = 0; position < numberPositions; ++position) {
             size_t groupIndex = groupPerPosition[position];
             if (!entry.anchorPerWinding[groupIndex]) {
                 continue;
             }
             // A resolved flat turn is its cells and face sheets (summed below), not one rectangle.
-            if (flatCellSources && parallelCurrentSplit->flatTurnPerTurn[static_cast<size_t>(firstData[firstTurnPoints[position]].get_turn_index().value())]) {
+            if (flatCellSources && parallelCurrentSplit->flatTurnPerTurn[static_cast<size_t>(inducingPoints[turnPoints[position]].get_turn_index().value())]) {
                 continue;
             }
             size_t reference = referenceHarmonicPerWinding[groupIndex];
-            const auto& inducingFieldPoint = inducingFields[reference].get_data()[turnPointsPerHarmonic[reference][position]];
+            sourcePoints.push_back(inducingPoints[turnPoints[position]]);
+            sourcePoints.back().set_value(inducingValues[reference][turnPoints[position]]);
+            const auto& inducingFieldPoint = sourcePoints.back();
             const auto label = inducingFieldPoint.get_label();
             sources.push_back({&inducingFieldPoint, inducingFieldPoint.get_point()[0], inducingFieldPoint.get_point()[1], inducingFieldPoint.get_value(),
                                inducingFieldPoint.get_turn_index().value(), windingIndexPerTurn[static_cast<size_t>(inducingFieldPoint.get_turn_index().value())], groupIndex,
@@ -2865,7 +3108,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         const bool binnsLawrensonKernel = _magneticFieldStrengthModel == MagneticFieldStrengthModels::BINNS_LAWRENSON;
         std::vector<std::optional<RectangleFieldKernel>> rectangleKernelPerWinding(numberWindings);
         std::vector<double> roundRadiusSquaredPerWinding(numberWindings, 0.0);
-        std::vector<double> curvatureDistancePerWinding(numberWindings, 0.0);
         if (binnsLawrensonKernel) {
             for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
                 const auto& wire = _wirePerWinding[windingIndex];
@@ -2873,7 +3115,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     const double halfWidth = resolve_dimensional_values(wire.get_conducting_width().value()) / 2;
                     const double halfHeight = resolve_dimensional_values(wire.get_conducting_height().value()) / 2;
                     rectangleKernelPerWinding[windingIndex] = RectangleFieldKernel(halfWidth, halfHeight);
-                    curvatureDistancePerWinding[windingIndex] = std::hypot(halfWidth, halfHeight);
                 }
                 else {
                     double wireRadius = _wireMaxOuterWidth[windingIndex] / 2;
@@ -2914,6 +3155,11 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 // Likewise a toroid's reply to the turn itself (its Kelvin image in the nearer wall) is field the turn sees.
                 bool inducingIsOwnImage = (windowBoundaryModel && source.isImage) || source.toroidReply;
                 if (inducedTurnIndex && inducedTurnIndex.value() == source.turnIndex && !inducingIsOwnImage) {
+                    if (axisymmetricWindow && binnsLawrensonKernel && !rectangleKernelPerWinding[source.windingIndex]) {
+                        // Except a ring's curvature, which puts a mean field across its own section (ABT #3603): the post
+                        // and outer wall answer the whole ring, this part included.
+                        fieldPerWinding[source.groupIndex].second += AxisymmetricWindow::ring_own_mean_field(source.value, source.x, std::sqrt(roundRadiusSquaredPerWinding[source.windingIndex]));
+                    }
                     continue;
                 }
                 double inducedFieldX;
@@ -2922,8 +3168,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     if (rectangleKernelPerWinding[source.windingIndex]) {
                         std::tie(inducedFieldX, inducedFieldY) = rectangleKernelPerWinding[source.windingIndex]->field(inducedX - source.x, inducedY - source.y, source.value);
                         if (axisymmetricWindow) {
-                            auto [curvatureX, curvatureY] = axisymmetric_curvature_field(source.value, source.x, source.y, inducedX, inducedY,
-                                                                                         curvatureDistancePerWinding[source.windingIndex]);
+                            const auto& kernel = rectangleKernelPerWinding[source.windingIndex].value();
+                            auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(source.value, source.x, source.y, kernel.a, kernel.b, 0.0,
+                                                                                                   inducedX, inducedY);
                             inducedFieldX += curvatureX;
                             inducedFieldY += curvatureY;
                         }
@@ -3055,6 +3302,8 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
 
             std::vector<AxisymmetricWindow::Correction> correctionPerGroup(numberGroups);
             std::vector<bool> groupHasSources(numberGroups, false);
+            // The gap slots' reply to the round turns' currents, per group and mouth piece (ABT #3603).
+            Eigen::MatrixXd slotPieceCurrentsPerGroup = Eigen::MatrixXd::Zero(ringSlotCorrection ? ringSlotCorrection->number_pieces() : 0, numberGroups);
             {
                 std::vector<AxisymmetricWindow::WallMismatch> mismatchPerGroup(numberGroups, axisymmetricWindow->empty_mismatch());
                 for (const auto& source : sources) {
@@ -3063,6 +3312,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     }
                     axisymmetricWindow->add_ring(mismatchPerGroup[source.groupIndex], source.value, source.x, source.y);
                     groupHasSources[source.groupIndex] = true;
+                    const auto wireType = _wirePerWinding[source.windingIndex].get_type();
+                    if (ringSlotCorrection && (wireType == WireType::ROUND || wireType == WireType::LITZ)) {
+                        slotPieceCurrentsPerGroup.col(source.groupIndex) += source.value * ringSlotCorrection->currents_per_ampere(source.x, source.y);
+                    }
                 }
                 for (size_t groupIndex = 0; groupIndex < numberGroups; ++groupIndex) {
                     if (groupHasSources[groupIndex]) {
@@ -3095,12 +3348,28 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     crossedToPost = strips_between(screeningStrips, side * axisymmetricWindow->post_radius(), inducedY, inducedX, inducedY, std::nullopt, inducedTurnIndex);
                     crossedToOuter = strips_between(screeningStrips, side * axisymmetricWindow->outer_radius(), inducedY, inducedX, inducedY, std::nullopt, inducedTurnIndex);
                 }
+                const bool behindFoil = !crossedToPost.empty() || !crossedToOuter.empty();
+                Eigen::Matrix2Xd slotFieldPerGroup;
+                std::vector<AxisymmetricWindow::WallParts> slotPartsPerGroup;
+                if (ringSlotCorrection && behindFoil) {
+                    slotPartsPerGroup = ringSlotCorrection->fields_by_wall(axisymmetricWindow.value(), basis, radius, inducedY, slotPieceCurrentsPerGroup);
+                }
+                else if (ringSlotCorrection) {
+                    slotFieldPerGroup = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), basis, radius, inducedY) * slotPieceCurrentsPerGroup;
+                }
                 for (size_t groupIndex = 0; groupIndex < numberGroups; ++groupIndex) {
                     if (!groupHasSources[groupIndex]) {
                         continue;
                     }
-                    if (!crossedToPost.empty() || !crossedToOuter.empty()) {
-                        const auto parts = AxisymmetricWindow::correction_field_by_wall(correctionPerGroup[groupIndex], basis);
+                    if (behindFoil) {
+                        auto parts = AxisymmetricWindow::correction_field_by_wall(correctionPerGroup[groupIndex], basis);
+                        if (ringSlotCorrection) {
+                            const auto& slotParts = slotPartsPerGroup[groupIndex];
+                            parts.post.first += slotParts.post.first;
+                            parts.post.second += slotParts.post.second;
+                            parts.outer.first += slotParts.outer.first;
+                            parts.outer.second += slotParts.outer.second;
+                        }
                         for (const auto& [part, crossed] : {std::pair{parts.post, &crossedToPost}, std::pair{parts.outer, &crossedToOuter}}) {
                             const double partX = inducedX < 0 ? -part.first : part.first;
                             if (crossed->empty()) {
@@ -3114,6 +3383,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                         continue;
                     }
                     auto [correctionR, correctionZ] = AxisymmetricWindow::correction_field(correctionPerGroup[groupIndex], basis);
+                    if (ringSlotCorrection) {
+                        correctionR += slotFieldPerGroup(0, groupIndex);
+                        correctionZ += slotFieldPerGroup(1, groupIndex);
+                    }
                     fieldPerWinding[groupIndex].first += inducedX < 0 ? -correctionR : correctionR;
                     fieldPerWinding[groupIndex].second += correctionZ;
                 }
@@ -3210,6 +3483,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     };
     std::shared_ptr<const FlatCellFieldOperator> flatCellOperator;
     if (flatCellSources) {
+        if (inducedFields.empty()) {
+            throw HarmonicSelectionMismatchException("Magnetic field: the flat turns' width cells have no induced harmonic to be evaluated at");
+        }
         const auto& inducedData = inducedFields[0].get_data();
         std::vector<bool> skipPoint(inducedData.size(), false);
         for (size_t pointIndex = 0; pointIndex < inducedData.size(); ++pointIndex) {
@@ -3228,7 +3504,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     std::vector<std::optional<std::vector<std::pair<double, double>>>> wallFieldPerWindingPerInducedPoint;
     std::vector<std::vector<ScreenedFieldSum>> wallScreeningPerWindingPerInducedPoint;
 
-    for (size_t harmonicIndex = 0; harmonicIndex < inducingFields.size(); ++harmonicIndex){
+    for (size_t harmonicIndex = 0; harmonicIndex < inducingValues.size(); ++harmonicIndex){
         std::vector<ComplexFieldPoint> fieldPoints;
         std::vector<ComplexFieldPoint> quadratureFieldPoints;
 
@@ -3257,7 +3533,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         std::vector<std::complex<double>> factorPerTurn;
         std::vector<std::complex<double>> factorPerGroup;
         if (parallelCurrentSplit) {
-            const size_t splitIndex = parallelCurrentSplit->frequency_index(inducingFields[harmonicIndex].get_frequency());
+            const size_t splitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
             const auto& splitCurrentPerTurn = parallelCurrentSplit->currentPerTurnPerFrequency[splitIndex];
             factorPerTurn.assign(turns.size(), 0.0);
             factorPerGroup.assign(numberCurrentGroups, 0.0);
@@ -3274,7 +3550,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     if (amplitude == 0) {
                         if (std::abs(splitCurrentPerTurn[turnIndex]) > 0) {
                             throw NotImplementedException("Parallel current split: the parallels of winding " + std::to_string(windingIndex) +
-                                                          " carry a circulating current at " + std::to_string(inducingFields[harmonicIndex].get_frequency()) +
+                                                          " carry a circulating current at " + std::to_string(inducingFrequencies[harmonicIndex]) +
                                                           " Hz where the winding carries none; the inducing mesh has no current to scale");
                         }
                     }
@@ -3327,7 +3603,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             if (gapSource) {
                 return gapSource.value();
             }
-            double harmonicFrequency = inducingFields[harmonicIndex].get_frequency();
+            double harmonicFrequency = inducingFrequencies[harmonicIndex];
             if (!(harmonicFrequency > 0)) {
                 gapSource = GapSource{0, 0, 0};
                 return gapSource.value();
@@ -3424,7 +3700,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // width samples included -- the sheets only balance the turns when both are present.
         if (_magneticFieldStrengthModel == MagneticFieldStrengthModels::IMAGED_MMF_SHEETS) {
             auto imagedModel = std::dynamic_pointer_cast<MagneticFieldStrengthImagedMmfSheetsModel>(_model);
-            double harmonicFrequency = inducingFields[harmonicIndex].get_frequency();
+            double harmonicFrequency = inducingFrequencies[harmonicIndex];
             size_t numberWindings = magnetic.get_coil().get_functional_description().size();
             // Each winding's current at this harmonic, as the CoilMesher reads it (a winding
             // without this harmonic, or with it zero in its list and its waveform, carries none of it, ABT #1880).
@@ -3537,37 +3813,40 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             auto albach2DModel = std::dynamic_pointer_cast<MagneticFieldStrengthAlbach2DModel>(_model);
             if (albach2DModel) {
                 // Update turn currents based on harmonic data
-                auto& harmonicData = inducingFields[harmonicIndex].get_data();
+                const auto& harmonicValues = inducingValues[harmonicIndex];
                 std::vector<double> turnCurrents(turns.size(), 0.0);
                 std::vector<double> quadratureTurnCurrents(turns.size(), 0.0);
                 
                 // Collect fringing field inducing points (those without turn_index)
                 std::vector<FieldPoint> fringingPoints;
                 
-                for (auto& inducingPoint : harmonicData) {
+                for (size_t pointIndex = 0; pointIndex < inducingPoints.size(); ++pointIndex) {
+                    const auto& inducingPoint = inducingPoints[pointIndex];
+                    const double inducingValue = harmonicValues[pointIndex];
                     if (inducingPoint.get_turn_index()) {
                         size_t turnIdx = inducingPoint.get_turn_index().value();
                         if (turnIdx < turnCurrents.size()) {
                             size_t turnWindingIndex = windingIndexPerTurn[turnIdx];
                             if (!factorPerTurn.empty()) {
-                                turnCurrents[turnIdx] = inducingPoint.get_value() * factorPerTurn[turnIdx].real();
-                                quadratureTurnCurrents[turnIdx] = inducingPoint.get_value() * factorPerTurn[turnIdx].imag();
+                                turnCurrents[turnIdx] = inducingValue * factorPerTurn[turnIdx].real();
+                                quadratureTurnCurrents[turnIdx] = inducingValue * factorPerTurn[turnIdx].imag();
                             }
                             else {
-                                turnCurrents[turnIdx] = inducingPoint.get_value() * inPhaseFactorPerWinding[turnWindingIndex];
-                                quadratureTurnCurrents[turnIdx] = inducingPoint.get_value() * quadratureFactorPerWinding[turnWindingIndex];
+                                turnCurrents[turnIdx] = inducingValue * inPhaseFactorPerWinding[turnWindingIndex];
+                                quadratureTurnCurrents[turnIdx] = inducingValue * quadratureFactorPerWinding[turnWindingIndex];
                             }
                         }
                     } else {
                         // This is a fringing field equivalent point (from ALBACH fringing model)
                         fringingPoints.push_back(inducingPoint);
+                        fringingPoints.back().set_value(inducingValue);
                     }
                 }
                 albach2DModel->updateTurnCurrents(turnCurrents);
 
                 // Update skin depths for frequency-dependent current distribution (Wang 2018)
                 // At high frequency, current concentrates at conductor edges
-                double frequency = inducingFields[harmonicIndex].get_frequency();
+                double frequency = inducingFrequencies[harmonicIndex];
                 if (frequency > 0 && !_wirePerWinding.empty()) {
                     // Use the first wire to calculate a representative skin depth
                     // In practice, all wires in a winding should have similar material
@@ -3720,7 +3999,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             turnFieldSums = build_turn_field_sums();
         }
         const auto& scalePerWinding = turnFieldSums->scalePerHarmonicPerWinding[harmonicIndex];
-        const auto& inducingData = inducingFields[harmonicIndex].get_data();
+        const auto& inducingValuesThisHarmonic = inducingValues[harmonicIndex];
 
         // ABT #1304: the net ampere-turns this harmonic drives round the window -- the conductors themselves, not
         // their images -- which the wall sources return, in phase and in quadrature with the gauge (each turn
@@ -3729,17 +4008,17 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         double netQuadratureAmpereTurns = 0;
         if (windowBoundaryModel || netMmfOnWalls) {
             // The turn points that are not images, in mesh order (build_turn_field_sums listed them).
-            for (size_t pointIndex : conductorPointsPerHarmonic.at(harmonicIndex)) {
-                const auto& inducingFieldPoint = inducingData[pointIndex];
-                size_t inducingTurnIndex = static_cast<size_t>(inducingFieldPoint.get_turn_index().value());
+            for (size_t pointIndex : conductorPoints) {
+                const double inducingValue = inducingValuesThisHarmonic[pointIndex];
+                size_t inducingTurnIndex = static_cast<size_t>(inducingPoints[pointIndex].get_turn_index().value());
                 size_t windingIndex = windingIndexPerTurn[inducingTurnIndex];
                 if (!factorPerTurn.empty()) {
-                    netAmpereTurns += inducingFieldPoint.get_value() * factorPerTurn[inducingTurnIndex].real();
-                    netQuadratureAmpereTurns += inducingFieldPoint.get_value() * factorPerTurn[inducingTurnIndex].imag();
+                    netAmpereTurns += inducingValue * factorPerTurn[inducingTurnIndex].real();
+                    netQuadratureAmpereTurns += inducingValue * factorPerTurn[inducingTurnIndex].imag();
                     continue;
                 }
-                netAmpereTurns += inducingFieldPoint.get_value() * inPhaseFactorPerWinding[windingIndex];
-                netQuadratureAmpereTurns += inducingFieldPoint.get_value() * quadratureFactorPerWinding[windingIndex];
+                netAmpereTurns += inducingValue * inPhaseFactorPerWinding[windingIndex];
+                netQuadratureAmpereTurns += inducingValue * quadratureFactorPerWinding[windingIndex];
             }
         }
         // Multi-window cores (ABT #2267): each winding's wall sheets, scaled so that in every window they return what
@@ -3752,8 +4031,8 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             const size_t numberWindows = returnedPerWindowPerWinding.size();
             const size_t numberWindings = magnetic.get_coil().get_functional_description().size();
             std::vector<std::vector<std::complex<double>>> enclosedPerWindowPerWinding(numberWindows, std::vector<std::complex<double>>(numberWindings, 0.0));
-            for (size_t pointIndex : conductorPointsPerHarmonic.at(harmonicIndex)) {
-                const auto& inducingFieldPoint = inducingData[pointIndex];
+            for (size_t pointIndex : conductorPoints) {
+                const auto& inducingFieldPoint = inducingPoints[pointIndex];
                 const auto window = _fringingEffectModel->get_window_of_point(inducingFieldPoint.get_point()[0], inducingFieldPoint.get_point()[1]);
                 if (!window) {
                     continue;  // a return conductor outside the core
@@ -3762,7 +4041,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 size_t windingIndex = windingIndexPerTurn[inducingTurnIndex];
                 const std::complex<double> factor = factorPerTurn.empty() ?
                     std::complex<double>(inPhaseFactorPerWinding[windingIndex], quadratureFactorPerWinding[windingIndex]) : factorPerTurn[inducingTurnIndex];
-                enclosedPerWindowPerWinding[window.value()][windingIndex] += inducingFieldPoint.get_value() * factor;
+                enclosedPerWindowPerWinding[window.value()][windingIndex] += inducingValuesThisHarmonic[pointIndex] * factor;
             }
             wallCurrentPerWinding.assign(numberWindings, 0.0);
             for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
@@ -3807,14 +4086,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
 
         const auto& inducedDataThisHarmonic = inducedFields[harmonicIndex].get_data();
-        const std::vector<std::complex<double>> transmissionPerStrip = strip_transmissions(inducingFields[harmonicIndex].get_frequency());
+        const std::vector<std::complex<double>> transmissionPerStrip = strip_transmissions(inducingFrequencies[harmonicIndex]);
         // The resolved flat turns: each cell's current and each face sheet's D, as the split solved them, through the
         // operators at every induced point at once (the real part is the in-phase field, the imaginary the quadrature).
         std::vector<std::complex<double>> flatCellFieldX;
         std::vector<std::complex<double>> flatCellFieldY;
         if (flatCellOperator) {
             anyQuadratureCurrent = true;
-            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFields[harmonicIndex].get_frequency());
+            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
             const size_t numberCells = flatCellOperator->flatIndexPerCell.size();
             std::vector<std::complex<double>> strengths(2 * numberCells);
             for (size_t cell = 0; cell < numberCells; ++cell) {
@@ -3831,7 +4110,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // ABT #2384: the gap slots' reply to the cells, on the points the cells' field reaches.
         const std::vector<std::complex<double>>* slotPieceCurrentsFromCells = nullptr;
         if (flatCellOperator && slotCorrection) {
-            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFields[harmonicIndex].get_frequency());
+            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
             if (parallelCurrentSplit->slotPieceCurrentFromCellsPerFrequency.size() != parallelCurrentSplit->frequencies.size() ||
                 parallelCurrentSplit->slotPieceCurrentFromCellsPerFrequency[flatSplitIndex].size() != slotCorrection->number_pieces()) {
                 throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: the parallel split carries no gap-slot currents for this window's mouths");
@@ -3844,9 +4123,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // The inducing points that are not turns (equivalent fringing sources), in their original order: the
         // per-induced-point loop below sums only these, and scanning every turn point there to skip it was the
         // dominant cost of a leakage solve.
+        // Each carries its value at this harmonic.
+        std::vector<FieldPoint> nonTurnInducingPointsThisHarmonic;
+        nonTurnInducingPointsThisHarmonic.reserve(nonTurnPoints.size());
         std::vector<const FieldPoint*> nonTurnInducingPoints;
-        for (size_t pointIndex : nonTurnPointsPerHarmonic.at(harmonicIndex)) {
-            nonTurnInducingPoints.push_back(&inducingData[pointIndex]);
+        for (size_t pointIndex : nonTurnPoints) {
+            nonTurnInducingPointsThisHarmonic.push_back(inducingPoints[pointIndex]);
+            nonTurnInducingPointsThisHarmonic.back().set_value(inducingValuesThisHarmonic[pointIndex]);
+            nonTurnInducingPoints.push_back(&nonTurnInducingPointsThisHarmonic.back());
         }
         fieldPoints.reserve(inducedDataThisHarmonic.size());
         quadratureFieldPoints.reserve(inducedDataThisHarmonic.size());
@@ -3859,7 +4143,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
 
             // ROSHEN and SULLIVAN fringing are computed per-point in this loop (not via equivalent current loops)
             // Skip if using ALBACH H-field model since fringing is already added in the ALBACH branch above
-            // ALBACH fringing model uses equivalent current loops which are added to inducingFields and processed below,
+            // ALBACH fringing model uses equivalent current loops which are added to the inducing mesh and processed below,
             // except for gaps beyond its fitted validity, which are routed through the Roshen model here.
             bool albachRoutedGapsPending = _magneticFieldStrengthFringingEffectModel == MagneticFieldStrengthFringingEffectModels::ALBACH &&
                                            !albachOutOfRangeGaps.empty();
@@ -4244,13 +4528,25 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             const double r4 = r2 * r2;
             return std::pair<double, double>{(dx * dx - dy * dy) / r4, 2 * dx * dy / r4};
         };
-        // The field at (dx, dy) from an image per unit moment of the site it answers: K M.
-        auto image_kernel = [&](const DipoleImage& image, double dx, double dy) {
-            const auto [u, v] = kernel(dx, dy);
+        // The field at a point per unit moment of a dipole at (x, y), row-major. In a round-post window a turn is a ring, and
+        // so is its dipole: the currents' own field is a ring's there, and the post and outer wall answer rings (ABT #3603).
+        auto dipole_kernel = [&](double x, double y, double pointX, double pointY) {
+            if (axisymmetricWindow) {
+                return axisymmetric_ring_dipole_kernel(x, y, pointX, pointY);
+            }
+            const auto [u, v] = kernel(pointX - x, pointY - y);
+            return std::array<double, 4>{u, v, v, -u};
+        };
+        // The field at a point from an image per unit moment of the site it answers: K M.
+        auto image_kernel = [&](const DipoleImage& image, double pointX, double pointY) {
+            const auto k = dipole_kernel(image.x, image.y, pointX, pointY);
             const auto& m = image.moment;
-            return std::array<double, 4>{u * m[0] + v * m[2], u * m[1] + v * m[3], v * m[0] - u * m[2], v * m[1] - u * m[3]};
+            return std::array<double, 4>{k[0] * m[0] + k[1] * m[2], k[0] * m[1] + k[1] * m[3], k[2] * m[0] + k[3] * m[2], k[2] * m[1] + k[3] * m[3]};
         };
         Eigen::MatrixXd siteCoupling;  // built on first use, see below
+        // In a round-post window, the post face's and outer wall's answer (p and q of each mode) per unit moment of each site.
+        Eigen::MatrixXd wallAnswerPerMoment;
+        Eigen::MatrixXd slotCurrentsPerMoment;  // and its gap mouths' piece currents (RingSlotCorrection)
         // The sites' moments per harmonic (empty where the harmonic adds no reaction).
         std::vector<std::vector<std::complex<double>>> momentXPerHarmonic(complexFieldPerHarmonic.size());
         std::vector<std::vector<std::complex<double>>> momentYPerHarmonic(complexFieldPerHarmonic.size());
@@ -4335,21 +4631,72 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                                                        " overlap at (" + std::to_string(dipoleSites[site].x) + ", " + std::to_string(dipoleSites[site].y) + ") and (" +
                                                        std::to_string(dipoleSites[other].x) + ", " + std::to_string(dipoleSites[other].y) + ")");
                         }
-                        const auto [u, v] = kernel(siteDx, siteDy);
-                        siteCoupling(2 * site, 2 * other) += u;
-                        siteCoupling(2 * site, 2 * other + 1) += v;
-                        siteCoupling(2 * site + 1, 2 * other) += v;
-                        siteCoupling(2 * site + 1, 2 * other + 1) -= u;
+                        const auto k = dipole_kernel(dipoleSites[other].x, dipoleSites[other].y, dipoleSites[site].x, dipoleSites[site].y);
+                        siteCoupling(2 * site, 2 * other) += k[0];
+                        siteCoupling(2 * site, 2 * other + 1) += k[1];
+                        siteCoupling(2 * site + 1, 2 * other) += k[2];
+                        siteCoupling(2 * site + 1, 2 * other + 1) += k[3];
                     }
                     for (const auto& image : dipoleImages) {
                         if (dipoleSites[image.site].region != dipoleSites[site].region) {
                             continue;
                         }
-                        const auto k = image_kernel(image, dipoleSites[site].x - image.x, dipoleSites[site].y - image.y);
+                        const auto k = image_kernel(image, dipoleSites[site].x, dipoleSites[site].y);
                         siteCoupling(2 * site, 2 * image.site) += k[0];
                         siteCoupling(2 * site, 2 * image.site + 1) += k[1];
                         siteCoupling(2 * site + 1, 2 * image.site) += k[2];
                         siteCoupling(2 * site + 1, 2 * image.site + 1) += k[3];
+                    }
+                }
+                if (axisymmetricWindow) {
+                    // A round-post window's mesh images a turn in the plates only. The post face and the outer wall answer a
+                    // dipole with the same correction field that answers a ring (ABT #3603), here one column per unit moment:
+                    // the product of the modes each site reads and the modes each unit moment raises.
+                    std::vector<AxisymmetricWindow::PointBasis> basisPerSite;
+                    basisPerSite.reserve(numberSites);
+                    size_t modes = 0;
+                    for (const auto& site : dipoleSites) {
+                        basisPerSite.push_back(axisymmetricWindow->basis_at(site.x, site.y));
+                        modes = std::max(modes, basisPerSite.back().modes);
+                    }
+                    Eigen::MatrixXd read = Eigen::MatrixXd::Zero(2 * numberSites, 2 * modes);
+                    std::vector<std::array<AxisymmetricWindow::Correction, 2>> answerPerSite;
+                    answerPerSite.reserve(numberSites);
+                    size_t answeringModes = modes;
+                    for (const auto& site : dipoleSites) {
+                        auto radialMismatch = axisymmetricWindow->empty_mismatch();
+                        auto axialMismatch = axisymmetricWindow->empty_mismatch();
+                        axisymmetricWindow->add_unit_ring_dipoles(radialMismatch, axialMismatch, site.x, site.y);
+                        answerPerSite.push_back({axisymmetricWindow->solve(radialMismatch), axisymmetricWindow->solve(axialMismatch)});
+                        answeringModes = std::max({answeringModes, answerPerSite.back()[0].modes, answerPerSite.back()[1].modes});
+                    }
+                    wallAnswerPerMoment = Eigen::MatrixXd::Zero(2 * answeringModes, 2 * numberSites);
+                    for (size_t site = 0; site < numberSites; ++site) {
+                        const auto& basis = basisPerSite[site];
+                        for (size_t mode = 1; mode <= basis.modes; ++mode) {
+                            read(2 * site, 2 * mode - 2) = basis.radialP[mode];
+                            read(2 * site, 2 * mode - 1) = basis.radialQ[mode];
+                            read(2 * site + 1, 2 * mode - 2) = basis.axialP[mode];
+                            read(2 * site + 1, 2 * mode - 1) = basis.axialQ[mode];
+                        }
+                        for (size_t direction = 0; direction < 2; ++direction) {
+                            const auto& answer = answerPerSite[site][direction];
+                            for (size_t mode = 1; mode <= answer.modes; ++mode) {
+                                wallAnswerPerMoment(2 * mode - 2, 2 * site + direction) = answer.p[mode];
+                                wallAnswerPerMoment(2 * mode - 1, 2 * site + direction) = answer.q[mode];
+                            }
+                        }
+                    }
+                    siteCoupling.noalias() += read * wallAnswerPerMoment.topRows(2 * modes);
+                    if (ringSlotCorrection) {
+                        // Where a gap's mouth opens in the post or the outer wall, what the solid face's answer lacks.
+                        Eigen::MatrixXd pieceFieldPerSite(2 * numberSites, ringSlotCorrection->number_pieces());
+                        slotCurrentsPerMoment.resize(ringSlotCorrection->number_pieces(), 2 * numberSites);
+                        for (size_t site = 0; site < numberSites; ++site) {
+                            pieceFieldPerSite.middleRows(2 * site, 2) = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), basisPerSite[site], dipoleSites[site].x, dipoleSites[site].y);
+                            slotCurrentsPerMoment.middleCols(2 * site, 2) = ringSlotCorrection->currents_per_moment(dipoleSites[site].x, dipoleSites[site].y);
+                        }
+                        siteCoupling.noalias() += pieceFieldPerSite * slotCurrentsPerMoment;
                     }
                 }
             }
@@ -4413,23 +4760,47 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     }
                 }
             }
-            struct SiteTerm {
-                size_t site;
-                double u;
-                double v;
-            };
-            struct ImageTerm {
+            struct DipoleTerm {
                 size_t site;
                 std::array<double, 4> kernel;
             };
-            std::vector<SiteTerm> siteTerms;
-            std::vector<ImageTerm> imageTerms;
+            std::vector<DipoleTerm> dipoleTerms;
+            // The round-post window's cylinders (see siteCoupling): their answer to all the moments of a harmonic together,
+            // in phase and in quadrature.
+            std::vector<std::array<AxisymmetricWindow::Correction, 2>> wallAnswerPerHarmonic(axisymmetricWindow ? complexFieldPerHarmonic.size() : 0);
+            std::vector<Eigen::MatrixXd> slotCurrentsPerHarmonic(ringSlotCorrection ? complexFieldPerHarmonic.size() : 0);
+            if (axisymmetricWindow) {
+                for (size_t harmonicIndex : reactingHarmonics) {
+                    Eigen::MatrixXd moments(2 * numberSites, 2);  // in phase, in quadrature
+                    for (size_t site = 0; site < numberSites; ++site) {
+                        const auto& momentX = momentXPerHarmonic[harmonicIndex][site];
+                        const auto& momentY = momentYPerHarmonic[harmonicIndex][site];
+                        moments(2 * site, 0) = momentX.real();
+                        moments(2 * site, 1) = momentX.imag();
+                        moments(2 * site + 1, 0) = momentY.real();
+                        moments(2 * site + 1, 1) = momentY.imag();
+                    }
+                    const Eigen::MatrixXd answer = wallAnswerPerMoment * moments;
+                    if (ringSlotCorrection) {
+                        slotCurrentsPerHarmonic[harmonicIndex] = slotCurrentsPerMoment * moments;
+                    }
+                    for (size_t part = 0; part < 2; ++part) {
+                        auto& correction = wallAnswerPerHarmonic[harmonicIndex][part];
+                        correction.modes = static_cast<size_t>(answer.rows()) / 2;
+                        correction.p.assign(correction.modes + 1, 0.0);
+                        correction.q.assign(correction.modes + 1, 0.0);
+                        for (size_t mode = 1; mode <= correction.modes; ++mode) {
+                            correction.p[mode] = answer(2 * mode - 2, part);
+                            correction.q[mode] = answer(2 * mode - 1, part);
+                        }
+                    }
+                }
+            }
             for (size_t pointIndex = 0; pointIndex < referenceData.size(); ++pointIndex) {
                 const double pointX = referenceData[pointIndex].get_point()[0];
                 const double pointY = referenceData[pointIndex].get_point()[1];
                 const auto pointRegion = dipole_region_of(pointX, pointY);
-                siteTerms.clear();
-                imageTerms.clear();
+                dipoleTerms.clear();
                 for (size_t site = 0; site < numberSites; ++site) {
                     if (dipoleSites[site].region != pointRegion) {
                         continue;
@@ -4439,28 +4810,45 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     if (dx * dx + dy * dy < dipoleSites[site].radius * dipoleSites[site].radius) {
                         continue;  // inside the wire: its own field there is its skin model's
                     }
-                    const auto [u, v] = kernel(dx, dy);
-                    siteTerms.push_back({site, u, v});
+                    dipoleTerms.push_back({site, dipole_kernel(dipoleSites[site].x, dipoleSites[site].y, pointX, pointY)});
                 }
                 for (const auto& image : dipoleImages) {
                     if (dipoleSites[image.site].region != pointRegion) {
                         continue;
                     }
-                    imageTerms.push_back({image.site, image_kernel(image, pointX - image.x, pointY - image.y)});
+                    dipoleTerms.push_back({image.site, image_kernel(image, pointX, pointY)});
+                }
+                std::optional<AxisymmetricWindow::PointBasis> wallBasis;
+                Eigen::Matrix2Xd pieceFields;
+                if (axisymmetricWindow && axisymmetricWindow->contains(std::abs(pointX), pointY)) {
+                    wallBasis = axisymmetricWindow->basis_at(std::abs(pointX), pointY);
+                    if (ringSlotCorrection) {
+                        pieceFields = ringSlotCorrection->piece_fields(axisymmetricWindow.value(), wallBasis.value(), std::abs(pointX), pointY);
+                    }
                 }
                 for (size_t harmonicIndex : reactingHarmonics) {
                     const auto& momentX = momentXPerHarmonic[harmonicIndex];
                     const auto& momentY = momentYPerHarmonic[harmonicIndex];
                     std::complex<double> reactionX = 0;
                     std::complex<double> reactionY = 0;
-                    for (const auto& term : siteTerms) {
-                        reactionX += term.u * momentX[term.site] + term.v * momentY[term.site];
-                        reactionY += term.v * momentX[term.site] - term.u * momentY[term.site];
-                    }
-                    for (const auto& term : imageTerms) {
+                    for (const auto& term : dipoleTerms) {
                         const auto& k = term.kernel;
                         reactionX += k[0] * momentX[term.site] + k[1] * momentY[term.site];
                         reactionY += k[2] * momentX[term.site] + k[3] * momentY[term.site];
+                    }
+                    if (wallBasis) {
+                        auto [inPhaseR, inPhaseZ] = AxisymmetricWindow::correction_field(wallAnswerPerHarmonic[harmonicIndex][0], wallBasis.value());
+                        auto [quadratureR, quadratureZ] = AxisymmetricWindow::correction_field(wallAnswerPerHarmonic[harmonicIndex][1], wallBasis.value());
+                        if (ringSlotCorrection) {
+                            const Eigen::Matrix2d slotField = pieceFields * slotCurrentsPerHarmonic[harmonicIndex];
+                            inPhaseR += slotField(0, 0);
+                            inPhaseZ += slotField(1, 0);
+                            quadratureR += slotField(0, 1);
+                            quadratureZ += slotField(1, 1);
+                        }
+                        const double side = pointX < 0 ? -1.0 : 1.0;
+                        reactionX += std::complex<double>(side * inPhaseR, side * quadratureR);
+                        reactionY += std::complex<double>(inPhaseZ, quadratureZ);
                     }
                     auto& inPhase = complexFieldPerHarmonic[harmonicIndex].get_mutable_data()[pointIndex];
                     auto& quadrature = quadratureComplexFieldPerHarmonic[harmonicIndex].get_mutable_data()[pointIndex];
@@ -4582,9 +4970,9 @@ std::pair<double, double> MagneticFieldStrengthBinnsLawrensonModel::get_magnetic
         std::tie(Hx, Hy) = lastKernel.field(x, y, inducingFieldPoint.get_value());
         if (_axisymmetricWindow && !inducingFieldPoint.get_rotation()) {
             // A round-post window: the planar rectangle plus the ring's curvature part, read at the conductor's centre.
-            auto [curvatureX, curvatureY] = axisymmetric_curvature_field(inducingFieldPoint.get_value(), inducingFieldPoint.get_point()[0],
-                                                                                      inducingFieldPoint.get_point()[1], inducedFieldPoint.get_point()[0],
-                                                                                      inducedFieldPoint.get_point()[1], std::hypot(a, b));
+            auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(inducingFieldPoint.get_value(), inducingFieldPoint.get_point()[0],
+                                                                                   inducingFieldPoint.get_point()[1], a, b, 0.0,
+                                                                                   inducedFieldPoint.get_point()[0], inducedFieldPoint.get_point()[1]);
             Hx += curvatureX;
             Hy += curvatureY;
         }
@@ -6105,6 +6493,7 @@ struct FarLattice {
     std::array<int, 2> mirrorPerClass[4] = {{1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
     std::vector<int> classPerImage;    // per image index: its mirror class, or -1 when not far (the conductor among them)
     static constexpr size_t valuesPerNode = 9;
+    static constexpr size_t stencilNodes = 4;  // per axis, the nodes the cubic interpolation reads
     std::array<Table, 4> tables;
     std::array<bool, 4> used{};
     bool valid = false;
@@ -6217,10 +6606,11 @@ struct FarLattice {
             auto& table = lattice.tables[c];
             const auto& box = boxPerClass[c];
             table.step = nearestFar[c] / nodesPerDistance;
-            // One node beyond each side, for the cubic stencil.
+            // One node beyond each side, for the cubic stencil, which spans four: a box of no extent along an axis (every section
+            // at one height, a single flat trace) still takes four.
             table.origin = {box[0] - table.step, box[2] - table.step};
-            table.nodesX = static_cast<size_t>(std::ceil((box[1] - box[0]) / table.step)) + 3;
-            table.nodesY = static_cast<size_t>(std::ceil((box[3] - box[2]) / table.step)) + 3;
+            table.nodesX = std::max(stencilNodes, static_cast<size_t>(std::ceil((box[1] - box[0]) / table.step)) + 3);
+            table.nodesY = std::max(stencilNodes, static_cast<size_t>(std::ceil((box[3] - box[2]) / table.step)) + 3);
             table.values.assign(valuesPerNode * table.nodesX * table.nodesY, 0.0);
             for (size_t j = 0; j < table.nodesY; ++j) {
                 for (size_t i = 0; i < table.nodesX; ++i) {
@@ -6263,6 +6653,9 @@ struct FarLattice {
         const auto& table = tables[c];
         const double u = (qx - table.origin[0]) / table.step;
         const double v = (qy - table.origin[1]) / table.step;
+        if (table.nodesX < stencilNodes || table.nodesY < stencilNodes) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a far-lattice table smaller than its interpolation stencil");
+        }
         if (!(u >= 1 - 1e-9 && u <= static_cast<double>(table.nodesX - 2) + 1e-9 && v >= 1 - 1e-9 && v <= static_cast<double>(table.nodesY - 2) + 1e-9)) {
             throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: a point outside the far-lattice table");
         }
@@ -6554,6 +6947,7 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
         std::shared_ptr<const FlatCellFieldOperator> fieldOperator;
     };
     thread_local FieldOperatorCache cache;
+    releaseFieldOperatorCache = []() { cache = FieldOperatorCache(); };
     if (cache.fieldOperator && cache.key.size() == key.size() && std::memcmp(cache.key.data(), key.data(), key.size() * sizeof(double)) == 0) {
         return cache.fieldOperator;
     }
@@ -6692,8 +7086,8 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
                 fieldX += hx;
                 fieldY += hy;
                 if (axisymmetricWindow) {
-                    auto [curvatureX, curvatureY] = axisymmetric_curvature_field(image.weight * source.sign, image.x, image.y, x, y,
-                                                                                 source.kernel.halfDiagonal);
+                    auto [curvatureX, curvatureY] = axisymmetric_rectangle_curvature_field(image.weight * source.sign, image.x, image.y, source.kernel.a,
+                                                                                           source.kernel.b, source.section.angle, x, y);
                     fieldX += curvatureX;
                     fieldY += curvatureY;
                 }
@@ -7082,29 +7476,15 @@ ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magn
 }
 
 namespace {
-// The harmonic frequencies (> 0) the parallel current split resolves, as the windings list them: the field's common
-// harmonics (an index there is read in every winding that lists it) and the skin model's pruned ones, both at the
-// harmonic threshold they prune with.
-std::vector<double> split_resolved_harmonic_frequencies(const OperatingPoint& operatingPoint, const std::vector<Harmonics>& harmonicsPerWinding, double threshold) {
+// The harmonic frequencies (> 0) the parallel current split resolves: the harmonics the field step meshes
+// (CoilMesher::get_common_harmonic_frequencies), which are the skin model's too: all come from
+// get_winding_loss_harmonic_frequencies (ABT #3279), so every band of width cells cut from them holds a harmonic the field
+// step evaluates.
+std::vector<double> split_resolved_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double tolerance) {
     std::vector<double> resolved;
-    for (auto harmonicIndex : CoilMesher().get_common_harmonic_indexes(operatingPoint, threshold)) {
-        for (const auto& harmonics : harmonicsPerWinding) {
-            const auto& frequencies = harmonics.get_frequencies();
-            if (harmonicIndex < frequencies.size() && frequencies[harmonicIndex] > 0) {
-                resolved.push_back(frequencies[harmonicIndex]);
-            }
-        }
-    }
-    auto pruned = Inputs::prune_harmonics(operatingPoint, threshold);
-    for (const auto& excitation : pruned.get_excitations_per_winding()) {
-        auto prunedCurrent = excitation.get_current();
-        if (prunedCurrent && prunedCurrent->get_harmonics()) {
-            const auto prunedFrequencies = prunedCurrent->get_harmonics()->get_frequencies();  // a copy: the optional is a temporary
-            for (double prunedFrequency : prunedFrequencies) {
-                if (prunedFrequency > 0) {
-                    resolved.push_back(prunedFrequency);
-                }
-            }
+    for (double frequency : CoilMesher::get_common_harmonic_frequencies(coil, operatingPoint, tolerance)) {
+        if (frequency > 0) {
+            resolved.push_back(frequency);
         }
     }
     return resolved;
@@ -7133,7 +7513,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         }
         harmonicsPerWinding.push_back(current->get_harmonics().value());
     }
-    const auto resolved = split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, Settings::GetInstance().get_harmonic_amplitude_threshold());
+    const auto resolved = split_resolved_harmonic_frequencies(magnetic.get_coil(), operatingPoint, Settings::GetInstance().get_winding_losses_harmonic_tolerance());
     std::vector<double> carrying;
     for (double frequency : resolved) {
         for (const auto& harmonics : harmonicsPerWinding) {
@@ -7251,27 +7631,31 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         const bool first_band_resolved = !thrownPerBand[0] && splitPerBand[0] && splitPerBand[0]->has_flat_turns();
         if (first_band_resolved && bands.size() > 1) {
             if (team) {
-                std::vector<std::thread> bandThreads;
-                auto join_all = [&bandThreads]() {
-                    for (auto& bandThread : bandThreads) {
-                        bandThread.join();
+                std::vector<BandThreads::Job> bandJobs(bands.size());
+                size_t startedBands = 2;
+                auto wait_all = [&]() {
+                    for (size_t bandIndex = 2; bandIndex < startedBands; ++bandIndex) {
+                        BandThreads::instance().wait(bandJobs[bandIndex]);
                     }
                 };
                 try {
                     for (size_t bandIndex = 2; bandIndex < bands.size(); ++bandIndex) {
-                        bandThreads.emplace_back([&, bandIndex]() {
+                        bandJobs[bandIndex].run = [&, bandIndex]() {
                             Settings::GetInstance() = settings;
                             FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                             solve_band(bandIndex);
-                        });
+                            release_operator_caches();
+                        };
+                        BandThreads::instance().start(bandJobs[bandIndex]);
+                        startedBands = bandIndex + 1;
                     }
                 }
                 catch (...) {
-                    join_all();  // the threads started so far, before the exception leaves
+                    wait_all();  // the bands started so far, before the exception leaves
                     throw;
                 }
                 solve_band(1);
-                join_all();
+                wait_all();
             }
             else {
                 for (size_t bandIndex = 1; bandIndex < bands.size(); ++bandIndex) {
@@ -7439,7 +7823,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
 
     auto wires = coil.get_wires();
     std::vector<int8_t> directionPerWinding = customCurrentDirectionPerWinding ? customCurrentDirectionPerWinding.value() :
-                                                                                 CoilMesher::calculate_current_direction_per_winding(coil);
+                                                                                 CoilMesher::calculate_current_direction_per_winding(magnetic, operatingPoint);
     if (directionPerWinding.size() != numberWindings) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: " + std::to_string(directionPerWinding.size()) +
                                     " current directions for " + std::to_string(numberWindings) + " windings");
@@ -8004,6 +8388,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     constexpr size_t splitPreconditionerGroupTurns = 4;
     constexpr size_t maximumCachedOperatorValues = 8 * 1024 * 1024;  // 64 MB
     thread_local SplitOperators operatorCache;
+    releaseSplitOperatorCache = []() { operatorCache = SplitOperators(); };
     SplitOperators freshOperators;
     const SplitOperators* operators = nullptr;
     std::vector<double> wallPotentialPerElement;
@@ -8590,8 +8975,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 if (element.rectangle) {
                     field += along_faces(cell, turned_rectangle_field(element.kernel, image.angle, cellX[cell] - image.x, cellY[cell] - image.y, weight));
                     if (elementWindow) {
-                        field += along_faces(cell, axisymmetric_curvature_field(weight, image.x, image.y, cellX[cell], cellY[cell],
-                                                                                element.kernel.halfDiagonal));
+                        field += along_faces(cell, axisymmetric_rectangle_curvature_field(weight, image.x, image.y, element.kernel.a, element.kernel.b,
+                                                                                          image.angle, cellX[cell], cellY[cell]));
                     }
                 }
                 else {
@@ -8635,8 +9020,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     }
                     field += along_faces(cell, turned_rectangle_field(source.kernel, source.section.angle, cellX[cell] - image.x, cellY[cell] - image.y, image.weight));
                     if (elementWindow) {
-                        field += along_faces(cell, axisymmetric_curvature_field(image.weight, image.x, image.y, cellX[cell], cellY[cell],
-                                                                                source.kernel.halfDiagonal));
+                        field += along_faces(cell, axisymmetric_rectangle_curvature_field(image.weight, image.x, image.y, source.kernel.a, source.kernel.b,
+                                                                                          source.section.angle, cellX[cell], cellY[cell]));
                     }
                 }
                 total += source.sign * field;
@@ -9076,7 +9461,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // The harmonics the loss and field models resolve, with the threshold they prune with: the field's common harmonics
     // (an index there is read in every winding that has it) and the skin model's pruned ones.
     std::set<int64_t> resolvedOrders;
-    for (double frequency : split_resolved_harmonic_frequencies(operatingPoint, harmonicsPerWinding, settings.get_harmonic_amplitude_threshold())) {
+    for (double frequency : split_resolved_harmonic_frequencies(magnetic.get_coil(), operatingPoint, settings.get_winding_losses_harmonic_tolerance())) {
         resolvedOrders.insert(order_of(frequency));
     }
 
@@ -9257,7 +9642,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             std::complex<double> jOmega;
             std::vector<Complex> reactionPerField;
             std::vector<double> rowScale;
-            std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<Complex>, Eigen::COLAMDOrdering<int>>> nearSolver;
+            std::unique_ptr<BorderedBlockLu> nearSolver;
             std::vector<Complex> currents;
             std::vector<Complex> reactions;
             std::vector<Complex> potentials;
@@ -9350,18 +9735,35 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 const auto& reactionPerField = system.reactionPerField;
                 // The system is solved by GMRES: its product goes through the operators, and its preconditioner is the
                 // exact system with the coupling between groups of neighbouring turns left out (each group's own blocks,
-                // the walls on them, and every circuit equation), factored sparse. The rows are scaled by the largest entry
-                // each has there, so the residual weighs every equation alike. The harmonics of a batch share one
-                // factorization, the middle one's, taken to each harmonic's own row scaling: a preconditioner only steers
-                // the iterations, and neighbouring harmonics' are alike.
+                // the walls on them, and every circuit equation), factored block by block (BorderedBlockLu). The rows are
+                // scaled by the largest entry each has there, so the residual weighs every equation alike. The harmonics of
+                // a batch share one factorization, the middle one's, taken to each harmonic's own row scaling: a
+                // preconditioner only steers the iterations, and neighbouring harmonics' are alike.
                 const bool representative = member == batchSize / 2;
-                std::vector<Eigen::Triplet<Complex>> triplets;
+                if (representative) {
+                    // Its blocks are the groups: their elements, their cells with face sheets and their turns. An end piece's
+                    // cell feeds no equation and reads only itself; the strands and windings join the groups.
+                    std::vector<std::vector<size_t>> blocks(operators->elementsPerGroup.size());
+                    std::vector<size_t> singles;
+                    for (size_t group = 0; group < blocks.size(); ++group) {
+                        blocks[group] = operators->elementsPerGroup[group];
+                        for (size_t cell : operators->cellsPerGroup[group]) {
+                            (reactionPerField[cell] == 0.0 ? singles : blocks[group]).push_back(offsetField + cell);
+                        }
+                        for (size_t element : operators->elementsPerGroup[group]) {
+                            if (element == firstElementPerTurn[elements[element].turnIndex]) {
+                                blocks[group].push_back(offsetTurn + elements[element].turnIndex);
+                            }
+                        }
+                    }
+                    system.nearSolver = std::make_unique<BorderedBlockLu>(fullSize, blocks, singles);
+                }
                 auto& rowScale = system.rowScale;
                 rowScale.assign(fullSize, 0.0);
                 auto add = [&](size_t row, size_t column, Complex value) {
                     rowScale[row] = std::max(rowScale[row], std::abs(value));
                     if (representative) {
-                        triplets.emplace_back(static_cast<int>(row), static_cast<int>(column), value);
+                        system.nearSolver->add(row, column, value);
                     }
                 };
                 for (size_t group = 0; group < operators->elementsPerGroup.size(); ++group) {
@@ -9443,14 +9845,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     rowScale[row] = 1.0 / rowScale[row];
                 }
                 if (representative) {
-                    for (auto& triplet : triplets) {
-                        triplet = Eigen::Triplet<Complex>(triplet.row(), triplet.col(), triplet.value() * rowScale[static_cast<size_t>(triplet.row())]);
-                    }
-                    Eigen::SparseMatrix<Complex> nearSystem(static_cast<Eigen::Index>(fullSize), static_cast<Eigen::Index>(fullSize));
-                    nearSystem.setFromTriplets(triplets.begin(), triplets.end());
-                    system.nearSolver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<Complex>, Eigen::COLAMDOrdering<int>>>();
-                    system.nearSolver->compute(nearSystem);
-                    if (system.nearSolver->info() != Eigen::Success) {
+                    system.nearSolver->scale_rows(rowScale);
+                    if (!system.nearSolver->factorize()) {
                         throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: the split's preconditioner is singular");
                     }
                 }
@@ -9472,12 +9868,11 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     const bool own = member == batchSize / 2;
                     // With rows scaled by S_own instead of S_shared, the factored system is S_own S_shared^-1 M.
                     preconditioners[member] = [nearSolver, fullSize, sharedScale, ownScale, own](const std::vector<Complex>& residual, std::vector<Complex>& result) {
-                        Eigen::VectorXcd scaled(static_cast<Eigen::Index>(fullSize));
+                        std::vector<Complex> scaled(fullSize);
                         for (size_t row = 0; row < fullSize; ++row) {
-                            scaled[static_cast<Eigen::Index>(row)] = own ? residual[row] : residual[row] * ((*sharedScale)[row] / (*ownScale)[row]);
+                            scaled[row] = own ? residual[row] : residual[row] * ((*sharedScale)[row] / (*ownScale)[row]);
                         }
-                        Eigen::VectorXcd output = nearSolver->solve(scaled);
-                        result.assign(output.data(), output.data() + fullSize);
+                        nearSolver->solve(scaled, result);
                     };
                 }
             }

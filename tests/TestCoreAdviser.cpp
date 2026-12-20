@@ -568,7 +568,13 @@ TEST_CASE("Test_CoreAdviserAvailableCores_All_Cores_Two_Chosen_Ones", "[adviser]
     // RM 10 - 3C97 - Gapped 0.3 mm (135.45 C).
     // Re-pinned 2026-11-01, 14 -> 17 (ABT #1582, approved by Alf): pinned with the own-former rule in place. The count is
     // 17 without the rule too, so the rule did not cause the move.
-    REQUIRE(masMagnetics.size() == 17);
+    // Re-pinned 2026-12-08, 17 -> 16 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when
+    // the coil adviser winds no coil on it. The stand-in coil the gates judge has ohmic winding losses only; the coil
+    // stage judges every real coil with its full losses. PQ 20/20 - 3C97 - Gapped 0.477 mm passed with its stand-in
+    // (129.4 C, 3.13 W core + 0.45 W winding), but each real coil the coil adviser winds on it exceeds 130 C (hot spot
+    // 148 C with 4.18 W) or saturates at the temperature its losses heat it to, so it is no longer returned. The
+    // other 16 are the same cores.
+    REQUIRE(masMagnetics.size() == 16);
     
     // Verify results have valid scores and contain suitable cores
     bool hasToroidal = false;
@@ -1057,11 +1063,18 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Redo_Culling", "[adviser][c
     // the saturation filter, so E 22/6/16 (Ae ≈ 25 mm²) is gone by this stage.
     // The surviving picks are the small E 25 and PQ 20 families, which have
     // enough Ae and still score well under the DIMENSIONS-dominated weights.
+    // Re-pinned 2026-12-08 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when the coil
+    // adviser winds no coil on it. The match used to come from PQ 20/20 - 3C97 - Gapped 0.477 mm alone (no returned
+    // name contains "E 25"): it passed with its stand-in coil (110 C; ohmic winding losses only), but every real coil
+    // the coil adviser winds on it, 206 turns, reaches 164 C with 4.3 W, above the 130 C limit, so it is gone, and
+    // EQ 25 - 3C95 - Gapped 0.45 mm (real coil 131 C, 3.59 W) with it. The five returned now are EP 20 in 3C91 / 3F3 /
+    // 3C96 (Gapped 0.6 mm), EQ 25 - 3C95 - Gapped 0.489 mm and PQ 26/20 - 3C97 - Gapped 0.365 mm, so the test now
+    // expects the EP 20 and EQ 25 families: small cores with enough Ae whose real coils stay under the limit.
     bool foundExpectedCore = false;
     for (auto [mas, scoring] : masMagnetics) {
         auto coreName = mas.get_magnetic().get_core().get_name().value_or("");
-        if (coreName.find("E 25") != std::string::npos ||
-            coreName.find("PQ 20") != std::string::npos) {
+        if (coreName.find("EP 20") != std::string::npos ||
+            coreName.find("EQ 25") != std::string::npos) {
             foundExpectedCore = true;
         }
     }
@@ -1283,7 +1296,20 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][co
     // Re-pinned 2026-11-23, 12 -> 11 (Alf approved, ABT #2433 continuous turn-face exposure; fixture unchanged):
     // EQ 30 - 3C96 - Gapped 0.52 mm drops out. Its winding, read hotter by the new thermal network, fails the 130 C
     // temperature gate; the other 11 are the same cores.
-    REQUIRE(masMagnetics.size() == 11);
+    // Re-pinned 2026-12-06, 11 -> 14 (Alf approved; fixture unchanged): 8c9b2456 (ABT #1816, checked against
+    // OMFEM 3D) lets the flanges' overhang and a wrap's corners beyond the core face the room, so the windings
+    // run cooler. The 11 above stay; three more come under the 130 C limit (max temperature at 3e92addb -> at
+    // e438c4bf): E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (149.5 -> 127.7 C) and E 35/18/10 - 3C95 - Gapped
+    // 0.2 mm and 0.5 mm (144.1 -> 125.8 C). EQ 30 - 3C96, EQ 30 - 3F3 and PQ 32/20 - 3F4 also passed at 8c9b2456
+    // but stay above the limit on main (131.4, 144.7, 136.9 C).
+    // Re-pinned 2026-12-08, 14 -> 5 (Alf approved, fix B of ABT #3036; fixture unchanged): a core is now dropped when
+    // the coil adviser winds no coil on it. The stand-in coil the gates judge has ohmic winding losses only (all 14
+    // under 106 C with it); the coil stage judges every real coil with its full losses, and every coil it winds on
+    // nine of them runs above 130 C: PQ 32/20 in 3C97 / 3C95 / 3C94 / 3C96 / 3C90 (0.507 and 0.583 mm) / 3F3
+    // (hot spots 144-152 C with 5.0-5.9 W; stand-in 67-77 C with 2.4-3.4 W), EQ 30 - 3C95 - Gapped 0.528 mm
+    // (140 C, 4.99 W) and E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (134 C, 5.26 W). The 5 left: ETD 34 - 3C97 -
+    // Gapped 0.2 and 0.5 mm, P 30/19 - 3C90 - Gapped 1.06 mm, E 35/18/10 - 3C95 - Gapped 0.2 and 0.5 mm.
+    REQUIRE(masMagnetics.size() == 5);
 
     // Verify all results are non-toroidal (by name pattern) and have valid scores
     for (auto& [mas, scoring] : masMagnetics) {
@@ -3699,6 +3725,13 @@ TEST_CASE("Test_CoreAdviser_RejectsWindingKillingGaps", "[adviser][core-adviser]
     weights[CoreAdviser::CoreAdviserFilters::DIMENSIONS] = 1;
 
     settings.set_use_toroidal_cores(false);
+    // Approved by Alf on 2026-12-08 (ABT #3036): fix B drops a core on which the coil adviser winds no
+    // coil, judging each real coil with its full losses. At the default 130 C limit no core survives this
+    // 1200 V pk-pk design (the last one, PQ 32/30 - 95 - distributed 0.71 mm, has real coils at 160 C with
+    // 7.32 W, and saturates), so the fringing premise had nothing left to check. Only the temperature limit
+    // is raised, to 180 C; the electrical design is untouched. With it 4 cores come back (PQ 32/30 - 95 at
+    // 0.71 and 0.45 mm, RM 12 - 3C97 - 0.75 mm, P 36/22 - 3C95). settings.reset() below restores the limit.
+    settings.set_core_adviser_maximum_temperature(180);
     CoreAdviser coreAdviser;
     coreAdviser.set_mode(CoreAdviser::CoreAdviserModes::AVAILABLE_CORES);
     auto cores = load_test_data();
@@ -4592,6 +4625,18 @@ TEST_CASE("Test_CoreAdviser_Csv_Design_Without_Topology_Or_SubApplication_Advise
     settings.reset();
     clear_databases();
     auto inputs = load_abt1875_inputs("Error_inductance_with_Csv.json");
+    // Approved by Alf on 2026-12-08 (ABT #3036): fix B drops a core on which the coil adviser winds no
+    // coil, judging each real coil with its full losses. At the file's 100 C ambient every real coil on the
+    // 5 cores this design used to get runs at 168-197 C with 13-18 W, above the 130 C limit, so the adviser
+    // returned nothing and the test no longer checked that a design without topology advises. Only the
+    // ambient changes, 100 C -> 25 C (the file states it once, in the one operating point; the file is
+    // shared with TestMagnetizingInductance, so it is set here). With it 5 cores come back (PQ 50/40,
+    // EQ 50/32/20, EQ 50/32/23, PQ 50/50, EQ 50/32/25).
+    REQUIRE(inputs.get_operating_points().size() == 1);
+    REQUIRE(inputs.get_operating_points()[0].get_conditions().get_ambient_temperature() == 100);
+    for (auto& operatingPoint : inputs.get_mutable_operating_points()) {
+        operatingPoint.get_mutable_conditions().set_ambient_temperature(25);
+    }
     REQUIRE_FALSE(inputs.get_design_requirements().get_topology());
     REQUIRE_FALSE(inputs.get_design_requirements().get_sub_application());
     MagneticRoleDecision decision;
@@ -4681,5 +4726,63 @@ TEST_CASE("Test_CoreAdviser_Current_Given_Without_A_Peak_Is_Gated_On_The_Peak_Of
     std::vector<std::pair<OpenMagnetics::Mas, double>> masMagnetics;
     REQUIRE_NOTHROW(masMagnetics = coreAdviser.get_advised_core(inputs, 5));
     REQUIRE(masMagnetics.size() > 0);
+    settings.reset();
+}
+
+TEST_CASE("Test_CoreAdviser_Ranks_Every_Batch_Of_The_Walk_On_One_Scale", "[adviser][core-adviser][standard-cores][temperature-filter][abt-3066]") {
+    // ABT #3066: the CLLC resonant inductor of the web's wizard (standard cores, weights 40/30/30, 20 parts). Few
+    // first-pass ferrite cores pass the 130 C temperature gate, so the adviser walks to larger cores in batches. Each
+    // filter normalised its scores over the batch it was handed and the totals of different batches were listed in walk
+    // order: the coolest of the first pass's 4 survivors (95 U 41/12/12 4 stacks, 107 C) got the whole temperature
+    // credit, more than 95 E 41/17/13 4 stacks at 80 C, scored in a batch of larger cores. And the adviser kept one
+    // EFFICIENCY score per core, the last filter's, so a losses score and a temperature score were read as one thing.
+    // Now each filter's score is normalised once over every core it scored in the advise: a returned part's score is
+    // the sum of its filters' scores on that common scale, and the gapped parts are listed best first.
+    settings.reset();
+    clear_databases();
+    settings.set_coil_delimit_and_compact(true);
+    settings.set_core_adviser_include_distributed_gaps(true);
+    settings.set_core_adviser_include_margin(true);
+    settings.set_core_adviser_include_stacks(true);
+    settings.set_use_toroidal_cores(true);
+    settings.set_use_only_cores_in_stock(true);
+    settings.set_preferred_wire_standard(MAS::WireStandard::IEC_60317);
+    auto inputs = load_abt1875_inputs("abt3066_cllc_resonant_inductor_inputs.json");
+    CoreAdviser coreAdviser;
+    coreAdviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    auto results = coreAdviser.get_advised_core(inputs, abt1875_weights(), 20);
+    REQUIRE(!results.empty());
+
+    // Premise: the ranking combined batches (the first pass and at least one batch of the walk).
+    using RankingGroup = CoreAdviser::RankingGroup;
+    REQUIRE(coreAdviser.get_number_scored_pools(RankingGroup::GAPPED_CORES, MagneticFilters::TEMPERATURE) >= 2);
+    REQUIRE(coreAdviser.get_number_scored_pools(RankingGroup::GAPPED_CORES, MagneticFilters::CORE_DC_AND_SKIN_LOSSES) >= 2);
+
+    auto filterScorings = coreAdviser.get_filter_scorings();
+    size_t gappedParts = 0;
+    for (size_t index = 0; index < results.size(); ++index) {
+        const auto& [mas, score] = results[index];
+        const auto reference = mas.get_magnetic().get_reference();
+        INFO(index << ": " << reference << ", score " << score);
+        REQUIRE(filterScorings.contains(reference));
+        const auto& scorings = filterScorings.at(reference);
+        // Losses and temperature are two scores, not one EFFICIENCY entry the last filter overwrote.
+        CHECK(scorings.contains(MagneticFilters::CORE_DC_AND_SKIN_LOSSES));
+        CHECK(scorings.contains(MagneticFilters::TEMPERATURE));
+        double sum = 0;
+        for (const auto& [filter, scoring] : scorings) {
+            sum += scoring;
+        }
+        // The returned score is the common-scale total, not the batch's.
+        CHECK_THAT(score, Catch::Matchers::WithinRel(sum, 1e-12));
+        if (mas.get_magnetic().get_core().get_functional_description().get_type() != CoreType::TOROIDAL) {
+            CHECK(gappedParts == index);  // the gapped parts come first
+            if (index > 0) {
+                CHECK(score <= results[index - 1].second);  // best first, whichever batch scored them
+            }
+            ++gappedParts;
+        }
+    }
+    CHECK(gappedParts > 0);
     settings.reset();
 }

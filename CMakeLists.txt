@@ -22,7 +22,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj")
+    # /utf-8: MKF's strings are UTF-8, as the MAS data is; without it "W\u00fcrth Elektronik" matches no record.
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj /utf-8")
     # /Ox only in Release: in the global flags it also reached Debug, where it conflicts with /RTC1.
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /Ox")
     # Use /W3 instead of /W0 to catch potential issues; suppress only specific warnings if needed
@@ -212,7 +213,19 @@ if(MKF_USE_KIRCHHOFF)
     set(KIRCHHOFF_GIT_TAG "main" CACHE STRING "Kirchhoff git tag/branch to build (when fetching from GitHub)")
     set(KIRCHHOFF_SOURCE_DIR "" CACHE PATH "Local Kirchhoff working tree (leave empty to fetch from GitHub)")
     set(KIRCHHOFF_BUILD_DIR "${CMAKE_BINARY_DIR}/kirchhoff-build")
-    set(KIRCHHOFF_API_LIB "${KIRCHHOFF_BUILD_DIR}/libKirchhoffApi.so")
+    # Kirchhoff builds its own ngspice and installs it, with its headers, next to libKirchhoffApi.so (its
+    # Kirchhoff_Runtime component). MKF_tests compiles and links against that copy, never a system libngspice.
+    set(KIRCHHOFF_RUNTIME_DIR "${CMAKE_BINARY_DIR}/kirchhoff-runtime")
+    if(WIN32)
+        set(KIRCHHOFF_API_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/KirchhoffApi.dll")
+        set(KIRCHHOFF_API_IMPLIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/KirchhoffApi.lib")
+        set(KIRCHHOFF_NGSPICE_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/libngspice-0.dll")
+        set(KIRCHHOFF_NGSPICE_IMPLIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/ngspice.lib")
+    else()
+        set(KIRCHHOFF_API_LIB "${KIRCHHOFF_BUILD_DIR}/libKirchhoffApi.so")
+        set(KIRCHHOFF_NGSPICE_LIB "${KIRCHHOFF_RUNTIME_DIR}/lib/kirchhoff/libngspice.so.0")
+    endif()
+    set(KIRCHHOFF_NGSPICE_INCLUDE_DIR "${KIRCHHOFF_RUNTIME_DIR}/include/kirchhoff")
     if(KIRCHHOFF_SOURCE_DIR)
         set(_kirchhoff_src SOURCE_DIR "${KIRCHHOFF_SOURCE_DIR}")
     else()
@@ -257,12 +270,28 @@ if(MKF_USE_KIRCHHOFF)
             -DENABLE_NGSPICE=ON               # KH carries the simulator MKF stopped building
             -DMKF_DIR=${CMAKE_CURRENT_SOURCE_DIR}          # this MKF checkout supplies KH's shared WaveformProcessor
             -DKELVIN_DIR=${KIRCHHOFF_KELVIN_DIR}           # Kelvin source (fetched above or a local checkout)
+            -DKIRCHHOFF_INSTALL_RUNTIME_DIR=lib/kirchhoff
+            -DKIRCHHOFF_INSTALL_INCLUDE_DIR=include/kirchhoff
         BUILD_ALWAYS OFF
-        INSTALL_COMMAND ""
-        BUILD_BYPRODUCTS "${KIRCHHOFF_API_LIB}")
+        # Only the library (it brings its ngspice): none of Kirchhoff's own demos and tests is used here.
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target KirchhoffApi
+        INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR> --component Kirchhoff_Runtime --prefix "${KIRCHHOFF_RUNTIME_DIR}"
+        BUILD_BYPRODUCTS "${KIRCHHOFF_API_LIB}" "${KIRCHHOFF_NGSPICE_LIB}" ${KIRCHHOFF_API_IMPLIB} ${KIRCHHOFF_NGSPICE_IMPLIB})
     add_library(KirchhoffApi SHARED IMPORTED)
     set_target_properties(KirchhoffApi PROPERTIES IMPORTED_LOCATION "${KIRCHHOFF_API_LIB}")
     add_dependencies(KirchhoffApi kirchhoff_ext)
+    # An imported target with its SONAME stated, not a bare path: the file does not exist yet when CMake generates,
+    # and for a shared library whose SONAME it cannot read CMake links "-lngspice", which is the system copy
+    # where there is one and an error where there is none.
+    add_library(KirchhoffNgspice SHARED IMPORTED)
+    set_target_properties(KirchhoffNgspice PROPERTIES
+        IMPORTED_LOCATION "${KIRCHHOFF_NGSPICE_LIB}"
+        IMPORTED_SONAME "libngspice.so.0")
+    add_dependencies(KirchhoffNgspice kirchhoff_ext)
+    if(WIN32)
+        set_target_properties(KirchhoffApi PROPERTIES IMPORTED_IMPLIB "${KIRCHHOFF_API_IMPLIB}")
+        set_target_properties(KirchhoffNgspice PROPERTIES IMPORTED_IMPLIB "${KIRCHHOFF_NGSPICE_IMPLIB}")
+    endif()
 endif()
 
 
@@ -322,32 +351,18 @@ FetchContent_Declare(rapidfuzz
   GIT_TAG b5830af53bd1b3c7460a8de1e9f7095df99b3470)  # was 'main' (floating); pinned to known-good
 FetchContent_MakeAvailable(rapidfuzz)
 
-# Eigen - header-only (Albach 2D boundary-value solver). Fetch the headers but skip Eigen's
-# CMake project: 3.4.0 unconditionally builds its blas/lapack subdirs (the EIGEN_BUILD_* options
-# that disable them postdate it), which enable_language(Fortran) and break the Windows/MSVC
-# configure. SOURCE_SUBDIR points at a dir with no CMakeLists.txt, so MakeAvailable only
-# populates the sources (headers land in _deps/eigen-src, on the include path below).
-# Eigen 3.4.0 ignores EIGEN_BUILD_TESTING (it arrived after 3.4.0): its test/ and failtest/ trees are
-# gated only by the generic `option(BUILD_TESTING ... ON)`. Turn BUILD_TESTING off for Eigen ONLY and
-# put the user's value back afterwards, so the project's own BUILD_TESTING is not forced (ABT #1595).
-# A cache entry (not a normal variable) because Eigen's cmake_minimum_required(3.5) leaves CMP0077
-# unset, and then option() would discard a normal variable.
-if(DEFINED CACHE{BUILD_TESTING})
-    set(_mkf_saved_build_testing "${BUILD_TESTING}")
-endif()
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# Eigen - Header-only linear algebra library (for Albach 2D boundary value solver)
+# Only its headers are used, so its own CMake project is never configured: SOURCE_SUBDIR names a directory
+# that does not exist, which makes FetchContent_MakeAvailable download it without add_subdirectory().
+# Eigen 3.4.0's blas/ and lapack/ probe for a Fortran compiler whatever EIGEN_BUILD_BLAS says, and that
+# probe stopped the configure on Windows runners with mingw's gfortran on the PATH (ABT #1098). Its tests,
+# gated by the generic BUILD_TESTING (ABT #1595), are not configured either.
 FetchContent_Declare(eigen
     GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
     GIT_TAG 3.4.0
     GIT_SHALLOW TRUE
-    SOURCE_SUBDIR _headers_only_skip_eigen_cmake)
+    SOURCE_SUBDIR headers-only-no-cmake-project)
 FetchContent_MakeAvailable(eigen)
-if(DEFINED _mkf_saved_build_testing)
-    set(BUILD_TESTING "${_mkf_saved_build_testing}" CACHE BOOL "Build the testing tree." FORCE)
-    unset(_mkf_saved_build_testing)
-else()
-    unset(BUILD_TESTING CACHE)
-endif()
 include_directories("${CMAKE_BINARY_DIR}/_deps/eigen-src")
 
 
@@ -373,7 +388,10 @@ if(ENABLE_NGSPICE)
         include(ExternalProject)
         
         set(NGSPICE_VERSION "45.2")
-        set(NGSPICE_URL "file:///home/alf/OpenMagnetics/ngspice-45.2.tar.gz")
+        # The official tarball; pass -DNGSPICE_URL=file:///... to build from a local copy of it.
+        set(NGSPICE_URL "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/old-releases/${NGSPICE_VERSION}/ngspice-${NGSPICE_VERSION}.tar.gz"
+            CACHE STRING "ngspice ${NGSPICE_VERSION} source tarball")
+        set(NGSPICE_SHA256 "ba8345f4c3774714c10f33d7da850d361cec7d14b3a295d0dc9fd96f7423812d")
         
         # Configure options for ngspice shared library build
     # Basic configuration - NO CIDER, NO XSPICE for minimal build
@@ -447,6 +465,7 @@ echo 'WASM patches applied successfully'
         
         ExternalProject_Add(ngspice_external
             URL ${NGSPICE_URL}
+            URL_HASH SHA256=${NGSPICE_SHA256}
             PREFIX ${NGSPICE_PREFIX}
             PATCH_COMMAND bash ${NGSPICE_PATCH_SCRIPT} <SOURCE_DIR>
             CONFIGURE_COMMAND emconfigure <SOURCE_DIR>/configure ${NGSPICE_CONFIGURE_FLAGS} --prefix=${NGSPICE_INSTALL_DIR}
@@ -470,6 +489,7 @@ echo 'WASM patches applied successfully'
         )
         ExternalProject_Add(ngspice_external
             URL ${NGSPICE_URL}
+            URL_HASH SHA256=${NGSPICE_SHA256}
             PREFIX ${NGSPICE_PREFIX}
             CONFIGURE_COMMAND <SOURCE_DIR>/configure ${NGSPICE_CONFIGURE_FLAGS} --prefix=${NGSPICE_INSTALL_DIR}
             BUILD_COMMAND make -j${CMAKE_BUILD_PARALLEL_LEVEL}
@@ -892,12 +912,24 @@ if(INCLUDE_MKF_TESTS)
     # (Kirchhoff::run_ngspice_in_process) into the test binary: libKirchhoffApi.so hides it
     # (only the api:: string facade is exported), and the export-verification tests (abt #76)
     # must run an emitted magnetic subcircuit deck — not a TAS — through the integrated
-    # engine. Link the same libngspice the Kirchhoff build found.
+    # engine. Link the ngspice the Kirchhoff build made: the runner calls functions that older system
+    # copies lack (ABT #3508).
     if(MKF_USE_KIRCHHOFF)
-        find_library(MKF_TESTS_NGSPICE_LIB ngspice REQUIRED)
-        find_path(MKF_TESTS_NGSPICE_INCLUDE_DIR ngspice/sharedspice.h REQUIRED)
-        target_include_directories(MKF_tests PRIVATE "${MKF_TESTS_NGSPICE_INCLUDE_DIR}")
-        target_link_libraries(MKF_tests PRIVATE "${MKF_TESTS_NGSPICE_LIB}")
+        target_include_directories(MKF_tests PRIVATE "${KIRCHHOFF_NGSPICE_INCLUDE_DIR}")
+        target_link_libraries(MKF_tests PRIVATE KirchhoffNgspice)
+    endif()
+    if(WIN32)
+        # Windows has no RPATH: the DLLs MKF_tests needs go next to it, before catch_discover_tests runs it.
+        add_custom_command(TARGET MKF_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MKF_tests> $<TARGET_FILE_DIR:MKF_tests>
+            COMMAND_EXPAND_LISTS)
+        # The coil adviser needs more than the 1 MB of stack Windows gives a program by default (ABT #3606): 8 MB, as on Linux.
+        if(MSVC)
+            target_link_options(MKF_tests PRIVATE /STACK:8388608)
+            # Function names in the call stacks CI prints for a crash; the other three keep /DEBUG from changing the link.
+            target_link_options(MKF_tests PRIVATE /DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+            target_link_options(MKF PRIVATE /DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+        endif()
     endif()
 
     # Precompiled header for the test target.

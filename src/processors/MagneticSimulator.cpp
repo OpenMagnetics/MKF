@@ -1,4 +1,6 @@
+#include "processors/CurrentSignConvention.h"
 #include "processors/MagneticSimulator.h"
+#include "constructive_models/Insulation.h"
 #include "physical_models/LeakageInductance.h"
 #include "physical_models/WindingOhmicLosses.h"
 #include "physical_models/WindingSkinEffectLosses.h"
@@ -8,6 +10,7 @@
 #include "physical_models/InitialPermeability.h"
 #include "physical_models/ReluctanceNetwork.h"
 #include "support/Settings.h"
+#include <set>
 #include <MAS.hpp>
 #include "support/Exceptions.h"
 #include "support/NumberFormat.h"
@@ -61,6 +64,10 @@ Mas MagneticSimulator::simulate(const Inputs& inputs, const Magnetic& magnetic, 
                     ": every winding needs exactly one excitation. Give each winding its excitation in that operating point, "
                     "and remove any extra ones");
             }
+            // ABT #3527: the MAS current-sign convention, checked here with the operating point's index; the field
+            // step checks it again for callers that hand in one operating point (CoilMesher::calculate_current_
+            // direction_per_winding).
+            CurrentSignConvention::check(operatingPoints[index], magnetic, index);
         }
     }
 
@@ -193,6 +200,21 @@ WindingLossesOutput MagneticSimulator::calculate_winding_losses(OperatingPoint& 
     return losses;
 }
 
+namespace {
+    // ABT #3528: the hottest turn of a thermal network as the output's temperaturePoint (MAS: a temperature and where it
+    // is), so that a result read back from a file still says how hot its winding gets. maximumTemperature is the
+    // hottest point of the whole part, which can be the core's. None when the network has no turn.
+    void publish_hottest_turn(TemperatureOutput& temperatureOutput, const ThermalResult& thermalResult) {
+        if (!thermalResult.maximumTurnTemperature) {
+            return;
+        }
+        TemperaturePoint hottestTurn;
+        hottestTurn.set_value(thermalResult.maximumTurnTemperature.value());
+        hottestTurn.set_coordinates(thermalResult.hottestTurnCoordinates);
+        temperatureOutput.set_temperature_point(hottestTurn);
+    }
+}
+
 TemperatureOutput MagneticSimulator::calculate_temperature(OperatingPoint& operatingPoint, Magnetic magnetic, const Outputs& output) {
     // The full thermal network needs turn nodes; wind a local copy if the coil is bare.
     if (!magnetic.get_coil().get_turns_description()) {
@@ -205,6 +227,7 @@ TemperatureOutput MagneticSimulator::calculate_temperature(OperatingPoint& opera
     TemperatureOutput temperatureOutput;
     temperatureOutput.set_initial_temperature(config.ambientTemperature);
     temperatureOutput.set_maximum_temperature(thermalResult.maximumTemperature);
+    publish_hottest_turn(temperatureOutput, thermalResult);
     double totalLosses = config.coreLosses + config.windingLosses;
     if (totalLosses > 0) {
         temperatureOutput.set_bulk_thermal_resistance(
@@ -226,6 +249,7 @@ namespace {
         return magneticJson.dump();
     }
     struct LossSolveMemoEntry {
+        std::string reference;  // the solved magnetic's reference, by which a layer keeps its entries (keep_references)
         std::optional<Magnetic> magnetic;  // the magnetic as solved, until another solve shares its key
         std::optional<std::string> magneticKey;  // its full description, built from it then
         SolvedLosses solved;
@@ -243,6 +267,10 @@ namespace {
         size_t numberEntries = 0;
         size_t hits = 0;
         size_t misses = 0;
+        // ABT #3536: the memo of the scope this layer was opened inside (LossSolveMemoScope::Layer), searched after
+        // this one; the solves made while the layer is open are filed in it and leave with it.
+        std::unique_ptr<LossSolveMemo> outer;
+        std::set<std::string> keptReferences;
     };
     thread_local std::unique_ptr<LossSolveMemo> activeLossSolveMemo;
 }
@@ -254,9 +282,44 @@ LossSolveMemoScope::LossSolveMemoScope() {
     }
 }
 
+LossSolveMemoScope::LossSolveMemoScope(Layer) {
+    auto layer = std::make_unique<LossSolveMemo>();
+    layer->outer = std::move(activeLossSolveMemo);
+    activeLossSolveMemo = std::move(layer);
+    _owner = true;
+}
+
+void LossSolveMemoScope::keep_references(const std::vector<std::string>& references) {
+    if (!_owner || !activeLossSolveMemo) {
+        return;
+    }
+    activeLossSolveMemo->keptReferences.insert(references.begin(), references.end());
+}
+
 LossSolveMemoScope::~LossSolveMemoScope() {
-    if (_owner) {
-        activeLossSolveMemo.reset();
+    if (!_owner) {
+        return;
+    }
+    auto layer = std::move(activeLossSolveMemo);
+    activeLossSolveMemo = std::move(layer->outer);
+    if (!activeLossSolveMemo) {
+        return;
+    }
+    // A layer opened inside another scope hands the outer memo its counts and the solves of the references it was
+    // asked to keep; every other solve it holds is freed with it.
+    activeLossSolveMemo->hits += layer->hits;
+    activeLossSolveMemo->misses += layer->misses;
+    if (layer->keptReferences.empty()) {
+        return;
+    }
+    for (auto& [key, layerEntries] : layer->entries) {
+        for (auto& entry : layerEntries) {
+            if (!layer->keptReferences.contains(entry.reference)) {
+                continue;
+            }
+            activeLossSolveMemo->entries[key].push_back(std::move(entry));
+            ++activeLossSolveMemo->numberEntries;
+        }
     }
 }
 
@@ -325,16 +388,26 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
     try {
         if (activeLossSolveMemo) {
             // References into an unordered_map stay valid while the solve below adds entries of its own.
-            auto& sharingKey = activeLossSolveMemo->entries[loss_solve_key(operatingPoint, magnetic, windingLossesScope)];
+            auto key = loss_solve_key(operatingPoint, magnetic, windingLossesScope);
             std::optional<std::string> magneticKey;
             const SolvedLosses* found = nullptr;
-            for (auto& entry : sharingKey) {
-                if (!magneticKey) {
-                    magneticKey = magnetic_memo_key(magnetic);
+            // The open layer first, then the memos of the scopes it was opened inside (ABT #3536).
+            auto& sharingKey = activeLossSolveMemo->entries[key];
+            auto find_in = [&](std::vector<LossSolveMemoEntry>& filed) {
+                for (auto& entry : filed) {
+                    if (!magneticKey) {
+                        magneticKey = magnetic_memo_key(magnetic);
+                    }
+                    if (entry.full_key() == magneticKey.value()) {
+                        found = &entry.solved;
+                        return;
+                    }
                 }
-                if (entry.full_key() == magneticKey.value()) {
-                    found = &entry.solved;
-                    break;
+            };
+            find_in(sharingKey);
+            for (auto* layer = activeLossSolveMemo->outer.get(); layer != nullptr && found == nullptr; layer = layer->outer.get()) {
+                if (auto filed = layer->entries.find(key); filed != layer->entries.end()) {
+                    find_in(filed->second);
                 }
             }
             if (found != nullptr) {
@@ -344,6 +417,7 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
             else {
                 ++activeLossSolveMemo->misses;
                 LossSolveMemoEntry entry;
+                entry.reference = magnetic.get_reference();
                 if (magneticKey) {
                     entry.magneticKey = std::move(magneticKey);
                 }
@@ -396,6 +470,27 @@ CoreLossesOutput MagneticSimulator::calculate_core_losses(OperatingPoint& operat
         *temperatureOutput = solved.temperature;
     }
     return solved.coreLosses;
+}
+
+double MagneticSimulator::get_hottest_winding_temperature(const Outputs& output) {
+    if (!output.get_winding_losses()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "An output without winding losses has no winding temperature");
+    }
+    const auto averageTemperature = output.get_winding_losses()->get_temperature();
+    if (!averageTemperature) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA,
+            "Winding losses without the temperature they were evaluated at: whether the winding is above every "
+            "insulation class cannot be judged");
+    }
+    const auto temperature = output.get_temperature();
+    if (temperature && temperature->get_origin() == ResultOrigin::SIMULATION && temperature->get_temperature_point()) {
+        return std::max(averageTemperature.value(), temperature->get_temperature_point()->get_value());
+    }
+    return averageTemperature.value();
+}
+
+bool MagneticSimulator::is_winding_temperature_beyond_insulation_classes(const Outputs& output) {
+    return get_hottest_winding_temperature(output) > InsulationCoordinator::get_highest_insulation_temperature_class();
 }
 
 Magnetic MagneticSimulator::make_paramagnetic_magnetic(const Magnetic& magnetic) {
@@ -912,6 +1007,7 @@ SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const Oper
             const double maximumTemperature = coreHeldAtCeiling ? std::max(thermalResult.maximumTemperature, dataCeiling->temperature)
                                                                 : thermalResult.maximumTemperature;
             temperatureOutput.set_maximum_temperature(maximumTemperature);
+            publish_hottest_turn(temperatureOutput, thermalResult);
             double totalLosses = config.coreLosses + config.windingLosses;
             if (totalLosses > 0) {
                 temperatureOutput.set_bulk_thermal_resistance(

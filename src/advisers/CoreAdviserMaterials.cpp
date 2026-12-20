@@ -133,9 +133,12 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::add_powder_materials(std::
             magnetic.get_mutable_core().set_material(evaluations[i].first);
             magnetic.get_mutable_core().set_name(evaluations[i].first.get_name() + " " + magnetic.get_core().get_name().value_or("unnamed"));
             if (magnetic.get_manufacturer_info()) {
+                const std::string parentReference = magnetic.get_reference();
                 auto manufacturerInfo = magnetic.get_manufacturer_info().value();
-                manufacturerInfo.set_reference(evaluations[i].first.get_name() + " " + magnetic.get_reference());
+                manufacturerInfo.set_reference(evaluations[i].first.get_name() + " " + parentReference);
                 magnetic.set_manufacturer_info(manufacturerInfo);
+                // ABT #3066: the candidate keeps the scores it was given before it had a material.
+                _filterScorings.inherit(parentReference, magnetic.get_reference());
             }
             magneticsWithMaterials.push_back({magnetic, scoring});
         }
@@ -195,9 +198,12 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::fan_out_dummy_into_top_mat
             magneticCopy.get_mutable_core().set_material(sortedMaterialEvaluations[i].first);
             magneticCopy.get_mutable_core().set_name(sortedMaterialEvaluations[i].first.get_name() + " " + magneticCopy.get_core().get_name().value_or("unnamed"));
             if (magneticCopy.get_manufacturer_info()) {
+                const std::string parentReference = magneticCopy.get_reference();
                 auto manufacturerInfo = magneticCopy.get_manufacturer_info().value();
-                manufacturerInfo.set_reference(sortedMaterialEvaluations[i].first.get_name() + " " + magneticCopy.get_reference());
+                manufacturerInfo.set_reference(sortedMaterialEvaluations[i].first.get_name() + " " + parentReference);
                 magneticCopy.set_manufacturer_info(manufacturerInfo);
+                // ABT #3066: the candidate keeps the scores it was given before it had a material.
+                _filterScorings.inherit(parentReference, magneticCopy.get_reference());
             }
             magneticsWithMaterials.push_back({magneticCopy, scoring});
         }

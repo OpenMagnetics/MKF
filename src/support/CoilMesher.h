@@ -4,6 +4,7 @@
 #include "constructive_models/Wire.h"
 #include "support/Utils.h"
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <optional>
@@ -84,7 +85,7 @@ struct WindowRegion {
 // The inducing mesh of a coil together with the PHASE of every winding's current at every
 // meshed harmonic (MAS excitation convention, 2026-09-24).
 //
-// fieldPerHarmonic carries, per turn, the signed peak AMPLITUDE of the harmonic current
+// fieldPerHarmonic (fields_per_harmonic(); held as points + valuePerHarmonic) carries, per turn, the signed peak AMPLITUDE of the harmonic current
 // (MKF's MAS harmonic amplitude x the turn's current divider x the winding's direction c_k),
 // exactly as generate_mesh_inducing_coil always did. currentPhasePerHarmonicPerWinding[i][k]
 // is the phase (rad) of winding k's current at the harmonic of fieldPerHarmonic[i], taken
@@ -94,7 +95,14 @@ struct WindowRegion {
 // turn of winding k is  value * exp(j * phase[k]).  Inducing points that belong to no turn
 // (equivalent fringing sources) carry the gauge phase 0.
 struct InducingCoilMesh {
-    std::vector<Field> fieldPerHarmonic;
+    // The mesh is the same at every harmonic, so its points are held once: each point as its mesher model made it (its
+    // value the model's, for the turn's unit current), and per harmonic only the value of every point
+    // (valuePerHarmonic[i][p], the value point p carries in fieldPerHarmonic's terms at frequencyPerHarmonic[i]).
+    std::vector<FieldPoint> points;
+    std::vector<double> frequencyPerHarmonic;
+    std::vector<std::vector<double>> valuePerHarmonic;
+    // fieldPerHarmonic as one Field per harmonic: every point, carrying its value at that harmonic.
+    std::vector<Field> fields_per_harmonic() const;
     std::vector<std::vector<double>> currentPhasePerHarmonicPerWinding;
     // ABSOLUTE phase (rad, on the waveforms' own time base) of the gauge at the harmonic of
     // fieldPerHarmonic[i]: subtracting it refers any other signal on the same time base (the
@@ -111,9 +119,6 @@ struct InducingCoilMesh {
 };
 
 class CoilMesher {
-  private:
-  protected:
-    double _quickModeForManyHarmonicsThreshold = 1;
   public:
     // MAS excitation convention (2026-09-24). The reference winding r is the FIRST winding
     // whose isolationSide is "primary"; throws if the coil has none.
@@ -122,9 +127,15 @@ class CoilMesher {
     // other winding SOURCES (+ out of the dot), so the physical dot-referenced current of
     // winding k is c_k * i_k with c_k = +1 for isolationSide "primary" and -1 otherwise.
     static std::vector<int8_t> calculate_current_direction_per_winding(Coil coil);
+    // The same directions for the currents of `operatingPoint` as they are written (CurrentSignConvention, ABT #3527):
+    // +1 also for a flyback output given into its dot; throws CurrentSignConventionException when any other
+    // non-primary winding's current is given into the dot. Every step that applies the convention to a user's currents
+    // (field, parallel-current split, PEEC losses, toroidal field plot, inducing mesh) takes its directions from here.
+    static std::vector<int8_t> calculate_current_direction_per_winding(const Magnetic& magnetic, const OperatingPoint& operatingPoint);
     // Phase (rad, e^{+j w t} convention) of each winding's current at each of the given
-    // harmonic indexes: arg of the waveform's Fourier coefficient at the frequency MAS lists for
-    // that harmonic, the same coefficient its MAS amplitude comes from (ABT #1880). Referred to a gauge: the reference winding's phase at that
+    // harmonic frequencies: arg of the waveform's Fourier coefficient at that frequency, the same
+    // coefficient its MAS amplitude comes from (ABT #1880). Each winding's harmonic is found in its
+    // own list BY FREQUENCY (ABT #3279): a winding that does not list a frequency carries none of it. Referred to a gauge: the reference winding's phase at that
     // harmonic, or — when the reference winding carries none of that harmonic — the first
     // winding (by index) that does. A global rotation leaves every |H|^2 unchanged; the gauge
     // only fixes WHICH component is reported as in-phase, and makes a single winding and
@@ -135,22 +146,24 @@ class CoilMesher {
     // its current is 0 (currentAmplitudePerHarmonic), so it contributes nothing.
     // Throws when an excited winding has no waveform or its waveform does not contain the
     // harmonic MAS lists.
-    // Result: [position in harmonicIndexes][winding index].
+    // Result: [position in harmonicFrequencies][winding index].
     // gaugePhasePerHarmonic, when given, receives the gauge's absolute phase per harmonic.
     // currentAmplitudePerHarmonic, when given, receives [position][winding] the peak current each
     // winding carries there: its MAS amplitude, 0 where it carries none.
-    static std::vector<std::vector<double>> calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<size_t>& harmonicIndexes, std::vector<std::optional<double>>* gaugePhasePerHarmonic = nullptr, std::vector<std::vector<double>>* currentAmplitudePerHarmonic = nullptr);
+    static std::vector<std::vector<double>> calculate_current_phase_per_winding(Coil coil, OperatingPoint operatingPoint, const std::vector<double>& harmonicFrequencies, std::vector<std::optional<double>>* gaugePhasePerHarmonic = nullptr, std::vector<std::vector<double>>* currentAmplitudePerHarmonic = nullptr);
     // Peak phasor X of a waveform at harmonicFrequency, x(t) = Re(X exp(+j w t)): 2 c_k from the
     // same Fourier coefficients its MAS amplitude comes from (WaveformProcessor::calculate_harmonic_phasor,
     // ABT #1880), so |X| is that amplitude and the phase is consistent with it by construction.
     static std::complex<double> calculate_harmonic_phasor(const Waveform& waveform, double excitationFrequency, double harmonicFrequency);
-    InducingCoilMesh generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, bool unitCurrentForSilentParallels = false);
+    InducingCoilMesh generate_mesh_inducing_coil_phasors(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, bool unitCurrentForSilentParallels = false);
     // Amplitude-and-direction part only (generate_mesh_inducing_coil_phasors().fieldPerHarmonic).
     // The phases are NOT in these fields: a caller that sums them treats every winding as in
     // phase with the reference. Field computations must use the phasor variant.
-    std::vector<Field> generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt);
-    std::vector<Field> generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold = defaults.harmonicAmplitudeThreshold);
-    std::vector<size_t> get_common_harmonic_indexes(OperatingPoint operatingPoint, double windingLossesHarmonicAmplitudeThreshold);
+    std::vector<Field> generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt);
+    std::vector<Field> generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance);
+    // The harmonic frequencies the field step meshes: get_winding_loss_harmonic_frequencies (ABT #3279), or the
+    // fundamental alone, with no current, when no winding carries AC current.
+    static std::vector<double> get_common_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double windingLossesHarmonicTolerance);
     // ABT #1304: the magnetic circuit's MMF drops as sheets on the boundary of a single rectangular winding window,
     // with their complete-cell image lattice. Each gap's share is its reluctance over the total (MKF's own
     // composition: main-column gaps in series, lateral branches in parallel); the ferrite's share is spread along
@@ -204,10 +217,13 @@ class CoilMesher {
     // The map of a slot of unit width, and its inverse (Newton, kept in the upper half plane; throws if it does not converge).
     // `start`, the preimage of a nearby point, is tried before the far-field starts.
     static std::complex<double> slot_map(std::complex<double> t, bool atWindowCorner);
+    static std::complex<double> slot_map_derivative(std::complex<double> t, bool atWindowCorner);
     static std::complex<double> slot_map_inverse(std::complex<double> z, bool atWindowCorner, std::optional<std::complex<double>> start = std::nullopt);
     // Per piece of the mouth, its sheet current per ampere of a line current at (x, y) in the window. `preimage` (in/out):
     // a nearby point's preimage to start from, replaced by this point's.
     static std::vector<double> slot_correction_currents(const SlotMouth& mouth, double x, double y, std::optional<std::complex<double>>* preimage = nullptr);
+    // slot_correction_currents differentiated by the line current's position: per piece, {d / dx, d / dy} (ABT #3603).
+    static std::vector<std::array<double, 2>> slot_correction_current_gradients(const SlotMouth& mouth, double x, double y);
     // The mouth's pieces as sheets of unit current, before imaging, in piece order.
     static std::vector<WindowWallSheet> slot_correction_pieces(const SlotMouth& mouth);
     // Sheets of a single-window core imaged in its complete-cell lattice, as generate_window_wall_sheets images the walls.
@@ -217,17 +233,30 @@ class CoilMesher {
     static void append_slot_mouth(std::vector<WindowWallSheet>& sheets, double wallX, double yStart, double yEnd, double current, bool atWindowCorner,
                                   bool cornerAtStart, std::optional<size_t> winding = std::nullopt, size_t window = 0);
     static std::vector<WindowWallSheet> generate_multi_window_wall_sheet_sources(Magnetic magnetic, std::optional<OperatingPoint> operatingPoint);
+    // Cell edges of a rectangular grid, ascending along each axis (metres): one point sits at the centre of every cell.
+    struct GridCellEdges {
+        std::vector<double> x;
+        std::vector<double> y;
+    };
+    // numberCells equal cells from start to end.
+    static std::vector<double> uniform_cell_edges(double start, double end, size_t numberCells);
+    // Every grid below returns its points and, in the same order, the area of each point's cell.
+    //
     // meshAllWindows: mesh every distinct winding-window region (multi-column cores)
     // instead of only window 0. Painting wants it; the leakage energy integrator must
     // NOT use it — its revolution bookkeeping already accounts for the full turn from
     // one window's cross-section, so meshing both sides would double-count energy.
-    static std::pair<Field, double> generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns = false, bool includeInsideTurns = true, bool meshAllWindows = false);
-    // Uniform cell-centred grid over the WHOLE core winding window of a single-window core with a rectangular
+    // cellEdges: the cells of the single rectangular region (main column face to the bobbin window's outer edge, over the
+    // column height), in place of numberPointsX x numberPointsY equal ones; refused for the other regions.
+    static std::pair<Field, std::vector<double>> generate_mesh_induced_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY, bool ignoreTurns = false, bool includeInsideTurns = true, bool meshAllWindows = false,
+                                                                            const std::optional<GridCellEdges>& cellEdges = std::nullopt);
+    // Cell-centred grid over the WHOLE core winding window of a single-window core with a rectangular
     // window: x from the main column face to the lateral column face, y over the window height, conductors
     // included. The leakage energy integral needs every point where the field stores energy: the copper, the
     // space between separated sections, and the bobbin walls and clearances beyond the bobbin window
-    // (ABT #1240). Throws for toroids and multi-window cores, whose windows this frame does not describe.
-    static std::pair<Field, double> generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, size_t numberPointsX, size_t numberPointsY);
+    // (ABT #1240). cellEdges must span that window. Throws for toroids and multi-window cores, whose windows this
+    // frame does not describe.
+    static std::pair<Field, std::vector<double>> generate_mesh_core_winding_window_grid(Magnetic magnetic, double frequency, const GridCellEdges& cellEdges);
 };
 
 class CoilMesherModel {

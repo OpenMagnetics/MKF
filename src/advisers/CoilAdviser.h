@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <unordered_map>
 
 using namespace MAS;
 
@@ -115,6 +116,11 @@ class CoilAdviser : public WireAdviser {
         // parallels (the four configurations every search used to run), and every coil found that
         // way comes back marked INVALID with the limit it breaks, never as a valid design.
         bool _relaxedWireLimits = false;
+        // ABT #3668 (Alf, 2026-12-15): whether get_advised_coil searches beyond the wire limits itself when no coil fits
+        // within them. MagneticAdviser turns it off and asks again, with it on, only once every core has failed to wind
+        // validly; _retryBeyondWireLimitsDeferred says the last call skipped it.
+        bool _retryBeyondWireLimits = true;
+        bool _retryBeyondWireLimitsDeferred = false;
         // ABT #1110: Settings' preferred wire standard wins; with no preference the coil
         // adviser keeps its built-in one (Defaults::commonWireStandard, a preference that
         // falls back to every standard when the catalog has none of it, see get_advised_coil).
@@ -141,6 +147,17 @@ class CoilAdviser : public WireAdviser {
         std::string _diagnosisBestFailure;     // failing constraint of the closest losing candidate
         size_t _diagnosisRealWindingRefusals = 0;  // ranked coils the real winder refused (ABT #1699)
         std::string _diagnosisRealWindingRefusal;  // the first such refusal, as the real winder named it
+        std::map<WindingRefusalReason, std::string> _lastWindingRefusals;  // refusals by rule, the first text of each (ABT #3536)
+        // ABT #3536: the coils one get_advised_coil call refused, by everything their verdict was computed from
+        // (Coil::describe_wind_request): the same coil comes back under other names -- the winding orders that only swap the
+        // halves of a pair, the insulation combinations that ask for the same wires, the retry beyond the wire limits -- and
+        // is answered from here. Cleared when the call starts, since the core and the inputs are its own.
+        struct UnrankableCoil { bool saturates; std::string reason; };
+        std::unordered_map<std::string, std::string> _refusedPlannedWinds;
+        std::unordered_map<std::string, UnrankableCoil> _unrankableCoils;
+        // ABT #3668: and the losses of the coils it ranked, by the wound coil (Coil::describe_wound_coil): the walk winds the
+        // same coil again under those other names, and each pool it lands in asked the same loss solve again.
+        std::unordered_map<std::string, double> _rankedCoilLosses;
         size_t _diagnosisInsulationOutsideWindow = 0;  // wound coils whose insulation escapes the window (ABT #838)
         std::string _diagnosisInsulationOutsideWindowReason;  // the first such escape
         size_t _diagnosisTemperatureRejections = 0;  // wound coils the temperature gate rejected (ABT #1394)
@@ -150,7 +167,14 @@ class CoilAdviser : public WireAdviser {
         // Every wound coil the temperature gate rejected in the last get_advised_coil call: its reference and the
         // reason (ABT #1394), so a caller (MagneticAdviser) can report each one as a failed candidate.
         std::vector<std::pair<std::string, std::string>> _temperatureRejections;
+        // ABT #3528: every wound coil refused in the last get_advised_coil call because its winding runs above every
+        // insulation class, with the typed verdict (also listed, as text, in _temperatureRejections). Those the temperature
+        // limit refused anyway are included.
+        std::vector<std::pair<std::string, WindingAboveInsulationClasses>> _insulationClassRejections;
         std::optional<std::string> _lastNoResultsReason;
+        // ABT #3528: logs, records (typed and as text) and counts one coil refused for its winding above every insulation class.
+        void record_insulation_class_rejection(const std::string& coilDescription, const std::string& reference,
+                                               const WindingAboveInsulationClasses& verdict);
 
     public:
 
@@ -169,6 +193,18 @@ class CoilAdviser : public WireAdviser {
         const std::vector<std::pair<std::string, std::string>>& get_last_temperature_rejections() const {
             return _temperatureRejections;
         }
+        // ABT #3528: the wound coils refused in the last get_advised_coil call (or reject_coils_above_temperature_limit /
+        // reject_coils_above_insulation_classes call) because the loss solve puts their winding above every insulation
+        // class, as (coil reference, typed verdict) pairs.
+        const std::vector<std::pair<std::string, WindingAboveInsulationClasses>>& get_last_insulation_class_rejections() const {
+            return _insulationClassRejections;
+        }
+
+        // ABT #3536: the rules by which the winder refused patterns or candidates of the last get_advised_coil call, each with
+        // the text of its first refusal, whether or not the call returned other coils. Decide on the key, never on the text.
+        const std::map<WindingRefusalReason, std::string>& get_last_winding_refusals() const {
+            return _lastWindingRefusals;
+        }
 
         // ABT #1699: the first maximumNumberResults of `rankedMases` (in their order). With real
         // winding geometry on, only those MagneticFilterRealWinding accepts; refusals are counted
@@ -185,7 +221,16 @@ class CoilAdviser : public WireAdviser {
         // cannot be evaluated at all (e.g. the material's loss fit does not cover the frequency: it has no temperature
         // the limit could accept) are rejected, each logged with its reason and counted in the no-results diagnosis.
         // The order of the kept coils is unchanged. Applied to the valid coils and to the INVALID fallback alike.
+        // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): a coil within the limit whose winding the solve puts above
+        // every insulation class (MagneticFilterTemperature::find_winding_above_insulation_classes) is rejected too; a coil
+        // above the limit keeps the hot-spot rejection it always had, and is listed in
+        // get_last_insulation_class_rejections as well when its winding is above every class.
         std::vector<std::pair<Mas, double>> reject_coils_above_temperature_limit(std::vector<std::pair<Mas, double>> scoredMases);
+        // ABT #3528: with the temperature filter off there is no limit to hold the coils to, but a coil whose winding the
+        // loss solve (MagneticFilterLosses, as the gate evaluates it) puts above every insulation class is still no part:
+        // it is rejected, logged, recorded in get_last_insulation_class_rejections and get_last_temperature_rejections.
+        // Every other coil is kept, in its order, including those whose losses cannot be evaluated.
+        std::vector<std::pair<Mas, double>> reject_coils_above_insulation_classes(std::vector<std::pair<Mas, double>> scoredMases);
 
         /**
          * @brief The wires get_advised_coil(mas) advises from: the catalogue (or the active
@@ -216,7 +261,9 @@ class CoilAdviser : public WireAdviser {
         // is reserved, and the inter-section tape is the no-margin build.
         std::vector<Section> get_advised_sections(Mas mas, std::vector<size_t> pattern, size_t repetitions, bool withMarginTape = true);
         std::vector<Section> get_advised_planar_sections(Mas mas, std::vector<size_t> pattern, size_t repetitions);
-        std::vector<Mas> get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference);
+        // sectionsForWires: advise against these sections instead of the ones built before any wire is known (ABT #3612).
+        std::vector<Mas> get_advised_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, std::vector<WireSolidInsulationRequirements> solidInsulationRequirementsForWires, size_t maximumNumberResults, std::string reference,
+                                                      std::optional<std::vector<Section>> sectionsForWires = std::nullopt);
         std::vector<Mas> get_advised_planar_coil_for_pattern(std::vector<Wire>* wires, Mas mas, std::vector<size_t> pattern, size_t repetitions, size_t maximumNumberResults, std::string reference);
         std::vector<std::pair<Mas, double>> score_magnetics(std::vector<Mas> masMagnetics, std::vector<MagneticFilterOperation> filterFlow, std::vector<std::pair<Mas, double>>* invalidMagneticsWithScoring = nullptr);
         void load_filter_flow(std::vector<MagneticFilterOperation> flow, std::optional<Inputs> inputs);
@@ -226,6 +273,12 @@ class CoilAdviser : public WireAdviser {
         }
         void set_allow_insulated_wire(bool value) {
             _allowInsulatedWire = value;
+        }
+        void set_retry_beyond_wire_limits(bool value) {
+            _retryBeyondWireLimits = value;
+        }
+        bool was_retry_beyond_wire_limits_deferred() const {
+            return _retryBeyondWireLimitsDeferred;
         }
         void set_wire_constraints(const AdviserConstraints& constraints) {
             _wireConstraints = constraints;

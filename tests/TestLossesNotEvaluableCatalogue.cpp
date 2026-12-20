@@ -162,13 +162,12 @@ TEST_CASE("The catalogue adviser ranks a part whose core losses are not evaluabl
     settings.reset();
 }
 
-TEST_CASE("The catalogue adviser evaluates losses in one pass, its loss filter without a thermal network",
+TEST_CASE("The catalogue adviser filters on losses in one pass without a thermal network, and simulates its hits with the loop",
           "[adviser][catalogue][loss-temperature-loop][cost]" "[smoke-test]") {
     // ABT #2124 (Alf, 2026-10-28): screening a catalogue ran the loss <-> temperature loop (ABT #838, with its
-    // lowest-stable-point search, ABT #1840) for every part, 20x slower than before it. The catalogue search runs one
-    // pass now, its filters and the final simulation of the hits alike (this test first asserted that the hits kept
-    // the loop; Alf then decided one pass for them too), and its LOSSES_NO_PROXIMITY filter builds no thermal network
-    // (losses at ambient, as before ABT #838).
+    // lowest-stable-point search, ABT #1840) for every part, 20x slower than before it. Its filters run one pass, and
+    // its LOSSES_NO_PROXIMITY filter builds no thermal network (losses at ambient, as before ABT #838). The hits it
+    // returns run the loop (ABT #3528, Alf, 2026-12-13; from 2026-10-28 until then they ran one pass too).
     settings.reset();
     std::vector<OpenMagnetics::Magnetic> catalogue{catalogue_part("PART-A"), catalogue_part("PART-B")};
     std::vector<MagneticFilterOperation> flow{
@@ -190,11 +189,10 @@ TEST_CASE("The catalogue adviser evaluates losses in one pass, its loss filter w
         REQUIRE(mas.get_outputs().size() == 1);
         CHECK(mas.get_outputs()[0].get_core_losses());
     }
-    // The filter stage: one pass per part, without a network; the final simulation: one pass per hit, with one.
+    // The filter stage: one pass per part, without a network; the final simulation: one looped solve per hit.
     CHECK(withoutNetwork == catalogue.size());
-    CHECK(onePass == catalogue.size() + results.size());
-    // Never the loop.
-    CHECK(loop == 0);
+    CHECK(onePass == catalogue.size());
+    CHECK(loop == results.size());
     // Outside the catalogue search the advisers' forced loop is back.
     CHECK_FALSE(CatalogueSearchOnePassScope::active());
     CHECK(settings.get_simulator_loss_temperature_loop());

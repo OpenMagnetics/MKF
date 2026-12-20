@@ -2,6 +2,8 @@
 // of turns over the parallel's turns, between 0 and 1, and the shares of one parallel add up to 1.
 
 #include "constructive_models/Magnetic.h"
+#include "constructive_models/Mas.h"
+#include "TestingUtils.h"
 #include "support/Settings.h"
 #include "support/Utils.h"
 #include "json.hpp"
@@ -10,6 +12,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <fstream>
+#include <source_location>
 #include <map>
 #include <string>
 #include <vector>
@@ -117,4 +121,66 @@ TEST_CASE("Test_Coil_Parallels_Proportions_Are_Whole_Turn_Shares_Of_A_4_Parallel
     CHECK(conductionLayers == 6);
     CHECK(aLayerHoldsNoTurnOfAParallel);
     check_parallels_proportions(coil);
+}
+
+TEST_CASE("Test_Coil_Real_Winding_Every_Layer_Of_A_Parallel_Holds_A_Turn_After_Its_Crossing",
+          "[constructive-model][coil][winding][parallels-proportion][real-winding][bug][abt-3612]") {
+    // ABT #3612: the web's default two-winding PQ 27/15 design, with the wires the coil adviser picked for it (13
+    // turns x 4 parallels of Round 0.3 - Grade 1, 13 x 5 of Round 0.25 - Grade 1), wound with real winding geometry.
+    // Every share a parallel has in a layer opens with its crossing station. The even split handed the slots out
+    // parallel 0 first in every layer, so parallel 0 laid 4,4,4,4,2,1 of its 19 slots (13 turns, 6 stations): its last
+    // layer held its station alone, a crossing named "turn 13" of a 13-turn parallel, and slicing the coil to take
+    // its losses threw COIL_INVALID_TURNS.
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    settings.set_coil_delimit_and_compact(true);
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "default_two_winding_pq2715_no_coil_found.json");
+    std::ifstream file(path);
+    REQUIRE(file.good());
+    OpenMagnetics::Mas mas(json::parse(file));
+    auto coil = mas.get_magnetic().get_coil();
+    auto windings = coil.get_functional_description();
+    windings[0].set_wire(find_wire_by_name("Round 0.3 - Grade 1"));
+    windings[0].set_number_parallels(4);
+    windings[1].set_wire(find_wire_by_name("Round 0.25 - Grade 1"));
+    windings[1].set_number_parallels(5);
+    coil.set_functional_description(windings);
+    coil.set_turns_description(std::nullopt);
+    coil.set_layers_description(std::nullopt);
+    coil.set_sections_description(std::nullopt);
+    coil.set_groups_description(std::nullopt);
+    coil.set_inputs(mas.get_inputs());
+    // As the coil adviser winds the candidates it ranks.
+    coil.set_connection_lead_planning(false);
+    REQUIRE(coil.wind());
+    REQUIRE(coil.get_turns_description());
+
+    // The premise: the primary is wound side by side over six layers.
+    size_t primaryLayers = 0;
+    const auto layers = coil.get_layers_description().value();
+    for (const auto& layer : layers) {
+        if (layer.get_type() == ElectricalType::CONDUCTION && layer.get_partial_windings()[0].get_winding() == "Primary") {
+            ++primaryLayers;
+        }
+    }
+    CHECK(primaryLayers == 6);
+
+    // Every crossing that opens a layer is followed by a turn of its parallel in that layer.
+    const auto turns = coil.get_turns_description().value();
+    std::map<std::string, size_t> turnsAfterCrossing;
+    for (const auto& turn : turns) {
+        const std::string key = turn.get_winding() + " " + std::to_string(turn.get_parallel()) + " " + turn.get_layer().value_or("");
+        if (turn.get_length() == 0) {
+            turnsAfterCrossing.emplace(key, 0);
+        }
+        else if (turnsAfterCrossing.contains(key)) {
+            ++turnsAfterCrossing[key];
+        }
+    }
+    for (const auto& [key, followingTurns] : turnsAfterCrossing) {
+        CAPTURE(key);
+        CHECK(followingTurns > 0);
+    }
+    CHECK_NOTHROW(coil.section_at_azimuth(0.5));
+    settings.reset();
 }

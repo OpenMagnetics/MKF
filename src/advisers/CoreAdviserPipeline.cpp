@@ -244,9 +244,41 @@ std::vector<std::pair<Magnetic, double>> cull_to_unique_core_shapes(std::vector<
 // thin its strand (every winding's, parallels kept) to the thickest one whose fast_wind layout
 // keeps every turn inside the winding window. That is the most copper the window can hold in this
 // layout, so the stand-in's copper losses stay a lower bound of what the coil stage can reach.
-// Works on a coil that fast_wind() has just wound; rewinds it.
-static void fit_stand_in_strand_to_window(Coil& coil) {
-    if (!coil.get_turns_description() || coil.are_turns_inside_winding_window()) {
+// Works on a coil that fast_wind() has just wound; rewinds it. refused: the winder refused that strand by rule
+// (WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS, ABT #3536: windings wound together with no layer wide enough for a pair of their
+// wires); a thinner strand may have the room, so it is a strand that does not fit.
+// ABT #3665: "inside" is asked of the height each turn itself states too (Turn::dimensions, the height the thermal network
+// refuses by), not only of the wire's outer size. With real winding a bundle of many parallels climbs steeply and each wire
+// stands taller in the section than it is thick: HS 36/22's stand-in, 37 strands in one turn, fitted by 0.334 mm of wire
+// and ran 2.9 um into the flange by its 0.342 mm, so every HS core was dropped.
+static bool stand_in_turns_inside_window(Coil& coil) {
+    if (!coil.are_turns_inside_winding_window()) {
+        return false;
+    }
+    auto bobbin = coil.resolve_bobbin();
+    if (bobbin.get_winding_window_shape() != WindingWindowShape::RECTANGULAR) {
+        return true;   // a round window blocks angularly: are_turns_inside_winding_window's own reading
+    }
+    const auto processed = bobbin.get_processed_description();
+    if (!processed || processed->get_winding_windows().empty() || !processed->get_winding_windows()[0].get_height() ||
+        !processed->get_winding_windows()[0].get_coordinates()) {
+        throw CoilException(ErrorCode::COIL_NOT_PROCESSED, "The stand-in coil's bobbin states no winding window height to fit the turns in");
+    }
+    const auto window = processed->get_winding_windows()[0];
+    const double centre = window.get_coordinates().value()[1];
+    const double halfHeight = window.get_height().value() / 2;
+    const double tolerance = 1e-9;   // are_turns_inside_winding_window's: the grid the coordinates are stored on
+    const auto turns = coil.get_turns_description().value();
+    return std::all_of(turns.begin(), turns.end(), [&](const Turn& turn) {
+        if (!turn.get_dimensions() || turn.get_dimensions()->size() < 2) {
+            throw CoilException(ErrorCode::COIL_NOT_PROCESSED, "Stand-in turn '" + turn.get_name() + "' states no dimensions");
+        }
+        return std::abs(turn.get_coordinates()[1] - centre) + turn.get_dimensions().value()[1] / 2 <= halfHeight + tolerance;
+    });
+}
+
+static void fit_stand_in_strand_to_window(Coil& coil, bool refused) {
+    if (!refused && (!coil.get_turns_description() || stand_in_turns_inside_window(coil))) {
         return;
     }
     auto wires = coil.get_wires();
@@ -270,7 +302,7 @@ static void fit_stand_in_strand_to_window(Coil& coil) {
         coil.set_wires(strands);
         coil.unwind();
         SettingsGuard<bool> coilDelimitGuard(settings, &Settings::get_coil_delimit_and_compact, &Settings::set_coil_delimit_and_compact, false);
-        return coil.fast_wind() && coil.are_turns_inside_winding_window();
+        return coil.fast_wind() && stand_in_turns_inside_window(coil);
     };
 
     // Bracket: halve until the layout fits (a thinner strand never needs more room in a layer or
@@ -320,6 +352,7 @@ Mas CoreAdviser::post_process_core(Magnetic magnetic, Inputs inputs, const Magne
         magnetic.set_manufacturer_info(manufacturerInfo);
     }
 
+    bool refused = false;
     {
         // RAII (ABT #113 sweep): exception-safe replacement for the manual
         // save/set/restore — fast_wind can throw.
@@ -329,14 +362,17 @@ Mas CoreAdviser::post_process_core(Magnetic magnetic, Inputs inputs, const Magne
         // and left no room for them), and a coil that layout cannot wind is not a candidate: say why.
         CoilAdviser::apply_coil_stage_winding_layout(magnetic.get_mutable_coil(), magnetic.get_core().get_functional_description().get_type(),
                                                      bool(inputs.get_design_requirements().get_minimum_impedance()));
-        if (!magnetic.get_mutable_coil().fast_wind()) {
+        const bool wound = magnetic.get_mutable_coil().fast_wind();
+        // Too few wires for the sections is no matter of strand: the core is dropped below with the winder's reason.
+        refused = magnetic.get_coil().get_winding_refusal_reason() == WindingRefusalReason::WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS;
+        if (!wound && !refused) {
             auto coreName = magnetic.get_core().get_name();
             throw CoilException(ErrorCode::COIL_WINDING_ERROR,
                 "post_process_core: the stand-in coil" + (coreName ? " of '" + coreName.value() + "'" : std::string()) +
                 " cannot be wound: " + magnetic.get_coil().get_last_fit_failure());
         }
     }
-    fit_stand_in_strand_to_window(magnetic.get_mutable_coil());
+    fit_stand_in_strand_to_window(magnetic.get_mutable_coil(), refused);
 
     // Store the magnetic AFTER fast_wind so the returned Mas carries the wound
     // coil (sections/layers/turns). Previously set_magnetic ran before
@@ -445,6 +481,63 @@ std::vector<std::pair<Mas, double>> CoreAdviser::post_process_and_cut(std::vecto
     return masWithScoring;
 }
 
+// ABT #3036: whether the coil adviser winds at least one coil on the core of this post-processed
+// candidate, from scratch (no wire, no layout: the stand-in is not a design). Logs why when it does not.
+static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>* catalogueWires, bool checkRealWinding,
+                                    const AdviserConstraints& constraints) {
+    Mas mas = postProcessed;
+    auto& coil = mas.get_mutable_magnetic().get_mutable_coil();
+    for (auto& winding : coil.get_mutable_functional_description()) {
+        winding.set_wire("Dummy");
+    }
+    coil.set_turns_description(std::nullopt);
+    coil.set_layers_description(std::nullopt);
+    coil.set_sections_description(std::nullopt);
+    coil.set_groups_description(std::nullopt);
+    mas.set_outputs({});
+    // ABT #3536: the coils wound here are only a verdict and are discarded, so the loss solves of the coils the coil
+    // adviser returns are freed with this check instead of joining the core adviser's memo for the rest of the run.
+    LossSolveMemoScope coilStageLossSolves(LossSolveMemoScope::Layer{});
+    // ABT #3507 (Alf, 2026-12-09: "a hybrid, so it is run without the full real winding, but making sure that the
+    // real winding will fit later"): with real winding geometry on, every coil the check winds is wound with the real
+    // geometry, which made it 23x slower (174 s against 7.6 s on the web's default design, about 20 candidate cores
+    // checked). The check runs first with the ideal geometry; a core on which the coil adviser winds no coil even then
+    // is dropped there. Only a core it keeps is checked again with the real geometry, the verdict of record: a core
+    // whose real winding does not fit is still dropped and the next-scored core backfills.
+    auto& settings = Settings::GetInstance();
+    if (settings.get_coil_use_real_winding_geometry()) {
+        std::optional<std::string> idealRefusal;
+        {
+            SettingsGuard<bool> idealGeometry(settings, &Settings::get_coil_use_real_winding_geometry,
+                                              &Settings::set_coil_use_real_winding_geometry, false);
+            CoilAdviser idealCoilAdviser;
+            idealCoilAdviser.set_wire_constraints(constraints);
+            if (idealCoilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
+                idealRefusal = idealCoilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason");
+            }
+        }
+        if (idealRefusal) {
+            logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil, even with the ideal geometry "
+                     "(backfilling): " + postProcessed.get_magnetic().get_core().get_name().value_or("unnamed") + ": " +
+                         idealRefusal.value(), "CoreAdviser", 2);
+            return false;
+        }
+        // ABT #3536: the caller winds the coil with the real geometry itself and drops a core on which none fits.
+        if (!checkRealWinding) {
+            return true;
+        }
+    }
+    CoilAdviser coilAdviser;
+    coilAdviser.set_wire_constraints(constraints);
+    if (!coilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
+        return true;
+    }
+    logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil (backfilling): " +
+                 postProcessed.get_magnetic().get_core().get_name().value_or("unnamed") + ": " +
+                 coilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason"), "CoreAdviser", 2);
+    return false;
+}
+
 void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
                                           Inputs& inputs,
                                           size_t maximumNumberResults,
@@ -485,6 +578,13 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
         temperatureGate.emplace(inputs, maximumTemperature.value());
         temperatureGate->set_application(get_application());
     }
+    // ABT #3036: the coil stage check below asks the wire adviser the same questions on every core of a shape (95
+    // and 97 share every section); one memo serves every candidate (see WireAdviceMemoScope). The catalogue it walks
+    // (CoilAdviser::get_catalogue_wires, the same for every candidate) is built once, when the first check runs, and
+    // registered with the memo for the rest of the walk.
+    WireAdviceMemoScope wireAdviceMemoScope;
+    std::optional<std::vector<Wire>> coilStageCatalogueWires;
+    std::optional<WireAdviceMemoScope> coilStageCatalogueRegistration;
     for (auto& magneticWithScoring : magneticsWithScoring) {
         if (masWithScoring.size() >= maximumNumberResults) {
             break;
@@ -507,6 +607,12 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
             // ABT #2244: a part is kept only if it passes both gates, which read different things (the solved
             // outputs, the wound magnetic): the temperature gate, which only reads what post_process_core
             // solved, goes first, and the wire gate (a wire search per winding) runs only on the parts it keeps.
+            // ABT #3528: whether the solve puts the stand-in's winding above every insulation class; recorded, typed,
+            // also for a core the temperature limit drops.
+            const auto aboveInsulation = MagneticFilterTemperature::find_winding_above_insulation_classes(mas.get_outputs());
+            if (aboveInsulation) {
+                _insulationClassRejections.push_back({mas.get_magnetic().get_core().get_name().value_or("unnamed"), aboveInsulation.value()});
+            }
             if (temperatureGate) {
                 auto [withinLimit, solvedMaximumTemperature] = temperatureGate->evaluate_solved_outputs(mas.get_outputs());
                 if (!withinLimit) {
@@ -517,12 +623,36 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                     continue;
                 }
             }
+            // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): a stand-in whose winding the loss solve puts above
+            // every insulation class is no part, whatever the temperature limit (or with none).
+            if (aboveInsulation) {
+                ++candidatesDropped;
+                logEntry("CoreAdviser: dropping core whose winding runs above every insulation class (backfilling): " +
+                             mas.get_magnetic().get_core().get_name().value_or("unnamed") + ": " + aboveInsulation->describe(),
+                         "CoreAdviser", 2);
+                continue;
+            }
             if (wireWithinLimits) {
                 auto magnetic = mas.get_magnetic();
                 if (!wireWithinLimits->evaluate_magnetic(&magnetic, &inputs).first) {
                     ++candidatesDropped;
                     logEntry("CoreAdviser: dropping core without a wire within the coil stage's limits (backfilling): " +
                                  wireWithinLimits->get_last_reason(), "CoreAdviser", 2);
+                    continue;
+                }
+                // ABT #3036: the gates above judge the stand-in coil, whose winding losses are ohmic only,
+                // a lower bound. The coil stage judges every real coil with its full losses and rejects one
+                // whose core saturates or overheats at the temperature those losses heat it to (CLLC: a
+                // U 41/12/12 at 102 C here, 218 C and saturated there, so no wire was advised). A core on
+                // which the coil adviser winds nothing is not returned; the next-scored core backfills.
+                if (!coilStageCatalogueWires) {
+                    CoilAdviser catalogue;
+                    catalogue.set_wire_constraints(_coilStageConstraints);
+                    coilStageCatalogueWires = catalogue.get_catalogue_wires();
+                    coilStageCatalogueRegistration.emplace(&coilStageCatalogueWires.value());
+                }
+                if (!coil_stage_winds_a_coil(mas, &coilStageCatalogueWires.value(), _checkRealWinding, _coilStageConstraints)) {
+                    ++candidatesDropped;
                     continue;
                 }
             }
@@ -533,6 +663,8 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
             if (mas.get_magnetic().get_core().get_functional_description().get_type() == CoreType::TOROIDAL) {
                 mas.get_mutable_magnetic().get_mutable_coil().generate_toroidal_additional_coordinates();
             }
+            // ABT #3066: the part comes back renamed after its core; its scores are under the name it was scored as.
+            note_scoring_reference(mas.get_magnetic(), magneticWithScoring.first.get_reference());
             masWithScoring.push_back({mas, candidate[0].second});
             if (uniqueShapes) {
                 usedShapes.push_back(shapeName);
@@ -569,16 +701,22 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
 
     filterAreaProduct.set_scorings(&_scorings);
     filterAreaProduct.set_filter_configuration(&_filterConfiguration);
+    filterAreaProduct.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStored.set_scorings(&_scorings);
     filterEnergyStored.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStored.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     // A stock core's turns are re-seeded on every pass (and the retries below), so a cached
     // verdict from an earlier seeding would judge a different turn count.
     filterMagneticInductance.set_cache_usage(false);
@@ -614,6 +752,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
     MagneticCoreFilterSaturation filterSaturationAvailable;
     filterSaturationAvailable.set_scorings(&_scorings);
     filterSaturationAvailable.set_filter_configuration(&_filterConfiguration);
+    filterSaturationAvailable.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     magneticsWithScoring = filterSaturationAvailable.filter_magnetics(&magneticsWithScoring, inputs, 1, true);
     note_stage("Saturation filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::SATURATION});
 
@@ -652,6 +791,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
             inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
         filterTemperature.set_scorings(&_scorings);
         filterTemperature.set_filter_configuration(&_filterConfiguration);
+        filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
         magneticsWithScoring = filterTemperature.filter_magnetics(
             &magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
         note_stage("Temperature filter", magneticsWithScoring.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -756,6 +896,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_ap
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             magneticsWithScoring = filterTemperature.filter_magnetics(
                 &magneticsWithScoring, inputs, weights[CoreAdviserFilters::EFFICIENCY], true);
         }
@@ -808,18 +949,25 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_suppress
 
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMinimumImpedance.set_scorings(&_scorings);
     filterMinimumImpedance.set_filter_configuration(&_filterConfiguration);
+    filterMinimumImpedance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterSaturation.set_scorings(&_scorings);
     filterSaturation.set_filter_configuration(&_filterConfiguration);
+    filterSaturation.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterTurnCount.set_scorings(&_scorings);
     filterTurnCount.set_filter_configuration(&_filterConfiguration);
+    filterTurnCount.set_filter_scoring_store(&_filterScorings);  // ABT #3066
 
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = *magnetics;
 
@@ -973,30 +1121,39 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
 
     filterAreaProduct.set_scorings(&_scorings);
     filterAreaProduct.set_filter_configuration(&_filterConfiguration);
+    filterAreaProduct.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterAreaProduct.set_cache_usage(false);
     filterEnergyStored.set_scorings(&_scorings);
     filterEnergyStored.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStored.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStored.set_cache_usage(false);
     filterEnergyStoredFerrite.set_scorings(&_scorings);
     filterEnergyStoredFerrite.set_filter_configuration(&_filterConfiguration);
+    filterEnergyStoredFerrite.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterEnergyStoredFerrite.set_cache_usage(false);
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_cache_usage(false);
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_cache_usage(false);
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_cache_usage(false);
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_cache_usage(false);
     filterFringingFactor.set_scorings(&_scorings);
     filterFringingFactor.set_filter_configuration(&_filterConfiguration);
+    filterFringingFactor.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterFringingFactor.set_cache_usage(false);
     filterSaturation.set_scorings(&_scorings);
     filterSaturation.set_filter_configuration(&_filterConfiguration);
+    filterSaturation.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterSaturation.set_cache_usage(false);
 
     log_stage("Starting", magnetics->size());
@@ -1058,6 +1215,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        // ABT #3066: the gapped cores are ranked as one list, whichever batch scored them.
+        RankingGroupScope rankingGroupScope(_filterScorings, RankingGroup::GAPPED_CORES);
         note_pool(cores.size());
         // Add gaps to ferrite cores
         add_gapping_standard_cores(&cores, inputs);
@@ -1133,6 +1292,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
             note_stage("Temperature (ferrite)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -1198,6 +1358,10 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                  (results.size() < maximumNumberResults ? " - fewer than requested, budget or catalogue exhausted." : "."),
                  "CoreAdviser", 2);
     }
+    // ABT #3066: the first pass and each batch of the walk scored their cores against that batch
+    // only (the coolest of 4 first-pass survivors got the whole temperature credit); the gapped
+    // parts are ranked together, each filter's score normalised over every core it scored.
+    rank_on_common_scale(results, 0, results.size());
 
     // ========================================================================
     // STEP 4: Process POWDER cores (ungapped toroidal) - if appropriate or if toroidal cores explicitly requested
@@ -1210,6 +1374,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
         if (cores.empty()) {
             return cores;
         }
+        // ABT #3066: the toroids are ranked as one list, after the gapped cores.
+        RankingGroupScope rankingGroupScope(_filterScorings, RankingGroup::TOROIDAL_CORES);
         note_pool(cores.size());
         // Add powder materials
         cores = add_powder_materials(&cores, inputs);
@@ -1274,6 +1440,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                 inputs, _models, resolve_maximum_design_temperature(inputs), get_application());
             filterTemperature.set_scorings(&_scorings);
             filterTemperature.set_filter_configuration(&_filterConfiguration);
+            filterTemperature.set_filter_scoring_store(&_filterScorings);  // ABT #3066
             filterTemperature.set_cache_usage(false);
             cores = filterTemperature.filter_magnetics(&cores, inputs, 1 * userWeight(CoreAdviserFilters::EFFICIENCY), true);
             note_stage("Temperature (powder)" + stage, cores.size(), EmptyAdviceCause{EmptyAdviceReason::FILTERED_OUT, MagneticFilters::TEMPERATURE});
@@ -1382,6 +1549,8 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
                  (results.size() < maximumNumberResults ? " - fewer than requested, budget or catalogue exhausted." : "."),
                  "CoreAdviser", 2);
     }
+    // ABT #3066: the toroids too, among themselves, after the gapped parts.
+    rank_on_common_scale(results, ferriteResults, results.size());
     logEntry("Combined results: " + std::to_string(results.size()) +
              " (ferrite: " + std::to_string(ferriteResults) + " of " + std::to_string(ferriteCores.size()) +
              ", powder: " + std::to_string(results.size() - ferriteResults) + " of " + std::to_string(powderCores.size()) + ")", "CoreAdviser", 2);
@@ -1401,21 +1570,27 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_interfere
 
     filterLosses.set_scorings(&_scorings);
     filterLosses.set_filter_configuration(&_filterConfiguration);
+    filterLosses.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterLosses.set_cache_usage(false);
     filterDimensions.set_scorings(&_scorings);
     filterDimensions.set_filter_configuration(&_filterConfiguration);
+    filterDimensions.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterDimensions.set_cache_usage(false);
     filterMinimumImpedance.set_scorings(&_scorings);
     filterMinimumImpedance.set_filter_configuration(&_filterConfiguration);
+    filterMinimumImpedance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMinimumImpedance.set_cache_usage(false);
     filterMagneticInductance.set_scorings(&_scorings);
     filterMagneticInductance.set_filter_configuration(&_filterConfiguration);
+    filterMagneticInductance.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterMagneticInductance.set_cache_usage(false);
     filterCost.set_scorings(&_scorings);
     filterCost.set_filter_configuration(&_filterConfiguration);
+    filterCost.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterCost.set_cache_usage(false);
     filterTurnCount.set_scorings(&_scorings);
     filterTurnCount.set_filter_configuration(&_filterConfiguration);
+    filterTurnCount.set_filter_scoring_store(&_filterScorings);  // ABT #3066
     filterTurnCount.set_cache_usage(false);
 
     std::vector<std::pair<Magnetic, double>> magneticsWithScoring = *magnetics;

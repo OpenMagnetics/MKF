@@ -1,4 +1,13 @@
 #include <source_location>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <regex>
+#include <set>
+#include <sstream>
 #include <iomanip>
 #include <map>
 #include <filesystem>
@@ -1330,5 +1339,236 @@ TEST_CASE("Test_Leakage_Toroid_Real_Winding_Last_Station_Returns_Through_Its_Exi
     // OMFEM's magnetostatic ring-plane reference for this design (ideal winding, 60 crossings per winding):
     // 13.43 uH (omfem_examples/omfem_toroid_leakage_references.json). Reported, not pinned.
     std::cout << "07_cmc real-winding leakage " << leakage * 1e6 << " uH (OMFEM ideal-winding reference 13.43 uH)" << std::endl;
+    settings.reset();
+}
+
+namespace {
+// A coil of 25 um tape between round-wire windings in a large window, and the same with an open foil shield: our own
+// reproduction of the case GitHub MKF #60 (gpitel) reports. U 93/76/30, 240 turns of Round 0.5 on each side.
+OpenMagnetics::Magnetic large_window_transformer(std::optional<std::string> shieldWire = std::nullopt) {
+    auto winding = [](const std::string& name, int64_t numberTurns, const std::string& isolationSide, const std::string& wire) {
+        return json{{"name", name}, {"numberTurns", numberTurns}, {"numberParallels", 1}, {"isolationSide", isolationSide}, {"wire", wire}};
+    };
+    json functionalDescription = json::array();
+    functionalDescription.push_back(winding("Primary", 240, "primary", "Round 0.5 - Grade 1"));
+    if (shieldWire) {
+        functionalDescription.push_back(winding("Shield", 1, "secondary", shieldWire.value()));
+    }
+    functionalDescription.push_back(winding("Secondary", 240, shieldWire ? "tertiary" : "secondary", "Round 0.5 - Grade 1"));
+    json gap = {{"type", "residual"}, {"length", 1e-5}};
+    json magneticJson;
+    magneticJson["coil"] = {{"bobbin", "basic"}, {"functionalDescription", functionalDescription}};
+    magneticJson["core"]["functionalDescription"] = {{"type", "twoPieceSet"}, {"material", "3C97"}, {"shape", "U 93/76/30"},
+                                                     {"gapping", json::array({gap, gap})}, {"numberStacks", 1}};
+    return OpenMagnetics::magnetic_autocomplete(OpenMagnetics::Magnetic(magneticJson), json::object());
+}
+
+double leakage_of(const OpenMagnetics::Magnetic& magnetic, double frequency, size_t sourceIndex, size_t destinationIndex) {
+    return LeakageInductance().calculate_leakage_inductance(magnetic, frequency, sourceIndex, destinationIndex).get_leakage_inductance_per_winding()[0].get_nominal().value();
+}
+
+std::optional<ErrorCode> thrown_code(const std::function<void()>& call) {
+    try {
+        call();
+    }
+    catch (const OpenMagneticsException& exception) {
+        return exception.code();
+    }
+    return std::nullopt;
+}
+}  // namespace
+
+// ABT #3517, GitHub MKF #60 (gpitel): a uniform grid took its pitch from the thinnest layer, so one 25 um tape put
+// 1385 x 181 = 250,685 points on this window and one winding pair took 45 s of CPU. The cells now follow the layer faces.
+TEST_CASE("Test_Leakage_Grid_Follows_The_Layers_Not_The_Thinnest_Tape", "[physical-model][leakage-inductance][leakage-grid]") {
+    settings.reset();
+    auto magnetic = large_window_transformer();
+    double thinnestLayer = std::numeric_limits<double>::max();
+    const auto layers = magnetic.get_coil().get_layers_description().value();
+    for (const auto& layer : layers) {
+        thinnestLayer = std::min(thinnestLayer, layer.get_dimensions()[0]);
+    }
+    REQUIRE_THAT(thinnestLayer, WithinRel(25e-6, 1e-3));  // the premise: a 25 um tape
+
+    auto field = LeakageInductance().calculate_leakage_magnetic_field(magnetic, 100000);
+    INFO(field.get_data().size() << " grid points");
+    CHECK(field.get_data().size() > 1000);
+    CHECK(field.get_data().size() < 15000);
+
+    // The window energy on a grid four times finer on both axes: 88.64 uH. OMFEM 2D (harmonic solve of the same window
+    // and turns, 2 pi r weighting): 89.76 uH.
+    double leakageInductance = leakage_of(magnetic, 100000, 0, 1);
+    INFO("leakage " << leakageInductance << " H");
+    CHECK_THAT(leakageInductance, WithinRel(88.64e-6, 0.01));
+    CHECK_THAT(leakageInductance, WithinRel(89.76e-6, 0.03));
+    settings.reset();
+}
+
+TEST_CASE("Test_Leakage_Grid_Cell_Edges_Lie_On_The_Layer_Faces", "[physical-model][leakage-inductance][leakage-grid]") {
+    settings.reset();
+    auto magnetic = large_window_transformer();
+    auto window = magnetic.get_mutable_core().get_winding_windows()[0];
+    double xStart = magnetic.get_mutable_core().get_columns()[0].get_width() / 2;
+    double xEnd = xStart + window.get_width().value();
+    double yEnd = window.get_height().value() / 2;
+    auto edges = LeakageInductance::calculate_layer_aligned_cell_edges(magnetic.get_coil(), xStart, xEnd, -yEnd, yEnd);
+    CHECK(edges.x.front() == xStart);
+    CHECK(edges.x.back() == xEnd);
+    CHECK(edges.y.front() == -yEnd);
+    CHECK(edges.y.back() == yEnd);
+    CHECK(std::is_sorted(edges.x.begin(), edges.x.end()));
+    CHECK(std::is_sorted(edges.y.begin(), edges.y.end()));
+    const auto layers = magnetic.get_coil().get_layers_description().value();
+    for (const auto& layer : layers) {
+        for (double side : {-0.5, 0.5}) {
+            double face = layer.get_coordinates()[0] + side * layer.get_dimensions()[0];
+            double nearest = std::numeric_limits<double>::max();
+            for (double edge : edges.x) {
+                nearest = std::min(nearest, std::fabs(edge - face));
+            }
+            INFO(layer.get_name() << " face " << face);
+            CHECK(nearest <= 10e-9);
+        }
+    }
+    settings.reset();
+}
+
+TEST_CASE("Test_Leakage_Grid_Set_By_The_User_Is_Honoured", "[physical-model][leakage-inductance][leakage-grid]") {
+    settings.reset();
+    auto magnetic = large_window_transformer();
+    settings.set_leakage_inductance_grid_auto_scaling(false);
+    settings.set_magnetic_field_number_points_x(20);
+    settings.set_magnetic_field_number_points_y(30);
+    auto field = LeakageInductance().calculate_leakage_magnetic_field(magnetic, 100000);
+    std::set<double> abscissas;
+    std::set<double> ordinates;
+    for (const auto& datum : field.get_data()) {
+        abscissas.insert(datum.get_point()[0]);
+        ordinates.insert(datum.get_point()[1]);
+    }
+    // The counts are the bobbin window's; the same pitch covers the larger core window.
+    auto bobbinWindow = magnetic.get_mutable_coil().resolve_bobbin().get_winding_window_dimensions();
+    auto coreWindow = magnetic.get_mutable_core().get_winding_windows()[0];
+    CHECK(abscissas.size() == static_cast<size_t>(std::ceil(20 * coreWindow.get_width().value() / bobbinWindow[0])));
+    CHECK(ordinates.size() == static_cast<size_t>(std::ceil(30 * coreWindow.get_height().value() / bobbinWindow[1])));
+    CHECK(field.get_data().size() == abscissas.size() * ordinates.size());
+    std::vector<double> sorted(abscissas.begin(), abscissas.end());
+    for (size_t index = 2; index < sorted.size(); ++index) {
+        CHECK_THAT(sorted[index] - sorted[index - 1], WithinRel(sorted[1] - sorted[0], 1e-6));
+    }
+    settings.reset();
+}
+
+TEST_CASE("Test_Leakage_Grid_Refuses_Bad_Geometry_And_Precision", "[physical-model][leakage-inductance][leakage-grid]") {
+    settings.reset();
+    auto magnetic = large_window_transformer();
+    auto coil = magnetic.get_coil();
+    const double notANumber = std::numeric_limits<double>::quiet_NaN();
+    auto edges_of = [](const OpenMagnetics::Coil& gridCoil, double width, double precisionLevel) {
+        return thrown_code([&]() { LeakageInductance::calculate_layer_aligned_cell_edges(gridCoil, 0.01, 0.01 + width, -0.04, 0.04, precisionLevel); });
+    };
+    CHECK_FALSE(edges_of(coil, 0.03, 1).has_value());
+    CHECK(edges_of(coil, 0.03, 0) == ErrorCode::INVALID_INPUT);
+    CHECK(edges_of(coil, 0.03, -1) == ErrorCode::INVALID_INPUT);
+    CHECK(edges_of(coil, 0.03, notANumber) == ErrorCode::INVALID_INPUT);
+    CHECK(edges_of(coil, 0, 1) == ErrorCode::INVALID_CORE_DATA);
+    CHECK(edges_of(coil, -0.03, 1) == ErrorCode::INVALID_CORE_DATA);
+
+    auto layers = coil.get_layers_description().value();
+    auto badLayers = layers;
+    badLayers[1].set_dimensions({notANumber, layers[1].get_dimensions()[1]});
+    auto badCoil = coil;
+    badCoil.set_layers_description(badLayers);
+    CHECK(edges_of(badCoil, 0.03, 1) == ErrorCode::INVALID_COIL_CONFIGURATION);
+    badLayers[1].set_dimensions({-25e-6, layers[1].get_dimensions()[1]});
+    badCoil.set_layers_description(badLayers);
+    CHECK(edges_of(badCoil, 0.03, 1) == ErrorCode::INVALID_COIL_CONFIGURATION);
+    badCoil.set_layers_description(std::nullopt);
+    CHECK(edges_of(badCoil, 0.03, 1) == ErrorCode::COIL_NOT_PROCESSED);
+
+    // Through the solve: the precision of the Settings is refused, not raised to 1.
+    settings.set_leakage_inductance_grid_precision_level_wound(0);
+    CHECK(thrown_code([&]() { leakage_of(magnetic, 100000, 0, 1); }) == ErrorCode::INVALID_INPUT);
+    settings.reset();
+}
+
+// ABT #3517: the cells of the leakage field are not equal, so the painter cannot draw every point with one pixel size.
+// The painted cells of a given rectangular grid tile it: no gap, no overlap, each as wide as its point's surroundings.
+TEST_CASE("Test_Painter_Tiles_A_Field_Given_On_Unequal_Cells", "[physical-model][leakage-inductance][leakage-grid][painter]") {
+    settings.reset();
+    auto magnetic = large_window_transformer();
+    const std::vector<double> abscissas = {0.016, 0.017, 0.018, 0.022, 0.030};
+    const std::vector<double> ordinates = {-0.02, 0.0, 0.005};
+    std::vector<ComplexFieldPoint> points;
+    for (double ordinate : ordinates) {
+        for (double abscissa : abscissas) {
+            ComplexFieldPoint point;
+            point.set_point({abscissa, ordinate});
+            point.set_real(1000 * abscissa);
+            point.set_imaginary(100);
+            points.push_back(point);
+        }
+    }
+    ComplexField field;
+    field.set_data(points);
+    field.set_frequency(100000);
+
+    auto outFile = std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("..").append("output");
+    std::filesystem::create_directories(outFile);
+    outFile.append("Test_Painter_Tiles_A_Field_Given_On_Unequal_Cells.svg");
+    std::filesystem::remove(outFile);
+    Painter painter(outFile);
+    painter.paint_magnetic_field(OperatingPoint(), magnetic, 1, field);
+    auto svg = painter.export_svg();
+
+    // Every field point is a polygon with a title (its value).
+    std::vector<std::array<double, 4>> cells;
+    const std::regex polygon("<polygon[^>]*points=\"([^\"]*)\"[^>]*>\\s*<title>[^<]*A/m");
+    for (auto match = std::sregex_iterator(svg.begin(), svg.end(), polygon); match != std::sregex_iterator(); ++match) {
+        std::string coordinates = (*match)[1].str();
+        std::replace(coordinates.begin(), coordinates.end(), ',', ' ');
+        std::istringstream stream(coordinates);
+        std::array<double, 4> cell = {std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
+        double x;
+        double y;
+        while (stream >> x >> y) {
+            cell = {std::min(cell[0], x), std::max(cell[1], x), std::min(cell[2], y), std::max(cell[3], y)};
+        }
+        cells.push_back(cell);
+    }
+    REQUIRE(cells.size() == points.size());
+    // The first row, left to right. Halves to the neighbours: 1, 1, 2.5, 6, 8 mm.
+    const double millimetre = (cells[0][1] - cells[0][0]) / 1.0;
+    const std::vector<double> widths = {1, 1, 2.5, 6, 8};
+    for (size_t index = 0; index < widths.size(); ++index) {
+        INFO("cell " << index);
+        CHECK_THAT(cells[index][1] - cells[index][0], WithinRel(widths[index] * millimetre, 1e-3));
+        if (index > 0) {
+            CHECK_THAT(cells[index][0] - cells[index - 1][1], WithinAbs(0, 1e-3 * millimetre));
+        }
+    }
+    double area = 0;
+    for (const auto& cell : cells) {
+        area += (cell[1] - cell[0]) * (cell[3] - cell[2]);
+    }
+    // 18.5 mm across; 20, 12.5 and 5 mm along.
+    CHECK_THAT(area, WithinRel(18.5 * 37.5 * millimetre * millimetre, 2e-3));
+    settings.reset();
+}
+
+// ABT #3563: an OPEN one-turn foil between the windings (no net current, 0.05 mm against a 0.21 mm skin depth, lying along
+// the leakage flux) leaves the leakage where it is. The leakage solve ran with the foil's eddy screening, built for the
+// field at a conductor behind the foil, and read 386-393 uH at 100 kHz. OMFEM 2D harmonic eddy solve of MKF's own window and
+// turns, the foil a solid conductor of zero net current: 101.46 uH at 1 Hz and at 100 kHz (290k elements; 101.38 uH and
+// 101.37 uH on half of them).
+TEST_CASE("Test_Leakage_With_An_Open_Foil_Does_Not_Depend_On_The_Frequency", "[physical-model][leakage-inductance][foil]") {
+    settings.reset();
+    auto magnetic = large_window_transformer("Foil 0.05");
+    double atOneHertz = leakage_of(magnetic, 1, 0, 2);
+    double atHundredKilohertz = leakage_of(magnetic, 100000, 0, 2);
+    INFO("1 Hz " << atOneHertz << " H, 100 kHz " << atHundredKilohertz << " H");
+    CHECK_THAT(atOneHertz, WithinRel(101.46e-6, 0.03));
+    CHECK_THAT(atHundredKilohertz, WithinRel(101.46e-6, 0.03));
+    CHECK_THAT(atHundredKilohertz, WithinRel(atOneHertz, 1e-9));
     settings.reset();
 }

@@ -208,6 +208,9 @@ struct ThermalResult {
     // or the winding's temperature can tell "not modelled" from "at ambient".
     std::optional<double> maximumCoreTemperature;
     std::optional<double> averageTurnTemperature;
+    // ABT #3528: the hottest TURN node, its temperature and its centre; empty when the network has no turn node.
+    std::optional<double> maximumTurnTemperature;
+    std::vector<double> hottestTurnCoordinates;
     std::map<std::string, double> nodeTemperatures;
     double totalThermalResistance;
     size_t iterationsToConverge;
@@ -533,6 +536,9 @@ private:
      * the MAS value, or a flagged class/family/all-sourced estimate (absence never throws).
      */
     double getCoreThermalConductivity() const;
+    // getCoreThermalConductivity's answer, resolved at its first call: the node and connection builders of one network
+    // all ask for it, and nothing in the network changes the core.
+    mutable std::optional<double> _coreThermalConductivity;
     
     /**
      * @brief Get bobbin thermal conductivity from bobbin material data
@@ -743,8 +749,22 @@ private:
     /// Air thermal conductivity for enclosed gaps, at the convection model's initial film temperature.
     double gapAirThermalConductivity() const;
 
-    /// Share of a concentric wrap that lies inside the core windows: column depth / (width + depth).
+    /// Share of a concentric wrap that lies inside the core windows: column depth / (width + depth) on a mirrored
+    /// core (both depth runs pass through a window); half that on a U or C core (ABT #3062: one window).
     double inWindowFraction() const;
+    /// ABT #3062: the 2D section the concentric core nodes model, from the processed columns. On a core mirrored about
+    /// the wound column the section is its +x half (0 to coreWidth / 2) and stands for both halves; on a U or C core it
+    /// is the whole core (its footprint, centred between the legs' outer edges). The yoke spans the section, as thick
+    /// as the wound column's width over the sides its flux returns on; the outer leg's centre sits a half leg in from
+    /// the section's outer edge.
+    struct ConcentricCoreSection {
+        size_t returnSides;      // 2 mirrored, 1 U/C
+        double outerEdgeX;       // the section's (and the core footprint's) +x edge
+        double yokeCenterX;      // the yoke node's centre: coreWidth / 4 mirrored, the footprint centre on a U/C core
+        double yokeWidth;        // coreWidth / returnSides
+        double yokeThickness;    // wound column width / returnSides
+    };
+    ConcentricCoreSection concentricCoreSection() const;
     /// ABT #1735: in-window share of THIS node's wrap: the main column's for main-wound nodes; for a
     /// lateral leg only its inner segment runs through a window, depth / (2 (width + depth)).
     double inWindowFraction(const ThermalNetworkNode& node) const;
@@ -752,9 +772,9 @@ private:
     double inWindowFractionAtRadius(double radius) const;
     /// The bobbin column and core depth inWindowFractionAtRadius reads, resolved once per network.
     // ABT #1816: a main-column wrap (bobbin column shape and half dimensions) and the core's plan footprint
-    // (|x| <= footprintHalfWidth, footprintBack <= z <= footprintFront), whose plates enclose what lies inside.
+    // (|x - footprintCenterX| <= footprintHalfWidth, footprintBack <= z <= footprintFront), whose plates enclose what lies inside.
     struct WrapGeometry { ColumnShape shape; double halfWidth; double halfDepth;
-                          double footprintHalfWidth; double footprintBack; double footprintFront; };
+                          double footprintCenterX; double footprintHalfWidth; double footprintBack; double footprintFront; };
     mutable std::optional<WrapGeometry> _wrapGeometry;
     /// ABT #1735: across-window conduction in the shared -x window and the lateral leg's flanges.
     void createLateralAcrossWindowConnections(size_t ambientIdx);
