@@ -1816,10 +1816,17 @@ namespace {
 // ABT #3622: a record that states its standoff only through pinout.railDistance places pins only
 // when it also draws the rail that holds them (pinout.railBlocks). Pins hung in the air, or a rail
 // invented around them, are worse than no pins. Vertical PQ formers with the H1/H3 labels keep
-// their own rule (ABT #1249): get_pin_rails reads their rail from the labels.
+// their own rule (ABT #1249): get_pin_rails reads their rail from the labels. So does a horizontal
+// former with 'r1': get_pin_rails reads its rail from 'r1' and 'r3'. Without that exemption such a
+// record kept no pins and raised nothing, and its drawing lost the rails.
 std::string pin_rail_shape_missing(const MAS::BobbinFunctionalDescription& functionalDescription) {
     const auto pinout = functionalDescription.get_pinout();
     if (pinout && pinout->get_rail_blocks()) {
+        return "";
+    }
+    if (functionalDescription.get_orientation() &&
+        functionalDescription.get_orientation().value() == MAS::OrientationEnum::HORIZONTAL &&
+        flatten_dimensions(functionalDescription.get_dimensions()).count("r1")) {
         return "";
     }
     if (functionalDescription.get_family() == MAS::BobbinFamily::PQ && functionalDescription.get_orientation() &&
