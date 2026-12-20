@@ -10798,8 +10798,8 @@ TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together", "[constructive-model][c
     REQUIRE("winding 1" == coil.get_sections_description().value()[0].get_partial_windings()[1].get_winding());
     auto virtualFunctionalDescription = coil.virtualize_functional_description();
     REQUIRE(1 == virtualFunctionalDescription.size());
-    REQUIRE(numberTurns[0] + numberTurns[1] == virtualFunctionalDescription[0].get_number_turns());
-    REQUIRE(numberParallels[0] == virtualFunctionalDescription[0].get_number_parallels());
+    REQUIRE(std::max(numberTurns[0], numberTurns[1]) == virtualFunctionalDescription[0].get_number_turns());
+    REQUIRE(numberParallels[0] + numberParallels[1] == virtualFunctionalDescription[0].get_number_parallels());
 
     OpenMagneticsTesting::check_turns_description(coil);
 
@@ -10859,8 +10859,8 @@ TEST_CASE("Test_Wind_By_Sections_Two_Windings_Together_One_Not", "[constructive-
     REQUIRE("winding 2" == coil.get_sections_description().value()[2].get_partial_windings()[0].get_winding());
     auto virtualFunctionalDescription = coil.virtualize_functional_description();
     REQUIRE(2 == virtualFunctionalDescription.size());
-    REQUIRE(numberTurns[0] + numberTurns[1] == virtualFunctionalDescription[0].get_number_turns());
-    REQUIRE(numberParallels[0] == virtualFunctionalDescription[0].get_number_parallels());
+    REQUIRE(std::max(numberTurns[0], numberTurns[1]) == virtualFunctionalDescription[0].get_number_turns());
+    REQUIRE(numberParallels[0] + numberParallels[1] == virtualFunctionalDescription[0].get_number_parallels());
     REQUIRE(numberTurns[2] == virtualFunctionalDescription[1].get_number_turns());
     REQUIRE(numberParallels[2] == virtualFunctionalDescription[1].get_number_parallels());
 
