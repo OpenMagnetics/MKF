@@ -5002,6 +5002,16 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                             windingAreNotAdjacent = false;
                             double voltageDropAmongTurns = V3 + firstTurnVoltage - secondTurnVoltage;
                             double energyBetweenTurns = 0.5 * capacitanceAmongTurns[turnsKey] * pow(voltageDropAmongTurns, 2);
+                            if (firstWindingName != secondWindingName) {
+                                // ABT #3681: along the pair the difference is not constant. The first turn falls by its span
+                                // V1/N1 and the second, negated, rises by V2/N2, so the difference ramps by their sum about
+                                // the centre drop above and adds the mean square of that ramp, delta^2/12. Two turns of one
+                                // winding fall side by side (equal spans), so for them the term is zero.
+                                const double rampDifference =
+                                    voltageRmsPerWinding.at(firstWindingName) * (voltageDividerStartPerTurn[turnInFirstWinding] - voltageDividerEndPerTurn[turnInFirstWinding]) +
+                                    voltageRmsPerWinding.at(secondWindingName) * (voltageDividerStartPerTurn[turnInSecondWinding] - voltageDividerEndPerTurn[turnInSecondWinding]);
+                                energyBetweenTurns += 0.5 * capacitanceAmongTurns[turnsKey] * rampDifference * rampDifference / 12;
+                            }
                             energyInBetweenTheseWindings += energyBetweenTurns;
                             electricEnergyBetweenTurnsMap[turnsKey] = energyBetweenTurns;
                             voltageDropBetweenTurnsMap[turnsKey] = voltageDropAmongTurns;
@@ -5068,6 +5078,16 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
                         energyInBetweenTheseWindings += winding_pair_to_core_energy_from_elements(
                             turnsFacingCore, turnCoreElements, firstWindingName, secondWindingName, voltagesPerTurn, V3,
                             gapSplit);
+                        // ABT #3681: as in the self term (#3675), each turn of either winding also stores the spread of its own
+                        // ramp about its centre against the (constant) core potential, 1/2 c (V/N)^2 / 12, whichever body it faces.
+                        for (size_t turnIndex = 0; turnIndex < turnsFacingCore.size(); ++turnIndex) {
+                            const auto& windingName = turnsFacingCore[turnIndex].get_winding();
+                            if (windingName != firstWindingName && windingName != secondWindingName) {
+                                continue;
+                            }
+                            const double turnSpan = voltageRmsPerWinding.at(windingName) * (voltageDividerStartPerTurn[turnIndex] - voltageDividerEndPerTurn[turnIndex]);
+                            energyInBetweenTheseWindings += 0.5 * turnCoreElements[turnIndex] * turnSpan * turnSpan / 12;
+                        }
                     }
                 }
 

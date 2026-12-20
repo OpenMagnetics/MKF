@@ -4851,3 +4851,34 @@ TEST_CASE("ABT3675_ABT2741_Single_Turn_Winding_Keeps_Its_Core_Energy", "[physica
     UNSCOPED_INFO("single-turn winding: turn-to-core " << turnToCore << " F, self " << self << " F");
     CHECK_THAT(self, WithinRel(turnToCore / 12, 1e-9));
 }
+
+TEST_CASE("ABT3681_Inter_Winding_Turn_Pair_Stores_Its_Ramp_Spread", "[physical-model][stray-capacitance][abt3681]") {
+    // A turn of the first winding falls by V1/N1 along its length; a turn of the second winding, whose voltage MKF negates,
+    // rises by V2/N2. Their difference therefore ramps by delta = V1/N1 + V2/N2 about the centre drop, and the pair stores
+    // 1/2 c (drop^2 + delta^2 / 12), delta^2/12 being the mean square of a linear ramp about its mean.
+    settings.reset();
+    auto core = OpenMagneticsTesting::get_quick_core("ETD 34/17/11", json::parse("[]"), 1, "3C97");
+    std::vector<OpenMagnetics::Wire> wires = {OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1"), OpenMagnetics::find_wire_by_name("Round 0.5 - Grade 1")};
+    auto coil = OpenMagneticsTesting::get_quick_coil({10, 5}, {1, 1}, "ETD 34/17/11", 1,
+                                                     MAS::WindingOrientation::OVERLAPPING, MAS::WindingOrientation::OVERLAPPING,
+                                                     MAS::CoilAlignment::CENTERED, MAS::CoilAlignment::CENTERED, wires);
+    REQUIRE(coil.get_turns_description());
+    const auto turns = coil.get_turns_description().value();
+    const std::string first = coil.get_functional_description()[0].get_name();
+    std::map<std::string, std::string> windingOf; for (const auto& t : turns) windingOf[t.get_name()] = t.get_winding();
+    const double delta = 10.0 / 10 + 5.0 / 5;   // calculate_capacitance(coil) drives V_w = 10 V x N_w / N_1
+    auto output = StrayCapacitance().calculate_capacitance(coil, std::optional<OpenMagnetics::Core>(core), std::nullopt);
+    const auto energies = output.get_electric_energy_among_turns().value();
+    const auto drops = output.get_voltage_drop_among_turns().value();
+    const auto capacitances = output.get_capacitance_among_turns().value();
+    size_t checked = 0;
+    for (const auto& [a, row] : energies) for (const auto& [b, energy] : row) {
+        if (!windingOf.count(a) || !windingOf.count(b) || windingOf.at(a) == windingOf.at(b) || energy == 0) continue;
+        if (windingOf.at(a) != first) continue;
+        const double drop = drops.at(a).at(b), c = capacitances.at(a).at(b);
+        CHECK_THAT(energy, WithinRel(0.5 * c * (drop * drop + delta * delta / 12), 1e-9));
+        ++checked;
+    }
+    UNSCOPED_INFO("inter-winding pairs checked: " << checked);
+    REQUIRE(checked > 0);
+}
