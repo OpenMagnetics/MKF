@@ -580,7 +580,10 @@ void Temperature::resolveLateralPlacement() {
     // (a U or C core has one window and no such image: ABT #3062). A winding on a lateral leg breaks
     // the left/right symmetry, so the two legs become separate nodes and the lateral winding
     // gets its own enclosure. Supported: a three-column shell whose two outer legs are mirror
-    // images, wound on either outer leg or on both. Cores without outer legs never get here.
+    // images, wound on either outer leg or on both; and (ABT #3684) a U or C core, two columns,
+    // whose second leg lies at +x and is wound: its one window is shared by the main winding's
+    // crossing and the leg's winding, facing each other exactly as in a shell's +x window.
+    // Cores without outer legs never get here.
     const std::string who = "Temperature::resolveLateralPlacement (magnetic '" + _magnetic.get_reference() + "'): ";
     if (_isPlanar) {
         throw NotImplementedException(who + "a PCB-planar winding placed on a lateral column");
@@ -591,21 +594,46 @@ void Temperature::resolveLateralPlacement() {
     }
     auto columns = core.get_processed_description()->get_columns();
     const size_t mainColumnIndex = core.get_main_column_index();
-    if (columns.size() != 3) {
+    if (columns.size() != 3 && columns.size() != 2) {
         throw NotImplementedException(who + "a winding on a lateral column of a core with " +
-                                      std::to_string(columns.size()) + " columns (only three-column shells are modelled)");
+                                      std::to_string(columns.size()) + " columns (three-column shells and two-column "
+                                      "U or C cores are modelled)");
+    }
+    if (mainColumnIndex >= columns.size()) {
+        throw std::runtime_error(who + "main column index " + std::to_string(mainColumnIndex) + " but the core has " +
+                                 std::to_string(columns.size()) + " columns.");
     }
     std::vector<size_t> lateralIndexes;
     for (size_t i = 0; i < columns.size(); ++i) {
         if (i != mainColumnIndex) lateralIndexes.push_back(i);
     }
-    const double xA = columns[lateralIndexes[0]].get_coordinates()[0];
-    const double xB = columns[lateralIndexes[1]].get_coordinates()[0];
-    if (std::abs(xA + xB) > 1e-6 || std::abs(columns[mainColumnIndex].get_coordinates()[0]) > 1e-9 ||
-        std::abs(columns[lateralIndexes[0]].get_width() - columns[lateralIndexes[1]].get_width()) > 1e-9 ||
-        std::abs(columns[lateralIndexes[0]].get_depth() - columns[lateralIndexes[1]].get_depth()) > 1e-9) {
-        throw NotImplementedException(who + "a winding on a lateral column of a shell whose outer legs are not "
-                                      "mirror images about a centred main column");
+    LateralPlacement placement;
+    placement.mainColumnIndex = mainColumnIndex;
+    if (columns.size() == 3) {
+        const double xA = columns[lateralIndexes[0]].get_coordinates()[0];
+        const double xB = columns[lateralIndexes[1]].get_coordinates()[0];
+        if (std::abs(xA + xB) > 1e-6 || std::abs(columns[mainColumnIndex].get_coordinates()[0]) > 1e-9 ||
+            std::abs(columns[lateralIndexes[0]].get_width() - columns[lateralIndexes[1]].get_width()) > 1e-9 ||
+            std::abs(columns[lateralIndexes[0]].get_depth() - columns[lateralIndexes[1]].get_depth()) > 1e-9) {
+            throw NotImplementedException(who + "a winding on a lateral column of a shell whose outer legs are not "
+                                          "mirror images about a centred main column");
+        }
+        placement.plusLegIndex = xA > 0 ? lateralIndexes[0] : lateralIndexes[1];
+        placement.minusLegIndex = xA > 0 ? lateralIndexes[1] : lateralIndexes[0];
+    } else {
+        // ABT #3684: a U or C core. The main column sits at x = 0 and the main winding is drawn in the one window,
+        // at +x; the second leg closes that window on its far side.
+        const double legX = columns[lateralIndexes[0]].get_coordinates()[0];
+        if (std::abs(columns[mainColumnIndex].get_coordinates()[0]) > 1e-9 || !(legX > 0)) {
+            throw NotImplementedException(who + "a winding on the second leg of a two-column core whose main column is "
+                                          "not at x = 0 with the second leg at +x");
+        }
+        placement.plusLegIndex = lateralIndexes[0];
+    }
+    if (placement.outerLegs().size() != concentricCoreSection().returnSides) {
+        throw std::runtime_error(who + "the core has " + std::to_string(placement.outerLegs().size()) +
+                                 " outer legs but returns its flux on " + std::to_string(concentricCoreSection().returnSides) +
+                                 " sides of the main column; its section is contradictory.");
     }
 
     auto& coil = _magnetic.get_mutable_coil();
@@ -619,10 +647,7 @@ void Temperature::resolveLateralPlacement() {
         throw std::runtime_error(who + "coil has no sections; the column each turn is wound on is unknown.");
     }
     const auto sections = sectionsOptional.value();
-    LateralPlacement placement;
-    placement.mainColumnIndex = mainColumnIndex;
-    placement.plusLegIndex = xA > 0 ? lateralIndexes[0] : lateralIndexes[1];
-    placement.minusLegIndex = xA > 0 ? lateralIndexes[1] : lateralIndexes[0];
+    bool mainColumnWound = false;
     for (const auto& section : sections) {
         size_t windowIndex = coil.resolve_section_winding_window_index(section);
         if (windowIndex >= bobbinWindows.size()) {
@@ -648,6 +673,7 @@ void Temperature::resolveLateralPlacement() {
                 throw NotImplementedException(who + "main-column section " + section.get_name() +
                                               " drawn in the -x window together with a lateral winding");
             }
+            mainColumnWound = true;
             continue;
         }
         double legX = columns[column].get_coordinates()[0];
@@ -668,6 +694,17 @@ void Temperature::resolveLateralPlacement() {
     }
     if (placement.bobbinWindowOfWoundLeg.empty()) {
         throw std::runtime_error(who + "a winding resolves to a lateral column but no conduction section is placed there.");
+    }
+    if (!placement.minusLegIndex && !bobbinWindows.empty() && bobbinWindows[0].get_column() &&
+        static_cast<size_t>(bobbinWindows[0].get_column().value()) != mainColumnIndex) {
+        // The main winding's enclosure (bobbin column wall, flanges and their overhang) is read from window 0.
+        throw NotImplementedException(who + "a two-column core whose bobbin window 0 is not the main column's");
+    }
+    if (!placement.minusLegIndex && !mainColumnWound) {
+        // ABT #3684: an unwound main column of a U or C core faces the room with its outer face and ends, a surface
+        // the network gives only to outer legs.
+        throw NotImplementedException(who + "a two-column core wound only on its second leg, with nothing on the main "
+                                      "column");
     }
     _lateralPlacement = placement;
 }
@@ -961,8 +998,12 @@ void Temperature::createConcentricCoreNodes() {
     // ABT #1735: a winding on an outer leg breaks the left/right symmetry: each outer leg is its
     // own node, carrying half of the two-leg loss and (below) half of the yoke links and of the
     // legs' exterior. Unwound, the two halves are the old two-leg node exactly.
+    // ABT #3684: a U or C core has one outer leg; its node carries the whole leg (loss, yoke links), at the leg's
+    // real position on the section's outer edge, as the unsplit U network places it.
     if (_lateralPlacement) {
-        for (size_t legIndex : {_lateralPlacement->plusLegIndex, _lateralPlacement->minusLegIndex}) {
+        const auto legs = _lateralPlacement->outerLegs();
+        const double legCount = static_cast<double>(legs.size());
+        for (size_t legIndex : legs) {
             const auto& leg = columns[legIndex];
             double legX = leg.get_coordinates()[0];
             double sign = legX > 0 ? 1.0 : -1.0;
@@ -970,8 +1011,9 @@ void Temperature::createConcentricCoreNodes() {
             legNode.part = ThermalNodePartType::CORE_LATERAL_COLUMN;
             legNode.name = "Core_Column_" + std::to_string(legIndex);  // painter matches by column index
             legNode.temperature = _config.ambientTemperature;
-            legNode.powerDissipation = lateralColumnLosses / 2.0;
-            legNode.physicalCoordinates = {sign * (coreWidth / 2 - leg.get_width() / 2), 0, 0};
+            legNode.powerDissipation = lateralColumnLosses / legCount;
+            legNode.physicalCoordinates = {legs.size() == 1 ? section.outerEdgeX - leg.get_width() / 2
+                                                            : sign * (coreWidth / 2 - leg.get_width() / 2), 0, 0};
             legNode.initializeConcentricCoreQuadrants(leg.get_width(), leg.get_height(), leg.get_depth() / 2.0, coreK);
             _nodes.push_back(legNode);
         }
@@ -2069,6 +2111,12 @@ void Temperature::createConcentricCoreConnections() {
     // ABT #1735: split outer legs (one node per leg, same height): each joins both yokes with half
     // the old two-leg link, over the distance its mirror image has on the modelled +x half.
     if (_lateralPlacement) {
+        const double legCount = static_cast<double>(_lateralPlacement->outerLegs().size());
+        if (lateralColumnIndices.size() != _lateralPlacement->outerLegs().size()) {
+            throw std::runtime_error("Temperature::createConcentricCoreConnections: " +
+                                     std::to_string(lateralColumnIndices.size()) + " outer-leg nodes for " +
+                                     std::to_string(_lateralPlacement->outerLegs().size()) + " outer legs.");
+        }
         for (size_t legIdx : lateralColumnIndices) {
             for (const auto& [yokes, legFace, yokeFace] :
                  {std::tuple{&topYokeIndices, ThermalNodeFace::TANGENTIAL_LEFT, ThermalNodeFace::TANGENTIAL_RIGHT},
@@ -2086,8 +2134,9 @@ void Temperature::createConcentricCoreConnections() {
                 r.nodeToId = yokeIdx;
                 r.quadrantTo = yokeFace;
                 r.type = HeatTransferType::CONDUCTION;
+                // ABT #3684: a U or C core's one leg keeps the whole link, as in the unsplit network.
                 r.resistance = ThermalResistance::calculateConductionResistance(
-                    std::sqrt(dx * dx + dy * dy), coreK, getColumnCrossSection(legIdx) / 2.0);
+                    std::sqrt(dx * dx + dy * dy), coreK, getColumnCrossSection(legIdx) / legCount);
                 _resistances.push_back(r);
             }
         }
@@ -4322,8 +4371,11 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
     std::map<std::tuple<size_t, ThermalNodeFace, int>, double> covered;
     const double phiMain = inWindowFraction();
 
-    for (int side : {1, -1}) {
-        const size_t legIndex = side > 0 ? _lateralPlacement->plusLegIndex : _lateralPlacement->minusLegIndex;
+    // ABT #3684: a U or C core has the +x window only; the main wrap's in-window share is then one crossing.
+    const auto outerLegs = _lateralPlacement->outerLegs();
+    const double crossings = static_cast<double>(outerLegs.size());
+    for (size_t legIndex : outerLegs) {
+        const int side = legIndex == _lateralPlacement->plusLegIndex ? 1 : -1;
         const bool legWound = isLegWound(legIndex);
         const size_t legIdx = legNodeIndex(legIndex);
         double legSurfaceU = unwoundLegSurfaceU, legPlastic = 0.0;
@@ -4426,7 +4478,7 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
 
     // Shares: phi per crossing, clipped so a face never conducts more than it exposes.
     auto shareOf = [&](size_t nodeIdx, ThermalNodeFace face, double fraction, int side) {
-        double phi = isLateralWound(_nodes[nodeIdx]) ? inWindowFraction(_nodes[nodeIdx]) : phiMain / 2.0;
+        double phi = isLateralWound(_nodes[nodeIdx]) ? inWindowFraction(_nodes[nodeIdx]) : phiMain / crossings;
         double cover = covered.at({nodeIdx, face, side});
         double exposed = exposedShare(nodeIdx, face);
         double scale = cover > exposed ? exposed / cover : 1.0;
@@ -7310,9 +7362,12 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
             // ends). A WOUND leg's faces over the window height are wrapped by its bobbin and winding
             // -- they look at the winding, not the room, exactly like the main column's -- and its
             // heat leaves through the winding (createWindingToEnclosureConnections).
-            for (size_t legIndex : {_lateralPlacement->plusLegIndex, _lateralPlacement->minusLegIndex}) {
+            // ABT #3684: a U or C core's one leg owns the whole leg exterior (zero once it is wound).
+            const auto legs = _lateralPlacement->outerLegs();
+            for (size_t legIndex : legs) {
                 if (!isLegWound(legIndex)) {
-                    addExterior(legNodeIndex(legIndex), ThermalNodeFace::RADIAL_OUTER, exterior.lateralLegs / 2.0);
+                    addExterior(legNodeIndex(legIndex), ThermalNodeFace::RADIAL_OUTER,
+                                exterior.lateralLegs / static_cast<double>(legs.size()));
                 }
             }
         } else if (lateralIdx != _nodes.size()) {
@@ -7328,7 +7383,10 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
     // face the room; the quadrant model gave a flange only its in-window strip (27 mm2 per flange on E 25/13/7,
     // against ~180 mm2 of flange the 3D reference cools). The outer faces look up (top flange) and down (bottom
     // flange) with the column axis vertical, as the OMFEM 3D reference is solved.
-    if (hasConcentricCoreNodes && hasBobbinNodes() && !_isPlanar && !_lateralPlacement) {
+    // ABT #3684: a U or C core wound on both legs keeps the main column's flanges and their overhang exactly as when
+    // only the main column is wound (the leg's winding cools its own flange share from its turn faces). The
+    // three-column lateral network (ABT #1735) predates this path and is left as it was.
+    if (hasConcentricCoreNodes && hasBobbinNodes() && !_isPlanar && (!_lateralPlacement || !_lateralPlacement->minusLegIndex)) {
         auto bobbin = std::get<Bobbin>(_magnetic.get_mutable_coil().get_bobbin());
         auto description = bobbin.get_processed_description().value();
         auto windows = description.get_winding_windows();

@@ -369,12 +369,19 @@ private:
     // ABT #1735: a winding wound on a lateral leg of a three-column shell. The concentric
     // network then splits the lateral-column node into the two legs and gives the wound leg's
     // winding its own enclosure (its leg, the flanges, the shared -x window).
+    // ABT #3684: a U or C core (two columns) wound on its second leg: the one outer leg at +x, no -x leg.
     struct LateralPlacement {
         size_t mainColumnIndex;
-        size_t plusLegIndex;               // outer leg at +x (processed column index)
-        size_t minusLegIndex;              // outer leg at -x
+        size_t plusLegIndex;                    // outer leg at +x (processed column index)
+        std::optional<size_t> minusLegIndex;    // outer leg at -x: a three-column shell has one, a U or C core none
         std::map<size_t, size_t> bobbinWindowOfWoundLeg;  // wound outer leg -> bobbin window of its winding
         std::map<std::string, size_t> columnOfSection;    // section name -> wound column
+        /// The outer legs, +x first: two on a three-column shell, one on a U or C core.
+        std::vector<size_t> outerLegs() const {
+            std::vector<size_t> legs{plusLegIndex};
+            if (minusLegIndex) legs.push_back(minusLegIndex.value());
+            return legs;
+        }
     };
     std::optional<LateralPlacement> _lateralPlacement;
     void resolveLateralPlacement();

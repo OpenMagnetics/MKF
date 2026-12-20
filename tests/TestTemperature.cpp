@@ -6185,3 +6185,143 @@ TEST_CASE("Temperature: a U core's unwound leg sheds the heat OMFEM 3D finds on 
     const double rise = networkCoreMeanTemperature(temp) - config.ambientTemperature;
     CHECK_THAT(rise, Catch::Matchers::WithinRel(omfemCoreMean - config.ambientTemperature, 0.10));
 }
+
+namespace {
+// ABT #3684: a U core with per-column windows; windings[i] is placed in bobbin winding window windows[i] (0: the main
+// column, 1: the second leg). Wound by MKF itself, like the three-column fixtures above.
+OpenMagnetics::Magnetic abt3684UCoreMagnetic(const std::vector<int64_t>& turns, const std::vector<int64_t>& windows) {
+    auto core = OpenMagneticsTesting::get_quick_core("U 30/25/16", json::parse("[]"), 1, "3C97");
+    auto bobbin = OpenMagnetics::Bobbin::create_quick_bobbin(core, 0.001, 0.001);
+    json bobbinJson;
+    to_json(bobbinJson, bobbin);
+    json coilJson;
+    coilJson["bobbin"] = bobbinJson;
+    coilJson["functionalDescription"] = json::array();
+    const std::vector<std::string> names = {"Primary", "Secondary"};
+    for (size_t i = 0; i < turns.size(); ++i) {
+        coilJson["functionalDescription"].push_back(json{{"name", names[i]}, {"numberTurns", turns[i]}, {"numberParallels", 1},
+                                                         {"isolationSide", i == 0 ? "primary" : "secondary"},
+                                                         {"wire", "Round 0.475 - Grade 1"}});
+    }
+    OpenMagnetics::Coil coil(coilJson, false);
+    for (size_t i = 0; i < windows.size(); ++i) {
+        if (windows[i] != 0) coil.get_mutable_functional_description()[i].set_winding_window(windows[i]);
+    }
+    coil.set_core_columns(core.get_processed_description()->get_columns());
+    REQUIRE(coil.wind());
+    OpenMagnetics::Magnetic magnetic;
+    magnetic.set_core(core);
+    magnetic.set_coil(coil);
+    return magnetic;
+}
+
+struct Abt3684Solved {
+    std::map<std::string, double> coreTemperature;     // core node name -> C
+    std::map<std::string, double> hottestTurn;         // winding name -> C
+    std::map<std::string, double> meanTurn;            // winding name -> C
+    double heatToAmbient = 0, injected = 0;
+    size_t lateralNodes = 0;
+    bool anyWoundColumnTag = false;
+};
+
+Abt3684Solved abt3684Solve(OpenMagnetics::Magnetic magnetic, double coreLoss, double lossPerTurn) {
+    TemperatureConfig config;
+    config.ambientTemperature = 25.0;
+    config.coreLosses = coreLoss;
+    config.plotSchematic = false;
+    const auto turnsDescription = magnetic.get_coil().get_turns_description().value();
+    config.windingLosses = lossPerTurn * turnsDescription.size();
+    WindingLossesOutput lossesOutput;
+    std::vector<WindingLossesPerElement> perTurn;
+    for (const auto& turn : turnsDescription) {
+        WindingLossesPerElement element;
+        OhmicLosses ohmic;
+        ohmic.set_losses(lossPerTurn);
+        ohmic.set_method_used("test");
+        ohmic.set_origin(ResultOrigin::SIMULATION);
+        element.set_name(turn.get_name());
+        element.set_ohmic_losses(ohmic);
+        perTurn.push_back(element);
+    }
+    lossesOutput.set_winding_losses_per_turn(perTurn);
+    lossesOutput.set_winding_losses(config.windingLosses);
+    lossesOutput.set_origin(ResultOrigin::SIMULATION);
+    lossesOutput.set_method_used("test");
+    config.windingLossesOutput = lossesOutput;
+    Temperature temperature(magnetic, config);
+    auto result = temperature.calculateTemperatures();
+    REQUIRE(result.converged);
+    Abt3684Solved solved;
+    const auto& nodes = temperature.getNodes();
+    std::map<std::string, std::pair<double, size_t>> turnSums;
+    size_t ambientIdx = nodes.size();
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        if (node.part == ThermalNodePartType::AMBIENT) ambientIdx = i;
+        if (node.part == ThermalNodePartType::CORE_LATERAL_COLUMN) solved.lateralNodes++;
+        if (node.part == ThermalNodePartType::CORE_CENTRAL_COLUMN || node.part == ThermalNodePartType::CORE_LATERAL_COLUMN ||
+            node.part == ThermalNodePartType::CORE_TOP_YOKE || node.part == ThermalNodePartType::CORE_BOTTOM_YOKE) {
+            solved.coreTemperature[node.name] = node.temperature;
+        }
+        if (node.woundColumnIndex) solved.anyWoundColumnTag = true;
+        if (node.part == ThermalNodePartType::TURN) {
+            REQUIRE(node.turnDescriptionIndex);
+            const std::string winding = turnsDescription[node.turnDescriptionIndex.value()].get_winding();
+            auto found = solved.hottestTurn.find(winding);
+            solved.hottestTurn[winding] = found == solved.hottestTurn.end() ? node.temperature : std::max(found->second, node.temperature);
+            turnSums[winding].first += node.temperature;
+            turnSums[winding].second++;
+        }
+        solved.injected += node.powerDissipation;
+    }
+    for (const auto& [winding, sum] : turnSums) solved.meanTurn[winding] = sum.first / static_cast<double>(sum.second);
+    REQUIRE(ambientIdx < nodes.size());
+    for (const auto& r : temperature.getResistances()) {
+        size_t other = nodes.size();
+        if (r.nodeToId == ambientIdx) other = r.nodeFromId;
+        else if (r.nodeFromId == ambientIdx) other = r.nodeToId;
+        if (other < nodes.size() && r.resistance > 0.0) {
+            solved.heatToAmbient += (nodes[other].temperature - nodes[ambientIdx].temperature) / r.resistance;
+        }
+    }
+    return solved;
+}
+}  // namespace
+
+TEST_CASE("Temperature: a U core wound on both legs is solved in the concentric network", "[temperature][abt-3684]") {
+    // ABT #3684: a U or C core (two columns) with a winding on its second leg. The second leg is the network's one
+    // outer-leg node and its winding gets its own enclosure, as an outer leg of a three-column shell does (ABT #1735).
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_core_per_column_winding_windows(true);
+    auto twoLegs = abt3684Solve(abt3684UCoreMagnetic({20, 10}, {0, 1}), 0.2, 0.02);
+    CAPTURE(twoLegs.heatToAmbient, twoLegs.injected);
+    CHECK(twoLegs.lateralNodes == 1);
+    CHECK(twoLegs.anyWoundColumnTag);
+    CHECK_THAT(twoLegs.heatToAmbient, Catch::Matchers::WithinRel(twoLegs.injected, 0.02));
+    // Copper loss dominates: every winding runs hotter than both legs, which run hotter than the room.
+    for (const auto& leg : {"Core_Column_0", "Core_Column_1"}) {
+        REQUIRE(twoLegs.coreTemperature.count(leg));
+        CAPTURE(leg, twoLegs.coreTemperature.at(leg));
+        CHECK(twoLegs.coreTemperature.at(leg) > 25.0);
+        for (const auto& [winding, mean] : twoLegs.meanTurn) {
+            CAPTURE(winding, mean);
+            CHECK(mean > twoLegs.coreTemperature.at(leg));
+        }
+    }
+    // The same windings swapped between the legs. A U core is symmetric about its mid-plane, but the network is not:
+    // only the main column has bobbin nodes (column wall, flanges and their overhang); the leg's winding links
+    // straight to its leg and the yokes. Measured (2026-12-20): a winding on the leg rises 7.6 % (20 turns) and
+    // 10.8 % (10 turns) more than on the main column; the tolerance keeps that gap from growing unnoticed.
+    auto mirrored = abt3684Solve(abt3684UCoreMagnetic({20, 10}, {1, 0}), 0.2, 0.02);
+    for (const auto& winding : {"Primary", "Secondary"}) {
+        REQUIRE(twoLegs.hottestTurn.count(winding));
+        REQUIRE(mirrored.hottestTurn.count(winding));
+        CAPTURE(winding, twoLegs.hottestTurn.at(winding), mirrored.hottestTurn.at(winding));
+        CHECK_THAT(mirrored.hottestTurn.at(winding) - 25.0,
+                   Catch::Matchers::WithinRel(twoLegs.hottestTurn.at(winding) - 25.0, 0.15));
+    }
+    CHECK_THAT(mirrored.coreTemperature.at("Core_Column_1") - 25.0,
+               Catch::Matchers::WithinRel(twoLegs.coreTemperature.at("Core_Column_0") - 25.0, 0.15));
+    settings.reset();
+}
