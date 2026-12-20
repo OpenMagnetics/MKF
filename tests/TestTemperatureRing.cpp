@@ -438,7 +438,8 @@ OpenMagnetics::Magnetic quickRing(const std::string& shape, int64_t numberTurns,
 // Kapton between each leg's tip and the plate.
 OpenMagnetics::Core withSpacerElements(OpenMagnetics::Core core, double thickness) {
     auto elements = core.get_geometrical_description().value();
-    for (const auto& column : core.get_processed_description()->get_columns()) {
+    const auto columns = core.get_processed_description()->get_columns();
+    for (const auto& column : columns) {
         CoreGeometricalDescriptionElement spacer;
         spacer.set_type(CoreGeometricalDescriptionElementType::SPACER);
         spacer.set_insulation_material(std::string("Kapton HN"));
@@ -1055,7 +1056,8 @@ std::map<std::string, size_t> columnOfSection(const OpenMagnetics::Magnetic& mag
     auto core = magnetic.get_core();
     auto windows = coil.resolve_bobbin().get_processed_description()->get_winding_windows();
     std::map<std::string, size_t> columns;
-    for (const auto& section : coil.get_sections_description().value()) {
+    const auto sections = coil.get_sections_description().value();
+    for (const auto& section : sections) {
         size_t window = coil.resolve_section_winding_window_index(section);
         if (window >= windows.size()) {
             throw std::runtime_error("section " + section.get_name() + " names bobbin window " + std::to_string(window) + " of " +
@@ -1076,7 +1078,8 @@ std::vector<size_t> legOfTurns(const OpenMagnetics::Magnetic& magnetic) {
     auto sectionColumns = coil.get_sections_description() ? columnOfSection(magnetic) : std::map<std::string, size_t>{};
     auto windows = coil.resolve_bobbin().get_processed_description()->get_winding_windows();
     std::vector<size_t> turnLegs;
-    for (const auto& turn : coil.get_turns_description().value()) {
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
         if (turn.get_section()) {
             turnLegs.push_back(legs[sectionColumns.at(turn.get_section().value())]);
             continue;
@@ -1514,7 +1517,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
         auto legs = legOfColumn(core);
         auto sectionColumns = columnOfSection(magnetic);
         std::map<std::string, std::set<size_t>> windingLegs;
-        for (const auto& section : coil.get_sections_description().value()) {
+        const auto coilSections = coil.get_sections_description().value();
+        for (const auto& section : coilSections) {
             for (const auto& partial : section.get_partial_windings()) {
                 windingLegs[partial.get_winding()].insert(legs[sectionColumns.at(section.get_name())]);
             }
@@ -1535,7 +1539,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
 
         bool anySectionNamed = false;
         for (const auto& turn : turns) anySectionNamed |= turn.get_section().has_value();
-        for (const auto& layer : coil.get_layers_description().value()) anySectionNamed |= layer.get_section().has_value();
+        const auto layersDescription = coil.get_layers_description().value();
+        for (const auto& layer : layersDescription) anySectionNamed |= layer.get_section().has_value();
         CHECK(anySectionNamed == !expected.sectionless);
 
         if (expected.mirrored) {
@@ -1575,7 +1580,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
             if (!isBuiltRecord) continue;
             auto windowOfLeg = [&](size_t leg) {
                 auto windows = OpenMagnetics::Coil(coil).resolve_bobbin().get_processed_description()->get_winding_windows();
-                for (const auto& section : coil.get_sections_description().value()) {
+                const auto allSections = coil.get_sections_description().value();
+                for (const auto& section : allSections) {
                     if (section.get_type() != ElectricalType::CONDUCTION || legs[sectionColumns.at(section.get_name())] != leg) continue;
                     return windows.at(coil.resolve_section_winding_window_index(section));
                 }
@@ -1613,7 +1619,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
         settings.reset();
         auto tape = ringFixture("F-UI-TAPE");
         size_t tapes = 0;
-        for (const auto& layer : tape.get_coil().get_layers_description().value()) tapes += layer.get_type() == ElectricalType::INSULATION;
+        const auto layers = tape.get_coil().get_layers_description().value();
+        for (const auto& layer : layers) tapes += layer.get_type() == ElectricalType::INSULATION;
         CHECK(tapes >= 2);
         CHECK(tapes % 2 == 0);
 
@@ -1623,7 +1630,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
         auto columns = unequalFronts.get_core().get_processed_description()->get_columns();
         auto sectionColumns = columnOfSection(unequalFronts);
         std::array<std::optional<Section>, 2> outermost;
-        for (const auto& section : unequalFronts.get_coil().get_sections_description().value()) {
+        const auto sectionsDescription = unequalFronts.get_coil().get_sections_description().value();
+        for (const auto& section : sectionsDescription) {
             size_t column = sectionColumns.at(section.get_name());
             double distance = std::abs(section.get_coordinates()[0] - columns[column].get_coordinates()[0]);
             size_t leg = legOfColumn(unequalFronts.get_core())[column];
@@ -1646,7 +1654,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
         };
         CHECK_THAT(recordWindow(records[1]).get_height().value(), Catch::Matchers::WithinRel(recordWindow(records[0]).get_height().value() / 3, 1e-12));
         size_t firstTurns = 0, secondTurns = 0;
-        for (const auto& turn : unequal.get_coil().get_turns_description().value()) {
+        const auto turnsDescription = unequal.get_coil().get_turns_description().value();
+        for (const auto& turn : turnsDescription) {
             (turn.get_winding() == "Primary" ? firstTurns : secondTurns)++;
         }
         CHECK(secondTurns > 0);
@@ -1709,7 +1718,8 @@ TEST_CASE("Ring fixtures build", "[temperature][ring-network][multi-column]") {
         settings.reset();
         auto spaced = ringFixture("F-UI-SPACER-ELEMENT");
         size_t spacers = 0;
-        for (const auto& element : spaced.get_core().get_geometrical_description().value()) {
+        const auto elements = spaced.get_core().get_geometrical_description().value();
+        for (const auto& element : elements) {
             spacers += element.get_type() == CoreGeometricalDescriptionElementType::SPACER;
         }
         CHECK(spacers == 2);
@@ -2095,7 +2105,8 @@ FormerExpected formerExpected(const OpenMagnetics::Magnetic& magnetic, const Rin
     auto processed = bobbin.get_processed_description().value();
     // the merged window of the leg's sections
     size_t window = 0;
-    for (const auto& section : coil.get_sections_description().value()) {
+    const auto sectionsDescription = coil.get_sections_description().value();
+    for (const auto& section : sectionsDescription) {
         const auto w = coil.resolve_section_winding_window_index(section);
         const auto edge = processed.get_winding_windows()[w].get_column();
         if (static_cast<size_t>(edge.value_or(magnetic.get_core().get_main_column_index())) == e.column[leg]) window = w;
@@ -2128,7 +2139,8 @@ FormerExpected formerExpected(const OpenMagnetics::Magnetic& magnetic, const Rin
 std::optional<double> forcedAirSpeed(const TemperatureConfig& config) {
     if (!config.masCooling || !config.masCooling->get_velocity()) return std::nullopt;
     double sum = 0;
-    for (double component : config.masCooling->get_velocity().value()) sum += component * component;
+    const auto components = config.masCooling->get_velocity().value();
+    for (double component : components) sum += component * component;
     return std::sqrt(sum);
 }
 
@@ -4330,10 +4342,12 @@ TEST_CASE("Ring: the temperature field draws both legs where they stand", "[temp
         const auto legOfNode = networkLegs(solved);
         std::set<size_t> legsWithCrossings;
         size_t crossings = 0, leftOfFirstLeg = 0;
-        for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
+        const auto turns = magnetic.get_coil().get_turns_description().value();
+        for (const auto& turn : turns) {
             if (!turn.get_additional_coordinates()) continue;
             legsWithCrossings.insert(networkLeg(legOfNode, turn.get_name()));
-            for (const auto& crossing : turn.get_additional_coordinates().value()) {
+            const auto additionalCoordinates = turn.get_additional_coordinates().value();
+            for (const auto& crossing : additionalCoordinates) {
                 ++crossings;
                 if (crossing[0] < columns[lower].get_coordinates()[0]) ++leftOfFirstLeg;
                 // One crossing per turn here, titled "<turn>_outer".
@@ -4496,7 +4510,8 @@ RecordWall recordWall(const OpenMagnetics::Magnetic& magnetic, const RingCoreExp
     const size_t mainColumn = magnetic.get_core().get_main_column_index();
     std::optional<size_t> mergedWindow;
     std::set<size_t> woundColumns;
-    for (const auto& section : coil.get_sections_description().value()) {
+    const auto sections = coil.get_sections_description().value();
+    for (const auto& section : sections) {
         if (section.get_type() != ElectricalType::CONDUCTION) continue;
         const size_t window = coil.resolve_section_winding_window_index(section);
         const auto edge = merged.get_winding_windows().at(window).get_column();
@@ -4997,7 +5012,8 @@ TEST_CASE("Ring: the far-side fixtures hold the cases they are built for", "[tem
         CAPTURE(midpoint, midline);
 
         std::map<std::string, bool> isCrossed;
-        for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
+        const auto turnsDescription = magnetic.get_coil().get_turns_description().value();
+        for (const auto& turn : turnsDescription) {
             isCrossed[turn.get_name()] = turn.get_additional_coordinates().has_value();
         }
         std::array<size_t, 2> tapes{}, turns{}, crossedTurns{};
@@ -5086,7 +5102,8 @@ TEST_CASE("Ring: a tape's far side on the temperature field stands about its own
 
         const auto legOfNode = networkLegs(solved);
         std::set<size_t> legsWithCrossings;
-        for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
+        const auto turnsDescription = magnetic.get_coil().get_turns_description().value();
+        for (const auto& turn : turnsDescription) {
             if (turn.get_additional_coordinates()) legsWithCrossings.insert(networkLeg(legOfNode, turn.get_name()));
         }
         const SvgShape* background = nullptr;

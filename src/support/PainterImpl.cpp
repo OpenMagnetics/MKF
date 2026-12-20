@@ -3812,7 +3812,8 @@ RingCoilColumns ring_coil_columns(const Coil& coil, const Core& core) {
         return edge ? static_cast<size_t>(edge.value()) : core.get_main_column_index();
     };
     if (coil.get_sections_description()) {
-        for (const auto& section : coil.get_sections_description().value()) {
+        const auto sections = coil.get_sections_description().value();
+        for (const auto& section : sections) {
             const size_t windowIndex = coil.resolve_section_winding_window_index(section);
             if (windowIndex < windows.size()) {
                 reading.columnOfSection[section.get_name()] = columnOfWindow(windowIndex);
@@ -3880,7 +3881,8 @@ std::vector<RingFormerOutline> ring_former_outlines(const Coil& coil, const Core
     const auto windows = std::get<Bobbin>(bobbinVariant).get_processed_description()->get_winding_windows();
     const auto columns = core.get_processed_description()->get_columns();
     std::map<size_t, size_t> windowOfColumn;
-    for (const auto& section : coil.get_sections_description().value()) {
+    const auto sections = coil.get_sections_description().value();
+    for (const auto& section : sections) {
         if (section.get_type() != ElectricalType::CONDUCTION) continue;
         const size_t windowIndex = coil.resolve_section_winding_window_index(section);
         if (windowIndex >= windows.size()) continue;
@@ -3995,7 +3997,8 @@ std::vector<std::string> ring_first_layer_items(Coil& coil, const RingCoilColumn
         // The tapes as createInsulationLayerNodes builds them (Temperature.cpp). Its index counts every insulation layer
         // that has two coordinates and two dimensions, the ones it then drops among them.
         size_t tapeIndex = 0;
-        for (const auto& layer : coil.get_layers_description().value()) {
+        const auto layersDescription = coil.get_layers_description().value();
+        for (const auto& layer : layersDescription) {
             if (layer.get_type() != ElectricalType::INSULATION || layer.get_coordinates().size() < 2 ||
                 layer.get_dimensions().size() < 2) {
                 continue;
@@ -4034,7 +4037,8 @@ std::vector<std::string> ring_first_layer_items(Coil& coil, const RingCoilColumn
         }
     }
     if (coil.get_turns_description()) {
-        for (const auto& turn : coil.get_turns_description().value()) {
+        const auto turnsDescription = coil.get_turns_description().value();
+        for (const auto& turn : turnsDescription) {
             if (turn.get_coordinates().size() < 2 || !turn.get_dimensions() || turn.get_dimensions()->empty() ||
                 ring_item_column(reading, turn.get_section(), columns, turn.get_coordinates()[0]) != column) {
                 continue;
@@ -4271,7 +4275,8 @@ void Painter::paint_temperature_field(Magnetic magnetic, const std::map<std::str
                     if (leg < columns.size()) {
                         ringLegsWithCrossings.insert(leg);
                     }
-                    for (const auto& crossing : turn.get_additional_coordinates().value()) {
+                    const auto allCrossings = turn.get_additional_coordinates().value();
+                    for (const auto& crossing : allCrossings) {
                         if (crossing.size() >= 2) {
                             widen(crossing[0], crossing[1], halfWidth, halfHeight);
                         }

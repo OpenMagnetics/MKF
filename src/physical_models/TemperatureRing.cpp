@@ -120,7 +120,8 @@ RingCoilReading readRingCoil(const Magnetic& magnetic, const RingTopology& ring,
     };
 
     RingCoilReading reading;
-    for (const auto& section : coil.get_sections_description().value()) {
+    const auto sectionsDescription = coil.get_sections_description().value();
+    for (const auto& section : sectionsDescription) {
         const std::string& name = section.get_name();
         const size_t windowIndex = coil.resolve_section_winding_window_index(section);
         if (windowIndex >= windows.size()) {
@@ -183,9 +184,11 @@ RingCoilReading readRingCoil(const Magnetic& magnetic, const RingTopology& ring,
         }
     };
     if (coil.get_turns_description()) {
-        for (const auto& turn : coil.get_turns_description().value()) checkNamed(turn.get_section(), "turn " + turn.get_name());
+        const auto turns = coil.get_turns_description().value();
+        for (const auto& turn : turns) checkNamed(turn.get_section(), "turn " + turn.get_name());
     }
-    for (const auto& layer : coil.get_layers_description().value()) checkNamed(layer.get_section(), "layer " + layer.get_name());
+    const auto layersDescription = coil.get_layers_description().value();
+    for (const auto& layer : layersDescription) checkNamed(layer.get_section(), "layer " + layer.get_name());
     return reading;
 }
 
@@ -628,7 +631,8 @@ void Temperature::addRingCoreExterior(size_t ambientIdx, double h_conv) {
         if (_config.masCooling && CoolingUtils::isForcedConvection(_config.masCooling.value()) &&
             _config.masCooling->get_velocity()) {
             velocity = 0;
-            for (double component : _config.masCooling->get_velocity().value()) velocity += component * component;
+            const auto components = _config.masCooling->get_velocity().value();
+            for (double component : components) velocity += component * component;
             velocity = std::sqrt(velocity);
         } else if (_config.includeForcedConvection) {
             velocity = _config.airVelocity;
