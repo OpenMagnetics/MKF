@@ -4882,3 +4882,49 @@ TEST_CASE("ABT3681_Inter_Winding_Turn_Pair_Stores_Its_Ramp_Spread", "[physical-m
     UNSCOPED_INFO("inter-winding pairs checked: " << checked);
     REQUIRE(checked > 0);
 }
+
+TEST_CASE("Stray_Capacitance_Averaged_Sections_Build_The_Matrix_From_The_Averaged_Capacitance", "[physical-model][stray-capacitance]") {
+    // A coil with opening crossings is computed at two sections round the column and averaged. A winding pair with no
+    // neighbouring turns in one section builds no capacitance matrix there (only the through-core path), while the other
+    // section does; averaging the per-section matrices then refused the coil. The averaged matrix is built from the
+    // averaged inter-winding capacitance instead, as the six-capacitor network is. The design is MAS example 13
+    // (80-turn Secondary, 1-turn Primary on ER 9.5/5), run as Test_All_Examples_Real_Geometry_Physics runs it.
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto file = std::filesystem::path{std::source_location::current().file_name()}.parent_path().append("..").append("MAS").append("examples").append("13_current_sense_er95_n87.json");
+    auto mas = OpenMagneticsTesting::mas_loader(file.string());
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    const auto coil = magnetic.get_coil();
+    REQUIRE(coil.has_opening_crossings());
+
+    // The premise: the pair builds a matrix in exactly one of the two sections.
+    size_t sectionsWithMatrix = 0;
+    double sumOfSectionCapacitances = 0;
+    for (double fraction : OpenMagnetics::Coil::azimuthSamples) {
+        auto ofSection = StrayCapacitance().calculate_capacitance(coil.section_at_azimuth(fraction).coil);
+        if (!ofSection.get_capacitance_matrix()->at("Primary").at("Secondary").get_magnitude().empty()) {
+            ++sectionsWithMatrix;
+        }
+        sumOfSectionCapacitances += ofSection.get_capacitance_among_windings()->at("Primary").at("Secondary");
+    }
+    REQUIRE(sectionsWithMatrix == 1);
+
+    StrayCapacitanceOutput output;
+    REQUIRE_NOTHROW(output = StrayCapacitance().calculate_capacitance(coil));
+    const double between = output.get_capacitance_among_windings()->at("Primary").at("Secondary");
+    CHECK_THAT(between, WithinRel(sumOfSectionCapacitances / OpenMagnetics::Coil::azimuthSamples.size(), 1e-12));
+    REQUIRE(between > 0);
+
+    // Secondary comes first in the functional description, so the pair's ratio is 80 / 1, as the single-section loop takes it.
+    auto expected = StrayCapacitance::calculate_capacitance_matrix_between_windings(between, 80.0);
+    for (const auto& [first, second] : {std::pair<std::string, std::string>{"Primary", "Secondary"}, {"Secondary", "Primary"}}) {
+        const auto magnitude = output.get_capacitance_matrix()->at(first).at(second).get_magnitude();
+        REQUIRE(magnitude.size() == expected.get_magnitude().size());
+        for (const auto& [row, entries] : expected.get_magnitude()) {
+            for (const auto& [column, value] : entries) {
+                CHECK_THAT(magnitude.at(row).at(column).get_nominal().value(), WithinRel(value.get_nominal().value(), 1e-12));
+            }
+        }
+    }
+    settings.reset();
+}

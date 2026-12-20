@@ -520,6 +520,9 @@ class StrayCapacitance{
     // as the informational per-pair capacitance matrix. NOT the terminal Maxwell matrix (that is
     // calculate_maxwell_capacitance_matrix, built from the positive static capacitances).
     static ScalarMatrixAtFrequency calculate_capacitance_matrix_between_windings(double energy, double voltageDrop, double relativeTurnsRatio);
+    // The same matrix from the pair's capacitance C0 = 2E/V^2 (what the energy form reduces to); the coil averaged over
+    // its sections round the column builds its matrices from its averaged capacitances through this.
+    static ScalarMatrixAtFrequency calculate_capacitance_matrix_between_windings(double capacitance, double relativeTurnsRatio);
     // Canonical Biela/Kolar six-capacitor two-port network for a winding pair, built from the
     // static inter-winding capacitance C0 (energy method). Contains the intrinsic negative self
     // terms (-C0/6) — a valid math equivalent, NOT a passive netlist (see the .cpp for the node

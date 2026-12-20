@@ -4252,16 +4252,31 @@ static ScalarMatrixAtFrequency average_over_sections(const std::vector<ScalarMat
     average.set_magnitude(average_over_sections(magnitudes));
     return average;
 }
+// Every section must have exactly the same entries: one an entry the first lacks is refused as loudly as the reverse
+// (checking only the first section's entries let an empty first section drop every entry of the others in silence).
+template <typename Value> static void require_same_entries_in_every_section(const std::vector<std::map<std::string, Value>>& maps) {
+    for (size_t sectionIndex = 1; sectionIndex < maps.size(); ++sectionIndex) {
+        for (const auto& [name, value] : maps.front()) {
+            if (!maps[sectionIndex].contains(name)) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Stray capacitance: section " + std::to_string(sectionIndex + 1) + " of " +
+                                           std::to_string(maps.size()) + " of the coil has no entry for " + name + ", which section 1 has");
+            }
+        }
+        for (const auto& [name, value] : maps[sectionIndex]) {
+            if (!maps.front().contains(name)) {
+                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Stray capacitance: section 1 of " + std::to_string(maps.size()) +
+                                           " of the coil has no entry for " + name + ", which section " + std::to_string(sectionIndex + 1) + " has");
+            }
+        }
+    }
+}
 template <typename Value> static std::map<std::string, Value> average_over_sections(const std::vector<std::map<std::string, Value>>& maps) {
+    require_same_entries_in_every_section(maps);
     std::map<std::string, Value> average;
     for (const auto& [name, value] : maps.front()) {
         std::vector<Value> values;
         for (const auto& map : maps) {
-            const auto found = map.find(name);
-            if (map.size() != maps.front().size() || found == map.end()) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Stray capacitance: the sections of the coil do not all have an entry for " + name);
-            }
-            values.push_back(found->second);
+            values.push_back(map.at(name));
         }
         average[name] = average_over_sections(values);
     }
@@ -4741,12 +4756,15 @@ std::map<std::pair<size_t, size_t>, double> StrayCapacitance::calculate_capacita
  * @return 3x3 capacitance matrix representation at DC (frequency = 0)
  */
 ScalarMatrixAtFrequency StrayCapacitance::calculate_capacitance_matrix_between_windings(double energy, double voltageDrop, double relativeTurnsRatio) {
-    ScalarMatrixAtFrequency scalarMatrixAtFrequency;
     // C0: Total equivalent capacitance from energy method, C = 2E/V² (from E = ½CV²).
+    return calculate_capacitance_matrix_between_windings(energy * 2 / pow(voltageDrop, 2), relativeTurnsRatio);
+}
+
+ScalarMatrixAtFrequency StrayCapacitance::calculate_capacitance_matrix_between_windings(double C0, double relativeTurnsRatio) {
+    ScalarMatrixAtFrequency scalarMatrixAtFrequency;
     // This assembles the internal three-input-multipole coefficients whose ["*"]["3"] entries drive
     // the floating-node (V3) convergence in calculate_capacitance_with_voltages. It is an internal
     // solver representation, NOT the terminal Maxwell matrix (see calculate_maxwell_capacitance_matrix).
-    double C0 = energy * 2 / pow(voltageDrop, 2);
     scalarMatrixAtFrequency.set_frequency(0);  // Static result
 
     auto gamma1 = -C0 / 6;
@@ -4876,7 +4894,41 @@ StrayCapacitanceOutput StrayCapacitance::calculate_capacitance_with_voltages(Coi
         averagedOutput.set_capacitance_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_capacitance_among_turns(); })));
         averagedOutput.set_electric_energy_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_electric_energy_among_turns(); })));
         averagedOutput.set_voltage_drop_among_turns(with_opening_crossings(average([](const auto& output) { return output.get_voltage_drop_among_turns(); })));
-        averagedOutput.set_capacitance_matrix(average([](const auto& output) { return output.get_capacitance_matrix(); }));
+        // The matrix of a winding pair is a function of the pair's inter-winding capacitance and turns ratio alone
+        // (calculate_capacitance_matrix_between_windings), so it is built from the AVERAGED capacitance, as the six-capacitor
+        // network and the Maxwell matrix are, not averaged matrix by matrix: a section in which the pair has no neighbouring
+        // turns builds no matrix (the through-core path has no three-input multipole), and the pair is still coupled through
+        // the sections where it has. A pair with neighbouring turns in no section has no matrix, as on a coil without
+        // opening crossings.
+        std::vector<std::map<std::string, std::map<std::string, ScalarMatrixAtFrequency>>> matricesPerSection;
+        for (const auto& output : outputs) {
+            matricesPerSection.push_back(output.get_capacitance_matrix().value());
+        }
+        require_same_entries_in_every_section(matricesPerSection);
+        auto capacitanceMatrix = matricesPerSection.front();
+        for (auto& [firstWindingName, matrices] : capacitanceMatrix) {
+            std::vector<std::map<std::string, ScalarMatrixAtFrequency>> rowPerSection;
+            for (const auto& ofSection : matricesPerSection) {
+                rowPerSection.push_back(ofSection.at(firstWindingName));
+            }
+            require_same_entries_in_every_section(rowPerSection);
+            for (auto& [secondWindingName, matrix] : matrices) {
+                const bool builtInSomeSection = std::any_of(rowPerSection.begin(), rowPerSection.end(), [&](const auto& row) {
+                    return !row.at(secondWindingName).get_magnitude().empty();
+                });
+                if (!builtInSomeSection) {
+                    continue;
+                }
+                // The same orientation as the single-section loop: the winding earlier in the functional description first.
+                const size_t firstIndex = coil.get_winding_index_by_name(firstWindingName);
+                const size_t secondIndex = coil.get_winding_index_by_name(secondWindingName);
+                const auto& windings = coil.get_functional_description();
+                const double relativeTurnsRatio = static_cast<double>(windings[std::min(firstIndex, secondIndex)].get_number_turns()) /
+                                                  windings[std::max(firstIndex, secondIndex)].get_number_turns();
+                matrix = calculate_capacitance_matrix_between_windings(capacitanceAmongWindings.at(firstWindingName).at(secondWindingName), relativeTurnsRatio);
+            }
+        }
+        averagedOutput.set_capacitance_matrix(capacitanceMatrix);
         averagedOutput.set_maxwell_capacitance_matrix(calculate_maxwell_capacitance_matrix(coil, capacitanceAmongWindings));
         auto sixCapacitors = outputs.front().get_six_capacitor_network_per_winding().value();
         auto tripoles = outputs.front().get_tripole_capacitance_per_winding().value();
