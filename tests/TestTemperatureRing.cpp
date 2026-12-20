@@ -343,6 +343,26 @@ json mirroredBobbin(json bobbin, double axisSum, int64_t column) {
     return bobbin;
 }
 
+// A one-window bobbin record refitted to leg `column` of a two-leg core: a tube `tube` thick around the leg, of the
+// leg's shape, its bore `clearance` larger than the leg on each side (none by default), and the window `width` wide,
+// starting at the tube on the side facing the other leg.
+json recordFittingLeg(json record, const OpenMagnetics::Core& core, size_t column, double tube, double width, double clearance = 0.0) {
+    const auto columns = core.get_processed_description()->get_columns();
+    const auto& leg = columns.at(column);
+    const double sign = columns.at(1 - column).get_coordinates()[0] > leg.get_coordinates()[0] ? 1.0 : -1.0;
+    auto& processed = record["processedDescription"];
+    processed["columnWidth"] = leg.get_width() / 2 + clearance + tube;
+    processed["columnDepth"] = leg.get_depth() / 2 + clearance + tube;
+    processed["columnThickness"] = tube;
+    processed["columnShape"] = leg.get_shape();
+    auto& window = processed["windingWindows"][0];
+    window["width"] = width;
+    window["area"] = width * window.at("height").get<double>();
+    window["coordinates"][0] = leg.get_coordinates()[0] + sign * (leg.get_width() / 2 + clearance + tube + width / 2);
+    window["column"] = column;
+    return record;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The two-leg fixtures (spec D8.1)
 // ---------------------------------------------------------------------------------------------
@@ -459,7 +479,8 @@ OpenMagnetics::Magnetic withMirrorOnLeg1(const OpenMagnetics::Magnetic& magnetic
 // Settings.
 OpenMagnetics::Magnetic ringFixture(const std::string& id) {
     auto& settings = Settings::GetInstance();
-    settings.set_core_per_column_winding_windows(isUiFixture(id) || id == "F-UR-AB");
+    settings.set_core_per_column_winding_windows(isUiFixture(id) || id == "F-UR-AB" || id == "F-UR-AB-TAPE" || id == "F-UR-AB-LIST" ||
+                                                 id == "F-UR-B-LIST" || id == "F-UR-B-ONE" || id == "F-UR-AB-LIST-BORE");
 
     if (id == "F-U1") {
         return quickRing("U 93/76/30", 15, "N87");
@@ -482,6 +503,51 @@ OpenMagnetics::Magnetic ringFixture(const std::string& id) {
         json wide = toJson(windOnWindowZero(core, bobbin, {windingJson("Primary", 120, "Round 2.00 - Grade 1", "primary")}));
         json narrow = toJson(windOnWindowZero(core, bobbin, {windingJson("Secondary", 10, "Round 0.475 - Grade 1", "secondary")}));
         return assemble(core, appendParts(wide, mirrorCoilParts(narrow, sumOfLegAxes(core), 1, "", " B")));
+    }
+    if (id == "F-UR-AB-TAPE") {
+        // F-UR-AB with the wide leg's coil ending on a foil, which the engine lays between two tapes. The primary's
+        // four layers end between the axes' midpoint and the window's midline, and the tapes and the foil stand there
+        // too: nearer the narrow leg's axis, and wound on the wide leg.
+        auto core = OpenMagneticsTesting::get_quick_core("UR 64/40/20", json::array(), 1, "3C97");
+        json bobbin = toJson(OpenMagnetics::Bobbin::create_quick_bobbin(core, 0.001, 0.001));
+        json wide = toJson(windOnWindowZero(core, bobbin, {windingJson("Primary", 88, "Round 2.24 - Grade 1", "primary"),
+                                                           windingJson("Secondary", 1, "Foil 0.2", "secondary")}));
+        json narrow = toJson(windOnWindowZero(core, bobbin, {windingJson("Tertiary", 10, "Round 0.475 - Grade 1", "tertiary")}));
+        return assemble(core, appendParts(wide, mirrorCoilParts(narrow, sumOfLegAxes(core), 1, "", " B")));
+    }
+    if (id == "F-UR-AB-LIST" || id == "F-UR-B-LIST" || id == "F-UR-B-ONE" || id == "F-UR-AB-LIST-BORE") {
+        // F-UR-AB's coils on formers that each fit their own leg: a list of two one-window records with a 1 mm tube.
+        // The wide leg's is the quick bobbin's window 0. The narrow leg's is no mirror of it: its column width is that
+        // leg's half width plus the tube, from that leg's axis, and its window runs from its tube to the wide leg's.
+        // AB-LIST winds both legs. B-LIST winds the narrow leg alone, so nothing cuts its flanges at the window's
+        // midline. B-ONE is B-LIST's coil on the narrow leg's record alone: one window, naming that leg, and no list.
+        // AB-LIST-BORE is AB-LIST with a 0.5 mm bore clearance on the narrow leg: that record's column width (11.5 mm)
+        // is no longer the leg's half width plus the tube (11 mm), so only a read of that record's own column width
+        // puts its tube where its window starts.
+        auto core = OpenMagneticsTesting::get_quick_core("UR 64/40/20", json::array(), 1, "3C97");
+        json bobbin = toJson(OpenMagnetics::Bobbin::create_quick_bobbin(core, 0.001, 0.001));
+        json wide = toJson(windOnWindowZero(core, bobbin, {windingJson("Primary", 120, "Round 2.00 - Grade 1", "primary")}));
+        json narrow = toJson(windOnWindowZero(core, bobbin, {windingJson("Secondary", 10, "Round 0.475 - Grade 1", "secondary")}));
+        const auto columns = core.get_processed_description()->get_columns();
+        const double tube = 0.001;
+        const double clearance = id == "F-UR-AB-LIST-BORE" ? 0.0005 : 0.0;
+        const double wideTubeFace = columns[0].get_coordinates()[0] + bobbin.at("processedDescription").at("columnWidth").get<double>();
+        const double narrowTubeFace = columns[1].get_coordinates()[0] - columns[1].get_width() / 2 - clearance - tube;
+        json narrowRecord = recordFittingLeg(bobbinWithOneWindow(bobbin, 1), core, 1, tube, narrowTubeFace - wideTubeFace, clearance);
+        json list = json::array({bobbinWithOneWindow(bobbin, 0), narrowRecord});
+        const double axisSum = sumOfLegAxes(core);
+        if (id == "F-UR-AB-LIST" || id == "F-UR-AB-LIST-BORE") {
+            json coil = appendParts(wide, mirrorCoilParts(narrow, axisSum, 1, "", " B"));
+            coil["bobbin"] = list;
+            return assemble(core, coil);
+        }
+        json lone = replaceParts(narrow, mirrorCoilParts(narrow, axisSum, id == "F-UR-B-LIST" ? 1 : 0, "", ""));
+        if (id == "F-UR-B-LIST") {
+            lone["bobbin"] = list;
+        } else {
+            lone["bobbin"] = narrowRecord;
+        }
+        return assemble(core, lone);
     }
     if (id == "F-UT") return quickRing("UT 20", 10, "3C97");
     if (id == "F-C") return quickRing("C 8", 8, "3C97");
@@ -520,6 +586,23 @@ OpenMagnetics::Magnetic ringFixture(const std::string& id) {
     }
     if (id == "F-UI-AB") {
         return withMirrorOnLeg1(ringFixture("F-UI-A"));
+    }
+    if (id == "F-UI-PAST-MIDLINE" || id == "F-UI-PAST-MIDLINE-B-UNCROSSED") {
+        // One coil on the first leg, in the quick bobbin's window, which spans the whole core window. Its secondary runs
+        // past the window's midline, which on equal legs is the axes' midpoint: those turns and the tape over them stand
+        // nearer the second leg's axis, and are wound on the first leg. PAST-MIDLINE leaves the second leg bare.
+        // B-UNCROSSED puts F-UI-TAPE's first-leg coil, wound with the second crossings turned off, on the second leg:
+        // a leg with tapes whose turns show no second crossing.
+        json first = toJson(windOnWindowZero(core, quick, {windingJson("Primary", 40, "Round 4.00 - Grade 1", "primary"),
+                                                           windingJson("Secondary", 8, "Round 4.00 - Grade 1", "secondary")}));
+        if (id == "F-UI-PAST-MIDLINE") {
+            return assemble(core, first);
+        }
+        settings.set_coil_include_additional_coordinates(false);
+        json second = toJson(windOnWindowZero(core, quick, {windingJson("Primary", 40, "Round 0.475 - Grade 1", "primary"),
+                                                            windingJson("Secondary", 5, "Foil 0.2", "secondary")}));
+        settings.set_coil_include_additional_coordinates(true);
+        return assemble(core, appendParts(first, mirrorCoilParts(second, axisSum, 1, " B", " B")));
     }
     if (id == "F-BIG") {
         return withMirrorOnLeg1(assemble(core, toJson(windOnWindowZero(core, quick, uiRoundWinding(550, "Round 0.25 - Grade 1")))));
@@ -623,10 +706,14 @@ OpenMagnetics::Magnetic ringFixture(const std::string& id) {
     json firstRecord = bobbinWithOneWindow(quick, 0);
     json secondRecord = mirroredBobbin(firstRecord, axisSum, secondColumn);
 
-    if (id == "F-UI-LIST" || id == "F-UI-TUBE") {
+    if (id == "F-UI-LIST" || id == "F-UI-TUBE" || id == "F-UI-LIST-FLANGE") {
         if (id == "F-UI-TUBE") {
             firstRecord["processedDescription"]["wallThickness"] = 0.0;
             secondRecord["processedDescription"]["wallThickness"] = 0.0;
+        }
+        if (id == "F-UI-LIST-FLANGE") {
+            // The second leg's record has flanges half as thick as the first's.
+            secondRecord["processedDescription"]["wallThickness"] = firstRecord.at("processedDescription").at("wallThickness").get<double>() / 2;
         }
         both["bobbin"] = json::array({firstRecord, secondRecord});
         return assemble(core, both);
@@ -4135,6 +4222,26 @@ const SvgShape* findShape(const std::vector<SvgShape>& shapes, const std::string
     return nullptr;
 }
 
+// The leg the network winds each turn and tape on (its woundColumnIndex, which the network reads from the item's
+// section), by node name. The painter tests take an item's leg from here, not from the painter's rule or its code.
+std::map<std::string, size_t> networkLegs(const RingSolved& solved) {
+    std::map<std::string, size_t> legs;
+    for (const auto& node : solved.nodes) {
+        if ((node.part == ThermalNodePartType::TURN || node.part == ThermalNodePartType::INSULATION_LAYER) && node.woundColumnIndex) {
+            legs[node.name] = node.woundColumnIndex.value();
+        }
+    }
+    return legs;
+}
+
+size_t networkLeg(const std::map<std::string, size_t>& legs, const std::string& node) {
+    const auto found = legs.find(node);
+    if (found == legs.end()) {
+        throw std::runtime_error("the network has no turn or tape node named " + node + ", or puts it on no leg");
+    }
+    return found->second;
+}
+
 }  // namespace
 
 TEST_CASE("Ring: the temperature field draws both legs where they stand", "[temperature][ring-network][painter]") {
@@ -4146,7 +4253,8 @@ TEST_CASE("Ring: the temperature field draws both legs where they stand", "[temp
     std::filesystem::create_directories(outDir);
     const double tolerance = 5e-6;   // m: the SVG keeps one decimal of its 30000 units per metre
 
-    for (const std::string id : {"F-UI-AB", "F-UI-B", "F-UI-SPACER", "F-UI-TAPE", "F-UI-TAPE-B"}) {
+    for (const std::string id : {"F-UI-AB", "F-UI-B", "F-UI-SPACER", "F-UI-TAPE", "F-UI-TAPE-B",
+                                 "F-UR-AB-TAPE", "F-UI-PAST-MIDLINE", "F-UI-PAST-MIDLINE-B-UNCROSSED"}) {
         CAPTURE(id);
         Settings::GetInstance().reset();
         auto magnetic = ringFixture(id);
@@ -4218,15 +4326,13 @@ TEST_CASE("Ring: the temperature field draws both legs where they stand", "[temp
         }
 
         // Every second crossing is drawn at its own x, and a leg with crossings gets each tape's far side
-        // mirrored about the leg's axis.
-        auto nearestLeg = [&](double x) {
-            return std::abs(x - columns[0].get_coordinates()[0]) <= std::abs(x - columns[1].get_coordinates()[0]) ? size_t{0} : size_t{1};
-        };
+        // mirrored about the leg's axis. A turn's or tape's leg is the one the network winds it on.
+        const auto legOfNode = networkLegs(solved);
         std::set<size_t> legsWithCrossings;
         size_t crossings = 0, leftOfFirstLeg = 0;
         for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
             if (!turn.get_additional_coordinates()) continue;
-            legsWithCrossings.insert(nearestLeg(turn.get_coordinates()[0]));
+            legsWithCrossings.insert(networkLeg(legOfNode, turn.get_name()));
             for (const auto& crossing : turn.get_additional_coordinates().value()) {
                 ++crossings;
                 if (crossing[0] < columns[lower].get_coordinates()[0]) ++leftOfFirstLeg;
@@ -4244,7 +4350,7 @@ TEST_CASE("Ring: the temperature field draws both legs where they stand", "[temp
             const std::string node = nodeOfLabel(shape.label);
             if (node.rfind("L_", 0) != 0 || node.find("far side") != std::string::npos) continue;
             ++tapes;
-            const size_t leg = nearestLeg(shape.centreX());
+            const size_t leg = networkLeg(legOfNode, node);
             const double axis = columns[leg].get_coordinates()[0];
             const auto* far = findShape(shapes, node + " (far side)");
             CAPTURE(node);
@@ -4719,15 +4825,16 @@ TEST_CASE("Ring: each leg's wall on the temperature field comes from its own bob
 }
 
 TEST_CASE("Ring: the former's wall on the temperature field has the coil plot's outline", "[temperature][ring-network][painter]") {
-    // Where the coil plot draws each wound leg's former as its own record states it, the two plots show the same
-    // outline. Not compared, because the coil plot draws every former from the first record about the first leg:
-    // F-UI-B-NOSEC, whose one former it draws on the first leg instead of the second, and F-UI-UNEQUAL, whose second
-    // former it draws as tall as the first. Nor F-UI-TUBE, whose zero flange the coil plot draws one SVG unit thick.
+    // The coil plot draws each wound leg's former as its own record states it, so the two plots show the same
+    // outline: F-UI-B-NOSEC's one former on the second leg, F-UI-UNEQUAL's second former, a third as tall as the
+    // first, and on the UR core's legs of unequal width F-UR-AB-LIST's narrow-leg record, F-UR-AB-LIST-BORE's, whose
+    // bore clears that leg by 0.5 mm on each side, and F-UR-B-ONE's lone one. Not compared: F-UI-TUBE, whose zero
+    // flange the coil plot draws one SVG unit thick, so that a wall of an old file thinner than that still shows.
     const auto outDir = thermalSvgDir();
     const double tolerance = 5e-6;
     auto byLeftEdge = [](const SvgPolygon& a, const SvgPolygon& b) { return a.minX() < b.minX(); };
     for (const std::string id : {"F-UI-A", "F-UI-B", "F-UI-AB", "F-UI-TAPE", "F-UI-LIST", "F-UI-CUT", "F-UI-CUT-LIST", "F-U1", "F-UR",
-                                 "F-UT", "F-C"}) {
+                                 "F-UT", "F-C", "F-UI-B-NOSEC", "F-UI-UNEQUAL", "F-UR-AB-LIST", "F-UR-B-ONE", "F-UR-AB-LIST-BORE"}) {
         CAPTURE(id);
         Settings::GetInstance().reset();
         auto magnetic = ringFixture(id);
@@ -4762,6 +4869,89 @@ TEST_CASE("Ring: the former's wall on the temperature field has the coil plot's 
     Settings::GetInstance().reset();
 }
 
+// One half of a wound leg's former as its record states it (recordWall), corner for corner: on one side of the leg
+// (side +1: +x, -1: -x), the tube from the bore to its outer face over the leg's window, and a flange at each end of
+// the window reaching past the tube. This is the section the coil plot draws.
+std::vector<std::array<double, 2>> recordFormerHalf(const RecordWall& wall, double axisX, int side) {
+    auto at = [&](double fromAxis, double y) { return std::array<double, 2>{axisX + side * fromAxis, y}; };
+    return {at(wall.bore, wall.topY + wall.flange), at(wall.reach, wall.topY + wall.flange), at(wall.reach, wall.topY),
+            at(wall.outerFace, wall.topY),          at(wall.outerFace, wall.bottomY),        at(wall.reach, wall.bottomY),
+            at(wall.reach, wall.bottomY - wall.flange), at(wall.bore, wall.bottomY - wall.flange)};
+}
+
+// The coil plot's formers against the records: paint_bobbin draws both halves of every wound leg's former, each at
+// the corners its record gives, and nothing else. A leg is wound when the network puts a turn on it.
+void checkCoilPlotFormers(const OpenMagnetics::Magnetic& magnetic, const std::filesystem::path& file) {
+    const double tolerance = 5e-6;   // m: the SVG keeps one decimal of its 30000 units per metre
+    const auto solved = ringSolve(magnetic, 2.0, 0.01);
+    const auto e = ringCoreExpected(magnetic.get_core());
+    std::vector<std::vector<std::array<double, 2>>> expected;
+    for (size_t leg = 0; leg < 2; ++leg) {
+        if (!isLegWound(solved, e, leg)) continue;
+        const auto wall = recordWall(magnetic, e, leg);
+        for (int side : {-1, 1}) expected.push_back(recordFormerHalf(wall, e.axisX[leg], side));
+    }
+    OpenMagnetics::Painter coilPlot(file);
+    coilPlot.paint_bobbin(magnetic);
+    std::vector<std::vector<std::array<double, 2>>> drawn;
+    for (const auto& polygon : readSvgPolygons(coilPlot.export_svg())) drawn.push_back(polygon.corners);
+    REQUIRE(!expected.empty());
+    REQUIRE(drawn.size() == expected.size());
+    auto leftEdge = [](const std::vector<std::array<double, 2>>& corners) {
+        double x = std::numeric_limits<double>::max();
+        for (const auto& corner : corners) x = std::min(x, corner[0]);
+        return x;
+    };
+    auto byLeftEdge = [&](const auto& a, const auto& b) { return leftEdge(a) < leftEdge(b); };
+    std::sort(expected.begin(), expected.end(), byLeftEdge);
+    std::sort(drawn.begin(), drawn.end(), byLeftEdge);
+    for (size_t k = 0; k < drawn.size(); ++k) {
+        CAPTURE(k);
+        auto expectedCorners = expected[k];
+        auto drawnCorners = drawn[k];
+        std::sort(expectedCorners.begin(), expectedCorners.end());
+        std::sort(drawnCorners.begin(), drawnCorners.end());
+        REQUIRE(drawnCorners.size() == expectedCorners.size());
+        for (size_t c = 0; c < drawnCorners.size(); ++c) {
+            CAPTURE(c, expectedCorners[c][0], expectedCorners[c][1]);
+            CHECK_THAT(drawnCorners[c][0], Catch::Matchers::WithinAbs(expectedCorners[c][0], tolerance));
+            CHECK_THAT(drawnCorners[c][1], Catch::Matchers::WithinAbs(expectedCorners[c][1], tolerance));
+        }
+    }
+}
+
+TEST_CASE("Ring: the coil plot draws a one-window former on the leg its window names", "[temperature][ring-network][painter]") {
+    // A bobbin with one window wraps the leg that window names. F-UI-B-NOSEC's one record names the second leg, where
+    // its coil is wound; F-U1-NOSEC's wraps the first. F-UR-B-ONE's names the narrow leg of a UR core, whose legs differ
+    // in width, and fits that leg. The coil plot draws each former on that leg, as its record states it.
+    const auto outDir = thermalSvgDir();
+    for (const std::string id : {"F-UI-B-NOSEC", "F-U1-NOSEC", "F-UR-B-ONE"}) {
+        CAPTURE(id);
+        Settings::GetInstance().reset();
+        checkCoilPlotFormers(ringFixture(id), outDir / ("ring_bobbin_one_window_" + id + ".svg"));
+    }
+    Settings::GetInstance().reset();
+}
+
+TEST_CASE("Ring: the coil plot draws each leg's former from its own record", "[temperature][ring-network][painter]") {
+    // With a window per leg, each leg's former is the record that owns its window: its height and flange reach come
+    // from that window, its tube and flange thickness from that record. F-UI-UNEQUAL's second window is a third as tall
+    // as the first; F-UI-CUT-LIST-THICK's second record has a tube half as thick. F-UI-LIST, F-UI-AB and F-UR-AB have two
+    // equal formers, the last on legs of unequal width. On those legs F-UR-AB-LIST's second record fits the narrow leg,
+    // with its column width measured from that leg's axis; F-UR-B-LIST winds that leg alone, so its flanges reach the
+    // window's full width. F-UI-LIST-FLANGE's second record has flanges half as thick as the first's. F-UR-AB-LIST-BORE's
+    // second record has a bore that clears its leg by 0.5 mm on each side and a window that starts at its column width,
+    // so its tube stands at that record's column width, not at the leg's half width plus the tube.
+    const auto outDir = thermalSvgDir();
+    for (const std::string id : {"F-UI-UNEQUAL", "F-UI-CUT-LIST-THICK", "F-UI-LIST", "F-UI-AB", "F-UR-AB", "F-UR-AB-LIST", "F-UR-B-LIST",
+                                 "F-UI-LIST-FLANGE", "F-UR-AB-LIST-BORE"}) {
+        CAPTURE(id);
+        Settings::GetInstance().reset();
+        checkCoilPlotFormers(ringFixture(id), outDir / ("ring_bobbin_own_record_" + id + ".svg"));
+    }
+    Settings::GetInstance().reset();
+}
+
 TEST_CASE("Ring: a shell core's temperature field draws no former wall", "[temperature][ring-network][painter]") {
     // The wall belongs to the two-leg families only; a three-leg core keeps its own bobbin nodes and drawing.
     for (const std::string id : {"F-SHELL-E", "F-SHELL-EP17"}) {
@@ -4777,6 +4967,188 @@ TEST_CASE("Ring: a shell core's temperature field draws no former wall", "[tempe
             CAPTURE(polygon.label);
             CHECK(polygon.label.find(kWallTitle) == std::string::npos);
             CHECK(polygon.label.rfind("Bobbin_Column_", 0) != 0);
+        }
+    }
+    Settings::GetInstance().reset();
+}
+
+// ---------------------------------------------------------------------------------------------
+// A tape's far side and a leg's second crossings follow the coil's leg, not the nearest axis
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Ring: the far-side fixtures hold the cases they are built for", "[temperature][ring-network][painter]") {
+    // Each fixture is solved by the network, which winds a tape on the first leg though it stands nearer the second
+    // leg's axis. F-UR-AB-TAPE: legs of unequal width, both wound, the tape between the axes' midpoint and the
+    // window's midline. F-UI-PAST-MIDLINE: equal legs, the second bare, the first leg's coil running past the midline
+    // with turns that show their second crossings there. F-UI-PAST-MIDLINE-B-UNCROSSED: the same, and a coil with
+    // tapes on the second leg whose turns show no second crossing. The legs are read from the network's nodes.
+    for (const std::string id : {"F-UR-AB-TAPE", "F-UI-PAST-MIDLINE", "F-UI-PAST-MIDLINE-B-UNCROSSED"}) {
+        CAPTURE(id);
+        Settings::GetInstance().reset();
+        const auto magnetic = ringFixture(id);
+        RingSolved solved;
+        REQUIRE_NOTHROW(solved = ringSolve(magnetic, 2.0, 0.01));
+        const auto columns = magnetic.get_core().get_processed_description()->get_columns();
+        REQUIRE(columns.size() == 2);
+        REQUIRE(columns[0].get_coordinates()[0] < columns[1].get_coordinates()[0]);
+        const double midpoint = (columns[0].get_coordinates()[0] + columns[1].get_coordinates()[0]) / 2.0;
+        const double midline = (columns[0].get_coordinates()[0] + columns[0].get_width() / 2.0 +
+                                columns[1].get_coordinates()[0] - columns[1].get_width() / 2.0) / 2.0;
+        CAPTURE(midpoint, midline);
+
+        std::map<std::string, bool> isCrossed;
+        for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
+            isCrossed[turn.get_name()] = turn.get_additional_coordinates().has_value();
+        }
+        std::array<size_t, 2> tapes{}, turns{}, crossedTurns{};
+        size_t tapesBetween = 0, tapesPastMidline = 0, crossedPastMidline = 0;
+        for (const auto& node : solved.nodes) {
+            if (node.part != ThermalNodePartType::TURN && node.part != ThermalNodePartType::INSULATION_LAYER) continue;
+            CAPTURE(node.name);
+            REQUIRE(node.woundColumnIndex);
+            const size_t leg = node.woundColumnIndex.value();
+            REQUIRE(leg < 2);
+            const double x = node.physicalCoordinates[0];
+            if (node.part == ThermalNodePartType::INSULATION_LAYER) {
+                ++tapes[leg];
+                if (leg == 0 && x > midpoint) {
+                    // A tape counts as between the midpoint and the midline only when its outer face is inside the
+                    // midline: the far-side case's extent check needs that margin. It counts as past the midline when
+                    // its centre is past it. A tape that straddles the midline counts as neither.
+                    const double outerFace = x + node.dimensions.width / 2.0;
+                    UNSCOPED_INFO(node.name << " on the first leg at x = " << x << ", its outer face at " << outerFace);
+                    if (outerFace < midline) {
+                        ++tapesBetween;
+                    } else if (x >= midline) {
+                        ++tapesPastMidline;
+                    }
+                }
+                continue;
+            }
+            ++turns[leg];
+            REQUIRE(isCrossed.count(node.name) == 1);
+            if (isCrossed.at(node.name)) {
+                ++crossedTurns[leg];
+                if (leg == 0 && x > midline) ++crossedPastMidline;
+            }
+        }
+        CAPTURE(tapes, turns, crossedTurns, tapesBetween, tapesPastMidline, crossedPastMidline);
+        CHECK(turns[0] > 0);
+        CHECK(crossedTurns[0] > 0);
+        if (id == "F-UR-AB-TAPE") {
+            CHECK(columns[0].get_width() > columns[1].get_width());
+            CHECK(midpoint < midline);
+            {
+                INFO("the case needs a first-leg tape past the axes' midpoint whose outer face is inside the window's midline");
+                CHECK(tapesBetween > 0);
+                CHECK(tapesPastMidline == 0);
+            }
+            CHECK(turns[1] > 0);
+            CHECK(crossedTurns[1] > 0);
+            continue;
+        }
+        CHECK_THAT(columns[0].get_width(), Catch::Matchers::WithinAbs(columns[1].get_width(), 1e-12));
+        CHECK(tapesPastMidline > 0);
+        CHECK(crossedPastMidline > 0);
+        if (id == "F-UI-PAST-MIDLINE") {
+            CHECK(turns[1] == 0);
+            CHECK(tapes[1] == 0);
+        } else {
+            CHECK(turns[1] > 0);
+            CHECK(tapes[1] > 0);
+            CHECK(crossedTurns[1] == 0);
+        }
+    }
+    Settings::GetInstance().reset();
+}
+
+TEST_CASE("Ring: a tape's far side on the temperature field stands about its own coil's leg", "[temperature][ring-network][painter]") {
+    // A tape wraps the leg the network winds it on. Its far side is drawn only when that leg's turns show their second
+    // crossings, at the mirror image of its near side about that leg's axis: never about the other leg's axis, even
+    // where the tape stands nearer it. The picture's extent follows what is drawn, so it stops short of that wrong
+    // place where nothing else stands there: in F-UR-AB-TAPE, whose tapes stop short of the midline that bounds the
+    // narrow leg's former, and in F-UI-PAST-MIDLINE, whose second leg is bare. In F-UI-PAST-MIDLINE-B-UNCROSSED the
+    // second leg's former reaches past it.
+    const auto outDir = thermalSvgDir();
+    const double tolerance = 5e-6;   // m: the SVG keeps one decimal of its 30000 units per metre
+    for (const std::string id : {"F-UR-AB-TAPE", "F-UI-PAST-MIDLINE", "F-UI-PAST-MIDLINE-B-UNCROSSED"}) {
+        CAPTURE(id);
+        Settings::GetInstance().reset();
+        const auto magnetic = ringFixture(id);
+        const auto solved = ringSolve(magnetic, 2.0, 0.01);
+        OpenMagnetics::Painter painter(outDir / ("thermal_ring_far_side_" + id + ".svg"));
+        painter.paint_temperature_field(magnetic, temperaturesOf(solved), true);
+        const auto shapes = readSvgShapes(painter.export_svg());
+        const auto columns = magnetic.get_core().get_processed_description()->get_columns();
+        REQUIRE(columns.size() == 2);
+        const std::array<double, 2> axis{columns[0].get_coordinates()[0], columns[1].get_coordinates()[0]};
+        REQUIRE(axis[0] < axis[1]);
+
+        const auto legOfNode = networkLegs(solved);
+        std::set<size_t> legsWithCrossings;
+        for (const auto& turn : magnetic.get_coil().get_turns_description().value()) {
+            if (turn.get_additional_coordinates()) legsWithCrossings.insert(networkLeg(legOfNode, turn.get_name()));
+        }
+        const SvgShape* background = nullptr;
+        for (const auto& shape : shapes) {
+            if (shape.label.empty()) {
+                background = &shape;
+                break;
+            }
+        }
+        REQUIRE(background != nullptr);
+
+        size_t tapesNearerTheOtherAxis = 0;
+        for (const auto& shape : shapes) {
+            const std::string node = nodeOfLabel(shape.label);
+            if (node.rfind("L_", 0) != 0 || node.find("(far side)") != std::string::npos) continue;
+            const size_t own = networkLeg(legOfNode, node);
+            const size_t other = 1 - own;
+            const double x = shape.centreX();
+            const double halfWidth = (shape.maxX - shape.minX) / 2.0;
+            const double wrongMirror = 2.0 * axis[other] - x;
+            CAPTURE(node, own, x, wrongMirror, background->minX, background->maxX);
+            if (std::abs(x - axis[other]) < std::abs(x - axis[own])) ++tapesNearerTheOtherAxis;
+            std::vector<const SvgShape*> drawn;
+            for (const auto& candidate : shapes) {
+                const std::string title = nodeOfLabel(candidate.label);
+                if (title == node || title == node + " (far side)") drawn.push_back(&candidate);
+            }
+            const auto* far = findShape(shapes, node + " (far side)");
+            if (legsWithCrossings.count(own)) {
+                REQUIRE(far != nullptr);
+                CHECK_THAT(far->centreX(), Catch::Matchers::WithinAbs(2.0 * axis[own] - x, tolerance));
+                CHECK_THAT(far->centreY(), Catch::Matchers::WithinAbs(shape.centreY(), tolerance));
+                CHECK(drawn.size() == 2);
+            } else {
+                CHECK(far == nullptr);
+                CHECK(drawn.size() == 1);
+            }
+            for (const auto* item : drawn) {
+                CHECK(std::abs(item->centreX() - wrongMirror) > tolerance);
+            }
+            if (id != "F-UI-PAST-MIDLINE-B-UNCROSSED") {
+                CHECK((wrongMirror - halfWidth > background->maxX + tolerance || wrongMirror + halfWidth < background->minX - tolerance));
+            }
+        }
+        CHECK(tapesNearerTheOtherAxis > 0);
+
+        if (id == "F-UR-AB-TAPE") continue;
+        // Only the first leg's turns show second crossings, so every far side stands on its room side.
+        for (const auto& shape : shapes) {
+            if (shape.label.find("(far side)") == std::string::npos) continue;
+            CAPTURE(shape.label);
+            CHECK(shape.maxX < axis[0]);
+        }
+        if (id == "F-UI-PAST-MIDLINE") {
+            // The second leg is bare: nothing is drawn on its room side, and the picture ends at its outer face.
+            const double outerFace = axis[1] + columns[1].get_width() / 2.0;
+            for (const auto& shape : shapes) {
+                if (shape.label.empty()) continue;
+                CAPTURE(shape.label);
+                CHECK(shape.maxX <= outerFace + tolerance);
+            }
+            CHECK_THAT(background->maxX, Catch::Matchers::WithinAbs(outerFace, tolerance));
         }
     }
     Settings::GetInstance().reset();

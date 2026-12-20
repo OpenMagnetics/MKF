@@ -28,6 +28,7 @@
 #include <chrono>
 #include <thread>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -2159,6 +2160,136 @@ namespace {
         double farAxis = farColumn.get_coordinates()[0];
         CHECK_THAT(farOuterSpan.first, Catch::Matchers::WithinAbs((2 * farAxis - (2 * midline - tubeInnerFace)) * scale, printTolerance));
         CHECK_THAT(farOuterSpan.second, Catch::Matchers::WithinAbs((2 * farAxis - midline) * scale, printTolerance));
+        settings.reset();
+    }
+
+    TEST_CASE("Test_Painter_E_Core_Bobbin_List_Draws_The_Lateral_Former_On_Its_Leg", "[support][painter][magnetic-painter]") {
+        // A bobbin list on a shell core: the quick bobbin of an E 42/21/20 split into a centre element (window 0) and a
+        // lateral element (the left lateral window), as in MultiColumnWinding_PerColumnBobbinArray_MergesWindsAndRoundTrips.
+        // The coil plot draws the centre former's two halves about the centre leg and the lateral former's two halves
+        // about the lateral leg. The lateral element's window starts at the lateral leg's face, not at its column width
+        // from that leg's axis, so its tube sits on the leg: its bore on the leg's inner face and its outer face one
+        // tube thickness out. Where both legs are wound, every former's flanges stop at the core window's midline.
+        settings.reset();
+        settings.set_core_per_column_winding_windows(true);
+        auto core = OpenMagneticsTesting::get_quick_core("E 42/21/20", json::parse("[]"), 1, "Dummy");
+        auto quickBobbin = OpenMagnetics::Bobbin::create_quick_bobbin(core, 0.001, 0.001);
+        auto columns = core.get_processed_description()->get_columns();
+        auto quickWindows = quickBobbin.get_processed_description()->get_winding_windows();
+        REQUIRE(quickWindows.size() == 3);
+
+        auto centerBobbin = quickBobbin;
+        auto centerRecord = centerBobbin.get_processed_description().value();
+        centerRecord.set_winding_windows({quickWindows[0]});
+        centerBobbin.set_processed_description(centerRecord);
+        auto lateralBobbin = quickBobbin;
+        auto lateralRecord = lateralBobbin.get_processed_description().value();
+        lateralRecord.set_winding_windows({quickWindows[2]});
+        lateralBobbin.set_processed_description(lateralRecord);
+        const size_t lateralColumnIndex = static_cast<size_t>(quickWindows[2].get_column().value());
+        REQUIRE(columns[lateralColumnIndex].get_type() == ColumnType::LATERAL);
+
+        json centerJson;
+        json lateralJson;
+        to_json(centerJson, centerBobbin);
+        to_json(lateralJson, lateralBobbin);
+        json coilJson;
+        coilJson["bobbin"] = json::array({centerJson, lateralJson});
+        coilJson["functionalDescription"] = json::array();
+        coilJson["functionalDescription"].push_back(json{{"name", "Primary"}, {"numberTurns", 20}, {"numberParallels", 1},
+                                                         {"isolationSide", "primary"}, {"wire", "Round 0.475 - Grade 1"}});
+        coilJson["functionalDescription"].push_back(json{{"name", "Secondary"}, {"numberTurns", 10}, {"numberParallels", 1},
+                                                         {"isolationSide", "secondary"}, {"wire", "Round 0.475 - Grade 1"}});
+        OpenMagnetics::Coil coil(coilJson, false);
+        coil.get_mutable_functional_description()[1].set_winding_window(1);
+        coil.set_core_columns(columns);
+        REQUIRE(coil.wind());
+        OpenMagnetics::Magnetic magnetic;
+        magnetic.set_core(core);
+        magnetic.set_coil(coil);
+
+        Painter painter("");
+        painter.paint_bobbin(magnetic);
+        const double scale = Constants().coilPainterScale;
+        std::vector<std::vector<std::array<double, 2>>> drawn;
+        for (auto& polygon : get_polygons(painter.export_svg(), "bobbin")) {
+            std::vector<std::array<double, 2>> corners;
+            for (auto& [x, y] : polygon) corners.push_back({x / scale, -y / scale});
+            drawn.push_back(corners);
+        }
+
+        // The expected corners, from the core's columns and the two records.
+        const auto& mainColumn = columns[core.get_main_column_index()];
+        const auto& lateralColumn = columns[lateralColumnIndex];
+        const double mainAxis = mainColumn.get_coordinates()[0];
+        const double lateralAxis = lateralColumn.get_coordinates()[0];
+        REQUIRE(lateralAxis < mainAxis);
+        const double lateralInnerFace = lateralAxis + lateralColumn.get_width() / 2;   // the face toward the centre leg
+        const double midline = (mainAxis - mainColumn.get_width() / 2 + lateralInnerFace) / 2;
+        // A half former: its tube from `bore` to `outerFace`, and a flange `flange` thick at each end of the window
+        // [bottomY, topY], reaching `reach`.
+        auto formerHalf = [](double bore, double outerFace, double reach, double bottomY, double topY, double flange) {
+            return std::vector<std::array<double, 2>>{{bore, topY + flange},   {reach, topY + flange},   {reach, topY},
+                                                      {outerFace, topY},       {outerFace, bottomY},     {reach, bottomY},
+                                                      {reach, bottomY - flange}, {bore, bottomY - flange}};
+        };
+        auto reflected = [](std::vector<std::array<double, 2>> corners, double axisX) {
+            for (auto& corner : corners) corner[0] = 2 * axisX - corner[0];
+            return corners;
+        };
+        std::vector<std::vector<std::array<double, 2>>> expected;
+        {
+            // The centre former, as the main polygon draws it: its tube from the record's column width less the tube
+            // to that width, its flanges reaching the window's width past the tube, cut at the midline.
+            const auto record = centerBobbin.get_processed_description().value();
+            const auto& window = record.get_winding_windows()[0];
+            const double outerFace = mainAxis + record.get_column_width().value();
+            const double reach = std::min(outerFace + window.get_width().value(), 2 * mainAxis - midline);
+            const double centreY = window.get_coordinates().value()[1];
+            auto right = formerHalf(outerFace - record.get_column_thickness(), outerFace, reach, centreY - window.get_height().value() / 2,
+                                    centreY + window.get_height().value() / 2, record.get_wall_thickness());
+            expected.push_back(right);
+            expected.push_back(reflected(right, mainAxis));
+        }
+        {
+            // The lateral former: the record's window does not start at its column width from the lateral axis, so
+            // the tube sits on the leg, its bore on the leg's inner face and its outer face one tube thickness into
+            // the window. Its flanges stop at the midline; the outside half is its mirror across the leg's axis.
+            const auto record = lateralBobbin.get_processed_description().value();
+            const auto& window = record.get_winding_windows()[0];
+            REQUIRE(std::abs(std::abs(window.get_coordinates().value()[0] - lateralAxis) - window.get_width().value() / 2 -
+                             record.get_column_width().value()) > 1e-6);
+            const double centreY = window.get_coordinates().value()[1];
+            auto inner = formerHalf(lateralInnerFace, lateralInnerFace + record.get_column_thickness(), midline,
+                                    centreY - window.get_height().value() / 2, centreY + window.get_height().value() / 2,
+                                    record.get_wall_thickness());
+            expected.push_back(inner);
+            expected.push_back(reflected(inner, lateralAxis));
+        }
+
+        const double tolerance = 5e-6;   // m: the SVG keeps one decimal of its 30000 units per metre
+        auto leftEdge = [](const std::vector<std::array<double, 2>>& corners) {
+            double x = std::numeric_limits<double>::max();
+            for (const auto& corner : corners) x = std::min(x, corner[0]);
+            return x;
+        };
+        auto byLeftEdge = [&](const auto& a, const auto& b) { return leftEdge(a) < leftEdge(b); };
+        REQUIRE(drawn.size() == expected.size());
+        std::sort(drawn.begin(), drawn.end(), byLeftEdge);
+        std::sort(expected.begin(), expected.end(), byLeftEdge);
+        for (size_t k = 0; k < drawn.size(); ++k) {
+            CAPTURE(k);
+            auto drawnCorners = drawn[k];
+            auto expectedCorners = expected[k];
+            std::sort(drawnCorners.begin(), drawnCorners.end());
+            std::sort(expectedCorners.begin(), expectedCorners.end());
+            REQUIRE(drawnCorners.size() == expectedCorners.size());
+            for (size_t c = 0; c < drawnCorners.size(); ++c) {
+                CAPTURE(c, expectedCorners[c][0], expectedCorners[c][1]);
+                CHECK_THAT(drawnCorners[c][0], Catch::Matchers::WithinAbs(expectedCorners[c][0], tolerance));
+                CHECK_THAT(drawnCorners[c][1], Catch::Matchers::WithinAbs(expectedCorners[c][1], tolerance));
+            }
+        }
         settings.reset();
     }
 

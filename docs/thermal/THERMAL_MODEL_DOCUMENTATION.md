@@ -506,13 +506,48 @@ The wall is coloured at the midpoint of the leg's temperature and the mean tempe
 The first layer is every item the network joins to the leg through the wall: the turns and tapes of that leg's
 coil that no other item of the coil hides from the leg. Tapes count. A layer drawn less than 1e-9 m thick, with
 no stated thickness, is the winder's marker between touching layers; the network makes no node of it, so it hides
-nothing. Each item belongs to the leg its section is wound on, not to the leg whose axis is nearest.
+nothing.
 
-The plot draws no wall where the network has none: on a leg whose record has a zero `columnThickness`, on a leg
-none of whose first-layer items has a temperature (after a core-only solve, for one), and on a planar winding,
-which the network solves on the concentric path. The wall's title,
-`Bobbin_Column_<k> (between leg and first layer): <T> °C`, says it is not a node. The clearance between the
-bore and the leg is left as background.
+Each turn and tape belongs to the leg its section is wound on, not to the leg whose axis is nearest. This holds
+for the walls' first layers, for the legs whose turns show their second crossings, and for the leg about whose
+axis a tape's far side is mirrored.
+
+```
+              A's axis    halfway     B's axis
+                 :           :           :
+            ┌──────────────────────────────┐
+            │             yoke             │
+            │         ┌────────────────┐   │
+  Tttttttttt│         │tttttttttT      │   │      x
+  Tttttttttt│    A    │tttttttttT      │ B │      x
+  Tttttttttt│         │tttttttttT      │   │      x
+            │         └────────────────┘   │
+            │             yoke             │
+            └──────────────────────────────┘
+
+  t  a turn of the coil wound on leg A        T  that coil's outer tape
+  x  where the nearest axis would put the tape's far side
+```
+
+Right of `halfway` the coil is nearer leg B's axis, yet its far sides stay on leg A's room side.
+
+An item that names no section belongs to the leg that the bobbin's only window names, or to the main leg if that
+window names none. Where the network cannot place an item, because it names no section and the bobbin has more
+than one window, or because it names a section the coil does not describe, the network refuses the coil. The
+plot, which can draw without the network, then takes the leg whose axis is nearest.
+
+The plot draws no wall in these cases:
+
+| Case | Network has a wall |
+|---|---|
+| The leg's record has a zero `columnThickness` | no |
+| Planar winding, which the network solves on the concentric path | no |
+| Core-only solve: the network reads no coil, so it builds no turn, tape or link to the leg | no |
+| Full solve, but the leg's own temperature is missing from the map | yes |
+| Full solve, but none of the leg's first-layer items has a temperature in the map | yes |
+
+The wall's title, `Bobbin_Column_<k> (between leg and first layer): <T> °C`, says it is not a node. The clearance
+between the bore and the leg is left as background.
 
 ### What the Model Leaves Out
 
