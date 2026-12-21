@@ -2516,9 +2516,7 @@ namespace {
         CoilAlignment turnsAlignment = CoilAlignment::CENTERED;
 
         OpenMagnetics::Wire wire;
-        wire.set_nominal_value_outer_height(0.014);
         wire.set_nominal_value_outer_width(0.0002);
-        wire.set_nominal_value_conducting_height(0.014);
         wire.set_nominal_value_conducting_width(0.0002);
         wire.set_type(WireType::FOIL);
         auto wires = std::vector<OpenMagnetics::Wire>({wire});
@@ -2559,9 +2557,7 @@ namespace {
         CoilAlignment turnsAlignment = CoilAlignment::INNER_OR_TOP;
 
         OpenMagnetics::Wire wire;
-        wire.set_nominal_value_outer_height(0.014);
         wire.set_nominal_value_outer_width(0.0002);
-        wire.set_nominal_value_conducting_height(0.014);
         wire.set_nominal_value_conducting_width(0.0002);
         wire.set_type(WireType::FOIL);
         auto wires = std::vector<OpenMagnetics::Wire>({wire});
@@ -2641,9 +2637,7 @@ namespace {
         CoilAlignment turnsAlignment = CoilAlignment::CENTERED;
 
         OpenMagnetics::Wire wire;
-        wire.set_nominal_value_outer_height(0.014);
         wire.set_nominal_value_outer_width(0.0002);
-        wire.set_nominal_value_conducting_height(0.0139);
         wire.set_nominal_value_conducting_width(0.0001);
         wire.set_type(WireType::FOIL);
         auto wires = std::vector<OpenMagnetics::Wire>({wire});

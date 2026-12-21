@@ -1440,6 +1440,11 @@ TEST_CASE("The sections of one winding take the width of their own whole layers 
     magneticJson["coil"].erase("sectionsDescription");
     REQUIRE(magneticJson["coil"]["functionalDescription"][1]["name"] == "Secondary");
     magneticJson["coil"]["functionalDescription"][1]["numberTurns"] = 37;
+    // The Primary foil's height is left unset, so MKF cuts it to its section (ABT #3604: a stated height taller than
+    // the room the section leaves is refused; Alf, 2026-12-21: unset it rather than restate it).
+    REQUIRE(magneticJson["coil"]["functionalDescription"][0]["name"] == "Primary");
+    magneticJson["coil"]["functionalDescription"][0]["wire"].erase("conductingHeight");
+    magneticJson["coil"]["functionalDescription"][0]["wire"].erase("outerHeight");
     OpenMagnetics::Magnetic magnetic;
     magnetic.set_core(OpenMagnetics::Core(magneticJson.at("core")));
     magnetic.set_coil(OpenMagnetics::Coil(magneticJson.at("coil"), false));
