@@ -523,6 +523,15 @@ class MagneticField {
         // for multi-window cores and turns with additionalCoordinates off a toroid (no window frame),
         // NEUTRAL_WINDOW_IMPEDANCE otherwise.
         static ParallelCurrentSplitModel parallel_current_split_model(const Magnetic& magnetic);
+        // ABT #3691: the split's cell operators shared across calls and threads (keyed by every input they are computed from):
+        // how many builds found theirs there, and how many built them (counts since the process started).
+        struct SplitOperatorsCacheStatistics {
+            size_t hits = 0;
+            size_t misses = 0;
+        };
+        static SplitOperatorsCacheStatistics get_split_operators_cache_statistics();
+    // Empties the shared cache of split operators (ABT #3691), so that a test starts from no design built before it.
+    static void clear_split_operators_cache();
         static TurnSumsCacheStatistics get_turn_sums_cache_statistics();
         static void clear_turn_sums_cache();
 };

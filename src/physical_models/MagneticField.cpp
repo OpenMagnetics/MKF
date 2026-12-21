@@ -38,6 +38,10 @@ namespace std {
 #include <numbers>
 #include <complex>
 #include <condition_variable>
+#include <atomic>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <streambuf>
 #include <vector>
 #include <list>
@@ -395,6 +399,20 @@ std::pair<std::complex<double>, std::complex<double>> transmit_through_strips(co
 
 } // namespace
 
+
+namespace {
+std::atomic<size_t> splitOperatorsCacheGeneration{0};  // clear_split_operators_cache() moves it on; the cache empties at its next lookup
+std::atomic<size_t> splitOperatorsCacheHits{0};
+std::atomic<size_t> splitOperatorsCacheMisses{0};
+}  // namespace
+
+void MagneticField::clear_split_operators_cache() {
+    ++splitOperatorsCacheGeneration;
+}
+
+MagneticField::SplitOperatorsCacheStatistics MagneticField::get_split_operators_cache_statistics() {
+    return {splitOperatorsCacheHits.load(), splitOperatorsCacheMisses.load()};
+}
 
 MagneticField::TurnSumsCacheStatistics MagneticField::get_turn_sums_cache_statistics() {
     auto& cache = turn_sums_cache();
@@ -1874,15 +1892,12 @@ struct RingSlotCorrection {
 }  // namespace
 
 namespace {
-// The calling thread's caches of split and field operators, emptied (each set by the function that holds the cache).
-thread_local void (*releaseSplitOperatorCache)() = nullptr;
+// The calling thread's cache of field operators, emptied (set by the function that holds the cache).
 thread_local void (*releaseFieldOperatorCache)() = nullptr;
-// A job of BandThreads ends as the new thread each job had before ended: with no split or field operators kept for a later
-// job on its thread (their caches' keys leave out inputs the operators read, ABT #2691), nor their memory held.
+// A job of BandThreads ends as the new thread each job had before ended: with no field operators kept for a later job on
+// its thread (their cache's key leaves out inputs the operators read, ABT #2691), nor their memory held. The split's cell
+// operators are not per thread: they live in one cache shared by every thread, keyed by every input they read (ABT #3691).
 void release_operator_caches() {
-    if (releaseSplitOperatorCache) {
-        releaseSplitOperatorCache();
-    }
     if (releaseFieldOperatorCache) {
         releaseFieldOperatorCache();
     }
@@ -8389,9 +8404,22 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     constexpr size_t splitBatchHarmonics = 8;
     // Turns per group of the preconditioner (at most): grouped by position, by halving the set along its longer extent.
     constexpr size_t splitPreconditionerGroupTurns = 4;
-    constexpr size_t maximumCachedOperatorValues = 8 * 1024 * 1024;  // 64 MB
-    thread_local SplitOperators operatorCache;
-    releaseSplitOperatorCache = []() { operatorCache = SplitOperators(); };
+    // One design's band (128 MB): a 38-turn rectangular toroid's 6,384 cells hold 10.9 M values, over the 64 MB this was.
+    constexpr size_t maximumCachedOperatorValues = 16 * 1024 * 1024;
+    // ABT #3691: the operators of the designs built last, shared by every thread of the process. One evaluation solves a
+    // design's bands one after the other on one thread (and in WASM every band does), and a band job ends with its thread's
+    // caches released, so a cache of one design per thread kept none of them for the next pass over the same coil (the
+    // adviser's loss-temperature solve builds every band twice). Looked up by the whole key, compared bit for bit, most
+    // recently used first, at most maximumSharedOperatorValues in all; an entry never changes once stored, and a reader holds it.
+    constexpr size_t maximumSharedOperatorValues = 32 * 1024 * 1024;  // 256 MB, every entry together
+    struct SharedSplitOperators {
+        std::mutex mutex;
+        std::list<std::shared_ptr<const SplitOperators>> entries;
+        size_t values = 0;
+        size_t generation = 0;
+    };
+    static SharedSplitOperators operatorCache;
+    std::shared_ptr<const SplitOperators> cachedOperators;
     SplitOperators freshOperators;
     const SplitOperators* operators = nullptr;
     std::vector<double> wallPotentialPerElement;
@@ -9067,10 +9095,57 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 geometryKey.insert(geometryKey.end(), cellAlongX[cell] ? 1.0 : 0.0);
             }
         }
+        // ... and what the operators read besides the sections (ABT #2691): the toroid's regions (which sources reach a point,
+        // the far lattice's gate), the round-post window (its ring kernels and wall corrections), the image flags, the cells'
+        // points, and the turns' positions with their elements and cells (the preconditioner's groups). A key without one of
+        // them could hand a design another's operators, now that the cache is shared by every design of the process.
+        {
+            geometryKey.insert(geometryKey.end(), {toroidRegions.toroid ? 1.0 : 0.0, toroidRegions.innerRadiusSquared, toroidRegions.outerRadiusSquared,
+                                                   static_cast<double>(toroidRegions.windows.size())});
+            for (const auto& window : toroidRegions.windows) {
+                geometryKey.insert(geometryKey.end(), {window.x0, window.y0, window.x1, window.y1});
+            }
+            if (elementWindow) {
+                geometryKey.insert(geometryKey.end(), {1.0, elementWindow->post_radius(), elementWindow->outer_radius(), elementWindow->bottom(), elementWindow->top()});
+            }
+            else {
+                geometryKey.push_back(0.0);
+            }
+            geometryKey.push_back(static_cast<double>(turns.size()));
+            for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+                geometryKey.insert(geometryKey.end(), {turns[turnIndex].get_coordinates()[0], turns[turnIndex].get_coordinates()[1],
+                                                       static_cast<double>(firstElementPerTurn[turnIndex]), static_cast<double>(cellsPerTurn[turnIndex].size()),
+                                                       static_cast<double>(imageFlagsPerTurn[turnIndex].size())});
+                for (size_t cell : cellsPerTurn[turnIndex]) {
+                    geometryKey.push_back(static_cast<double>(cell));
+                }
+                for (char flag : imageFlagsPerTurn[turnIndex]) {
+                    geometryKey.push_back(flag ? 1.0 : 0.0);
+                }
+            }
+            geometryKey.insert(geometryKey.end(), cellX.begin(), cellX.end());
+            geometryKey.insert(geometryKey.end(), cellY.begin(), cellY.end());
+        }
         // Bitwise comparison: a key that matches was built from the same bits.
-        if (operatorCache.key.size() == geometryKey.size() &&
-            std::memcmp(operatorCache.key.data(), geometryKey.data(), geometryKey.size() * sizeof(double)) == 0) {
-            operators = &operatorCache;
+        {
+            std::lock_guard<std::mutex> lock(operatorCache.mutex);
+            if (const size_t generation = splitOperatorsCacheGeneration.load(); operatorCache.generation != generation) {
+                operatorCache.entries.clear();  // a reader still holding an entry keeps it alive
+                operatorCache.values = 0;
+                operatorCache.generation = generation;
+            }
+            for (auto entry = operatorCache.entries.begin(); entry != operatorCache.entries.end(); ++entry) {
+                const auto& key = (*entry)->key;
+                if (key.size() == geometryKey.size() && std::memcmp(key.data(), geometryKey.data(), geometryKey.size() * sizeof(double)) == 0) {
+                    cachedOperators = *entry;
+                    operatorCache.entries.splice(operatorCache.entries.begin(), operatorCache.entries, entry);
+                    break;
+                }
+            }
+            ++(cachedOperators ? splitOperatorsCacheHits : splitOperatorsCacheMisses);
+        }
+        if (cachedOperators) {
+            operators = cachedOperators.get();
         }
         else {
             std::vector<std::array<double, 2>> elementPoints(numberElements);
@@ -9394,12 +9469,18 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 }
             }
             freshOperators.key = std::move(geometryKey);
-            if (freshOperators.stored_values() <= maximumCachedOperatorValues) {
-                operatorCache = std::move(freshOperators);
-                operators = &operatorCache;
+            if (const size_t values = freshOperators.stored_values(); values <= maximumCachedOperatorValues) {
+                cachedOperators = std::make_shared<const SplitOperators>(std::move(freshOperators));
+                operators = cachedOperators.get();
+                std::lock_guard<std::mutex> lock(operatorCache.mutex);
+                operatorCache.entries.push_front(cachedOperators);
+                operatorCache.values += values;
+                while (operatorCache.values > maximumSharedOperatorValues && operatorCache.entries.size() > 1) {
+                    operatorCache.values -= operatorCache.entries.back()->stored_values();
+                    operatorCache.entries.pop_back();
+                }
             }
             else {
-                operatorCache = SplitOperators();  // the cache holds no stale design
                 operators = &freshOperators;
             }
         }

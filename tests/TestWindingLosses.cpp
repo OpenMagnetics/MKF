@@ -6861,6 +6861,121 @@ TEST_CASE("Width cells: the field passes of a banded split do not depend on the 
     CHECK(severalAgain == several);
 }
 
+// ABT #3691: a coil's cell operators are built once, not on every pass over it. The adviser's loss-temperature solve passes
+// over a coil's three bands twice; the cache held one design per thread, so on one thread (WASM's only one) each band's
+// operators evicted the one before and every pass rebuilt all three, 5-11 s per rectangular-wire coil. A second evaluation of
+// the same coil on one thread now builds nothing and loses the same, bit for bit.
+TEST_CASE("Width cells: a second evaluation of the same banded coil on one thread builds no operators", "[physical-model][winding-losses][parallel][abt-3691]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    MagneticField::clear_split_operators_cache();  // no design built by an earlier test (the same coil is in several)
+    auto magnetic = abt2594_choke();
+    const double line = 60;
+    auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(line, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+    auto current = excitation.get_current().value();
+    Harmonics harmonics;
+    harmonics.set_frequencies({0.0, line, 1800.0, 18000.0});
+    harmonics.set_amplitudes({0.0, 10.0, 1.0, 1.0});
+    Waveform waveform;
+    std::vector<double> time;
+    std::vector<double> data;
+    const size_t samples = 64 * 300;
+    for (size_t sample = 0; sample <= samples; ++sample) {
+        const double t = sample / (line * samples);
+        time.push_back(t);
+        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
+    }
+    waveform.set_time(time);
+    waveform.set_data(data);
+    current.set_waveform(waveform);
+    current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+    current.set_harmonics(harmonics);
+    excitation.set_current(current);
+    operatingPoint.set_excitations_per_winding({excitation});
+    auto per_turn_proximity = [&]() {
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        std::vector<double> values;
+        const auto perTurn = losses.get_winding_losses_per_turn().value();  // a copy: never bind into a temporary
+        for (const auto& turn : perTurn) {
+            const auto proximity = turn.get_proximity_effect_losses().value();
+            for (double value : proximity.get_losses_per_harmonic()) {
+                values.push_back(value);
+            }
+        }
+        return values;
+    };
+    // The premise: three bands, so three sets of operators.
+    const auto split = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, 25, std::nullopt, std::vector<bool>{true});
+    REQUIRE(split);
+    REQUIRE(split->flatTurnsPerGeometry.size() == 3);
+    settings.set_maximum_threads(1);
+    const auto first = per_turn_proximity();
+    const auto afterFirst = MagneticField::get_split_operators_cache_statistics();
+    const auto second = per_turn_proximity();
+    const auto afterSecond = MagneticField::get_split_operators_cache_statistics();
+    settings.reset();
+    REQUIRE(!first.empty());
+    CHECK(afterSecond.misses == afterFirst.misses);
+    CHECK(afterSecond.hits >= afterFirst.hits + 3);
+    CHECK(second == first);
+}
+
+// ABT #2691 (key audited by Quicksilver): the split's cell operators depend on the coil's geometry and the core's, not on
+// its material, so a later evaluation of the same coil in another material reads them from the shared cache: same losses,
+// bit for bit, as built anew. The key holds every input the operators are computed from: a core whose outer diameter alone
+// differs (same turns, so the same sections) builds its own.
+TEST_CASE("Width cells: the split's operators are shared by the same coil in another material, never by another core", "[physical-model][winding-losses][parallel][abt-2691][abt-3691]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    MagneticField::clear_split_operators_cache();  // no design built by an earlier test (the same coil is in several)
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt2594_toroid_38_rectangular_turns.json");
+    json magneticJson;
+    {
+        std::ifstream file(path);
+        magneticJson = json::parse(file).at("magnetic");
+    }
+    auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(18000, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    auto per_turn_proximity = [&](const OpenMagnetics::Magnetic& magnetic) {
+        auto losses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25);
+        std::vector<double> values;
+        const auto perTurn = losses.get_winding_losses_per_turn().value();  // a copy: never bind into a temporary
+        for (const auto& turn : perTurn) {
+            const auto proximity = turn.get_proximity_effect_losses().value();
+            for (double value : proximity.get_losses_per_harmonic()) {
+                values.push_back(value);
+            }
+        }
+        return values;
+    };
+    json otherMaterialJson = magneticJson;
+    otherMaterialJson["core"]["functionalDescription"]["material"] = "XFlux Ultra 26";
+    json otherCoreJson = magneticJson;  // the outer diameter 0.5 mm smaller, the turns where they were
+    otherCoreJson["core"]["functionalDescription"]["shape"]["dimensions"]["A"]["nominal"] = 0.1195;
+    otherCoreJson["core"]["functionalDescription"]["shape"]["name"] = "T 119.5/70/40 (test)";
+    const OpenMagnetics::Magnetic otherCore(otherCoreJson);
+    const OpenMagnetics::Magnetic otherMaterial(otherMaterialJson);
+    const OpenMagnetics::Magnetic original(magneticJson);
+
+    const auto beforeOtherCore = MagneticField::get_split_operators_cache_statistics();
+    const auto otherCoreFresh = per_turn_proximity(otherCore);
+    const auto afterOtherCore = MagneticField::get_split_operators_cache_statistics();
+    REQUIRE(afterOtherCore.misses > beforeOtherCore.misses);  // its own operators, built here
+
+    const auto originalFresh = per_turn_proximity(original);
+    const auto afterOriginal = MagneticField::get_split_operators_cache_statistics();
+    // Another core's operators are never handed to it, though its sections are the same.
+    CHECK(afterOriginal.hits == afterOtherCore.hits);
+    CHECK(afterOriginal.misses > afterOtherCore.misses);
+
+    const auto otherMaterialCached = per_turn_proximity(otherMaterial);
+    const auto afterOtherMaterial = MagneticField::get_split_operators_cache_statistics();
+    CHECK(afterOtherMaterial.hits > afterOriginal.hits);  // the premise: the material does not enter the operators
+    CHECK(afterOtherMaterial.misses == afterOriginal.misses);
+    REQUIRE(!otherMaterialCached.empty());
+    CHECK(otherMaterialCached == originalFresh);
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,
