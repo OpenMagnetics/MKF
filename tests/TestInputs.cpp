@@ -1028,7 +1028,10 @@ TEST_CASE("Test_One_Operating_Point_One_Winding_Equidistant_Sinusoidal_Magnetizi
 
     auto excitation = inputs.get_operating_points()[0].get_excitations_per_winding()[0];
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_rms().value(), Catch::Matchers::WithinAbs(0.05627, max_error * 0.05627));
-    REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_thd().value(), Catch::Matchers::WithinAbs(0, max_error));
+    // d875cacf (ABT #3279) keeps an imported waveform's harmonics by their loss-share bound, not by amplitude; the
+    // integrated sampled sine keeps the small high harmonics that carry its 1.3 % distortion (pinned under the old
+    // amplitude threshold at 0).
+    REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_thd().value(), Catch::Matchers::WithinAbs(0.013157, max_error * 0.013157));
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_effective_frequency().value(), Catch::Matchers::WithinAbs(100000, max_error * 100000));
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_peak_to_peak().value(), Catch::Matchers::WithinAbs(0.158, max_error * 0.158));
     REQUIRE_THAT(excitation.get_magnetizing_current().value().get_processed().value().get_offset(), Catch::Matchers::WithinAbs(0, max_error));
@@ -1947,7 +1950,10 @@ TEST_CASE("Test_PFC_Json", "[processor][inputs]") {
     auto harmonics = OpenMagnetics::Inputs::get_primary_excitation(inputs.get_operating_point(0)).get_current()->get_harmonics().value();
 
     REQUIRE(29847U == voltage.get_waveform()->get_data().size());
-    REQUIRE(22U == excitation.get_current()->get_harmonics().value().get_frequencies().size());
+    // d875cacf (ABT #3279): the 50 Hz line-cycle record keeps every harmonic whose loss-share bound
+    // I_h^2 max(1, (f_h / f_r)^2) is not negligible; the switching ripple near 65 kHz is weighted (1300)^2 against the
+    // fundamental, so it stays (22 under the old amplitude threshold).
+    REQUIRE(16360U == excitation.get_current()->get_harmonics().value().get_frequencies().size());
 }
 
 TEST_CASE("Test_Simplify_PFC_Json", "[processor][inputs]") {
@@ -2035,7 +2041,8 @@ TEST_CASE("Test_Simplify_PFC_Json", "[processor][inputs]") {
         REQUIRE_THAT(processed.get_peak_to_peak().value(), Catch::Matchers::WithinAbs(reconstructedProcessed.get_peak_to_peak().value(), max_error * processed.get_peak_to_peak().value()));
         REQUIRE_THAT(processed.get_rms().value(), Catch::Matchers::WithinAbs(reconstructedProcessed.get_rms().value(), max_error * processed.get_rms().value()));
         REQUIRE(29847U == voltage.get_waveform()->get_data().size());
-        REQUIRE(22U == excitation.get_current()->get_harmonics().value().get_frequencies().size());
+        // d875cacf (ABT #3279): kept by loss-share bound, see Test_PFC_Json (22 under the old amplitude threshold).
+        REQUIRE(16360U == excitation.get_current()->get_harmonics().value().get_frequencies().size());
     }
     settings.reset();
 }

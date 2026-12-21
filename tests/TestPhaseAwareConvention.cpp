@@ -1,5 +1,6 @@
 // MAS excitation convention (2026-09-24): the direction and phase primitives behind the
 // phase-aware proximity field (see TestPhaseAwareProximity.cpp for the loss-level checks).
+#include <set>
 #include "physical_models/MagneticField.h"
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/LeakageInductance.h"
@@ -767,9 +768,15 @@ TEST_CASE("Test_Harmonic_Phase_Zero_Harmonics_Contribute_Nothing", "[physical-mo
     CHECK(mesh.currentPhasePerHarmonicPerWinding == exactZeroMesh.currentPhasePerHarmonicPerWinding);
     CHECK(mesh.gaugePhasePerHarmonic == exactZeroMesh.gaugePhasePerHarmonic);
     CHECK(mesh.currentAmplitudePerHarmonicPerWinding == exactZeroMesh.currentAmplitudePerHarmonicPerWinding);
-    // The mesher reads harmonic i of every winding, and winding 0 lists only [0, 100k, 300k]: at i = 2 winding 1's
-    // 200 kHz zero is meshed beside winding 0's 300 kHz. That position must carry winding 1's zero.
-    size_t positionsWithAZero = 0;
+    // Since d875cacf (ABT #3279) the mesher matches the windings' harmonics by frequency, not by position (it used to
+    // mesh winding 1's 200 kHz zero beside winding 0's 300 kHz). Wherever one of winding 1's zero harmonics is meshed,
+    // it carries no current for winding 1.
+    std::set<double> zeroFrequencies;
+    for (auto index : zeroIndexes) {
+        zeroFrequencies.insert(harmonics.get_frequencies()[index]);
+    }
+    REQUIRE(!meshFieldPerHarmonic.empty());
+    size_t zeroFrequenciesMeshedWithCurrent = 0;
     for (size_t position = 0; position < meshFieldPerHarmonic.size(); ++position) {
         INFO("meshed harmonic " << position << " at " << meshFieldPerHarmonic[position].get_frequency() << " Hz");
         const auto& data = meshFieldPerHarmonic[position].get_data();
@@ -782,11 +789,11 @@ TEST_CASE("Test_Harmonic_Phase_Zero_Harmonics_Contribute_Nothing", "[physical-mo
             }
         }
         CHECK(differing == 0);
-        if (mesh.currentAmplitudePerHarmonicPerWinding[position][0] > 0 && mesh.currentAmplitudePerHarmonicPerWinding[position][1] == 0) {
-            ++positionsWithAZero;
+        if (zeroFrequencies.count(meshFieldPerHarmonic[position].get_frequency()) && mesh.currentAmplitudePerHarmonicPerWinding[position][1] != 0) {
+            ++zeroFrequenciesMeshedWithCurrent;
         }
     }
-    CHECK(positionsWithAZero > 0);
+    CHECK(zeroFrequenciesMeshedWithCurrent == 0);
 
     // plot_magnetic_field as the WASM calls it, with and without the gap fringing: it draws, and draws exactly what the
     // exact-zero list draws.

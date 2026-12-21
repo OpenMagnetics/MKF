@@ -806,10 +806,11 @@ TEST_CASE("Test_Psim_Harmonics_Size_Error", "[processor][circuit-simulation-read
     // depends on downstream normalization details that drift with unrelated
     // Inputs/Utils changes (e.g. the 50th harmonic now sits right on the
     // cusp and occasionally flips across the threshold). Assert a small
-    // range instead of pinning a single number.
+    // range instead of pinning a single number. Since d875cacf (ABT #3279) the processed harmonics are kept by their
+    // loss-share bound, not by amplitude, and the index sits at 54 (49..51 before).
     REQUIRE(commonHarmonicIndexes.size() > 0);
-    REQUIRE(commonHarmonicIndexes.back() >= 49U);
-    REQUIRE(commonHarmonicIndexes.back() <= 51U);
+    REQUIRE(commonHarmonicIndexes.back() >= 53U);
+    REQUIRE(commonHarmonicIndexes.back() <= 55U);
 }
 
 TEST_CASE("Test_Simba_Column_Names", "[processor][circuit-simulation-reader][simba]") {

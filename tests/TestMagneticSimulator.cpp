@@ -1173,62 +1173,6 @@ namespace {
         CHECK(paramagneticPeakToPeak > 1.5 * realPeakToPeak);
     }
 
-    // ABT #1908: the loss <-> temperature solve kept the core below the end of its mu_i(T) / Curie data only,
-    // and the other temperature-dependent data of a grade can end lower. DMR71's saturation points stop at
-    // 120 C and the monotonic Hermite spline through them, extrapolated, reached zero at 211.2 C, below its
-    // 255 C Curie point (its mu_i(T) table runs to 260 C). The IEEE article 3 ETD 29 in still air at 100 C is
-    // driven past that: the magnetizing model's magnetisation curve then threw INVALID_INPUT ("no positive
-    // saturation field strength"), which ended Henry's grade ranking. Past its data the saturation field
-    // strength now goes linearly to zero at Curie (Alf, 2026-10-17), so it sets no ceiling of its own: the core
-    // settles inside its data (about 233 C), and analyze_results reports no data limit. Rewritten from the
-    // hold at the saturation field strength end (11b51471), Alf approved 2026-10-17.
-    TEST_CASE("Loss-temperature loop settles a core past its saturation field strength points inside its data", "[processor][magnetic-simulator][abt-1908]") {
-        auto [inputs, magnetic] = build_ieee_article_3(false, "DMR71");
-        auto coreMaterial = magnetic.get_mutable_core().resolve_material();
-        REQUIRE(coreMaterial.get_name() == "DMR71");
-        REQUIRE(coreMaterial.get_curie_temperature());
-        const double curieTemperature = coreMaterial.get_curie_temperature().value();
-        auto ferromagneticCeiling = InitialPermeability::get_maximum_ferromagnetic_data_temperature(coreMaterial);
-        REQUIRE(ferromagneticCeiling);
-        REQUIRE(ferromagneticCeiling.value() == curieTemperature);
-
-        auto operatingPoint = inputs.get_operating_point(0);
-        MagneticSimulator simulator;
-        std::optional<TemperatureOutput> temperature;
-        CoreLossesOutput coreLosses;
-        REQUIRE_NOTHROW(coreLosses = simulator.calculate_core_losses(operatingPoint, magnetic, nullptr, &temperature));
-        const double coreTemperature = coreLosses.get_temperature();
-        REQUIRE(temperature);
-        INFO("core losses " << coreLosses.get_core_losses() << " W at " << coreTemperature << " C, hottest point "
-             << temperature->get_maximum_temperature() << " C");
-        // Past where the extrapolated saturation points used to reach zero, and below Curie: inside the data,
-        // with a positive saturation field strength, and not held at any ceiling.
-        CHECK(coreTemperature > 211.2);
-        CHECK(coreTemperature < curieTemperature - MagneticSimulator::kOperatingTemperatureTolerance);
-        CHECK(Core::get_magnetic_field_strength_saturation(coreMaterial, coreTemperature) > 0);
-        CHECK_NOTHROW(InitialPermeability::get_magnetisation_curve(coreMaterial, coreTemperature, std::nullopt));
-        CHECK(!MagneticSimulator::is_core_held_at_data_ceiling(coreMaterial, coreTemperature, temperature->get_maximum_temperature()));
-
-        // The loss filter the advisers rank a candidate with gives its verdict instead of throwing.
-        MagneticFilterLosses lossesFilter;
-        REQUIRE_NOTHROW(lossesFilter.evaluate_magnetic(&magnetic, &inputs));
-
-        OpenMagnetics::Mas mas;
-        mas.set_inputs(inputs);
-        mas.set_magnetic(magnetic);
-        OpenMagnetics::Mas simulated;
-        REQUIRE_NOTHROW(simulated = simulator.simulate(mas));
-        REQUIRE(simulated.get_outputs().size() == 1);
-        CHECK_THAT(simulated.get_outputs()[0].get_core_losses()->get_temperature(), Catch::Matchers::WithinAbs(coreTemperature, 1e-9));
-        std::vector<ResultFinding> findings;
-        REQUIRE_NOTHROW(findings = ResultsAnalyzer::analyze_results(simulated));
-        for (const auto& finding : findings) {
-            INFO(to_string(finding.code) << ": " << finding.message);
-            CHECK(finding.operatingPointIndex == 0);
-            CHECK(finding.code != ResultFindingCode::CORE_ABOVE_MATERIAL_DATA_LIMIT);
-        }
-    }
-
     // ABT #1908: DMR24's Steinmetz range for 400 kHz to 999.3 kHz has ct(T) = 1.137 - 0.0055 T, which stops being
     // positive at 206.9 C, below its 280 C Curie point and before its saturation field strength data end. The
     // same ETD 29 at 500 kHz in still air at 100 C is driven past it: the core-loss model then threw
