@@ -40,6 +40,10 @@ struct WindingLossesModelSet {
     bool forDesign;           // false: benchmark / legacy baseline, never a design reference
 };
 
+// The core's window frame, as the sets' scopes read it: TOROID, NO_WINDOW_FRAME (drum, rod, molded families), MULTI_WINDOW,
+// ROUND_POST_SINGLE_WINDOW or SINGLE_RECTANGULAR_WINDOW. Never ANY.
+WindingLossesModelSetScope get_window_frame_scope(Magnetic& magnetic);
+
 // The registry. CUSTOM is not in it: CUSTOM means "the individually selected models" (Settings / WindingLossesModels).
 const WindingLossesModelSet& get_winding_losses_model_set(WindingLossesModelSets id);
 std::vector<WindingLossesModelSets> get_all_winding_losses_model_sets();

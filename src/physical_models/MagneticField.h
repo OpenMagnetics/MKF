@@ -326,6 +326,11 @@ struct FlatTurnCells {
 struct ParallelCurrentSplit {
     // The model that produced this split (see ParallelCurrentSplitModel).
     ParallelCurrentSplitModel model = ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE;
+    // ABT #3578: EQUAL was requested together with resolved flat turns. Every parallel then carries exactly its winding's
+    // current divided by the number of parallels (as EQUAL), while the resolved turns' cells share their turn's current by the
+    // impedance of the geometry's frame (`model`, an impedance model): the leakage solve's split, which keeps the parallels
+    // equal (Alf, 2026-11-09) and still solves a foil's induced current.
+    bool equalParallels = false;
     // The flat turns resolved across their width, cut once per band of harmonics (empty when no turn is resolved): every
     // harmonic's cells are cut for its own skin depth (FlatTurnCells::harmonicBandRatio, ABT #2594), and
     // geometryPerFrequency names the cut each solved frequency was solved on. Every cut resolves the same turns in the same
@@ -507,7 +512,9 @@ class MagneticField {
         // FlatTurnCells::minimumAspectRatio thicknesses; axis-aligned in a window) are resolved across their width
         // (FlatTurnCells). Only the impedance frames can (NEUTRAL_WINDOW_IMPEDANCE, RING_IMPEDANCE); the split then exists
         // even without parallels.
-        // requestedModel: a model asked for instead of the geometry's (only EQUAL, which every geometry has).
+        // requestedModel: a model asked for instead of the geometry's (only EQUAL, which every geometry has). EQUAL with flat
+        // turns to resolve keeps every parallel at its share of the winding's current and solves the cells in the geometry's
+        // impedance frame (ParallelCurrentSplit::equalParallels); a geometry without one cannot resolve them and throws.
         static std::optional<ParallelCurrentSplit> calculate_parallel_current_split(Magnetic magnetic, OperatingPoint operatingPoint, double temperature,
                                                                                     std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt,
                                                                                     std::optional<std::vector<bool>> resolveFlatTurnsPerWinding = std::nullopt,

@@ -158,6 +158,10 @@ bool scope_covers(Scope allowed, Scope actual) {
 
 } // namespace
 
+WindingLossesModelSetScope get_window_frame_scope(Magnetic& magnetic) {
+    return scope_of(magnetic);
+}
+
 const WindingLossesModelSet& get_winding_losses_model_set(WindingLossesModelSets id) {
     if (id == WindingLossesModelSets::CUSTOM) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT,

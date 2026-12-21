@@ -7497,7 +7497,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                                                                                    std::optional<ParallelCurrentSplitModel> requestedModel) {
     const bool anyFlatTurnsRequested = resolveFlatTurnsPerWinding &&
         std::find(resolveFlatTurnsPerWinding->begin(), resolveFlatTurnsPerWinding->end(), true) != resolveFlatTurnsPerWinding->end();
-    if (!anyFlatTurnsRequested || requestedModel) {
+    if (!anyFlatTurnsRequested) {
         return calculate_parallel_current_split_in_band(magnetic, operatingPoint, temperature, customCurrentDirectionPerWinding, resolveFlatTurnsPerWinding,
                                                         requestedModel, std::nullopt);
     }
@@ -7722,9 +7722,6 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     if (requestedModel && requestedModel.value() != ParallelCurrentSplitModel::EQUAL) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: only the EQUAL model can be requested; the others follow the geometry");
     }
-    if (requestedModel && resolveFlatTurnsPerWinding) {
-        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: the EQUAL model resolves no flat turns");
-    }
     auto& coil = magnetic.get_mutable_coil();
     const size_t numberWindings = coil.get_functional_description().size();
     bool anyParallels = false;
@@ -7762,7 +7759,13 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // lattice + MMF_BOUNDARY wall sources) or a toroid's ring frame (its Kelvin images per region). Geometries without one
     // split by the explicit RESISTIVE model (see ParallelCurrentSplitModel).
     ParallelCurrentSplit split;
-    split.model = requestedModel ? requestedModel.value() : parallel_current_split_model(magnetic);
+    // ABT #3578: EQUAL with flat turns to resolve keeps the parallels equal and solves the cells in the geometry's frame.
+    split.equalParallels = requestedModel && anyFlatTurnsRequested;
+    split.model = requestedModel && !anyFlatTurnsRequested ? requestedModel.value() : parallel_current_split_model(magnetic);
+    if (split.equalParallels && split.model != ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE && split.model != ParallelCurrentSplitModel::RING_IMPEDANCE) {
+        throw InvalidInputException(ErrorCode::INVALID_INPUT, "Parallel current split: flat turns are resolved only in an impedance frame, and this geometry's split is " +
+                                    std::string(magic_enum::enum_name(split.model)));
+    }
     const bool ringModel = split.model == ParallelCurrentSplitModel::RING_IMPEDANCE;
     const bool impedanceModel = split.model == ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE || ringModel;
     const auto toroidRegions = ToroidRegions::of(core);
@@ -9635,8 +9638,31 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         const size_t offsetField = numberElements;
         const size_t offsetTurn = offsetField + numberCells;
         const size_t offsetStrand = offsetTurn + numberTurns;
+        // The strands' constraint groups: the strands of a winding share its voltage and their currents sum to its current; with
+        // equal parallels (ABT #3578) every strand is a group of its own and carries its winding's current over its parallels.
+        std::vector<size_t> groupPerStrand(numberStrands);
+        std::vector<double> groupShare;
+        std::vector<size_t> windingPerGroup;
+        for (size_t strand = 0; strand < numberStrands; ++strand) {
+            const size_t windingIndex = split.windingPerStrand[strand];
+            if (split.equalParallels) {
+                groupPerStrand[strand] = windingPerGroup.size();
+                windingPerGroup.push_back(windingIndex);
+                groupShare.push_back(1.0 / static_cast<double>(coil.get_number_parallels(windingIndex)));
+            }
+            else {
+                groupPerStrand[strand] = windingIndex;
+            }
+        }
+        if (!split.equalParallels) {
+            for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
+                windingPerGroup.push_back(windingIndex);
+                groupShare.push_back(1.0);
+            }
+        }
+        const size_t numberGroups = windingPerGroup.size();
         const size_t offsetWinding = offsetStrand + numberStrands;
-        const size_t fullSize = offsetWinding + numberWindings;
+        const size_t fullSize = offsetWinding + numberGroups;
         // One harmonic's system: its reaction per cell, its row scaling and its factored preconditioner.
         struct FlatHarmonicSystem {
             std::complex<double> jOmega;
@@ -9835,8 +9861,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 }
                 for (size_t strand = 0; strand < numberStrands; ++strand) {
                     add(offsetStrand + strand, offsetStrand + strand, Complex(strandConnectionResistance[strand]));
-                    add(offsetStrand + strand, offsetWinding + split.windingPerStrand[strand], Complex(-1.0));
-                    add(offsetWinding + split.windingPerStrand[strand], offsetStrand + strand, Complex(1.0));
+                    add(offsetStrand + strand, offsetWinding + groupPerStrand[strand], Complex(-1.0));
+                    add(offsetWinding + groupPerStrand[strand], offsetStrand + strand, Complex(1.0));
                 }
                 for (size_t row = 0; row < fullSize; ++row) {
                     if (!(rowScale[row] > 0) || !std::isfinite(rowScale[row])) {
@@ -9855,8 +9881,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 system.potentials.resize(numberElements);
                 system.fields.resize(numberCells);
                 rightHandSides[member].assign(fullSize, 0.0);
-                for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
-                    rightHandSides[member][offsetWinding + windingIndex] = harmonic.windingCurrent[windingIndex] * rowScale[offsetWinding + windingIndex];
+                for (size_t group = 0; group < numberGroups; ++group) {
+                    rightHandSides[member][offsetWinding + group] = harmonic.windingCurrent[windingPerGroup[group]] * groupShare[group] * rowScale[offsetWinding + group];
                 }
             }
             {
@@ -9998,8 +10024,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                         y[offsetStrand + strand] += turns[turnIndex].get_length() * direction * x[offsetTurn + turnIndex];
                     }
                     for (size_t strand = 0; strand < numberStrands; ++strand) {
-                        y[offsetStrand + strand] += strandConnectionResistance[strand] * x[offsetStrand + strand] - x[offsetWinding + split.windingPerStrand[strand]];
-                        y[offsetWinding + split.windingPerStrand[strand]] += x[offsetStrand + strand];
+                        y[offsetStrand + strand] += strandConnectionResistance[strand] * x[offsetStrand + strand] - x[offsetWinding + groupPerStrand[strand]];
+                        y[offsetWinding + groupPerStrand[strand]] += x[offsetStrand + strand];
                     }
                     for (size_t row = 0; row < fullSize; ++row) {
                         y[row] *= system.rowScale[row];

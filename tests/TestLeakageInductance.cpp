@@ -1569,6 +1569,62 @@ TEST_CASE("Test_Leakage_With_An_Open_Foil_Does_Not_Depend_On_The_Frequency", "[p
     INFO("1 Hz " << atOneHertz << " H, 100 kHz " << atHundredKilohertz << " H");
     CHECK_THAT(atOneHertz, WithinRel(101.46e-6, 0.03));
     CHECK_THAT(atHundredKilohertz, WithinRel(101.46e-6, 0.03));
-    CHECK_THAT(atHundredKilohertz, WithinRel(atOneHertz, 1e-9));
+    // ABT #3578 (Alf, 2026-12-21): the foil is solved in width cells, so its induced current is the field's own; lying
+    // along the leakage flux it moves the leakage by 0.008 % (100.390 uH at 1 Hz, 100.382 uH at 100 kHz), not to 1e-9.
+    CHECK_THAT(atHundredKilohertz, WithinRel(atOneHertz, 1e-3));
+    settings.reset();
+}
+
+namespace {
+// PQ 40/40 in 3C97 with a 20 um ground gap, Round 0.5 and foil wound by create_quick_coil in the given orientation: the
+// designs ABT #3578 was measured on against OMFEM.
+OpenMagnetics::Magnetic pq40_with_a_foil(std::vector<std::string> wireNames, std::vector<int64_t> numberTurns, WindingOrientation orientation) {
+    std::vector<OpenMagnetics::Wire> wires;
+    for (const auto& wireName : wireNames) {
+        wires.push_back(find_wire_by_name(wireName));
+    }
+    std::vector<int64_t> numberParallels(numberTurns.size(), 1);
+    auto coil = OpenMagnetics::Coil::create_quick_coil("PQ 40/40", numberTurns, numberParallels, wires, orientation, WindingOrientation::OVERLAPPING,
+                                                       CoilAlignment::CENTERED, CoilAlignment::SPREAD);
+    auto core = OpenMagnetics::Core::create_quick_core("PQ 40/40", "3C97", OpenMagnetics::Core::create_ground_gapping(2e-5, 3));
+    OpenMagnetics::Magnetic magnetic;
+    magnetic.set_core(core);
+    magnetic.set_coil(coil);
+    REQUIRE(magnetic.get_coil().get_turns_description());
+    return magnetic;
+}
+}  // namespace
+
+// ABT #3578: a foil winding's leakage falls with frequency as the current crowds in its turns, which the foil's width cells
+// now solve. PQ 40/40, 36 turns of Round 0.5 over 6 turns of Foil 0.1. OMFEM axisymmetric harmonic solve of MKF's own
+// window and turns: 33.114 uH at 1 Hz, 32.602 uH at 100 kHz, 32.079 uH at 500 kHz. MKF before: 33.115 uH at all three.
+TEST_CASE("Test_Leakage_Of_A_Foil_Winding_Follows_OMFEM_Over_Frequency", "[physical-model][leakage-inductance][foil]") {
+    settings.reset();
+    auto magnetic = pq40_with_a_foil({"Round 0.5 - Grade 1", "Foil 0.1"}, {36, 6}, WindingOrientation::OVERLAPPING);
+    double atOneHertz = leakage_of(magnetic, 1, 0, 1);
+    double atHundredKilohertz = leakage_of(magnetic, 100000, 0, 1);
+    double atFiveHundredKilohertz = leakage_of(magnetic, 500000, 0, 1);
+    INFO("1 Hz " << atOneHertz << " H, 100 kHz " << atHundredKilohertz << " H, 500 kHz " << atFiveHundredKilohertz << " H");
+    CHECK_THAT(atOneHertz, WithinRel(33.114e-6, 0.015));
+    CHECK_THAT(atHundredKilohertz, WithinRel(32.602e-6, 0.015));
+    CHECK_THAT(atFiveHundredKilohertz, WithinRel(32.079e-6, 0.015));
+    CHECK(atHundredKilohertz < atOneHertz);
+    CHECK(atFiveHundredKilohertz < atHundredKilohertz);
+    settings.reset();
+}
+
+// ABT #3578: an OPEN foil between windings wound side by side is crossed by the leakage flux on its wide face, and the
+// current induced in it lowers the leakage at frequency. PQ 40/40, 40 turns of Round 0.5 : one turn of Foil 0.05 : 40 turns.
+// OMFEM 2D harmonic solve of MKF's window and turns, the foil a solid conductor of zero net current: 345.55 uH at 1 Hz and
+// 280.06 uH at 100 kHz, a ratio of 0.811 (the axisymmetric solve of this case does not run, ABT #1464). The planar
+// reference's absolute value is not the round-post frame's (5 % apart on the same windings without the foil), so its ratio
+// is what is checked. MKF before: 340 uH at both.
+TEST_CASE("Test_Leakage_With_An_Open_Foil_Crossed_By_The_Flux_Falls_At_Frequency", "[physical-model][leakage-inductance][foil]") {
+    settings.reset();
+    auto magnetic = pq40_with_a_foil({"Round 0.5 - Grade 1", "Foil 0.05", "Round 0.5 - Grade 1"}, {40, 1, 40}, WindingOrientation::CONTIGUOUS);
+    double atOneHertz = leakage_of(magnetic, 1, 0, 2);
+    double atHundredKilohertz = leakage_of(magnetic, 100000, 0, 2);
+    INFO("1 Hz " << atOneHertz << " H, 100 kHz " << atHundredKilohertz << " H");
+    CHECK_THAT(atHundredKilohertz / atOneHertz, WithinRel(0.811, 0.02));
     settings.reset();
 }

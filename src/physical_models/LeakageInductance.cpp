@@ -1,6 +1,7 @@
 #include "support/CoilMesher.h"
 #include "physical_models/MagneticField.h"
 #include "physical_models/LeakageInductance.h"
+#include "physical_models/WindingLossesModelSets.h"
 #include "physical_models/ReluctanceNetwork.h"
 #include "physical_models/Reluctance.h"
 #include "MAS.hpp"
@@ -216,21 +217,27 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
         throw CalculationException(ErrorCode::CALCULATION_ERROR, "Mesh generation failed: induced field data is empty");
     }
 
-    // Use dedicated leakage inductance H-field model (default: BINNS_LAWRENSON, which works best for air-only calculations)
-    // ABT #1759: leakage is the conductors' field with gap fringing switched OFF (every caller, and the guard below), so no
-    // gap-fringing model is ever evaluated here. The pair handed to MagneticField must still be one that accepts fringing
-    // off: the configured global fringing model is the winding-loss choice and may be a window-boundary model
-    // (MMF_BOUNDARY), which IS the gapped core's field and refuses fringing off. Leakage therefore names its own
-    // gap-fringing model, ROSHEN, explicitly and independently of that setting; with fringing off its value cannot enter
-    // the result (Test_Leakage_Inductance_Ignores_The_Global_Fringing_Model).
-    SettingsGuard<bool> leakageFringingOffGuard(settings, &Settings::get_magnetic_field_include_fringing, &Settings::set_magnetic_field_include_fringing, false);
-    MagneticField magneticField(settings.get_leakage_inductance_magnetic_field_strength_model(), MagneticFieldStrengthFringingEffectModels::ROSHEN);
+    // Use dedicated leakage inductance H-field model (default: BINNS_LAWRENSON, which works best for air-only calculations).
+    // ABT #3578 (Alf, 2026-12-20): a core with a window frame is solved in the neutral window frame (MMF_BOUNDARY, gap
+    // fringing on), whatever the global fringing model. Leakage is driven by opposed ampere-turns, so the window's net MMF,
+    // which is all that frame's wall sources carry, is zero: on rectangular legs the field is the image lattice's to six
+    // digits (U 93/76/30, 240 : 240, 88.4347 against 88.4346 uH). On a round centre post the frame also lays the conductors
+    // in the round-post (axisymmetric) window, which against OMFEM axisymmetric reads PQ 40/40 with its windings side by
+    // side 258.22 uH (OMFEM 258.08; the plain lattice 267.30) and ETD 34 124.23 (124.07; 128.82); overlapping, 40.47 (41.05;
+    // 40.78) and 15.04 (15.25; 15.12). It is also the frame the foils' width cells are solved in (below). A toroid has no
+    // window frame: its ring frame is solved with gap fringing off (ABT #1759), and the pair handed to MagneticField names
+    // ROSHEN, which accepts fringing off and with it cannot enter the result
+    // (Test_Leakage_Inductance_Ignores_The_Global_Fringing_Model). Nor have the drum, rod and molded families: no ferrite
+    // frame closes their window (NO_WINDOW_FRAME, the winding-loss sets' own reading), so they keep that same field.
+    const auto windowFrameScope = get_window_frame_scope(magnetic);
+    const bool windowFrame = windowFrameScope != WindingLossesModelSetScope::TOROID && windowFrameScope != WindingLossesModelSetScope::NO_WINDOW_FRAME;
+    SettingsGuard<bool> leakageFringingGuard(settings, &Settings::get_magnetic_field_include_fringing, &Settings::set_magnetic_field_include_fringing, windowFrame);
+    MagneticField magneticField(settings.get_leakage_inductance_magnetic_field_strength_model(),
+                                windowFrame ? MagneticFieldStrengthFringingEffectModels::MMF_BOUNDARY : MagneticFieldStrengthFringingEffectModels::ROSHEN);
     // Leakage is the magnetostatic field of the turns' nominal currents (as OMFEM's leakage solve): no eddy reaction.
     magneticField.set_include_round_turn_eddy_reaction(false);
-    // ABT #3563: nor the foils'. A foil here is open: it carries no net current. Lying along the leakage flux it then
-    // changes nothing (U 93/76/30, 240 : foil : 240, OMFEM 101.46 uH at 1 Hz and at 100 kHz). Where the flux crosses its
-    // wide face (sections side by side) its eddy currents do lower the leakage, and this does not see it: PQ 40/40,
-    // 40 : foil : 40, OMFEM 346 uH at 1 Hz and 280 uH at 100 kHz, here 340 uH at both.
+    // ABT #3563 / #3578: a foil's induced current is not the screening model's (that one is for losses); the foils are
+    // resolved into width cells by the split below instead, so their induced current is solved with the field.
     magneticField.set_include_foil_eddy_reaction(false);
     magneticField.set_return_net_mmf_on_window_walls(returnNetMmfOnWindowWalls);
     if (returnNetMmfOnWindowWalls) {
@@ -254,8 +261,27 @@ LeakageInductance::PhasorField LeakageInductance::calculate_magnetic_field_phaso
     // leakage solve drives them (Alf, 2026-11-09): leakage is the field of the turns' nominal currents. The split the
     // field would otherwise solve at this frequency redistributes the current between parallels by their impedance,
     // which moved the leakage of a PQ 32 with interleaved parallels by 4 % whenever that split's geometry changed.
+    // ABT #3578: the foils are resolved into width cells (FlatTurnCells), so the current induced in them is solved and the
+    // window energy follows. A foil crossed by the leakage flux (sections side by side) lowers the leakage at frequency:
+    // PQ 40/40, 40 : open foil : 40, 328.87 uH at 1 Hz and 267.19 uH at 100 kHz, a ratio of 0.8125 (OMFEM 2D 0.811); one
+    // lying along the flux changes nothing (U 93/76/30, 100.39 uH at both). A foil winding that carries current follows
+    // OMFEM axisymmetric within 1 % (PQ 40/40, 36 : 6 foil turns, 32.79 / 32.42 / 32.35 uH at 1 Hz / 100 kHz / 500 kHz,
+    // OMFEM 33.11 / 32.60 / 32.08). The parallels still share their winding's current equally (equalParallels). Only an
+    // impedance frame resolves cells (ParallelCurrentSplitModel); a geometry split RESISTIVELY keeps its foils whole.
+    std::vector<bool> resolveFoilPerWinding;
+    for (const auto& wire : magnetic.get_wires()) {
+        resolveFoilPerWinding.push_back(wire.get_type() == WireType::FOIL);
+    }
+    const auto splitModel = MagneticField::parallel_current_split_model(magnetic);
+    // The cells stand on the frame the field is solved in: the neutral window's (windowFrame) or the toroid's ring. A drum,
+    // rod or molded core has neither, and keeps its foils whole.
+    const bool resolveFoils = std::find(resolveFoilPerWinding.begin(), resolveFoilPerWinding.end(), true) != resolveFoilPerWinding.end() &&
+                              ((windowFrame && splitModel == ParallelCurrentSplitModel::NEUTRAL_WINDOW_IMPEDANCE) ||
+                               (windowFrameScope == WindingLossesModelSetScope::TOROID && splitModel == ParallelCurrentSplitModel::RING_IMPEDANCE));
     const auto equalSplit = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, operatingPoint.get_conditions().get_ambient_temperature(),
-                                                                            customCurrentDirectionPerWinding, std::nullopt, ParallelCurrentSplitModel::EQUAL);
+                                                                            customCurrentDirectionPerWinding,
+                                                                            resolveFoils ? std::optional<std::vector<bool>>(resolveFoilPerWinding) : std::nullopt,
+                                                                            ParallelCurrentSplitModel::EQUAL);
     ComplexField field;
     ComplexField quadratureField;
     {

@@ -495,5 +495,7 @@ TEST_CASE("Magnetic shunt literature: rewriting a planar stack to the coordinate
     std::printf("[shunt-literature] fixture guard, Li 2018 stack without the sheet: wound %.4g uH, rebuilt %.4g uH\n", woundLeakage * 1e6, rebuiltLeakage * 1e6);
     // 1e-4, not 1e-6: the rebuild leaves the insulation layers where its own winding put them, and the leakage grid follows
     // the layer faces (ABT #3517), so the same turns are integrated on slightly different cells (3.4e-5 apart).
-    CHECK_THAT(rebuiltLeakage, Catch::Matchers::WithinRel(woundLeakage, 1e-4));
+    // 5e-4 since ABT #3578 (Alf, 2026-12-21): in the neutral window frame the two read 4.0e-4 apart on the default grid,
+    // and the gap is the grid's: 1.5e-4 on a grid refined 2x, 4e-5 on 4x, both converging on 3.2753 uH.
+    CHECK_THAT(rebuiltLeakage, Catch::Matchers::WithinRel(woundLeakage, 5e-4));
 }
