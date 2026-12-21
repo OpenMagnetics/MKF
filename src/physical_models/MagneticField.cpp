@@ -6326,6 +6326,81 @@ std::optional<double> split_log_excess_far(const SplitSection& target, const Spl
     return std::nullopt;
 }
 
+// The split's conductor mean-log memo (ABT #2528): the first value kept for a relative geometry, by its key rounded to a
+// picometre (see conductor_mean_log). Open addressing with the keys inline: a lookup reads one array, where a node map
+// read a bucket and then a node (ABT #3691: the node map was a fifth of a flat-turn split's operator build). A key gives
+// what the map gave: the first value stored for it, never replaced.
+class ConductorMeanLogMemo {
+  public:
+    static constexpr size_t keyLength = 6;
+    ConductorMeanLogMemo() : _slots(initialSlots) {}
+    // The value stored for `key`, or none.
+    const double* find(const int64_t* key) const {
+        for (size_t slot = first_slot(key);; slot = (slot + 1) & (_slots.size() - 1)) {
+            const Slot& candidate = _slots[slot];
+            if (!candidate.used) {
+                return nullptr;
+            }
+            if (std::equal(key, key + keyLength, candidate.key)) {
+                return &candidate.value;
+            }
+        }
+    }
+    // Stores `value` for `key` unless it holds one already.
+    void emplace(const int64_t* key, double value) {
+        if (2 * (_count + 1) > _slots.size()) {
+            grow();
+        }
+        insert(key, value);
+    }
+
+  private:
+    struct Slot {
+        int64_t key[keyLength];
+        double value = 0;
+        bool used = false;
+    };
+    static constexpr size_t initialSlots = size_t(1) << 12;
+    size_t first_slot(const int64_t* key) const {
+        uint64_t hash = 1469598103934665603ULL;
+        for (size_t index = 0; index < keyLength; ++index) {
+            hash ^= static_cast<uint64_t>(key[index]);
+            hash *= 1099511628211ULL;
+        }
+        hash ^= hash >> 32;
+        hash *= 0xbf58476d1ce4e5b9ULL;
+        hash ^= hash >> 29;
+        return static_cast<size_t>(hash) & (_slots.size() - 1);
+    }
+    void insert(const int64_t* key, double value) {
+        for (size_t slot = first_slot(key);; slot = (slot + 1) & (_slots.size() - 1)) {
+            Slot& candidate = _slots[slot];
+            if (!candidate.used) {
+                std::copy(key, key + keyLength, candidate.key);
+                candidate.value = value;
+                candidate.used = true;
+                ++_count;
+                return;
+            }
+            if (std::equal(key, key + keyLength, candidate.key)) {
+                return;
+            }
+        }
+    }
+    void grow() {
+        std::vector<Slot> previous(2 * _slots.size());
+        previous.swap(_slots);
+        _count = 0;
+        for (const Slot& slot : previous) {
+            if (slot.used) {
+                insert(slot.key, slot.value);
+            }
+        }
+    }
+    std::vector<Slot> _slots;
+    size_t _count = 0;
+};
+
 // cos and sin of an angle, as std::cos and std::sin give them: the sections of a split repeat a few angles (a toroid's
 // turns), so the last ones are kept per thread, keyed by the angle's bits.
 std::pair<double, double> split_cosine_sine(double angle) {
@@ -8880,27 +8955,16 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         // The conductor's own term between two axis-aligned rectangles depends only on their sizes and relative position:
         // a winding's flat turns repeat it from turn to turn (every end piece of every bar), so it is kept per relative
         // geometry, rounded to a picometre (ABT #2528).
-        struct MeanLogKey {
-            int64_t v[6];
-            bool operator==(const MeanLogKey& o) const { return std::equal(std::begin(v), std::end(v), std::begin(o.v)); }
-        };
-        struct MeanLogKeyHash {
-            size_t operator()(const MeanLogKey& k) const {
-                size_t h = 1469598103934665603ULL;
-                for (auto x : k.v) { h ^= static_cast<size_t>(x); h *= 1099511628211ULL; }
-                return h;
-            }
-        };
-        std::unordered_map<MeanLogKey, double, MeanLogKeyHash> conductorMeanLog;
+        ConductorMeanLogMemo conductorMeanLog;
         auto conductor_mean_log = [&](const SplitSection& target, const SplitSection& image) {
             if (target.angle != 0 || image.angle != 0 || target.round || image.round) {
                 return split_mean_log(target, image);
             }
             auto q = [](double x) { return static_cast<int64_t>(std::llround(x * 1e12)); };
-            const MeanLogKey key{{q(image.x - target.x), q(image.y - target.y), q(target.halfWidth), q(target.halfHeight), q(image.halfWidth), q(image.halfHeight)}};
-            auto found = conductorMeanLog.find(key);
-            if (found != conductorMeanLog.end()) {
-                return found->second;
+            const int64_t key[ConductorMeanLogMemo::keyLength]{q(image.x - target.x), q(image.y - target.y), q(target.halfWidth), q(target.halfHeight),
+                                                               q(image.halfWidth), q(image.halfHeight)};
+            if (const double* found = conductorMeanLog.find(key)) {
+                return *found;
             }
             const double value = split_mean_log(target, image);
             conductorMeanLog.emplace(key, value);
