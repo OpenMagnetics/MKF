@@ -1184,8 +1184,15 @@ std::string Coil::describe_wind_request(const std::vector<double>& proportionPer
     writer.write(Settings::GetInstance().fingerprint());
     writer.write(proportionPerWinding);
     writer.write(repetitions);
-    Coil virtualized = *this;
-    if (virtualized.needs_virtualization()) {
+    // needs_virtualization(), read in place: a winding wound with another.
+    bool woundTogether = false;
+    for (const auto& winding : get_functional_description()) {
+        if (winding.get_wound_with() && winding.get_wound_with()->size() > 0) {
+            woundTogether = true;
+        }
+    }
+    if (woundTogether) {
+        Coil virtualized = *this;
         virtualized.create_virtualization_map();
         writer.write(virtualized.virtualize_pattern(pattern));
     }
@@ -2669,7 +2676,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         }
     };
     auto wires = get_wires();
-    auto allLayersDescription = get_layers_description().value();
+    const auto& allLayersDescription = mas_access::layers_description_ref(*this).value();
     auto turns = get_turns_description().value();
 
     // Rectangular winding window. OVERLAPPING layers stack radially (along x, the "layer axis") with
@@ -5437,11 +5444,11 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     //   * no entrance lead crosses the new layer there. An exit lead leaves on the other half of the face from the one the
     //     wrap starts towards, and its lane is planned clear of the link itself, from this route.
     // Any other link climbs to its turn's station and lays a lane there, as before.
-    if (is_real_winding_blocking_applied() && !layersAreContiguous && get_turns_description() && get_layers_description() &&
+    if (is_real_winding_blocking_applied() && !layersAreContiguous && mas_access::turns_description_ref(*this) && mas_access::layers_description_ref(*this) &&
         resolve_bobbin().get_processed_description() &&
         resolve_bobbin().get_processed_description()->get_column_shape() == ColumnShape::ROUND) {
-        const auto allTurns = get_turns_description().value();
-        const auto allLayers = get_layers_description().value();
+        const auto& allTurns = mas_access::turns_description_ref(*this).value();
+        const auto& allLayers = mas_access::layers_description_ref(*this).value();
         const auto wireOf = [&](const std::string& windingName) { return wires[get_winding_index_by_name(windingName)]; };
         const auto isOverlappingConduction = [&](const Turn& turn) {
             return turn.get_layer() && std::any_of(allLayers.begin(), allLayers.end(), [&](const Layer& layer) {
@@ -5600,7 +5607,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         std::vector<double> attachAdvance(routes.size(), std::numeric_limits<double>::quiet_NaN());
         // ABT #1336: the path of each terminal route's attach turn along its connection face (real winding).
         std::vector<std::optional<TerminalTurnPath>> turnPaths(routes.size());
-        const auto turnsForSlots = get_turns_description().value();
+        const auto& turnsForSlots = mas_access::turns_description_ref(*this).value();
         std::optional<std::vector<ConnectionRideLevel>> rideLevelsOfRoutes;   // the routes do not change in this loop
         for (size_t index = 0; index < routes.size(); ++index) {
             const auto& route = routes[index];
@@ -9130,7 +9137,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         // leaves tangentially off the lateral face instead (TangentDeparture). It then has no slot on
         // the connection plane, no in-window run, and charges the straight lead.
         if (!layersAreContiguous) {
-            const auto turnsForDeparture = get_turns_description().value();
+            const auto& turnsForDeparture = mas_access::turns_description_ref(*this).value();
             for (size_t index = 0; index < routes.size(); ++index) {
                 auto departure = plan_tangent_departure(routes[index], routes, turnsForDeparture);
                 if (!departure) {
@@ -9354,7 +9361,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             return std::nullopt;
         };
         if (riserColumnRound && !layersAreContiguous) {
-            const auto turnsAll = get_turns_description().value();
+            const auto& turnsAll = mas_access::turns_description_ref(*this).value();
             for (size_t t = 0; t < turnsAll.size(); ++t) {
                 const auto& from = turnsAll[t];
                 if (from.get_cross_sectional_shape() && from.get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
@@ -15043,7 +15050,7 @@ void Coil::align_blocked_layer_turns() {
     recharge_turns_moved_since(turns, turnsAsCharged);
     list_turns_as_laid(turns, turnsAsCharged, layersInOppositeOrder, layers);
     set_layers_description(layers);
-    set_turns_description(turns);
+    set_turns_description(std::move(turns));
 
     // A section must contain its layers (ABT #616/#624). Packing a layer against its
     // unblocked edge moves copper past the rect the partition gave the section, and
@@ -17524,8 +17531,8 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
             for (const auto& winding : coil.get_functional_description()) {
                 observed.emplace_back(size_t(winding.get_number_parallels()), 1);
             }
-            if (!coil.get_turns_description()) return observed;
-            const auto wound = coil.get_turns_description().value();
+            if (!mas_access::turns_description_ref(coil)) return observed;
+            const auto& wound = mas_access::turns_description_ref(coil).value();
             std::map<std::pair<std::string, int64_t>, std::set<std::string>> layersOf;
             for (const auto& turn : wound) {
                 if (mas_access::layer_ref(turn)) {
@@ -17778,7 +17785,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // The wind success is decided on the ideal geometry. When real winding geometry is enabled, the
     // space reserved by connection leads is layered on afterwards (filling factors, Painter, losses)
     // so it never changes whether the ideal winding fit.
-    bool result = are_sections_and_layers_fitting() && bool(get_turns_description());
+    bool result = are_sections_and_layers_fitting() && bool(mas_access::turns_description_ref(*this));
     // ABT #1487 (owner decision, Alf 2026-09-29): a stored stack of axially stacked sections that
     // keep_stored_section_heights grew past the window -- its crossings need more height than its
     // neighbours could give -- is laid out for real all the same, so the customer sees the real
@@ -17802,7 +17809,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // of bisecting.
     if (settings.get_coil_use_real_winding_geometry() && !result && std::getenv("MKF_BLOCKING_DIAG")) {
         std::cerr << "[fit] FAILED: " << (_lastFitFailure.empty() ? "(unnamed)" : _lastFitFailure)
-                  << " turns=" << bool(get_turns_description()) << "\n";
+                  << " turns=" << bool(mas_access::turns_description_ref(*this)) << "\n";
     }
     // ABT #2071 (Alf, 2026-10-25): connection blocking is applied whenever real winding is asked
     // for and the wind produced turns -- also when the ideal wind does not fit. The real winding is
@@ -17815,8 +17822,8 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
     // by the coil adviser while it ranks) keeps the real geometry's crossing stations below and
     // takes no lead blocking.
     _realWindingBlockingApplied = settings.get_coil_use_real_winding_geometry() && _connectionLeadPlanning &&
-                                  (result || bool(get_turns_description()));
-    _laidInRealGeometry = settings.get_coil_use_real_winding_geometry() && bool(get_turns_description());
+                                  (result || bool(mas_access::turns_description_ref(*this)));
+    _laidInRealGeometry = settings.get_coil_use_real_winding_geometry() && bool(mas_access::turns_description_ref(*this));
     _blockingAnUnfitWind = _realWindingBlockingApplied && !idealWindFits;
     if (settings.get_coil_use_real_winding_geometry() && _connectionLeadPlanning && !result) {
         logEntry(std::string(_realWindingBlockingApplied
@@ -18586,7 +18593,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                 }
             }
         }
-        result = are_sections_and_layers_fitting() && bool(get_turns_description());
+        result = are_sections_and_layers_fitting() && bool(mas_access::turns_description_ref(*this));
         // ABT #187: toroidal coils block ANGULAR corridors (radial leads crossing outer rings)
         // instead of top/bottom slots. align_blocked_ring_turns displaces each crossed ring's turns
         // clear of the corridors and reports the rings too full to clear; those get turn slots
@@ -18708,7 +18715,7 @@ bool Coil::wind_inner(std::vector<double> proportionPerWinding, std::vector<size
                 }
                 _applyConnectionBlocking = applyConnectionBlockingBackup;
             }
-            result = are_sections_and_layers_fitting() && bool(get_turns_description());
+            result = are_sections_and_layers_fitting() && bool(mas_access::turns_description_ref(*this));
         }
         logEntry("Applying real winding geometry (connection reserved space)", "Coil", 2);
         apply_connection_reserved_space();
@@ -18883,7 +18890,7 @@ void Coil::name_turns_by_beginning() {
         }
     }
     _turnBendRadiusByTurnName = rekeyed;
-    set_turns_description(turns);
+    set_turns_description(std::move(turns));
 }
 
 // ABT #2899: how far two sections overlap, along each of their two dimensions (radial x angular in degrees for
@@ -23637,7 +23644,7 @@ std::optional<std::string> Coil::turn_outlines_unknown_reason() {
 }
 
 bool Coil::has_opening_crossings() const {
-    if (!get_turns_description()) {
+    if (!mas_access::turns_description_ref(*this)) {
         return false;
     }
     const auto turns = get_turns_description().value();
@@ -23648,7 +23655,7 @@ CoilAtAzimuth Coil::section_at_azimuth(double fraction) const {
     if (!(fraction >= 0 && fraction <= 1)) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Coil::section_at_azimuth: the fraction of the way round must be in [0, 1], got " + std::to_string(fraction));
     }
-    if (!get_turns_description()) {
+    if (!mas_access::turns_description_ref(*this)) {
         throw CoilNotProcessedException("Coil::section_at_azimuth: the coil has no turns description");
     }
     const auto crossings = get_turns_description().value();
@@ -23748,7 +23755,7 @@ CoilAtAzimuth Coil::section_at_azimuth(double fraction) const {
 }
 
 void Coil::check_no_coincident_turns() const {
-    if (!get_turns_description()) {
+    if (!mas_access::turns_description_ref(*this)) {
         throw CoilNotProcessedException("checking for turns at the same position: the coil has no turns description");
     }
     const auto turns = get_turns_description().value();
@@ -25462,9 +25469,9 @@ void Coil::devirtualize_turns_description() {
     // virtual parallel q becomes the next turn of that real conductor, in wind order (the vector order the winders
     // append in). Each conductor keeps its identity and its own count. The earlier code dealt the virtual turns out by
     // count, which built one real conductor out of pieces of several virtual ones.
-    const auto turns = get_turns_description().value();
+    const size_t virtualTurnCount = mas_access::turns_description_ref(*this).value().size();
     std::vector<Turn> newTurnsDescription;
-    newTurnsDescription.reserve(turns.size());
+    newTurnsDescription.reserve(virtualTurnCount);
     std::map<std::string, std::string> newNameByVirtualName;
 
     for (const auto& [virtualWindingIndex, windingIndexes] : _virtualizationMap) {
@@ -25498,9 +25505,9 @@ void Coil::devirtualize_turns_description() {
         }
     }
 
-    if (newTurnsDescription.size() != turns.size()) {
+    if (newTurnsDescription.size() != virtualTurnCount) {
         throw CalculationException(ErrorCode::CALCULATION_INVALID_INPUT,
-                                   "Devirtualizing turns: " + std::to_string(turns.size()) + " virtual turns gave " +
+                                   "Devirtualizing turns: " + std::to_string(virtualTurnCount) + " virtual turns gave " +
                                        std::to_string(newTurnsDescription.size()) + " turns");
     }
     // The bend radii were recorded under the virtual turns' names: re-key them onto the names the turns now carry
@@ -25514,7 +25521,7 @@ void Coil::devirtualize_turns_description() {
     }
     _turnBendRadiusByTurnName = rekeyed;
 
-    set_turns_description(newTurnsDescription);
+    set_turns_description(std::move(newTurnsDescription));
 }
 
 std::vector<Section> Coil::virtualize_sections_description() {
@@ -33063,14 +33070,16 @@ bool Coil::delimit_and_compact() {
     bool chargeTangentDepartures = false;
     auto bobbinWindingWindowShape = bobbin.get_winding_window_shape();
     if (bobbinWindingWindowShape == WindingWindowShape::RECTANGULAR) {
-        const auto turnsAsWound = get_turns_description();
+        // The compaction changes neither the wind depth, nor whether the coil was laid in real geometry, nor its wires.
+        const bool realGeometryPassAfter = _internalWindDepth == 0 && _laidInRealGeometry && !is_planar();
+        const auto turnsAsWound = realGeometryPassAfter ? get_turns_description() : std::nullopt;
         result = delimit_and_compact_rectangular_window();
         // ABT #3536: compacting centres every section again, so it undoes what the wind's last pass laid: the turns
         // kept clear of the connection leads, and the real winding's spread. Each compaction inside a wind is followed
         // by that pass; one asked for after the wind (wind_as_described, the advisers, the web, a 3D builder) has no
         // pass behind it, so it is run here. On a layout the wind had already compacted the two together change
         // nothing. A coil read with its turns has no record of the leads it was laid for, and is only compacted.
-        if (_internalWindDepth == 0 && _laidInRealGeometry && !is_planar()) {
+        if (realGeometryPassAfter) {
             align_blocked_layer_turns();
             if (turnsAsWound) {
                 chargeTangentDepartures = restore_lengths_after_compaction(turnsAsWound.value());
