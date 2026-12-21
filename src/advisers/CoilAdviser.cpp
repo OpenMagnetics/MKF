@@ -89,6 +89,40 @@ struct WoundCoilLosses {
     std::string reason;
 };
 
+
+namespace {
+    // ABT #3668: the winds of one get_advised_coil call, kept by the wind request they answered. The walk asks the same
+    // wind of the same coil again and again (the LLC core adviser: 29,169 of 37,777 walk winds repeat a request of the
+    // same call). describe_wind_request holds everything a wind reads of the coil and of the Settings, with the core and
+    // the inputs held fixed by the call, so two requests with one key wind alike: the coil the first wind left, its
+    // verdict and its refusal are handed back. A wind that throws anything but the real winder's refusal is not kept.
+    struct KeptWind {
+        OpenMagnetics::Coil coil;
+        bool fits = false;
+        std::optional<std::string> refusal;          // what windCandidate wrote to realWinderRefusal, when it wrote it
+        std::optional<OpenMagnetics::WindingRefusalReason> reason;  // the refusal reason it recorded in _lastWindingRefusals, if any
+    };
+    struct KeptWinds {
+        std::map<std::string, KeptWind> byRequest;
+        std::vector<std::string> insertionOrder;
+    };
+    // Past this many requests the oldest is dropped (a coil copy each; the walk revisits its recent requests).
+    constexpr size_t keptWindsCapacity = 256;
+    thread_local KeptWinds* activeKeptWinds = nullptr;
+
+    // Opens this call's own layer: a nested call keeps its winds apart (its core or inputs may differ).
+    class KeptWindsScope {
+        public:
+            KeptWindsScope() : _previous(activeKeptWinds) { activeKeptWinds = &_winds; }
+            ~KeptWindsScope() { activeKeptWinds = _previous; }
+            KeptWindsScope(const KeptWindsScope&) = delete;
+            KeptWindsScope& operator=(const KeptWindsScope&) = delete;
+        private:
+            KeptWinds _winds;
+            KeptWinds* _previous;
+    };
+}
+
 WoundCoilLosses evaluate_wound_coil_losses(OpenMagnetics::MagneticFilterLosses& lossesFilter, OpenMagnetics::Mas& woundMas,
                                            std::vector<OpenMagnetics::Outputs>& outputs) {
     using Kind = WoundCoilLosses::Kind;
@@ -630,6 +664,8 @@ namespace OpenMagnetics {
         // caller's scope, so the solves of the candidates it does not return are freed when it returns; the core
         // adviser's coil stage check calls it on every core it keeps, and the run kept every wound candidate's solve.
         LossSolveMemoScope lossSolveMemoScope(LossSolveMemoScope::Layer{});
+        // ABT #3668: this call's winds, kept by their request (KeptWinds).
+        KeptWindsScope keptWindsScope;
         // ABT #3036: under a caller's WireAdviceMemoScope (the core adviser's coil stage check), the wire adviser's
         // answers on this catalogue are kept for the next cores. ABT #3536: alone they are kept for this call, whose
         // patterns, insulation combinations and retry ask the same of the same sections again and again.
@@ -1749,12 +1785,46 @@ namespace OpenMagnetics {
             // the thread_local Settings compiled to '__cxa_begin_catch; unreachable', so every real-winder
             // refusal trapped the web's core and magnetic advisers (same pattern as ABT #2542).
             const bool realWindingGeometry = settings.get_coil_use_real_winding_geometry();
+            // ABT #3668: a request this call already wound is answered as it was (KeptWinds).
+            std::string request;
+            if (activeKeptWinds != nullptr) {
+                request = candidateCoil.describe_wind_request(proportions, pattern, repetitions);
+                if (const auto kept = activeKeptWinds->byRequest.find(request); kept != activeKeptWinds->byRequest.end()) {
+                    candidateCoil = kept->second.coil;
+                    if (kept->second.refusal) {
+                        *realWinderRefusal = kept->second.refusal.value();
+                    }
+                    if (kept->second.reason) {
+                        _lastWindingRefusals.emplace(kept->second.reason.value(), *realWinderRefusal);
+                    }
+                    return kept->second.fits;
+                }
+            }
+            auto keep = [&](bool fits, std::optional<WindingRefusalReason> reason, bool wroteRefusal) {
+                if (activeKeptWinds == nullptr) {
+                    return;
+                }
+                auto& winds = *activeKeptWinds;
+                if (winds.insertionOrder.size() == keptWindsCapacity) {
+                    winds.byRequest.erase(winds.insertionOrder.front());
+                    winds.insertionOrder.erase(winds.insertionOrder.begin());
+                }
+                KeptWind kept{candidateCoil, fits, std::nullopt, reason};
+                if (wroteRefusal) {
+                    kept.refusal = *realWinderRefusal;
+                }
+                winds.insertionOrder.push_back(request);
+                winds.byRequest.emplace(std::move(request), std::move(kept));
+            };
             try {
                 const bool fits = candidateCoil.wind(proportions, pattern, repetitions);
+                std::optional<WindingRefusalReason> recordedReason;
                 if (const auto refusalReason = candidateCoil.get_winding_refusal_reason()) {
                     *realWinderRefusal = candidateCoil.get_last_fit_failure();
                     _lastWindingRefusals.emplace(refusalReason.value(), *realWinderRefusal);
+                    recordedReason = refusalReason;
                 }
+                keep(fits, recordedReason, bool(recordedReason));
                 return fits;
             }
             catch (const CoilException& e) {
@@ -1762,6 +1832,7 @@ namespace OpenMagnetics {
                     throw;
                 }
                 *realWinderRefusal = e.what();
+                keep(false, std::nullopt, true);
                 return false;
             }
         };
