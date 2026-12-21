@@ -10,6 +10,7 @@
 #include "Models.h"
 #include "constructive_models/Insulation.h"
 #include "physical_models/WindingSkinEffectLosses.h"
+#include "physical_models/WindingLossesModelSets.h"
 #include <algorithm>
 #include <set>
 #include <limits> // B18 FIX: for numeric_limits
@@ -121,6 +122,27 @@ namespace {
             KeptWinds _winds;
             KeptWinds* _previous;
     };
+}
+
+// ABT #3691: whether a wound coil's pool rank is screened with NEUTRAL_WINDOW_WANG before its full evaluation. Only where
+// the losses would book flat turns in width cells (MARTINEZ on the neutral window), the model whose first evaluation of a
+// flat-turn coil costs seconds, and only where NEUTRAL_WINDOW_WANG applies to the core (one rectangular window). Wang books
+// the same field without width cells: cheap enough to order the pool, never the number a coil is returned with.
+bool screens_pool_with_neutral_window_wang(OpenMagnetics::Magnetic magnetic) {
+    using namespace OpenMagnetics;
+    auto& settings = Settings::GetInstance();
+    const auto setId = resolve_winding_losses_model_set_from_settings(magnetic, settings.get_magnetic_field_include_fringing());
+    if (setId != WindingLossesModelSets::MARTINEZ) {
+        return false;
+    }
+    const auto& set = get_winding_losses_model_set(setId);
+    const auto fieldModel = resolve_winding_losses_field_model(set, magnetic);
+    const auto cellWindings = resolve_flat_cell_windings(magnetic, fieldModel, set.fringingModel, &set, std::nullopt);
+    if (!cellWindings || std::none_of(cellWindings->begin(), cellWindings->end(), [](bool cells) { return cells; })) {
+        return false;
+    }
+    const auto scopes = get_applicable_winding_losses_model_sets(magnetic);
+    return std::find(scopes.begin(), scopes.end(), WindingLossesModelSets::NEUTRAL_WINDOW_WANG) != scopes.end();
 }
 
 WoundCoilLosses evaluate_wound_coil_losses(OpenMagnetics::MagneticFilterLosses& lossesFilter, OpenMagnetics::Mas& woundMas,
@@ -1920,15 +1942,73 @@ namespace OpenMagnetics {
                    woundMas.get_mutable_magnetic().get_mutable_core().resolve_material().get_name() + ", " +
                    describe_operating_frequencies(woundMas.get_inputs()) + ")";
         };
+        // ABT #3691: a coil's losses with NEUTRAL_WINDOW_WANG, to order the pool (see screens_pool_with_neutral_window_wang).
+        // A screen's verdict (refused, saturating) is never the coil's: such a coil goes after the screened ones and its full
+        // evaluation judges it.
+        std::map<std::string, std::optional<double>> screenedLossesByCoil;
+        auto screening_losses = [&](Mas& woundMas) -> std::optional<double> {
+            const std::string solveKey = woundMas.get_magnetic().get_coil().describe_wound_coil(sectionProportions, pattern, repetitions);
+            if (const auto screened = screenedLossesByCoil.find(solveKey); screened != screenedLossesByCoil.end()) {
+                return screened->second;
+            }
+            SettingsGuard<WindingLossesModelSets> wang(settings, &Settings::get_winding_losses_model_set, &Settings::set_winding_losses_model_set,
+                                                       WindingLossesModelSets::NEUTRAL_WINDOW_WANG);
+            std::vector<Outputs> lossesOutputs;
+            auto evaluation = evaluate_wound_coil_losses(lossesFilter, woundMas, lossesOutputs);
+            const auto losses = evaluation.kind == WoundCoilLosses::Kind::EVALUATED ? std::optional<double>(evaluation.losses) : std::nullopt;
+            screenedLossesByCoil.emplace(solveKey, losses);
+            return losses;
+        };
         // Puts `pool` in ranking order, by losses when it holds more coils than are returned (or in
         // winding order when nothing could be ranked); returns whether it was ranked by losses.
+        // ABT #3691: the pool is ordered by the screen first, and evaluated in full in that order only until
+        // maximumNumberResults coils rank; those are ordered by their full losses, and the coils the walk did not need
+        // follow in the screen's order. Every coil that is returned ranked carries its full losses: the screen only spares
+        // the full evaluation of coils it places behind them (Boost IEC 319 s -> 174 s; top coil unchanged on 15 of 15
+        // adviser inputs, the sixth of six different on 3).
         auto rank_pool = [&](std::vector<Mas>& pool) -> bool {
             const bool rankedByLosses = pool.size() > maximumNumberResults;
             if (rankedByLosses) {
+                std::vector<std::pair<size_t, double>> screened;
+                std::vector<size_t> unscreened;
+                // A coil without the screen is ordered by its full evaluation, made once here.
+                std::vector<std::optional<RankingLosses>> fullPerIndex(pool.size());
+                for (size_t index = 0; index < pool.size(); ++index) {
+                    if (!screens_pool_with_neutral_window_wang(pool[index].get_magnetic())) {
+                        fullPerIndex[index] = evaluate_ranking_losses(pool[index]);
+                        if (fullPerIndex[index]->kind == RankingLosses::Kind::RANKED) {
+                            screened.push_back({index, fullPerIndex[index]->losses});
+                        }
+                        else {
+                            unscreened.push_back(index);
+                        }
+                    }
+                    else if (const auto losses = screening_losses(pool[index])) {
+                        screened.push_back({index, losses.value()});
+                    }
+                    else {
+                        unscreened.push_back(index);
+                    }
+                }
+                stable_sort_by_index(screened, [](const std::pair<size_t, double>& left, const std::pair<size_t, double>& right) {
+                    return left.second < right.second;
+                });
+                std::vector<size_t> screenOrder;
+                for (const auto& [index, losses] : screened) {
+                    screenOrder.push_back(index);
+                }
+                screenOrder.insert(screenOrder.end(), unscreened.begin(), unscreened.end());
+
                 std::vector<std::pair<Mas, double>> masesWithLosses;
                 std::vector<Mas> masesUnranked;
-                for (auto& woundMas : pool) {
-                    auto evaluated = evaluate_ranking_losses(woundMas);
+                std::vector<Mas> masesNotEvaluated;
+                for (size_t index : screenOrder) {
+                    auto& woundMas = pool[index];
+                    if (masesWithLosses.size() >= maximumNumberResults) {
+                        masesNotEvaluated.push_back(woundMas);
+                        continue;
+                    }
+                    auto evaluated = fullPerIndex[index] ? fullPerIndex[index].value() : evaluate_ranking_losses(woundMas);
                     if (evaluated.kind == RankingLosses::Kind::RANKED) {
                         masesWithLosses.push_back({woundMas, evaluated.losses});
                         continue;
@@ -1964,6 +2044,9 @@ namespace OpenMagnetics {
                     pool.clear();
                     for (auto& [rankedMas, losses] : masesWithLosses) {
                         pool.push_back(std::move(rankedMas));
+                    }
+                    for (auto& notEvaluated : masesNotEvaluated) {
+                        pool.push_back(std::move(notEvaluated));
                     }
                 }
             }

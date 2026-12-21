@@ -14,6 +14,7 @@
 #include "physical_models/CoreLosses.h"
 #include "support/Exceptions.h"
 #include "physical_models/StrayCapacitance.h"
+#include "physical_models/MagneticField.h"
 #include <magic_enum.hpp>
 #include "TestingUtils.h"
 #include "support/Settings.h"
@@ -4271,5 +4272,49 @@ TEST_CASE("CoilAdviser refuses a wound coil whose winding runs above every insul
         auto kept = coilAdviser.reject_coils_above_temperature_limit({{wound, 1.0}});
         check_refused(coilAdviser, kept);
     }
+    settings.reset();
+}
+
+// ABT #3691: with IEC 60317 preferred, the wire adviser's loss ranking (ABT #3612) makes this web Boost's pool on EQ 50/32/17
+// four single rectangular wires, whose full evaluation books every flat turn in width cells (seconds per coil, against a
+// tenth for a round wire). The pool is ordered with NEUTRAL_WINDOW_WANG first, and only the coils returned are evaluated in
+// full: width-cell operators are built for those alone, never for the coils placed behind them. Every returned coil still
+// carries the full model's losses (the ranking's memo holds them).
+TEST_CASE("Coil adviser: a pool of flat-turn coils is screened with Wang, only the returned coils are evaluated in full", "[adviser][coil-adviser][abt-3691]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    settings.set_preferred_wire_standard(MAS::WireStandard::IEC_60317);
+    settings.set_coil_use_real_winding_geometry(false);
+    MagneticField::clear_split_operators_cache();
+    auto path = OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt3691_boost_inputs_web.json");
+    OpenMagnetics::Inputs inputs;
+    {
+        std::ifstream file(path);
+        inputs = OpenMagnetics::Inputs(json::parse(file));
+    }
+    auto magnetic = OpenMagneticsTesting::get_quick_magnetic("EQ 50/32/17", OpenMagneticsTesting::get_ground_gap(0.00043806748180917), {17}, 1, "95");
+    OpenMagnetics::Mas mas;
+    mas.set_inputs(inputs);
+    mas.set_magnetic(magnetic);
+
+    const auto before = MagneticField::get_split_operators_cache_statistics();
+    CoilAdviser coilAdviser;
+    const size_t maximumNumberResults = 2;
+    auto advised = coilAdviser.get_advised_coil(mas, maximumNumberResults);
+    const auto after = MagneticField::get_split_operators_cache_statistics();
+    REQUIRE(advised.size() == maximumNumberResults);
+    // The premise: the coils returned are single rectangular wires, booked in width cells.
+    size_t bands = 0;
+    for (auto& advisedMas : advised) {
+        auto& coil = advisedMas.get_mutable_magnetic().get_mutable_coil();
+        REQUIRE(coil.resolve_wire(0).get_type() == WireType::RECTANGULAR);
+        const auto split = MagneticField::calculate_parallel_current_split(advisedMas.get_magnetic(), inputs.get_operating_point(0), 25, std::nullopt,
+                                                                           std::vector<bool>{true});
+        REQUIRE(split);
+        bands = std::max(bands, split->flatTurnsPerGeometry.size());
+    }
+    REQUIRE(bands > 0);
+    // Operators were built for the returned coils only (each band of each once), not for the four of the pool.
+    CHECK(after.misses - before.misses <= maximumNumberResults * bands);
     settings.reset();
 }
