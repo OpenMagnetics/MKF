@@ -2770,6 +2770,24 @@ namespace OpenMagnetics {
         auto currentWireIndexPerWinding = std::vector<size_t>(numberWindings, 0);
         std::vector<Mas> masesWithCoil;
 
+        // The board is laid out with the clearance the insulation coordination asks between layers of windings on
+        // different isolation sides, or the board's own insulation where that is thicker (ABT #3766). The sections
+        // `mas` carries here are the ones the wires were sized from, not the board's, so they cannot be judged.
+        std::map<std::pair<size_t, size_t>, double> planarInsulationThickness;
+        if (mas.get_mutable_inputs().has_insulation_coordination_requirements() &&
+            mas.get_mutable_inputs().get_wiring_technology() == WiringTechnology::PRINTED) {
+            InsulationCoordinator insulationCoordinator;
+            const double requiredClearance = insulationCoordinator.calculate_insulation_coordination(mas.get_mutable_inputs()).get_clearance();
+            const auto isolationSides = mas.get_mutable_magnetic().get_mutable_coil().get_isolation_sides();
+            for (size_t first = 0; first < isolationSides.size(); ++first) {
+                for (size_t second = 0; second < isolationSides.size(); ++second) {
+                    if (isolationSides[first] != isolationSides[second]) {
+                        planarInsulationThickness[{first, second}] = std::max(defaults.pcbInsulationThickness, requiredClearance);
+                    }
+                }
+            }
+        }
+
         size_t wiresIndex = 0;
         // Every kept candidate is wound (one per track width, and up to four per requested result), and the wound coils are ranked by their
         // losses below, so the track width is chosen by losses rather than by the wire adviser's score.
@@ -2827,44 +2845,10 @@ namespace OpenMagnetics {
             }
             stackUpString.pop_back();
 
-            // B19 FIX: Calculate planar clearances using InsulationCoordinator
-            bool planarClearanceViolated = false;
-            if (mas.get_mutable_inputs().has_insulation_coordination_requirements() &&
-                mas.get_mutable_inputs().get_wiring_technology() == WiringTechnology::PRINTED) {
-                try {
-                    InsulationCoordinator insulationCoordinator;
-                    auto insulationOutput = insulationCoordinator.calculate_insulation_coordination(
-                        mas.get_mutable_inputs());
-                    double requiredClearance = insulationOutput.get_clearance();
-                    if (requiredClearance > 0 &&
-                        mas.get_mutable_magnetic().get_mutable_coil().get_sections_description()) {
-                        auto sections = mas.get_mutable_magnetic().get_mutable_coil()
-                                           .get_sections_description().value();
-                        for (size_t sIdx = 0; sIdx + 1 < sections.size(); ++sIdx) {
-                            if (!sections[sIdx].get_coordinates().empty() && !sections[sIdx+1].get_coordinates().empty()) {
-                                double spacing = std::abs(
-                                    sections[sIdx+1].get_coordinates()[1] -
-                                    sections[sIdx].get_coordinates()[1]) -
-                                    (sections[sIdx].get_dimensions()[1] +
-                                     sections[sIdx+1].get_dimensions()[1]) / 2.0;
-                                if (spacing < requiredClearance) {
-                                    logEntry("B19: planar clearance " +
-                                        std::to_string(spacing * 1e3) + " mm < required " +
-                                        std::to_string(requiredClearance * 1e3) +
-                                        " mm — skipping", "CoilAdviser", 2);
-                                    planarClearanceViolated = true; // skip this wire combination
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (...) { // XC-3 NOTE: consider catching std::exception for diagnostics
-                    logEntry("B19: clearance check skipped (missing data)", "CoilAdviser", 2);
-                }
-            }
-            if (!planarClearanceViolated) {
-                wound = mas.get_mutable_magnetic().get_mutable_coil().wind_planar(stackUp, std::nullopt, {}, {}, defaults.coreToLayerDistance);
+            ++_diagnosisWindAttempts;
+            wound = mas.get_mutable_magnetic().get_mutable_coil().wind_planar(stackUp, std::nullopt, {}, planarInsulationThickness, defaults.coreToLayerDistance);
+            if (!wound && _diagnosisBestFailure.empty()) {
+                _diagnosisBestFailure = "the printed layers do not fit the window with stack-up " + stackUpString;
             }
 
             if (wound) {

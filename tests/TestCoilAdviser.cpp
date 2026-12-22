@@ -4341,3 +4341,48 @@ TEST_CASE("Coil adviser: a pool of flat-turn coils is screened with Wang, only t
     CHECK(after.misses - before.misses <= maximumNumberResults * bands);
     settings.reset();
 }
+
+// ABT #3766: the clearance was judged on the sections the wires were sized from, which touch, before the board was
+// laid out, so every planar design with insulation requirements came back empty.
+TEST_CASE("The planar coil adviser answers a design with insulation requirements",
+          "[adviser][coil-adviser][planar][abt-3766][smoke-test]") {
+    settings.reset();
+    settings.set_coil_maximum_layers_planar(8);
+    auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ELP 43/10/28", OpenMagneticsTesting::get_ground_gap(0.0005), {8, 4}, 1, "3C95");
+    magnetic.get_mutable_coil().set_bobbin(OpenMagnetics::Bobbin::create_quick_bobbin(magnetic.get_mutable_core(), true));
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 10e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0, {2.0});
+    inputs.process();
+    inputs.get_mutable_design_requirements().set_wiring_technology(WiringTechnology::PRINTED);
+    DimensionWithTolerance altitude, supply;
+    altitude.set_maximum(2000);
+    supply.set_nominal(230);
+    inputs.get_mutable_design_requirements().set_insulation(OpenMagneticsTesting::get_quick_insulation_requirements(
+        altitude, Cti::GROUP_I, IsolationClass::BASIC, supply, OvervoltageCategory::II, PollutionDegree::PD2, {InsulationStandards::IEC_623681}));
+    inputs.get_mutable_design_requirements().set_isolation_sides(std::vector<IsolationSide>{IsolationSide::PRIMARY, IsolationSide::SECONDARY});
+    const double clearance = OpenMagnetics::InsulationCoordinator().calculate_insulation_coordination(inputs).get_clearance();
+    REQUIRE(clearance > 0);
+    OpenMagnetics::Mas mas;
+    mas.set_inputs(inputs);
+    mas.set_magnetic(magnetic);
+    CoilAdviser adviser;
+    auto advised = adviser.get_advised_coil(mas, 3);
+    INFO(adviser.get_last_no_results_reason().value_or("no reason"));
+    REQUIRE(!advised.empty());
+    size_t facingPairs = 0;
+    for (auto& candidate : advised) {
+        std::vector<Section> conduction;
+        const auto sections = candidate.get_magnetic().get_coil().get_sections_description().value();
+        for (const auto& section : sections) {
+            if (section.get_type() == ElectricalType::CONDUCTION) conduction.push_back(section);
+        }
+        for (size_t i = 0; i + 1 < conduction.size(); ++i) {
+            if (conduction[i].get_partial_windings()[0].get_winding() == conduction[i + 1].get_partial_windings()[0].get_winding()) continue;
+            ++facingPairs;
+            const double spacing = std::fabs(conduction[i + 1].get_coordinates()[1] - conduction[i].get_coordinates()[1]) -
+                                   (conduction[i].get_dimensions()[1] + conduction[i + 1].get_dimensions()[1]) / 2;
+            CHECK(spacing > clearance - 1e-8);
+        }
+    }
+    CHECK(facingPairs > 0);
+    settings.reset();
+}
