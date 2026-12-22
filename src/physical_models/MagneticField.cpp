@@ -8934,6 +8934,38 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
             return AxisymmetricWindow::correction_flux(correction, fluxBasisPerElement[target].value());
         };
+        // Reads every image's reference flux and every element's flux basis before the operators are built, so that their
+        // entries depend on their pair alone and the operators of a round-post window are built on several threads. A
+        // reading that throws is left unread: the entry that first needs it reads it again, in the build's order, and
+        // throws there as before; the operators are then built in order (returns false).
+        auto read_round_post_references = [&]() {
+            bool everyOneRead = true;
+            auto read = [&](auto& slot, const auto& reading) {
+                try {
+                    slot = reading();
+                }
+                catch (...) {
+                    everyOneRead = false;  // thrown again where it is first used
+                }
+            };
+            for (size_t elementIndex = 0; elementIndex < referenceFluxPerElementImage.size(); ++elementIndex) {
+                for (size_t imageIndex = 0; imageIndex < elements[elementIndex].images.size(); ++imageIndex) {
+                    const auto& image = elements[elementIndex].images[imageIndex].first;
+                    read(referenceFluxPerElementImage[elementIndex][imageIndex], [&]() { return AxisymmetricWindow::ring_flux(image.x, image.y, referenceRadius, referenceHeight); });
+                }
+            }
+            for (size_t sourceIndex = 0; sourceIndex < referenceFluxPerSourceImage.size(); ++sourceIndex) {
+                for (size_t imageIndex = 0; imageIndex < cellSources[sourceIndex].images.size(); ++imageIndex) {
+                    const auto& image = cellSources[sourceIndex].images[imageIndex];
+                    read(referenceFluxPerSourceImage[sourceIndex][imageIndex], [&]() { return AxisymmetricWindow::ring_flux(image.x, image.y, referenceRadius, referenceHeight); });
+                }
+            }
+            for (size_t target = 0; target < fluxBasisPerElement.size(); ++target) {
+                const auto& section = elements[target].section;
+                read(fluxBasisPerElement[target], [&]() { return elementWindow->flux_basis_between(section.x, section.y, referenceRadius, referenceHeight); });
+            }
+            return everyOneRead;
+        };
         // A rectangular window's far lattice images, summed once (FarLattice): the elements' and the face sheets'.
         FarLattice elementFarLattice;
         FarLattice sheetFarLattice;
@@ -9425,13 +9457,21 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             // Every kernel below is gated by toroidRegions.reaches, so it changes form with the point's region or window.
             const HierarchicalMatrix::PointForm form = [&](const std::array<double, 2>& point) { return toroidRegions.form_at(point); };
             // Which entries depend on nothing but their pair (HierarchicalMatrix::EntryPurity), so that the parts of the
-            // operators made of them can be built on several threads. None in a round-post window (each image's reference
-            // flux is found when first needed) nor in the symmetric potential (a pair takes its transpose's value when that
-            // was evaluated first); in the element potential, not a pair that goes through conductorMeanLog (the first of a
-            // relative geometry in the build's order gives the value for all): a target of an axis-aligned rectangle and a
-            // source with such a rectangle among its conductor's terms.
+            // operators made of them can be built on several threads. Every one in a round-post window once its references
+            // are all read (read_round_post_references), and none when one could not be read (it is read where first
+            // needed); none in the symmetric potential (a pair takes its transpose's value when that was evaluated first); in
+            // the element potential, not a pair that goes through conductorMeanLog (the first of a relative geometry in the
+            // build's order gives the value for all): a target of an axis-aligned rectangle and a source with such a
+            // rectangle among its conductor's terms.
+            const bool roundPostPure = elementWindow && read_round_post_references();
+            auto every_entry_pure = [](size_t rows, size_t columns) {
+                return HierarchicalMatrix::EntryPurity{std::vector<char>(rows, 0), std::vector<char>(columns, 0)};
+            };
             std::optional<HierarchicalMatrix::EntryPurity> potentialPurity;
-            if (!elementWindow && !symmetricPotential) {
+            if (roundPostPure) {
+                potentialPurity = every_entry_pure(numberElements, numberElements);
+            }
+            else if (!elementWindow && !symmetricPotential) {
                 potentialPurity.emplace();
                 potentialPurity->impureRows.assign(numberElements, 0);
                 potentialPurity->impureColumns.assign(numberElements, 0);
@@ -9459,11 +9499,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             for (size_t cell : sheetCells) {
                 sheetCellPoints.push_back(cellPoints[cell]);
             }
-            auto every_entry_pure = [](size_t rows, size_t columns) {
-                return HierarchicalMatrix::EntryPurity{std::vector<char>(rows, 0), std::vector<char>(columns, 0)};
-            };
             std::optional<HierarchicalMatrix::EntryPurity> reactionPotentialPurity;
-            if (!elementWindow) {
+            if (!elementWindow || roundPostPure) {
                 reactionPotentialPurity = every_entry_pure(numberElements, sheetCellPoints.size());
             }
             freshOperators.elementReactionPotential = HierarchicalMatrix(
@@ -9489,10 +9526,10 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
             // An entry the operators did not evaluate is evaluated here (a group pair in one of their low-rank blocks). The
             // entries whose value depends on the order they are evaluated in, or that write what another reads (the element
-            // potential's impure pairs, see potentialPurity, and in a round-post window the reaction potential), are
-            // evaluated first, here, group after group in the order below; then the groups' other entries, each group on a
+            // potential's impure pairs, see potentialPurity, and in a round-post window whose references were not all read
+            // the reaction potential), are evaluated first, here, group after group in the order below; then the groups' other entries, each group on a
             // thread of the team. Of the entries that throw, the first in that order throws, as when all are evaluated in it.
-            const bool reactionPotentialImpure = elementWindow.has_value();
+            const bool reactionPotentialImpure = elementWindow && !roundPostPure;
             auto potential_impure = [&](size_t target, size_t source) {
                 return !potentialPurity || (potentialPurity->impureRows[target] && potentialPurity->impureColumns[source]);
             };
