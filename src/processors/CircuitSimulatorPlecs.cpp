@@ -333,6 +333,34 @@ std::string CircuitSimulatorExporterPlecsModel::emit_connection(
     return ss.str();
 }
 
+namespace {
+
+// The column the windings sit on: the one at x = 0.
+size_t plecs_wound_column_index(const std::vector<ColumnElement>& columns) {
+    for (size_t ci = 0; ci < columns.size(); ++ci) {
+        if (columns[ci].get_coordinates()[0] == 0) return ci;
+    }
+    throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+        "PLECS export: none of the core's " + std::to_string(columns.size()) + " columns stands at x = 0, where the windings are");
+}
+
+// Names a return leg in the exported circuit: "left" / "right", numbered when a side has more than one.
+std::string plecs_return_leg_name(const std::vector<ColumnElement>& columns, size_t index) {
+    const bool left = columns[index].get_coordinates()[0] < 0;
+    size_t sameSide = 0;
+    size_t position = 0;
+    const size_t wound = plecs_wound_column_index(columns);
+    for (size_t ci = 0; ci < columns.size(); ++ci) {
+        if (ci == wound || (columns[ci].get_coordinates()[0] < 0) != left) continue;
+        if (ci == index) position = sameSide;
+        ++sameSide;
+    }
+    std::string name = left ? "left" : "right";
+    return sameSide > 1 ? name + std::to_string(position) : name;
+}
+
+}  // namespace
+
 void CircuitSimulatorExporterPlecsModel::build_physical_init(
     std::ostringstream& init, Core& core,
     const std::vector<Winding>& windings,
@@ -357,20 +385,23 @@ void CircuitSimulatorExporterPlecsModel::build_physical_init(
 
     bool isMultiColumn = columns.size() > 1;
     if (isMultiColumn) {
-        for (size_t ci = 0; ci < columns.size(); ++ci) {
-            auto& col = columns[ci];
-            std::string suffix;
-            if (col.get_coordinates()[0] == 0) suffix = "_center";
-            else if (col.get_coordinates()[0] < 0) suffix = "_left";
-            else suffix = "_right";
-            init << "A" << suffix << " = " << col.get_area() << ";\n";
-            init << "l" << suffix << " = " << col.get_height() << ";\n";
+        // Each return leg closes the loop of the wound column, so the wound column and any one of them make up the
+        // effective length: the leg takes what the wound column leaves, the plates included.
+        const size_t wound = plecs_wound_column_index(columns);
+        const double returnLength = core.get_effective_length() - columns[wound].get_height();
+        if (!(returnLength > 0)) {
+            throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                "PLECS export: the core's effective length, " + std::to_string(core.get_effective_length() * 1e3) +
+                " mm, is not longer than its wound column, " + std::to_string(columns[wound].get_height() * 1e3) + " mm");
         }
-        double lPlate = core.get_effective_length();
-        for (auto& col : columns) lPlate -= col.get_height();
-        lPlate = std::max(lPlate / 2.0, 1e-6);
-        init << "l_plate = " << lPlate << ";\n";
-        init << "l_outer_total = l_left + 2*l_plate;\n";
+        init << "A_center = " << columns[wound].get_area() << ";\n";
+        init << "l_center = " << columns[wound].get_height() << ";\n";
+        for (size_t ci = 0; ci < columns.size(); ++ci) {
+            if (ci == wound) continue;
+            const std::string leg = plecs_return_leg_name(columns, ci);
+            init << "A_" << leg << " = " << columns[ci].get_area() << ";\n";
+            init << "l_" << leg << " = " << returnLength << ";\n";
+        }
     } else {
         init << "A_e = " << core.get_effective_area() << ";\n";
         init << "l_e = " << core.get_effective_length() << ";\n";
@@ -438,14 +469,6 @@ void CircuitSimulatorExporterPlecsModel::build_magnetic_schematic(
             emittedGapNames.push_back("P_air_" + gapId);
             gapCount++;
         }
-        if (gapCount == 0) {
-            init << "l_air_equiv = l_e;\nA_air_equiv = A_e;\n";
-            schematic << emit_p_air("P_airEquiv", "A_air_equiv", "l_air_equiv",
-                                    {magX, gapY}, "up", true);
-            emittedGapNames.push_back("P_airEquiv");
-            gapCount = 1;
-        }
-
         // Magnetic connections
         for (size_t i = 0; i + 1 < numWindings; ++i) {
             schematic << emit_connection("Magnetic", "MagInt_w" + std::to_string(i), 3,
@@ -461,26 +484,26 @@ void CircuitSimulatorExporterPlecsModel::build_magnetic_schematic(
         for (size_t i = 0; i + 1 < emittedGapNames.size(); ++i) {
             schematic << emit_connection("Magnetic", emittedGapNames[i], 2, emittedGapNames[i + 1], 1);
         }
-        std::string lastGap = emittedGapNames.back();
-        schematic << emit_connection("Magnetic", lastGap, 2, "MagInt_w0", 4);
-        std::string firstGap = emittedGapNames.front();
-        int bottomY = gapY + (gapCount - 1) * 40 + 30;
-        schematic << emit_connection("Magnetic", firstGap, 1, "P_satCore", 2,
-                                     {{magX, bottomY}, {pSatX, bottomY}});
+        const int bottomY = gapY + std::max(gapCount - 1, 0) * 40 + 30;
+        if (emittedGapNames.empty()) {
+            // An ungapped core is closed by its own material: no air element (ABT #3892).
+            schematic << emit_connection("Magnetic", "MagInt_w0", 4, "P_satCore", 2,
+                                         {{magX, bottomY}, {pSatX, bottomY}});
+        }
+        else {
+            schematic << emit_connection("Magnetic", emittedGapNames.back(), 2, "MagInt_w0", 4);
+            schematic << emit_connection("Magnetic", emittedGapNames.front(), 1, "P_satCore", 2,
+                                         {{magX, bottomY}, {pSatX, bottomY}});
+        }
     } else {
         // ============ MULTI-COLUMN (E-CORE) TOPOLOGY ============
-        int outerX_L = 310, outerX_R = 570;
-
-        size_t centerColIdx = 0;
-        for (size_t ci = 0; ci < columns.size(); ++ci) {
-            if (columns[ci].get_coordinates()[0] == 0) { centerColIdx = ci; break; }
-        }
+        const size_t centerColIdx = plecs_wound_column_index(columns);
 
         int primaryIndex = 0;
         int secondaryIndex = 0;
         for (size_t i = 0; i < numWindings; ++i) {
             std::string miName = "MagInt_w" + std::to_string(i);
-            std::string turnsVar = "n_w" + std::to_string(i);
+            std::string turnsVar = (numWindings == 1) ? "n_turns" : "n_w" + std::to_string(i);
             if (windings[i].get_isolation_side() == IsolationSide::PRIMARY) {
                 int yPos = yBase + primaryIndex * ySpacing;
                 schematic << emit_magnetic_interface(miName, turnsVar, 1, {magX, yPos}, "up", false);
@@ -496,46 +519,17 @@ void CircuitSimulatorExporterPlecsModel::build_magnetic_schematic(
                                 {magX, yBase + static_cast<int>(numWindings) * ySpacing + 20}, "up", false);
 
         auto centerGaps = core.find_gaps_by_column(columns[centerColIdx]);
-        int centerGapCount = 0;
+        std::vector<std::string> centerGapNames;
         int centerGapY = yBase - 20;
         for (size_t gi = 0; gi < centerGaps.size(); ++gi) {
             if (centerGaps[gi].get_length() <= 0) continue;
             std::string gapId = "gap_c" + std::to_string(centerColIdx) + "_g" + std::to_string(gi);
             schematic << emit_p_air("P_air_" + gapId, "A_" + gapId, "l_" + gapId,
-                                    {magX, centerGapY - centerGapCount * 40}, "up", true);
-            centerGapCount++;
+                                    {magX, centerGapY - static_cast<int>(centerGapNames.size()) * 40}, "up", true);
+            centerGapNames.push_back("P_air_" + gapId);
         }
-        if (centerGapCount == 0) {
-            init << "l_no_gap = 1e-6;\nA_no_gap = A_center;\n";
-            schematic << emit_p_air("P_air_no_gap", "A_no_gap", "l_no_gap",
-                                    {magX, centerGapY}, "up", true);
-            centerGapCount = 1;
-        }
-
-        schematic << emit_p_sat("P_satOuterL", "A_left", "l_outer_total", "mu_r", "B_sat",
-                                {outerX_L, yBase + 50}, "up", false);
-        schematic << emit_p_sat("P_satOuterR", "A_right", "l_outer_total", "mu_r", "B_sat",
-                                {outerX_R, yBase + 50}, "up", false);
-
-        // Determine first/last gap names for connections
-        std::string firstCenterGap, lastCenterGap;
-        if (centerGapCount > 0 && !centerGaps.empty() && centerGaps[0].get_length() > 0) {
-            firstCenterGap = "P_air_gap_c" + std::to_string(centerColIdx) + "_g0";
-            size_t lastGapIdx = 0;
-            for (size_t gi = 0; gi < centerGaps.size(); ++gi) {
-                if (centerGaps[gi].get_length() > 0) lastGapIdx = gi;
-            }
-            lastCenterGap = "P_air_gap_c" + std::to_string(centerColIdx) + "_g" + std::to_string(lastGapIdx);
-        } else {
-            firstCenterGap = "P_air_no_gap";
-            lastCenterGap = "P_air_no_gap";
-        }
-
-        // Chain gaps in series if multiple
-        for (int g = 0; g + 1 < centerGapCount; ++g) {
-            std::string gapA = "P_air_gap_c" + std::to_string(centerColIdx) + "_g" + std::to_string(g);
-            std::string gapB = "P_air_gap_c" + std::to_string(centerColIdx) + "_g" + std::to_string(g + 1);
-            schematic << emit_connection("Magnetic", gapA, 1, gapB, 2);
+        for (size_t i = 0; i + 1 < centerGapNames.size(); ++i) {
+            schematic << emit_connection("Magnetic", centerGapNames[i], 1, centerGapNames[i + 1], 2);
         }
 
         // Magnetic connections
@@ -544,18 +538,44 @@ void CircuitSimulatorExporterPlecsModel::build_magnetic_schematic(
                                          "MagInt_w" + std::to_string(i + 1), 4);
         }
         std::string topMI = (numWindings > 1) ? "MagInt_w" + std::to_string(numWindings - 1) : "MagInt_w0";
-        schematic << emit_connection("Magnetic", lastCenterGap, 2, topMI, 3);
         schematic << emit_connection("Magnetic", "P_satCenter", 1, "MagInt_w0", 4);
-        int topNodeY = yBase - 50;
-        schematic << emit_connection("Magnetic", firstCenterGap, 1, "P_satOuterL", 1,
-                                     {{magX, topNodeY}, {outerX_L, topNodeY}});
-        schematic << emit_connection("Magnetic", firstCenterGap, 1, "P_satOuterR", 1,
-                                     {{magX, topNodeY}, {outerX_R, topNodeY}});
-        int bottomNodeY = yBase + static_cast<int>(numWindings) * ySpacing + 60;
-        schematic << emit_connection("Magnetic", "P_satCenter", 2, "P_satOuterL", 2,
-                                     {{magX, bottomNodeY}, {outerX_L, bottomNodeY}});
-        schematic << emit_connection("Magnetic", "P_satCenter", 2, "P_satOuterR", 2,
-                                     {{magX, bottomNodeY}, {outerX_R, bottomNodeY}});
+        // The end of the wound column the return legs leave from: its last gap, or the windings themselves.
+        std::string columnEnd = topMI;
+        int columnEndTerminal = 3;
+        if (!centerGapNames.empty()) {
+            schematic << emit_connection("Magnetic", centerGapNames.front(), 2, topMI, 3);
+            columnEnd = centerGapNames.back();
+            columnEndTerminal = 1;
+        }
+
+        // One branch per return leg the core has, with the gaps of that leg in series (ABT #3891, #3893).
+        const int topNodeY = yBase - 50;
+        const int bottomNodeY = yBase + static_cast<int>(numWindings) * ySpacing + 60;
+        int legsLeft = 0;
+        int legsRight = 0;
+        for (size_t ci = 0; ci < columns.size(); ++ci) {
+            if (ci == centerColIdx) continue;
+            const std::string leg = plecs_return_leg_name(columns, ci);
+            const bool isLeft = columns[ci].get_coordinates()[0] < 0;
+            const int legX = isLeft ? 310 - 60 * legsLeft++ : 570 + 60 * legsRight++;
+            const std::string legName = "P_satOuter_" + leg;
+            schematic << emit_p_sat(legName, "A_" + leg, "l_" + leg, "mu_r", "B_sat", {legX, yBase + 50}, "up", false);
+            schematic << emit_connection("Magnetic", columnEnd, columnEndTerminal, legName, 1,
+                                         {{magX, topNodeY}, {legX, topNodeY}});
+            std::string previous = legName;
+            int gapPosition = 0;
+            auto legGaps = core.find_gaps_by_column(columns[ci]);
+            for (size_t gi = 0; gi < legGaps.size(); ++gi) {
+                if (legGaps[gi].get_length() <= 0) continue;
+                const std::string gapId = "gap_c" + std::to_string(ci) + "_g" + std::to_string(gi);
+                schematic << emit_p_air("P_air_" + gapId, "A_" + gapId, "l_" + gapId,
+                                        {legX, yBase + 100 + 40 * gapPosition++}, "up", false);
+                schematic << emit_connection("Magnetic", previous, 2, "P_air_" + gapId, 1);
+                previous = "P_air_" + gapId;
+            }
+            schematic << emit_connection("Magnetic", "P_satCenter", 2, previous, 2,
+                                         {{magX, bottomNodeY}, {legX, bottomNodeY}});
+        }
     }
 }
 
