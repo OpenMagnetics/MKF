@@ -74,6 +74,8 @@
 #include <vector>
 #include <optional>
 #include <array>
+#include <cmath>
+#include <numbers>
 #include <MAS.hpp>
 #include "Constants.h"   // ABT #838: ThermalDefaults for the per-surface emissivity default
 
@@ -667,6 +669,75 @@ struct InsulationLayer {
 };
 
 /**
+ * @brief ABT #1816: one still-air path inside a conduction resistance.
+ *
+ * Air conducts about 60 % better at 270 C than at 40 C, and the air between the turns of a hot winding sits near the
+ * winding's temperature, not near the room's. A conduction resistance that crosses air keeps that air's geometry here
+ * so the solver re-evaluates it each iteration at the mean of its two end temperatures, as radiation is.
+ */
+struct GapAirPath {
+    enum class Shape {
+        FLAT,            // a slab of air: gap / (k_air * area)
+        ROUND_ON_PLANE   // a round conductor (radius over its film) facing a plane across an air wedge
+    };
+    Shape shape = Shape::FLAT;
+    double gap = 0.0;               // m of air between the outlines
+    double area = 0.0;              // m2, FLAT
+    double radius = 0.0;            // m, ROUND_ON_PLANE: outer radius over the film
+    double length = 0.0;            // m, ROUND_ON_PLANE: the conductor's length along the wedge
+    double share = 0.0;             // ROUND_ON_PLANE: the share of that length facing the plane
+    double filmThickness = 0.0;     // m, ROUND_ON_PLANE: the conductor's film, carried as the air of equal resistance
+    double filmConductivity = 0.0;  // W/(m K), of that film
+
+    double resistance(double kAir) const {
+        if (shape == Shape::FLAT) {
+            return gap / (kAir * area);
+        }
+        // Parallel-flow air wedge, local air thickness delta(x) = a - sqrt(r^2 - x^2), a = r + gap + film-as-air:
+        //   G = k_air * L * share * I,  I = int_{-r}^{r} dx / delta = -pi + 4a/sqrt(a^2-r^2) * atan(sqrt((a+r)/(a-r)))
+        const double enamelAsAir = filmThickness > 0 ? filmThickness * kAir / filmConductivity : 0.0;
+        const double a = radius + gap + enamelAsAir;
+        const double I = -std::numbers::pi + 4.0 * a / std::sqrt(a * a - radius * radius) *
+                         std::atan(std::sqrt((a + radius) / (a - radius)));
+        return 1.0 / (kAir * length * share * I);
+    }
+};
+
+/**
+ * @brief ABT #1816: a conduction resistance as its solid part plus the still-air paths in series with it.
+ */
+struct ConductionResistance {
+    double solid = 0.0;              // K/W that does not depend on the air's temperature (plastic, films, tapes)
+    std::vector<GapAirPath> air;     // in series with it
+
+    ConductionResistance() = default;
+    ConductionResistance(double solidResistance) : solid(solidResistance) {}
+    double at(double kAir) const {
+        double total = solid;
+        for (const auto& path : air) total += path.resistance(kAir);
+        return total;
+    }
+    ConductionResistance& operator+=(double solidResistance) { solid += solidResistance; return *this; }
+    ConductionResistance& operator+=(const ConductionResistance& other) {
+        solid += other.solid;
+        air.insert(air.end(), other.air.begin(), other.air.end());
+        return *this;
+    }
+    friend ConductionResistance operator+(ConductionResistance lhs, double rhs) { lhs += rhs; return lhs; }
+    friend ConductionResistance operator+(ConductionResistance lhs, const ConductionResistance& rhs) { lhs += rhs; return lhs; }
+    static ConductionResistance flatAir(double gap, double area) {
+        ConductionResistance r;
+        if (gap > 0) {
+            GapAirPath path;
+            path.gap = gap;
+            path.area = area;
+            r.air.push_back(path);
+        }
+        return r;
+    }
+};
+
+/**
  * @brief Thermal resistance element connecting two node quadrants
  * 
  * This represents a thermal connection between specific quadrants of two nodes.
@@ -710,6 +781,18 @@ struct ThermalResistanceElement {
     // Set when the resistor is built and re-read by recalculateConvectionResistances, so the
     // per-surface value survives the iteration instead of being overwritten by the global one.
     double emissivity = ThermalDefaults::kConvection_DefaultEmissivity;
+
+    // ABT #1816: a CONDUCTION resistor that crosses still air keeps that air here; the solver re-evaluates `resistance`
+    // each iteration as solidResistance + the air paths at the air's conductivity at the mean of the two end temperatures.
+    double solidResistance = 0.0;
+    std::vector<GapAirPath> gapAir;
+
+    // Sets the resistance and keeps its air paths for the re-evaluation, with the air at conductivity kAir now.
+    void setResistance(const ConductionResistance& r, double kAir) {
+        solidResistance = r.solid;
+        gapAir = r.air;
+        resistance = r.at(kAir);
+    }
     
     // Backward compatibility: transferType maps to type
     HeatTransferType getTransferType() const { return type; }

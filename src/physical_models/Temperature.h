@@ -708,7 +708,7 @@ private:
      * Round turns: air wedge + enamel; rectangular turns: flat air + enamel; insulation film:
      * flat air + half the film. @p shareOfFace is the unshadowed share of the face.
      */
-    double faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face, double gap, double shareOfFace) const;
+    ConductionResistance faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face, double gap, double shareOfFace) const;
 
     // The part a node stands for, named as the user sees the coil: "turn 3 of winding 'Primary'",
     // "the insulation between windings 'Primary' and 'Secondary'". For messages a person reads.
@@ -729,11 +729,12 @@ private:
      * beyond tolerance throws (or, with thermalNetworkStrictGeometry off, logs and returns nullopt:
      * no conduction path), as createWindingToEnclosureConnections does.
      */
-    std::optional<double> planarTurnToBobbinResistance(size_t turnIdx, ThermalNodeFace turnFace, size_t bobbinIdx,
+    std::optional<ConductionResistance> planarTurnToBobbinResistance(size_t turnIdx, ThermalNodeFace turnFace, size_t bobbinIdx,
                                                        double gap, double plasticThickness) const;
 
     /// Air thermal conductivity for enclosed gaps, at the convection model's initial film temperature.
     double gapAirThermalConductivity() const;
+    double bobbinFlangeRimX(const ThermalNetworkNode& turnNode) const;
 
     /// Share of a concentric wrap that lies inside the core windows: column depth / (width + depth) on a mirrored
     /// core (both depth runs pass through a window); half that on a U or C core (ABT #3062: one window).

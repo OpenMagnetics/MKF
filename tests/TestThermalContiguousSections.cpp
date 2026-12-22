@@ -799,7 +799,6 @@ TEST_CASE("ThermalNetwork ABT 1462: a planar turn reaches its bobbin across the 
     REQUIRE(network.error == "");
     REQUIRE(network.result.converged);
 
-    const double kAir = FluidProperties::getAirProperties(40.0 + ThermalDefaults::kConvection_InitialDeltaT / 2.0).thermalConductivity;
     size_t columnEdges = 0, topFlangeEdges = 0;
     for (const auto& r : network.resistances) {
         if (r.type != HeatTransferType::CONDUCTION) continue;
@@ -845,7 +844,11 @@ TEST_CASE("ThermalNetwork ABT 1462: a planar turn reaches its bobbin across the 
         REQUIRE(turnFace->coating);
         REQUIRE(turnFace->coating->get_type() == InsulationWireCoatingType::BARE);
         CHECK(r.length == Catch::Approx(gap).margin(1e-12));
-        CHECK(r.resistance == Catch::Approx(gap / (kAir * area) + plastic / (plasticK * area)).epsilon(1e-6));
+        // ABT #1816: the gap's air conducts at its film temperature, the mean of the two sides it joins.
+        const double filmAirK = FluidProperties::getAirProperties(
+            (network.result.nodeTemperatures.at(network.nodes[turn].name) +
+             network.result.nodeTemperatures.at(network.nodes[wallNode].name)) / 2.0).thermalConductivity;
+        CHECK(r.resistance == Catch::Approx(gap / (filmAirK * area) + plastic / (plasticK * area)).epsilon(1e-6));
     }
     CHECK(columnEdges == 9);   // every turn's inner face rests on the column wall
     // The top turn, 0.10 mm under the top flange. (The flange's centre-distance search also

@@ -2863,15 +2863,24 @@ void Temperature::createConcentricTurnToTurnConnections(const std::vector<size_t
                     else {
                         // ABT #2433: and the air of the gap between the two outlines (0 when they touch); a pair a
                         // fraction of a millimetre apart was joined as if touching up to the contact distance.
-                        r.resistance = getInsulationLayerThermalResistance(turn1Idx, turn2Idx, contactArea) +
-                                       std::max(surfaceDistance, 0.0) / (gapAirThermalConductivity() * contactArea);
+                        // ABT #1816: the gap's air is kept apart and re-evaluated at its own temperature each iteration.
+                        ConductionResistance resistance = ConductionResistance::flatAir(std::max(surfaceDistance, 0.0), contactArea) +
+                                                          getInsulationLayerThermalResistance(turn1Idx, turn2Idx, contactArea);
+                        if (q1->coating.has_value()) {
+                            resistance += WireCoatingUtils::calculateCoatingResistance(q1->coating.value(), contactArea);
+                        }
+                        if (q2->coating.has_value()) {
+                            resistance += WireCoatingUtils::calculateCoatingResistance(q2->coating.value(), contactArea);
+                        }
+                        r.setResistance(resistance, gapAirThermalConductivity());
                     }
-                    
-                    if (q1->coating.has_value()) {
-                        r.resistance += WireCoatingUtils::calculateCoatingResistance(q1->coating.value(), contactArea);
-                    }
-                    if (q2->coating.has_value()) {
-                        r.resistance += WireCoatingUtils::calculateCoatingResistance(q2->coating.value(), contactArea);
+                    if (throughBoard) {
+                        if (q1->coating.has_value()) {
+                            r.resistance += WireCoatingUtils::calculateCoatingResistance(q1->coating.value(), contactArea);
+                        }
+                        if (q2->coating.has_value()) {
+                            r.resistance += WireCoatingUtils::calculateCoatingResistance(q2->coating.value(), contactArea);
+                        }
                     }
                     
                     _resistances.push_back(r);
@@ -3131,7 +3140,7 @@ void Temperature::checkTurnNodeIndices(const std::optional<std::vector<Turn>>& t
     }
 }
 
-std::optional<double> Temperature::planarTurnToBobbinResistance(size_t turnIdx, ThermalNodeFace turnFace, size_t bobbinIdx,
+std::optional<ConductionResistance> Temperature::planarTurnToBobbinResistance(size_t turnIdx, ThermalNodeFace turnFace, size_t bobbinIdx,
                                                                double gap, double plasticThickness) const {
     const auto& turn = _nodes[turnIdx];
     const auto& wall = _nodes[bobbinIdx];
@@ -3155,9 +3164,9 @@ std::optional<double> Temperature::planarTurnToBobbinResistance(size_t turnIdx, 
     }
     // The turn's own film (none on a bare PCB trace) and the air between it and the wall, as for a
     // wound turn resting on its bobbin (ABT #1454), then the plastic in series.
-    double resistance = faceToSurfaceResistance(turnIdx, turnFace, std::max(gap, 0.0), 1.0) +
+    ConductionResistance resistance = faceToSurfaceResistance(turnIdx, turnFace, std::max(gap, 0.0), 1.0) +
                         ThermalResistance::calculateConductionResistance(plasticThickness, plasticK, q->surfaceArea);
-    if (!(resistance > 0) || !std::isfinite(resistance)) {
+    if (!(resistance.at(gapAirThermalConductivity()) > 0) || !std::isfinite(resistance.at(gapAirThermalConductivity()))) {
         throw std::runtime_error("Temperature::planarTurnToBobbinResistance: non-positive or non-finite resistance from " +
                                  turn.name + " to " + wall.name + ".");
     }
@@ -3232,7 +3241,7 @@ void Temperature::createBobbinYokeToTurnConnections(size_t bobbinTopYokeIdx, siz
         if (!resistance) {
             return;
         }
-        r.resistance = resistance.value();
+        r.setResistance(resistance.value(), gapAirThermalConductivity());
         r.length = std::max(gap, 0.0);
         r.area = _nodes[turnIdx].getQuadrant(r.quadrantTo)->surfaceArea;
         _resistances.push_back(r);
@@ -3412,7 +3421,7 @@ void Temperature::createTurnToBobbinConnections() {
                     if (!resistance) {
                         continue;
                     }
-                    r.resistance = resistance.value();
+                    r.setResistance(resistance.value(), gapAirThermalConductivity());
                     r.length = std::max(signedGap, 0.0);
                     r.area = turnNode.getQuadrant(quadrant.face)->surfaceArea;
 
@@ -3510,6 +3519,31 @@ std::vector<WindingItem> collectWindingItems(const std::vector<ThermalNetworkNod
     return items;
 }
 } // namespace
+
+double Temperature::bobbinFlangeRimX(const ThermalNetworkNode& turnNode) const {
+    // ABT #1816: the flange rim is the outer edge of the bobbin's winding window holding the turn.
+    // References only: this runs once per turn face, and a copy of the coil costs more than the solve.
+    const auto& bobbinVariant = _magnetic.get_coil().get_bobbin();
+    if (!std::holds_alternative<Bobbin>(bobbinVariant)) {
+        throw std::runtime_error("Temperature: the bobbin is not resolved, so its flange rim is unknown");
+    }
+    const auto& description = std::get<Bobbin>(bobbinVariant).get_processed_description();
+    if (!description) {
+        throw std::runtime_error("Temperature: the bobbin has no processed description, so its flange rim is unknown");
+    }
+    const double turnX = turnNode.physicalCoordinates[0];
+    for (const auto& window : description->get_winding_windows()) {
+        const auto& coordinates = window.get_coordinates();
+        const auto& width = window.get_width();
+        if (!coordinates || coordinates->empty() || !width) {
+            throw std::runtime_error("Temperature: a bobbin winding window has no coordinates or width");
+        }
+        const double left = (*coordinates)[0] - *width / 2.0;
+        const double right = (*coordinates)[0] + *width / 2.0;
+        if (turnX >= left && turnX <= right) return right;
+    }
+    throw std::runtime_error("Temperature: turn " + turnNode.name + " lies in no bobbin winding window");
+}
 
 double Temperature::gapAirThermalConductivity() const {
     // Enclosed air in the window sits between the winding and the core/bobbin; its film
@@ -3731,7 +3765,7 @@ std::pair<double, double> Temperature::surfaceFilm(const WindingWireProperties& 
                    "the coating");
 }
 
-double Temperature::faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face, double gap, double share) const {
+ConductionResistance Temperature::faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face, double gap, double share) const {
     const auto& node = _nodes[nodeIdx];
     const auto* q = node.getQuadrant(face);
     if (!q || q->surfaceArea <= 0) {
@@ -3756,7 +3790,7 @@ double Temperature::faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face
             throw std::runtime_error("Temperature::faceToSurfaceResistance: insulation layer " + node.name +
                                      " has no thermal conductivity.");
         }
-        return (gap / kAir + halfExtent / q->thermalConductivity) / area;
+        return ConductionResistance::flatAir(gap, area) + halfExtent / (q->thermalConductivity * area);
     }
     if (node.part != ThermalNodePartType::TURN) {
         throw std::runtime_error("Temperature::faceToSurfaceResistance: node " + node.name +
@@ -3792,12 +3826,22 @@ double Temperature::faceToSurfaceResistance(size_t nodeIdx, ThermalNodeFace face
                                      " with no coating or gap between them, so its temperature cannot be calculated. "
                                      "Use an enamelled or insulated wire, or leave a margin to the bobbin.");
         }
-        double I = -std::numbers::pi + 4.0 * a / std::sqrt(a * a - r * r) * std::atan(std::sqrt((a + r) / (a - r)));
-        return 1.0 / (kAir * q->length * share * I);
+        // ABT #1816: the wedge is kept as a still-air path, re-evaluated at its air's temperature each iteration.
+        GapAirPath wedge;
+        wedge.shape = GapAirPath::Shape::ROUND_ON_PLANE;
+        wedge.gap = gap;
+        wedge.radius = r;
+        wedge.length = q->length;
+        wedge.share = share;
+        wedge.filmThickness = filmThickness;
+        wedge.filmConductivity = filmConductivity;
+        ConductionResistance result;
+        result.air.push_back(wedge);
+        return result;
     }
     // Rectangular / foil conductor: flat air gap plus enamel. Zero for bare metal in contact;
     // the caller adds the wall it rests on in series.
-    return (gap + enamelAsAir) / (kAir * area);
+    return ConductionResistance::flatAir(gap, area) + (filmThickness > 0 ? filmThickness / (filmConductivity * area) : 0.0);
 }
 
 std::string Temperature::describeNodeForPeople(size_t nodeIdx) const {
@@ -3984,12 +4028,13 @@ void Temperature::createWindingToEnclosureConnections() {
         }
         gap = std::max(gap, 0.0);
         const auto* q = _nodes[item.nodeIdx].getQuadrant(face);
-        double resistance = faceToSurfaceResistance(item.nodeIdx, face, gap, share);
+        ConductionResistance resistance = faceToSurfaceResistance(item.nodeIdx, face, gap, share);
         double footprint = share * q->surfaceArea;
         if (plasticThickness > 0) {
             resistance += ThermalResistance::calculateConductionResistance(plasticThickness, plasticK, footprint);
         }
-        if (!(resistance > 0) || !std::isfinite(resistance)) {
+        const double resistanceNow = resistance.at(gapAirThermalConductivity());
+        if (!(resistanceNow > 0) || !std::isfinite(resistanceNow)) {
             throw std::runtime_error("Temperature::createWindingToEnclosureConnections: non-positive or non-finite "
                                      "resistance from " + _nodes[item.nodeIdx].name + " to " + _nodes[target].name +
                                      " (bare conductor pressed on bare ferrite?).");
@@ -4002,7 +4047,7 @@ void Temperature::createWindingToEnclosureConnections() {
         r.type = HeatTransferType::CONDUCTION;
         r.area = footprint;
         r.length = gap;
-        r.resistance = resistance;
+        r.setResistance(resistance, gapAirThermalConductivity());
         _resistances.push_back(r);
     };
 
@@ -4055,11 +4100,12 @@ void Temperature::createWindingToEnclosureConnections() {
                 gap = std::max(gap, 0.0);
                 const auto* q = _nodes[legItems[k].nodeIdx].getQuadrant(legFace);
                 double footprint = shares[k] * q->surfaceArea;
-                double resistance = faceToSurfaceResistance(legItems[k].nodeIdx, legFace, gap, shares[k]);
+                ConductionResistance resistance = faceToSurfaceResistance(legItems[k].nodeIdx, legFace, gap, shares[k]);
                 if (wrap.wallThickness > 0) {
                     resistance += ThermalResistance::calculateConductionResistance(wrap.wallThickness, legPlasticK, footprint);
                 }
-                if (!(resistance > 0) || !std::isfinite(resistance)) {
+                const double resistanceNow = resistance.at(gapAirThermalConductivity());
+                if (!(resistanceNow > 0) || !std::isfinite(resistanceNow)) {
                     throw std::runtime_error("Temperature::createWindingToEnclosureConnections: non-positive or non-finite "
                                              "resistance from " + _nodes[legItems[k].nodeIdx].name + " to its leg.");
                 }
@@ -4071,7 +4117,7 @@ void Temperature::createWindingToEnclosureConnections() {
                 r.type = HeatTransferType::CONDUCTION;
                 r.area = footprint;
                 r.length = gap;
-                r.resistance = resistance;
+                r.setResistance(resistance, gapAirThermalConductivity());
                 _resistances.push_back(r);
             }
         }
@@ -4162,7 +4208,7 @@ void Temperature::createWindingToCoreAcrossWindowConnections(size_t ambientIdx) 
         r.type = HeatTransferType::CONDUCTION;
         r.area = share * q->surfaceArea;
         r.length = gap;
-        r.resistance = faceToSurfaceResistance(item.nodeIdx, convection.quadrantFrom, gap, share);
+        r.setResistance(faceToSurfaceResistance(item.nodeIdx, convection.quadrantFrom, gap, share), gapAirThermalConductivity());
         if (!(r.resistance > 0) || !std::isfinite(r.resistance)) {
             throw std::runtime_error("Temperature::createWindingToCoreAcrossWindowConnections: non-positive or "
                                      "non-finite resistance from " + _nodes[item.nodeIdx].name + ".");
@@ -4395,8 +4441,9 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
         return std::max(gap, 0.0);
     };
     auto push = [&](size_t from, ThermalNodeFace fromFace, size_t to, ThermalNodeFace toFace, double area, double gap,
-                    double resistance) {
-        if (!(resistance > 0) || !std::isfinite(resistance)) {
+                    const ConductionResistance& resistance) {
+        const double resistanceNow = resistance.at(gapAirThermalConductivity());
+        if (!(resistanceNow > 0) || !std::isfinite(resistanceNow)) {
             throw std::runtime_error("Temperature::createLateralAcrossWindowConnections: non-positive or non-finite "
                                      "resistance from " + _nodes[from].name + " to " + _nodes[to].name + ".");
         }
@@ -4408,7 +4455,7 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
         r.type = HeatTransferType::CONDUCTION;
         r.area = area;
         r.length = gap;
-        r.resistance = resistance;
+        r.setResistance(resistance, gapAirThermalConductivity());
         _resistances.push_back(r);
     };
     for (const auto& link : links) {
@@ -4420,13 +4467,13 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
             double toShare = shareOf(link.to, link.toFace, link.toFraction, link.side);
             if (toShare <= 0) continue;
             double toArea = toShare * _nodes[link.to].getQuadrant(link.toFace)->surfaceArea;
-            double resistance = faceToSurfaceResistance(link.from, link.fromFace, gap / 2.0, fromShare) +
+            ConductionResistance resistance = faceToSurfaceResistance(link.from, link.fromFace, gap / 2.0, fromShare) +
                                 faceToSurfaceResistance(link.to, link.toFace, gap / 2.0, toShare);
             push(link.from, link.fromFace, link.to, link.toFace, std::min(fromArea, toArea), gap, resistance);
             conductingArea[{link.from, link.fromFace}] += fromArea;
             conductingArea[{link.to, link.toFace}] += toArea;
         } else {
-            double resistance = faceToSurfaceResistance(link.from, link.fromFace, gap, fromShare);
+            ConductionResistance resistance = faceToSurfaceResistance(link.from, link.fromFace, gap, fromShare);
             if (link.plastic > 0) {
                 resistance += ThermalResistance::calculateConductionResistance(link.plastic, plasticK, fromArea);
             }
@@ -4438,7 +4485,7 @@ void Temperature::createLateralAcrossWindowConnections(size_t ambientIdx) {
         if (link.share <= 0) continue;
         double gap = checkGap(link.gap, link.from);
         double area = link.share * _nodes[link.from].getQuadrant(link.face)->surfaceArea;
-        double resistance = faceToSurfaceResistance(link.from, link.face, gap, link.share);
+        ConductionResistance resistance = faceToSurfaceResistance(link.from, link.face, gap, link.share);
         if (link.plastic > 0) {
             resistance += ThermalResistance::calculateConductionResistance(link.plastic, plasticK, area);
         }
@@ -4694,13 +4741,12 @@ void Temperature::createTurnToInsulationConnections() {
                 double contactArea = leftQ->surfaceArea;
                 double conductionDistance = leftCandidate.insulationWidth / 2.0;
                 
-                r.resistance = ThermalResistance::calculateConductionResistance(
-                    conductionDistance, leftCandidate.insulationK, contactArea);
+                // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
                 // ABT #1454: a real clearance between the turn and the film is still air, in series.
-                if (leftCandidate.distance > 0) {
-                    r.resistance += ThermalResistance::calculateConductionResistance(
-                        leftCandidate.distance, gapAirThermalConductivity(), contactArea);
-                }
+                r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(
+                    conductionDistance, leftCandidate.insulationK, contactArea)) +
+                                    ((leftCandidate.distance > 0) ? ConductionResistance::flatAir(leftCandidate.distance, contactArea) : ConductionResistance()),
+                                gapAirThermalConductivity());
                 
                 _resistances.push_back(r);
                 
@@ -4732,13 +4778,12 @@ void Temperature::createTurnToInsulationConnections() {
                 double contactArea = rightQ->surfaceArea;
                 double conductionDistance = rightCandidate.insulationWidth / 2.0;
                 
-                r.resistance = ThermalResistance::calculateConductionResistance(
-                    conductionDistance, rightCandidate.insulationK, contactArea);
+                // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
                 // ABT #1454: a real clearance between the turn and the film is still air, in series.
-                if (rightCandidate.distance > 0) {
-                    r.resistance += ThermalResistance::calculateConductionResistance(
-                        rightCandidate.distance, gapAirThermalConductivity(), contactArea);
-                }
+                r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(
+                    conductionDistance, rightCandidate.insulationK, contactArea)) +
+                                    ((rightCandidate.distance > 0) ? ConductionResistance::flatAir(rightCandidate.distance, contactArea) : ConductionResistance()),
+                                gapAirThermalConductivity());
                 
                 _resistances.push_back(r);
                 
@@ -4769,12 +4814,11 @@ void Temperature::createTurnToInsulationConnections() {
                 r.nodeToId = turnIdx;
                 r.quadrantTo = turnFace;
                 r.type = HeatTransferType::CONDUCTION;
-                r.resistance = ThermalResistance::calculateConductionResistance(
-                    candidate.insulationHeight / 2.0, candidate.insulationK, contactArea);
-                if (candidate.distance > 0) {
-                    r.resistance += ThermalResistance::calculateConductionResistance(
-                        candidate.distance, gapAirThermalConductivity(), contactArea);
-                }
+                // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
+                r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(
+                    candidate.insulationHeight / 2.0, candidate.insulationK, contactArea)) +
+                                    ((candidate.distance > 0) ? ConductionResistance::flatAir(candidate.distance, contactArea) : ConductionResistance()),
+                                gapAirThermalConductivity());
                 _resistances.push_back(r);
             };
             if (hasBelow) {
@@ -5011,12 +5055,11 @@ void Temperature::createTurnToInsulationConnections() {
                 // T 36/23/15 with 8 segments that chord is up to ~4 mm of "tape", turning a
                 // ~0.05 mm contact into ~1000 K/W per turn and hiding the whole wrap behind it.
                 (void) minQuadrantDistance;  // only selects the facing pair above
-                r.resistance = ThermalResistance::calculateConductionResistance(
-                    layerSemiThickness, insulationK, contactArea);
-                if (surfaceGap > 0) {
-                    r.resistance += ThermalResistance::calculateConductionResistance(
-                        surfaceGap, gapAirThermalConductivity(), contactArea);
-                }
+                // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
+                r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(
+                    layerSemiThickness, insulationK, contactArea)) +
+                                    ((surfaceGap > 0) ? ConductionResistance::flatAir(surfaceGap, contactArea) : ConductionResistance()),
+                                gapAirThermalConductivity());
                 
                 _resistances.push_back(r);
                 connectionCount++;
@@ -6027,10 +6070,10 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
                 r.quadrantTo = boreSide ? ThermalNodeFace::RADIAL_OUTER : ThermalNodeFace::RADIAL_INNER;
                 r.type = HeatTransferType::CONDUCTION;
                 r.area = area;
-                r.resistance = ThermalResistance::calculateConductionResistance(thickness / 2.0, insulationK, area);
-                if (overAirGap && airGap > 0) {
-                    r.resistance += ThermalResistance::calculateConductionResistance(airGap, gapAirThermalConductivity(), area);
-                }
+                // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
+                r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(thickness / 2.0, insulationK, area)) +
+                                    ((overAirGap && airGap > 0) ? ConductionResistance::flatAir(airGap, area) : ConductionResistance()),
+                                gapAirThermalConductivity());
                 _resistances.push_back(r);
             };
             addPath(contactArea, false);
@@ -6189,11 +6232,11 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
                             r.quadrantTo = boreSide ? ThermalNodeFace::RADIAL_OUTER : ThermalNodeFace::RADIAL_INNER;
                             r.type = HeatTransferType::CONDUCTION;
                             r.area = area;
-                            r.resistance = ThermalResistance::calculateConductionResistance(lowerThickness / 2.0, lowerK, area) +
-                                           ThermalResistance::calculateConductionResistance(upperThickness / 2.0, upperK, area);
-                            if (overAirGap && airGap > 0) {
-                                r.resistance += ThermalResistance::calculateConductionResistance(airGap, gapAirThermalConductivity(), area);
-                            }
+                            // ABT #1816: the still air of a real clearance is kept apart and re-evaluated at its own temperature.
+                            r.setResistance(ConductionResistance(ThermalResistance::calculateConductionResistance(lowerThickness / 2.0, lowerK, area) +
+                                           ThermalResistance::calculateConductionResistance(upperThickness / 2.0, upperK, area)) +
+                                                ((overAirGap && airGap > 0) ? ConductionResistance::flatAir(airGap, area) : ConductionResistance()),
+                                            gapAirThermalConductivity());
                             _resistances.push_back(r);
                         };
                         addPath(contactArea, false);
@@ -7168,6 +7211,24 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
                                  HeatTransferType::NATURAL_CONVECTION;
                         r.resistance = q->calculateConvectionResistance(h_conv);
                         r.area = q->surfaceArea * q->surfaceCoverage;
+                        // ABT #1816: between the bobbin flanges the air in front of a turn's outward face
+                        // is still: the outer edge of the winding window bounds a recess the plume does not
+                        // enter (an Elenbaas check on the E25 flyback finds no flowing channel there). Its
+                        // conduction sits in series with the surface film, from the face to the flange rim.
+                        // Under forced airflow the recess is swept, so it applies to natural convection only.
+                        if (isTurn && r.type == HeatTransferType::NATURAL_CONVECTION && hasBobbinNodes() &&
+                            !_isPlanar && !_lateralPlacement && face == ThermalNodeFace::RADIAL_OUTER) {
+                            const double faceX = _nodes[i].physicalCoordinates[0] + _nodes[i].dimensions.width / 2.0;
+                            const double rimX = bobbinFlangeRimX(_nodes[i]);
+                            const double depth = rimX - faceX;
+                            if (depth > 0 && r.area > 0) {
+                                GapAirPath path;
+                                path.gap = depth;
+                                path.area = r.area;
+                                r.gapAir.push_back(path);
+                                r.resistance += path.resistance(gapAirThermalConductivity());
+                            }
+                        }
                         _resistances.push_back(r);
                     }
                 }
@@ -7600,10 +7661,25 @@ void Temperature::recalculateConvectionResistances(const std::vector<double>& te
         // ABT #1735: a surface whose builder set its own boundary-layer length uses it for the
         // natural-convection term (the forced term's length is the flow length over the part).
         double naturalLength = res.characteristicLength ? res.characteristicLength.value() : characteristicLength;
-        if (res.type == HeatTransferType::NATURAL_CONVECTION && res.area > 0) {
+        if (res.type == HeatTransferType::CONDUCTION && !res.gapAir.empty()) {
+            // ABT #1816: the still air in a conduction path sits between its two ends, so its conductivity is taken at
+            // their mean temperature, not at the room's: in a winding at 270 C it conducts about 60 % better.
+            double otherTemp = (res.nodeToId < temperatures.size()) ? temperatures[res.nodeToId] : ambientTemp;
+            double kAir = FluidProperties::getAirProperties((surfaceTemp + otherTemp) / 2.0).thermalConductivity;
+            double total = res.solidResistance;
+            for (const auto& path : res.gapAir) total += path.resistance(kAir);
+            res.resistance = total;
+        } else if (res.type == HeatTransferType::NATURAL_CONVECTION && res.area > 0) {
             double h_new = ThermalResistance::calculateNaturalConvectionCoefficient(
                 surfaceTemp, ambientTemp, naturalLength, res.orientation);
-            if (h_new > 0) res.resistance = 1.0 / (h_new * res.area);
+            if (h_new > 0) {
+                res.resistance = 1.0 / (h_new * res.area);
+                // ABT #1816: still air between the flanges, in series, at its film temperature.
+                if (!res.gapAir.empty()) {
+                    double kAir = FluidProperties::getAirProperties((surfaceTemp + ambientTemp) / 2.0).thermalConductivity;
+                    for (const auto& path : res.gapAir) res.resistance += path.resistance(kAir);
+                }
+            }
         } else if (res.type == HeatTransferType::FORCED_CONVECTION && res.area > 0) {
             // ABT #838: MIXED convection, the same law applyForcedConvectionCooling uses when it
             // builds these resistors -- h = (h_natural^3 + h_forced^3)^(1/3). This used to be pure
@@ -7862,6 +7938,12 @@ ThermalResult Temperature::solveThermalCircuit() {
     for (size_t i = 0; i < n; ++i) {
         _nodes[i].temperature = temperatures[i];
     }
+
+    // ABT #1816: each iteration solves with resistances built from the previous iteration's
+    // temperatures, so on exit they lag the reported ones by a step. Re-evaluate them once from
+    // the final temperatures, so the network handed back (and every heat flow read from it) is
+    // the one those temperatures belong to.
+    recalculateConvectionResistances(temperatures);
 
     // Diagnostic (ABT #461): converged heat budget — where each watt exits, grouped by
     // (source part, transfer type), with per-path effective h. Enabled with OM_THERMAL_BUDGET=1.
