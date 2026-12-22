@@ -53,17 +53,20 @@ double InitialPermeability::get_initial_permeability(std::string coreMaterialNam
 // factors overlaid.
 InitialPermeabilitModifier InitialPermeability::resolve_modifier(const PermeabilityPoint& permeabilityPoint,
                                                                 std::optional<CoreShapeFamily> shapeFamily) {
-    if (!permeabilityPoint.get_modifiers()) {
+    // Read in place: get_modifiers() returns the whole map by value, and this runs for every point of every
+    // magnetisation curve of a formula material (~530 000 calls in one DMC core adviser run, ABT #1897).
+    const auto& storedModifiers = mas_access::modifiers_ref(permeabilityPoint);
+    if (!storedModifiers) {
         throw InvalidInputException(ErrorCode::MISSING_DATA, "Permeability point has no modifiers to resolve");
     }
-    auto modifiers = permeabilityPoint.get_modifiers().value();
+    const auto& modifiers = storedModifiers.value();
     if (!modifiers.contains("default")) {
         // Every catalogued material carries "default"; without it there is no base fit to
         // overlay onto, and silently default-constructing one would ship mu = 1 physics.
         throw InvalidInputException(ErrorCode::MISSING_DATA,
                                    "Permeability modifiers carry no \"default\" entry for material fit");
     }
-    InitialPermeabilitModifier resolved = modifiers["default"];
+    InitialPermeabilitModifier resolved = modifiers.at("default");
     if (!shapeFamily) {
         return resolved;
     }
@@ -1109,7 +1112,7 @@ double InitialPermeability::get_initial_permeability_formula(const CoreMaterial&
     const auto& permeabilityPoint = std::get<PermeabilityPoint>(initialPermeabilityData);
     double initialPermeabilityValue = permeabilityPoint.get_value();
 
-    if (permeabilityPoint.get_modifiers()) {
+    if (mas_access::modifiers_ref(permeabilityPoint)) {
         InitialPermeabilitModifier modifiers = resolve_modifier(permeabilityPoint, shapeFamily);
         if ((*modifiers.get_method()) == InitialPermeabilitModifierMethod::MAGNETICS) {
             auto temperatureFactor = modifiers.get_temperature_factor();
