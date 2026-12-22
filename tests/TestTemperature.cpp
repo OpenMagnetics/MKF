@@ -6348,3 +6348,39 @@ TEST_CASE("Temperature: a U core wound on both legs sheds through its bare bobbi
     CHECK_THAT(solved.hottestTurn.at("Secondary") - 25.0, Catch::Matchers::WithinRel(57.14 - 25.0, 0.15));
     settings.reset();
 }
+
+// ABT #3887: two stacked rings and one ring twice as tall are the same body, so the same losses must heat them alike.
+// The network took the height of ONE ring (dimension C) with the losses of the whole stack: bare, 4 W gave 75.2 C
+// against 62.1 C.
+TEST_CASE("Temperature: a stack of rings is cooled as one ring of the same height",
+          "[temperature][toroidal][abt-3887][smoke-test]") {
+    auto stacked = OpenMagneticsTesting::get_quick_core("T 40/24/16", json::array(), 2, "3C95");
+    auto tall = OpenMagneticsTesting::get_quick_core("T 40/24/16", json::array(), 1, "3C95");
+    auto description = tall.get_functional_description();
+    auto shape = tall.resolve_shape();
+    auto dimensions = shape.get_dimensions().value();
+    DimensionWithTolerance height;
+    height.set_nominal(2 * resolve_dimensional_values(dimensions["C"]));
+    dimensions["C"] = height;
+    shape.set_dimensions(dimensions);
+    description.set_shape(shape);
+    tall.set_functional_description(description);
+    tall.set_processed_description(std::nullopt);
+    tall.process_data();
+    REQUIRE(std::fabs(stacked.get_columns()[0].get_depth() - tall.get_columns()[0].get_depth()) < 1e-6);
+
+    auto coil = OpenMagneticsTesting::get_quick_coil({30}, {1}, "T 40/24/16", 2);
+    REQUIRE(coil.get_turns_description());
+    auto riseOf = [&](const OpenMagnetics::Core& core, bool coreOnly) {
+        OpenMagnetics::Magnetic magnetic;
+        magnetic.set_core(core);
+        magnetic.set_coil(coil);
+        return abt1735CoreRise(magnetic, coreOnly, 4.0);
+    };
+    for (bool coreOnly : {true, false}) {
+        const double stackedRise = riseOf(stacked, coreOnly);
+        const double tallRise = riseOf(tall, coreOnly);
+        CAPTURE(coreOnly, stackedRise, tallRise);
+        CHECK(std::fabs(stackedRise - tallRise) < 0.01 * tallRise);
+    }
+}

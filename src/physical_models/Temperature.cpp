@@ -850,6 +850,18 @@ void Temperature::addBareTubeExterior(size_t coreNodeIdx, std::optional<size_t> 
     _resistances.push_back(film);
 }
 
+namespace {
+// Axial height of a toroidal core: the whole stack's, which the processed column depth already holds. Dimension C is
+// ONE ring's, and the losses are the whole stack's (ABT #3887).
+double toroidal_core_height(const Core& core) {
+    auto columns = Core(core).get_columns();
+    if (columns.empty() || !(columns[0].get_depth() > 0)) {
+        throw std::runtime_error("Temperature: the toroidal core's processed description has no column depth to take its axial height from.");
+    }
+    return columns[0].get_depth();
+}
+}  // namespace
+
 void Temperature::createToroidalCoreNodes() {
     auto core = _magnetic.get_core();
     auto dimensions = flatten_dimensions(core.resolve_shape().get_dimensions().value());
@@ -862,7 +874,7 @@ void Temperature::createToroidalCoreNodes() {
     }
     double outerDiameter = dimensions["A"];
     double innerDiameter = dimensions["B"];
-    double height = dimensions["C"];
+    double height = toroidal_core_height(core);
     
     double windingWindowInnerRadius = innerDiameter / 2.0;
     double windingWindowOuterRadius = outerDiameter / 2.0;
@@ -5912,14 +5924,7 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
     // turn nodes that form each boundary; the solver's per-iteration recalculation
     // keeps h consistent because it recomputes resistance from each element's area.
     {
-        double axialLength = 0.0;
-        if (dimensions.count("C") && dimensions["C"] > 0) {
-            axialLength = dimensions["C"];
-        }
-        else {
-            throw std::runtime_error("Temperature::createToroidalConvectionConnections: toroidal shape is "
-                                     "missing dimension C (axial height), required for the winding envelope.");
-        }
+        const double axialLength = toroidal_core_height(_magnetic.get_core());
 
         std::vector<size_t> outerBoundaryNodes;
         std::vector<size_t> holeBoundaryNodes;
@@ -6055,7 +6060,7 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
     {
         const double twoPi = 2.0 * std::numbers::pi;
         const double stagnantGap = ThermalDefaults::kConvection_StagnantAirGap;
-        const double coreHeight = dimensions["C"];
+        const double coreHeight = toroidal_core_height(_magnetic.get_core());
         const double annulusMeanR = (coreInnerR + coreOuterR) / 2.0;
         const size_t numberSegments = static_cast<size_t>(_config.toroidalSegments);
         if (numberSegments == 0) {
@@ -6451,6 +6456,7 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
             }
         }
         struct WrapSkin { double cylinderArea = 0, facesArea = 0, height = 0, faceLength = 0, boreRadius = 0; };
+        const double axialCoreHeight = toroidal_core_height(_magnetic.get_core());
         auto wrapSkinArea = [&](const ThermalNetworkNode& node) {
             double nodeR = std::hypot(node.physicalCoordinates[0], node.physicalCoordinates[1]);
             double thickness = node.dimensions.width;
@@ -6468,7 +6474,7 @@ void Temperature::createToroidalConvectionConnections(size_t ambientIdx, double 
                                          node.name + " closes the bore (skin radius " + std::to_string(boreSkinR) + " m).");
             }
             WrapSkin skin;
-            skin.height = dimensions["C"] + 2.0 * skinOffset;
+            skin.height = axialCoreHeight + 2.0 * skinOffset;
             skin.faceLength = (rimSkinR - boreSkinR) / 2.0;
             skin.boreRadius = boreSkinR;
             // Half of the two annular faces (one face's worth) goes with each side.

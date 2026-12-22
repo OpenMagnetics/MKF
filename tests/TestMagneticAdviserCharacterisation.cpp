@@ -894,12 +894,14 @@ TEST_CASE("MagneticAdviser web DMC whose switching ripple is resolved returns wo
 // ABT #3528 (Alf, 2026-12-10): an adviser refuses a candidate whose winding the loss solve puts above every insulation
 // class, with a typed reason. The design, approved by Alf: toroidal_inductor_rectangular_wires.json as it is, offered as a
 // catalogue of one part and ranked on its volume alone, so only the final simulation can judge its temperature.
+// The current is scaled by 1.1 (Alf, 2026-12-22): cooled over the height of both its rings (ABT #3887) the design as it is
+// stays below the highest class, at 247 C; with 10 % more current its winding solves at 278 C.
 TEST_CASE("MagneticAdviser refuses a catalogue part whose winding runs above every insulation class",
           "[adviser][magnetic-adviser][abt-3528][smoke-test]") {
     settings.reset();
     auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
-    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    auto inputs = OpenMagnetics::inputs_autocomplete(OpenMagneticsTesting::scale_current(mas.get_inputs(), 1.1), magnetic);
 
     OpenMagnetics::MagneticAdviser adviser;
     std::vector<OpenMagnetics::MagneticFilterOperation> filterFlow{

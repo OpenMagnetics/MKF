@@ -1303,4 +1303,24 @@ OpenMagnetics::Magnetic create_quick_test_magnetic(const QuickMagneticConfig& co
 }
 
 
+OpenMagnetics::Inputs scale_current(OpenMagnetics::Inputs inputs, double factor) {
+    auto operatingPoints = inputs.get_operating_points();
+    for (auto& operatingPoint : operatingPoints) {
+        auto excitations = operatingPoint.get_excitations_per_winding();
+        for (auto& excitation : excitations) {
+            auto current = excitation.get_current().value();
+            auto waveform = current.get_waveform().value();
+            auto data = waveform.get_data();
+            for (auto& datum : data) datum *= factor;
+            waveform.set_data(data);
+            SignalDescriptor scaled;
+            scaled.set_waveform(waveform);
+            excitation.set_current(scaled);
+        }
+        operatingPoint.set_excitations_per_winding(excitations);
+    }
+    inputs.set_operating_points(operatingPoints);
+    return inputs;
+}
+
 } // namespace OpenMagneticsTesting

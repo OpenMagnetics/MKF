@@ -4287,6 +4287,8 @@ TEST_CASE("Test_Rewind_With_Every_Section_In_The_Main_Window_Keeps_Second_Crossi
 // with a warning of its own code; an adviser refuses it (TestMagneticAdviserCharacterisation, TestCoilAdviser). The
 // design: toroidal_inductor_rectangular_wires.json as it is, 45 A peak at 250 Hz plus 50 and 100 kHz harmonics in 26 turns
 // on a T 48/23/19 x 2 NPF 26 core at 20 C ambient, approved by Alf for these tests.
+// The current is scaled by 1.1 (Alf, 2026-12-22): cooled over the height of both its rings (ABT #3887) the design as it is
+// stays below the highest class, at 247 C; with 10 % more current its winding solves at 278 C.
 TEST_CASE("A design whose winding solves above every insulation class keeps its results and gets its own warning",
           "[processor][magnetic-simulator][abt-3528][smoke-test]") {
     settings.reset();
@@ -4295,7 +4297,7 @@ TEST_CASE("A design whose winding solves above every insulation class keeps its 
 
     auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
-    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    auto inputs = OpenMagnetics::inputs_autocomplete(OpenMagneticsTesting::scale_current(mas.get_inputs(), 1.1), magnetic);
     OpenMagnetics::Mas simulated;
     REQUIRE_NOTHROW(simulated = MagneticSimulator().simulate(inputs, magnetic));
     REQUIRE(simulated.get_outputs().size() == 1);

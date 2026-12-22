@@ -177,6 +177,10 @@ void check_svg(const std::filesystem::path& svgPath);
 
 OpenMagnetics::Mas mas_loader(const std::filesystem::path& path);
 
+// The same operating points with every winding's current waveform multiplied by factor; its processed values and
+// harmonics are dropped, to be worked out again from the scaled waveform.
+OpenMagnetics::Inputs scale_current(OpenMagnetics::Inputs inputs, double factor);
+
 // Helper to create Core and Coil from JSON strings, process them, and optionally create magnetic
 std::pair<OpenMagnetics::Core, OpenMagnetics::Coil> prepare_core_and_coil_from_json(
     const std::string& coreJsonStr,
@@ -374,4 +378,4 @@ inline std::vector<std::string> turns_outside_winding_window(OpenMagnetics::Coil
     return outside;
 }
 
-} // namespace OpenMagneticsTesting
+} // namespace OpenMagneticsTesting

@@ -4263,12 +4263,14 @@ TEST_CASE("CoilAdviser gives the same coils with the wire advice memo as without
 // ABT #3528 (Alf, 2026-12-10): the coil adviser refuses a wound coil whose winding the loss solve puts above every insulation
 // class, with a typed reason, whether or not the temperature filter holds the coils to a limit. The design, approved by Alf:
 // toroidal_inductor_rectangular_wires.json as it is.
+// The current is scaled by 1.1 (Alf, 2026-12-22): cooled over the height of both its rings (ABT #3887) the design as it is
+// stays below the highest class, at 247 C; with 10 % more current its winding solves at 278 C.
 TEST_CASE("CoilAdviser refuses a wound coil whose winding runs above every insulation class, with or without the temperature filter",
           "[adviser][coil-adviser][abt-3528][smoke-test]") {
     settings.reset();
     auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "toroidal_inductor_rectangular_wires.json"));
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
-    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    auto inputs = OpenMagnetics::inputs_autocomplete(OpenMagneticsTesting::scale_current(mas.get_inputs(), 1.1), magnetic);
     OpenMagnetics::Mas wound;
     wound.set_magnetic(magnetic);
     wound.set_inputs(inputs);
