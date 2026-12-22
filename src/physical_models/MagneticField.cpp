@@ -42,6 +42,9 @@ namespace std {
 #include <list>
 #include <memory>
 #include <mutex>
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include <sys/mman.h>
+#endif
 #include <streambuf>
 #include <vector>
 #include <list>
@@ -6332,72 +6335,135 @@ std::optional<double> split_log_excess_far(const SplitSection& target, const Spl
 // what the map gave: the first value stored for it, never replaced.
 class ConductorMeanLogMemo {
   public:
-    static constexpr size_t keyLength = 6;
-    ConductorMeanLogMemo() : _slots(initialSlots) {}
+    static constexpr size_t keyLength = 6;  // x and y offsets, the target's half width and height, the image's
+    ConductorMeanLogMemo() { allocate(initialSlots); }
+    ~ConductorMeanLogMemo() { std::free(_slots); }
+    ConductorMeanLogMemo(const ConductorMeanLogMemo&) = delete;
+    ConductorMeanLogMemo& operator=(const ConductorMeanLogMemo&) = delete;
     // The value stored for `key`, or none.
     const double* find(const int64_t* key) const {
-        for (size_t slot = first_slot(key);; slot = (slot + 1) & (_slots.size() - 1)) {
+        const uint64_t sizes = sizes_of(key);
+        if (sizes == 0) {
+            return nullptr;  // a size never stored: neither is the key
+        }
+        for (size_t slot = first_slot(key[0], key[1], sizes);; slot = (slot + 1) & _mask) {
             const Slot& candidate = _slots[slot];
-            if (!candidate.used) {
+            if (candidate.sizes == 0) {
                 return nullptr;
             }
-            if (std::equal(key, key + keyLength, candidate.key)) {
+            if (candidate.sizes == sizes && candidate.x == key[0] && candidate.y == key[1]) {
                 return &candidate.value;
             }
         }
     }
     // Stores `value` for `key` unless it holds one already.
     void emplace(const int64_t* key, double value) {
-        if (2 * (_count + 1) > _slots.size()) {
+        if (2 * (_count + 1) > _mask + 1) {
             grow();
         }
-        insert(key, value);
+        insert(key[0], key[1], intern(key), value);
     }
 
   private:
+    // A key in 32 bytes: the four sizes are numbered as first seen (a split has a few cell sizes), so equal keys, and only
+    // they, have equal slots. sizes 0: an empty slot.
     struct Slot {
-        int64_t key[keyLength];
-        double value = 0;
-        bool used = false;
+        int64_t x;
+        int64_t y;
+        uint64_t sizes;  // (target size number + 1) << 32 | (image size number + 1)
+        double value;
     };
     static constexpr size_t initialSlots = size_t(1) << 12;
-    size_t first_slot(const int64_t* key) const {
+    static constexpr size_t hugePage = size_t(1) << 21;
+    // The number of a (half width, half height), or -1 when never numbered.
+    int64_t number_of(int64_t halfWidth, int64_t halfHeight) const {
+        for (size_t index = 0; index < _sizes.size(); ++index) {
+            if (_sizes[index][0] == halfWidth && _sizes[index][1] == halfHeight) {
+                return static_cast<int64_t>(index);
+            }
+        }
+        return -1;
+    }
+    uint64_t sizes_of(const int64_t* key) const {
+        const int64_t target = number_of(key[2], key[3]);
+        const int64_t image = number_of(key[4], key[5]);
+        if (target < 0 || image < 0) {
+            return 0;
+        }
+        return (static_cast<uint64_t>(target + 1) << 32) | static_cast<uint64_t>(image + 1);
+    }
+    uint64_t intern(const int64_t* key) {
+        for (size_t side = 0; side < 2; ++side) {
+            if (number_of(key[2 + 2 * side], key[3 + 2 * side]) < 0) {
+                if (_sizes.size() >= 0xffffffffu) {
+                    throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Parallel current split: too many conductor sizes for the mean-log memo");
+                }
+                _sizes.push_back({key[2 + 2 * side], key[3 + 2 * side]});
+            }
+        }
+        return sizes_of(key);
+    }
+    size_t first_slot(int64_t x, int64_t y, uint64_t sizes) const {
         uint64_t hash = 1469598103934665603ULL;
-        for (size_t index = 0; index < keyLength; ++index) {
-            hash ^= static_cast<uint64_t>(key[index]);
+        for (uint64_t word : {static_cast<uint64_t>(x), static_cast<uint64_t>(y), sizes}) {
+            hash ^= word;
             hash *= 1099511628211ULL;
         }
         hash ^= hash >> 32;
         hash *= 0xbf58476d1ce4e5b9ULL;
         hash ^= hash >> 29;
-        return static_cast<size_t>(hash) & (_slots.size() - 1);
+        return static_cast<size_t>(hash) & _mask;
     }
-    void insert(const int64_t* key, double value) {
-        for (size_t slot = first_slot(key);; slot = (slot + 1) & (_slots.size() - 1)) {
+    void insert(int64_t x, int64_t y, uint64_t sizes, double value) {
+        for (size_t slot = first_slot(x, y, sizes);; slot = (slot + 1) & _mask) {
             Slot& candidate = _slots[slot];
-            if (!candidate.used) {
-                std::copy(key, key + keyLength, candidate.key);
-                candidate.value = value;
-                candidate.used = true;
+            if (candidate.sizes == 0) {
+                candidate = {x, y, sizes, value};
                 ++_count;
                 return;
             }
-            if (std::equal(key, key + keyLength, candidate.key)) {
+            if (candidate.sizes == sizes && candidate.x == x && candidate.y == y) {
                 return;
             }
         }
     }
-    void grow() {
-        std::vector<Slot> previous(2 * _slots.size());
-        previous.swap(_slots);
-        _count = 0;
-        for (const Slot& slot : previous) {
-            if (slot.used) {
-                insert(slot.key, slot.value);
+    // Zeroed slots; a large table on huge pages where the system has them (its lookups land anywhere in it).
+    void allocate(size_t slots) {
+        const size_t bytes = slots * sizeof(Slot);
+        void* memory = nullptr;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if (bytes >= hugePage) {
+            memory = std::aligned_alloc(hugePage, bytes);
+            if (memory) {
+                madvise(memory, bytes, MADV_HUGEPAGE);
             }
         }
+#endif
+        if (!memory) {
+            memory = std::malloc(bytes);
+        }
+        if (!memory) {
+            throw std::bad_alloc();
+        }
+        std::memset(memory, 0, bytes);
+        _slots = static_cast<Slot*>(memory);
+        _mask = slots - 1;
+        _count = 0;
     }
-    std::vector<Slot> _slots;
+    void grow() {
+        Slot* previous = _slots;
+        const size_t previousSlots = _mask + 1;
+        allocate(2 * previousSlots);
+        for (size_t slot = 0; slot < previousSlots; ++slot) {
+            if (previous[slot].sizes != 0) {
+                insert(previous[slot].x, previous[slot].y, previous[slot].sizes, previous[slot].value);
+            }
+        }
+        std::free(previous);
+    }
+    std::vector<std::array<int64_t, 2>> _sizes;
+    Slot* _slots = nullptr;
+    size_t _mask = 0;
     size_t _count = 0;
 };
 
