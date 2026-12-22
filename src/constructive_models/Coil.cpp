@@ -34803,12 +34803,60 @@ std::vector<double> Coil::get_turns_ratios() const {
     return turnsRatios;
 }
 
-std::vector<double> Coil::get_maximum_dimensions() {
-    std::vector<double> bobbinMaximumDimensions = resolve_bobbin().get_maximum_dimensions();
+// The wound ring's box as MKF builds it, on edge: outer diameter x outer diameter x axial length. Across, the turns'
+// outer crossings reach the furthest; along the axis the wires lie over the two faces as deep as they are piled in
+// the bore, where every layer has the least room to spread (ABT #2434, #2568, #3767).
+std::vector<double> Coil::get_toroidal_maximum_dimensions() {
+    auto turns = get_turns_description().value();
+    const bool missingOuterCrossings = std::any_of(turns.begin(), turns.end(), [](const Turn& turn) { return !turn.get_additional_coordinates(); });
+    if (missingOuterCrossings) {
+        // Wound on a path that leaves the outer crossings out: place them on a copy, this coil stays as it is.
+        auto complete = *this;
+        SettingsGuard<bool> guard(settings, &Settings::get_coil_include_additional_coordinates,
+                                  &Settings::set_coil_include_additional_coordinates, true);
+        complete.generate_toroidal_additional_coordinates();
+        if (!mas_access::turns_description_ref(complete)) {
+            throw CoilNotProcessedException("The toroidal coil lost its turns while their outer crossings were placed");
+        }
+        turns = complete.get_turns_description().value();
+    }
 
+    const auto bobbinProcessedDescription = resolve_bobbin().get_processed_description().value();
+    const auto windingWindow = bobbinProcessedDescription.get_winding_windows()[0];
+    if (!windingWindow.get_radial_height()) {
+        throw InvalidInputException(ErrorCode::INVALID_COIL_CONFIGURATION, "The toroidal bobbin's winding window has no radial height");
+    }
+    const double boreRadius = windingWindow.get_radial_height().value();
+    double outerRadius = 0;
+    double innerRadius = boreRadius;
+    for (const auto& turn : turns) {
+        const auto& turnDimensions = mas_access::dimensions_ref(turn);
+        if (!turnDimensions) {
+            throw CoilNotProcessedException("Turn '" + turn.get_name() + "' has no dimensions");
+        }
+        const double halfRadial = turnDimensions.value()[0] / 2;
+        const auto coordinates = turn.get_coordinates();
+        innerRadius = std::min(innerRadius, std::hypot(coordinates[0], coordinates[1]) - halfRadial);
+        const auto crossings = turn.get_additional_coordinates();
+        if (!crossings) {
+            throw CoilNotProcessedException("Turn '" + turn.get_name() + "' of a toroidal coil has no outer crossing");
+        }
+        for (const auto& crossing : crossings.value()) {
+            outerRadius = std::max(outerRadius, std::hypot(crossing[0], crossing[1]) + halfRadial);
+        }
+    }
+    const double axialLength = 2 * bobbinProcessedDescription.get_column_depth() + 2 * (boreRadius - innerRadius);
+    return {2 * outerRadius, 2 * outerRadius, axialLength};
+}
+
+std::vector<double> Coil::get_maximum_dimensions() {
     if (!mas_access::turns_description_ref(*this)) {
         throw CoilNotProcessedException("Missing turns");
     }
+    if (resolve_bobbin().get_winding_window_shape(0) == WindingWindowShape::ROUND) {
+        return get_toroidal_maximum_dimensions();
+    }
+    std::vector<double> bobbinMaximumDimensions = resolve_bobbin().get_maximum_dimensions();
     auto turns = get_turns_description().value();
 
     double width = 0;
@@ -34832,26 +34880,15 @@ std::vector<double> Coil::get_maximum_dimensions() {
         height = std::max(height, turnMaxHeightPosition);
     }
 
-    if (resolve_bobbin().get_winding_window_shape(0) == WindingWindowShape::RECTANGULAR) {
-        // The turn coordinates are taken from the centre of the column, so width and height above are
-        // half-extents. Around the column the winding builds out as far in depth as in width: its depth is
-        // its full width less the column's width-to-depth difference, which is the bobbin's (both add the
-        // same window twice). Until 2026-10-28 the half-width was ADDED to that difference: DER-282's EFD
-        // 30/15/9 came out 19.66 mm deep for a part built into an 11 mm-high product.
-        const double bobbinWidthOverDepth = bobbinMaximumDimensions[0] - bobbinMaximumDimensions[2];
-        depth = std::max(2 * width - bobbinWidthOverDepth, bobbinMaximumDimensions[2]);
-        width = std::max(2 * width, bobbinMaximumDimensions[0]);
-        height = std::max(2 * height, bobbinMaximumDimensions[1]);
-        return std::vector<double>{width, height, depth};
-    }
-
-    double bobbinExtraDepthDimension = bobbinMaximumDimensions[0] - bobbinMaximumDimensions[2];
-    depth = width + bobbinExtraDepthDimension;
-
-    width = std::max(width, bobbinMaximumDimensions[0]);
-    height = std::max(height, bobbinMaximumDimensions[1]);
-    depth = std::max(depth, bobbinMaximumDimensions[2]);
-
+    // The turn coordinates are taken from the centre of the column, so width and height above are
+    // half-extents. Around the column the winding builds out as far in depth as in width: its depth is
+    // its full width less the column's width-to-depth difference, which is the bobbin's (both add the
+    // same window twice). Until 2026-10-28 the half-width was ADDED to that difference: DER-282's EFD
+    // 30/15/9 came out 19.66 mm deep for a part built into an 11 mm-high product.
+    const double bobbinWidthOverDepth = bobbinMaximumDimensions[0] - bobbinMaximumDimensions[2];
+    depth = std::max(2 * width - bobbinWidthOverDepth, bobbinMaximumDimensions[2]);
+    width = std::max(2 * width, bobbinMaximumDimensions[0]);
+    height = std::max(2 * height, bobbinMaximumDimensions[1]);
     return std::vector<double>{width, height, depth};
 }
 

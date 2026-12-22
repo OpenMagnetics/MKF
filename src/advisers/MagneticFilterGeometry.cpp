@@ -11,20 +11,16 @@
 namespace OpenMagnetics {
 
 std::pair<bool, double> MagneticFilterDimensions::evaluate_magnetic(Magnetic* magnetic, Inputs* inputs, std::vector<Outputs>* outputs) {
-    const auto& core = magnetic->get_core();
-
-    auto depth = core.get_depth();
-
-    if (magnetic->get_coil().get_layers_description()) {
-        auto coilDepth = magnetic->get_mutable_core().get_columns()[0].get_depth();
-        auto layers = magnetic->get_coil().get_layers_description().value();
-        for (auto layer : layers) {
-            coilDepth += layer.get_dimensions()[0] * 2;
+    // The box the part takes: the core's, or the wound part's once it has turns. Computed here and not with
+    // Magnetic::get_maximum_dimensions, which keeps its first answer while the advisers go on winding the same object.
+    auto dimensions = magnetic->get_mutable_core().get_maximum_dimensions();
+    if (magnetic->get_coil().get_turns_description()) {
+        const auto coilDimensions = magnetic->get_mutable_coil().get_maximum_dimensions();
+        for (size_t axis = 0; axis < dimensions.size(); ++axis) {
+            dimensions[axis] = std::max(dimensions[axis], coilDimensions[axis]);
         }
-        depth = std::max(depth, coilDepth);
     }
-
-    double volume = core.get_width() * core.get_height() * depth;
+    const double volume = dimensions[0] * dimensions[1] * dimensions[2];
 
     // Hard-reject planar-family cores when wiring is wound wire. PLANAR_E / PLANAR_EL /
     // PLANAR_ER / LP cores assume PCB/planar conductors; a wound coil cannot make

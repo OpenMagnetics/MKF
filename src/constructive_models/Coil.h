@@ -3235,6 +3235,7 @@ class Coil : public MAS::Coil {
 
         std::vector<double> get_turns_ratios() const;
         std::vector<double> get_maximum_dimensions();
+        std::vector<double> get_toroidal_maximum_dimensions();
 
         static std::vector<std::vector<size_t>> get_patterns(Inputs& inputs, CoreType coreType);
         static std::vector<size_t> get_repetitions(Inputs& inputs, CoreType coreType);

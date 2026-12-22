@@ -262,7 +262,10 @@ const std::map<std::string, Snapshot> kSnapshots = {
     // (MagneticFilter.cpp:1070–1071). Score is 0 here because earlier
     // model rejects → the double-call cannot be observed at this fixture.
     {"LOSSES_NO_PROXIMITY",                             {false, 0.0}},
-    {"DIMENSIONS",                                      {true,  2.0178200000000003e-05}},
+    // Re-pinned 2026-12-22 (Alf approved, ABT #3767; fixture unchanged): 2.0178200000000003e-05 -> 3.0625e-05. The
+    // score is the volume of the part's box, 35 x 35 x 25 mm: the E 35's width, twice its half height, and the
+    // depth of the bobbin around the column.
+    {"DIMENSIONS",                                      {true,  3.0625e-05}},
     // ABT #787 (Alf 2026-10-24): winding 1 (20 turns, one 1.062 mm layer) sits in a section exactly one
     // wire wide; the strict < rejected it on a float equality. Fixed to <= at nm rounding: {false, 0} -> {true, 0}.
     {"AREA_NO_PARALLELS",                               {true,  0.0}},
@@ -2556,4 +2559,51 @@ TEST_CASE("The saturation filter judges a powder's saturation current on its rol
     MagneticFilterSaturation filter;
     auto [valid, scoring] = filter.evaluate_magnetic(&magnetic, &inputs, nullptr);
     CHECK(valid);
+}
+
+// ABT #3767: the size score is the box the part takes. It added the width of every layer to the depth whatever the
+// layout: 44.4 cm3 for a wound ETD 49 whose box is 89.0 cm3, and 347.9 cm3 for a planar part of 45.4 cm3.
+TEST_CASE("The Dimensions filter scores the volume of the box the wound part takes",
+          "[magnetic-filter][dimensions][abt-3767][smoke-test]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    for (auto orientation : {MAS::WindingOrientation::OVERLAPPING, MAS::WindingOrientation::CONTIGUOUS}) {
+        auto magnetic = OpenMagneticsTesting::get_quick_magnetic("ETD 49", OpenMagneticsTesting::get_ground_gap(0.001), {10, 10}, 1, "3C95");
+        magnetic.set_coil(OpenMagneticsTesting::get_quick_coil({10, 10}, {1, 1}, "ETD 49", 1, orientation));
+        REQUIRE(magnetic.get_coil().get_turns_description());
+        auto box = magnetic.get_maximum_dimensions();
+        auto [valid, volume] = MagneticFilterDimensions().evaluate_magnetic(&magnetic, nullptr, nullptr);
+        CHECK(valid);
+        CHECK_THAT(volume, Catch::Matchers::WithinRel(box[0] * box[1] * box[2], 1e-9));
+    }
+}
+
+// ABT #2434, #2568: a wound ring is larger than its bare core by the winding on each side: across by the outer
+// layer, along the axis by what is piled in the bore. The box was the bare diameter by the winding's outer RADIUS.
+TEST_CASE("A wound toroid's box is the ring plus the winding on every side", "[magnetic][toroidal][abt-2434][smoke-test]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    const double wireDiameter = OpenMagnetics::find_wire_by_name("Round 1.00 - Grade 1").get_maximum_outer_width();
+    for (int64_t stacks : {1, 2}) {
+        auto core = OpenMagneticsTesting::get_quick_core("T 40/24/16", json::array(), stacks, "3C95");
+        auto coil = OpenMagneticsTesting::get_quick_coil({20}, {1}, "T 40/24/16", 1, MAS::WindingOrientation::CONTIGUOUS,
+                                                         MAS::WindingOrientation::OVERLAPPING, MAS::CoilAlignment::CENTERED,
+                                                         MAS::CoilAlignment::CENTERED, {OpenMagnetics::find_wire_by_name("Round 1.00 - Grade 1")},
+                                                         true, stacks);
+        REQUIRE(coil.get_turns_description());
+        REQUIRE(coil.get_layers_description()->size() == 1);
+        auto bare = core.get_maximum_dimensions();
+        auto wound = coil.get_maximum_dimensions();
+        CAPTURE(stacks, bare[0], bare[1], bare[2], wound[0], wound[1], wound[2]);
+        for (size_t axis = 0; axis < 3; ++axis) {
+            CHECK(std::fabs(wound[axis] - (bare[axis] + 2 * wireDiameter)) < 0.1 * wireDiameter);
+        }
+        // A coil without its outer crossings takes the same box.
+        auto turns = coil.get_turns_description().value();
+        for (auto& turn : turns) turn.set_additional_coordinates(std::nullopt);
+        auto inner = coil;
+        inner.set_turns_description(turns);
+        auto rebuilt = inner.get_maximum_dimensions();
+        for (size_t axis = 0; axis < 3; ++axis) CHECK(std::fabs(rebuilt[axis] - wound[axis]) < 1e-9);
+    }
 }
