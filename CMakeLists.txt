@@ -888,6 +888,17 @@ if(INCLUDE_MKF_TESTS)
     # TestingUtils.cpp holds shared fixtures; explicitly added below.
     list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX "TestingUtils\\.cpp$")
     
+    # Without Kirchhoff the test binary cannot link: four test files need Kirchhoff's ngspice runner or
+    # its TAS facade, and the coil-adviser tests call KirchhoffBridge, which the library leaves out. So
+    # drop the four and link a stub bridge whose functions throw; the tests that reach it fail, the
+    # rest run.
+    if(MKF_USE_KIRCHHOFF)
+        list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX "KirchhoffBridgeTestStub\\.cpp$")
+    else()
+        list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX
+             "(KirchhoffNgspiceRunnerShim|TestMutualResistanceExport|TestSaturatingInductorExport|TestKirchhoffBridge)\\.cpp$")
+    endif()
+
     add_executable(MKF_tests ${ALL_TEST_SOURCES} "tests/TestingUtils.cpp")
     target_link_libraries(MKF_tests PRIVATE Catch2::Catch2WithMain)
     target_link_libraries(MKF_tests PUBLIC MKF)

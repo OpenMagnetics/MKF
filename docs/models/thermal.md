@@ -128,3 +128,31 @@ auto model = OpenMagnetics::CoreTemperatureModel::factory();
 auto& settings = OpenMagnetics::Settings::GetInstance();
 // settings.set_coretemperature_model(OpenMagnetics::CoreTemperatureModels::...);
 ```
+
+## Two-Leg Cores in the Node Network
+
+The models above give one temperature rise for the whole part. The node network (`Temperature`, see
+`docs/thermal/THERMAL_MODEL_DOCUMENTATION.md`) gives a temperature per turn, per layer and per core section. A core
+of family U, UI, UR, UT or C runs on its own ring network there:
+
+- **Both legs and both yokes at their real positions**, full depth, one node each. The core loss is split by
+  section volume, weighted by `(Ae / area)^2.5`, since one flux runs around the ring.
+- **0, 1 or 2 coils**, one per leg, equal or not. Each coil is built on its own leg, from its own bobbin record:
+  one side faces the window, the rest faces the room.
+- **One link between the coils**, across the window, between their facing layers. It carries no heat when the
+  coils are equal. Turn-to-turn and layer links stay inside each coil.
+- **Radiation across the window** uses one view factor per facing envelope (aligned parallel rectangles); the
+  rest leaves through the window's open ends. Touching fronts get no radiation link.
+- Three-leg cores (E, ETD, PQ, RM, EP and the like) keep the concentric network, unchanged.
+
+**What it does not credit.** It assumes the former fits its leg closely and the part is vacuum varnished, so the
+former's wall is the whole path to the leg. MKF has no varnish setting, so the windings get no varnish credit:
+the result errs hot.
+
+**What it leaves out.** A flanged former has no flange node: the flange's cooling overhang is not modelled. The
+window is closed: nothing in it convects, and the core's window faces do not count as exterior. With full
+windows that reads about 3 % hot at the hottest node; an emptier window errs more.
+
+**Plausible range.** The tests check the code against its formulas, not the formulas. On a large UI transformer
+with two equal coils, networks from about 4 % below to 11 % above the computed hottest-node rise pass every rule.
+Only a measured heat run can narrow that.

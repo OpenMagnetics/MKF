@@ -299,6 +299,8 @@ struct TemperatureConfig {
         const MAS::Outputs& output);
 };
 
+struct RingTopology;                        // TemperatureRing.h
+
 /**
  * @brief Main class for thermal analysis of magnetic components
  * 
@@ -370,6 +372,7 @@ private:
     // network then splits the lateral-column node into the two legs and gives the wound leg's
     // winding its own enclosure (its leg, the flanges, the shared -x window).
     struct LateralPlacement {
+        // On a two-leg ring this is kNoMainColumn (TemperatureRing.h): neither leg is the main column.
         size_t mainColumnIndex;
         size_t plusLegIndex;               // outer leg at +x (processed column index)
         size_t minusLegIndex;              // outer leg at -x
@@ -389,6 +392,17 @@ private:
     struct LateralWrap { double axisX; double halfWidth; double halfDepth; double legFaceX; double wallThickness; ColumnShape shape; };
     LateralWrap lateralWrapGeometry(size_t columnIndex) const;
     size_t legNodeIndex(size_t columnIndex) const;
+    // A two-leg ring (U, UI, UR, UT, C) runs its own core nodes, formers and window links. Set by resolveRing()
+    // exactly when the ring network runs; null for every other core, so a branch on it leaves the mirrored
+    // network and the three-column lateral path as they are.
+    std::shared_ptr<const RingTopology> _ringTopology;
+    void resolveRing();
+    void createRingCoreNodes();
+    void createRingCoreConnections();
+    void addRingCoreExterior(size_t ambientIdx, double h_conv);
+    void createRingCoilToLegConnections();
+    void createRingWindowConnections(size_t ambientIdx);
+    double ringWindowShare(const ThermalNetworkNode& node, ThermalNodeFace face) const;
     // The film on a conductor's OUTER surface, the one that rests on a bobbin, core or wrap:
     // {thickness, thermal conductivity}; thickness 0 means bare metal. For litz it is the
     // serving when there is one and the outer strands' own enamel when there is not (ABT #1454).

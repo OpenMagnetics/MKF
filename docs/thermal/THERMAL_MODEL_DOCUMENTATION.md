@@ -5,8 +5,9 @@
 2. [Physical Theory](#physical-theory)
 3. [Architecture](#architecture)
 4. [Algorithms](#algorithms)
-5. [Material Properties](#material-properties)
-6. [References](#references)
+5. [Two-Leg Cores (Ring Network)](#two-leg-cores-ring-network)
+6. [Material Properties](#material-properties)
+7. [References](#references)
 
 ---
 
@@ -22,7 +23,7 @@ The MKF thermal analysis module calculates steady-state temperature distribution
 
 - Per-turn thermal modeling for accurate hotspot detection
 - Quadrant-based surface representation for directional heat transfer
-- Support for toroidal and concentric (E, U, ETD, etc.) core types
+- Support for toroidal, concentric (E, ETD, PQ, etc.) and two-leg (U, UI, UR, UT, C) core types
 - Natural and forced convection modeling
 - Insulation layer modeling (inter-turn, turn-to-core)
 - Automatic thermal schematic generation
@@ -365,6 +366,239 @@ RETURN T
 
 ---
 
+## Two-Leg Cores (Ring Network)
+
+A core of family U, UI, UR, UT or C has two legs joined by two yokes, with one window between the legs. Such a
+core gets its own network, the ring network. The core side lives in `TemperatureRing.cpp` and the coil side in a
+block of `Temperature.cpp`. Every other core keeps the concentric network described above, including the
+three-leg path for a coil on an outer leg (ABT #1735). Each edit to the shared code is a branch that runs only on
+a ring, so a three-leg core's network and temperatures do not change.
+
+### When It Runs
+
+The ring network runs when the core is not a toroid, its shape family is U, UI, UR, UT or C, and either the run
+is core-only or the winding is not planar.
+
+- **Family, not column count.** EP and small EPX cores also have two columns, but the second sits behind the
+  main leg. They stay on the concentric network.
+- **0, 1 or 2 coils**, one per leg, equal or not. A coil on either leg is allowed.
+- **A core-only run reads only the core.** Both legs are bare. The advisers solve core-only candidates with a
+  placeholder coil, so the ring never reads that coil.
+- **A planar winding on a two-leg core** keeps the concentric path.
+- **Core checks.** The core must have exactly two processed columns, both at z = 0, with their axes at least
+  half their summed widths apart, and core window 0 must have a width and a height. A ring family that fails
+  these is refused as bad core data (`INVALID_CORE_DATA`).
+
+### Nodes
+
+The model is full depth. Both legs and both yokes sit where they are: there is no half model, nothing is
+mirrored, and no area carries a factor of 2.
+
+| Node | Name | Part | Position |
+|---|---|---|---|
+| each leg | `Core_Column_<columnIndex>` | `CORE_LATERAL_COLUMN` | the leg's axis, y = 0 |
+| top yoke | `Core_Top_Yoke` | `CORE_TOP_YOKE` | between the legs, above the window |
+| bottom yoke | `Core_Bottom_Yoke` | `CORE_BOTTOM_YOKE` | between the legs, below the window |
+
+- Both legs are lateral parts, column 0 too. Core radiation to the room covers lateral and yoke parts only.
+- On a piece-and-plate core (UI, UT) the plate is the top yoke.
+- **No bobbin nodes.** A coil's former is part of the link from that coil to its leg (below).
+- **Turns and tapes** use the concentric node builders: one node per turn with its full loss, and one node per
+  insulation layer. Each node carries the index of the leg it is wound on, and its wrap is measured on that
+  leg's own former.
+
+### Formers
+
+Each wound leg reads its former from its own bobbin record: with a list of bobbins (`coil.bobbin` as an array),
+the element that owns the leg's bobbin window; with one bobbin, that bobbin.
+
+- The former's outer surface is where layer 1 rests. Its `columnThickness` is the whole path from the coil to the
+  leg (see "What the Model Leaves Out").
+- When the record's window does not start at its column surface, measured from this leg's axis, the former is
+  taken as the leg plus the record's column wall, and the run logs it.
+- The plastic's thermal conductivity comes from the wound leg's own record, by the same rule
+  `getBobbinThermalConductivity` uses. Both formers must name the same plastic.
+- A section must lie in the bobbin window it names, on the side of its leg that faces the window. When the core
+  has one window per leg and the bobbin lists as many windows as the core, each section must sit on its core
+  window's column. A one-window record names its leg on its own window, so a lone record on leg 1 is still
+  window 0.
+
+A coil that breaks these rules is refused as `INVALID_COIL_CONFIGURATION`. Refused with `NotImplementedException`: a leg wound from two bobbin windows (chambers), bobbin windows of
+different orientation or shape, an oblong former, and two formers of different plastics. Two coils that overlap
+across the window, or a coil that does not fit its former, raise a typed `CoilException`
+(`COIL_WINDING_ERROR`), which the advisers cull.
+
+### Core Loss Split
+
+One flux runs around the ring, so a section of area A runs at `Ae / A` times the engine's flux density. The
+core loss is split by section volume, weighted by about the 2.5th power of that ratio:
+
+```
+path(leg i)  = height_i
+path(yoke)   = (le - sum of leg heights) / 2
+area(yoke)   = yoke thickness x core depth
+w(node)      = area x path x (Ae / area)^2.5
+P(node)      = coreLosses x w(node) / (sum of all w)
+```
+
+The shares sum to 1. Where every section has area Ae, each node gets the engine's loss density. If `le` is
+missing or not longer than the two legs, each yoke's path is the core width, and the run logs it. Copper loss
+stays per turn, as on every other core.
+
+### Links
+
+| Link | Resistance |
+|---|---|
+| leg to yoke (four links) | conduction up half the leg and half the yoke, then along the yoke to its node; plus still air across each gap near that end of the leg; plus a spacer between a leg tip and the plate on a piece-and-plate core |
+| turn to turn, turn to tape | as on the concentric network, but only inside one coil: the two coils never meet turn to turn |
+| coil to its own leg | per item that the leg can see (the item nearest the leg shadows the rest): the air film from the item's face to the former, plus conduction through the former's wall |
+| coil to coil, across the window | per run of the window with the same two facing fronts: each face's film plus air to the gap's mid-plane, in series, over the smaller front area |
+| a front with no front facing it | to the other leg, or through its former's wall when the run lies within that former |
+| coil ends | to the flange's inner face and through the flange to the yoke; on a bare tube, across the air to the yoke |
+
+A *front* is the item of a coil that reaches furthest into the window at a given height. The window is cut into
+strips at every item's top and bottom edge; consecutive strips with the same fronts form a *run*, and each run
+gets its links once. A front covered by another item gets no window link, since it already has a path.
+
+The coil-to-coil link carries no heat when the two coils are equal. It is the only path between the coils.
+
+**Window share.** Each face of a coil faces partly the window and partly the room. For a radial face at its own
+radius `r_f`:
+
+```
+rectangular former:  s = min(2 x former half-depth, core depth) / wrap(r_f)
+round former:        s = 0.25
+```
+
+An end face takes the share of its wrap that lies inside the yokes' footprint in plan, as upstream's rule for the
+concentric network does (ABT #1816). On a rectangular former at least as deep as the core the two rules give the
+same number. `wrap(r)` is the turn length at radius r on that leg's former.
+
+**Radiation.** Under `includeRadiation`:
+
+- Each face sends `(1 - s)` of its area to the room, as on the concentric network.
+- Its window share radiates only across the window, never to its own leg behind it. Each run with a link gets a
+  radiation resistor to what faces it, over the same area, with the exchange emissivity
+  `1 / ((1 - e1) / e1 + 1 / F + (1 - e2) / e2)`.
+- **One view factor per facing envelope.** A strip in the middle of the window sees the whole coil or leg that
+  faces it, not only its own strip. So the runs between the two coils' fronts share one F, and the runs that face
+  the same leg face or former share another. F is that of two aligned parallel rectangles (Incropera, Table
+  13.2): as tall as the group's span, as deep as its shallowest front, at its area-weighted mean gap. A group of
+  one run keeps its own rectangle.
+- Each front also radiates `(1 - F)` of its run area to the room, through the window's open ends.
+- Two fronts that touch (gap 0) get no radiation resistor: the view factor is undefined there, and the
+  conduction link already joins them.
+
+**Exterior.** Each yoke convects from its plate (`core width x core depth`) and its band
+(`2 (core width + core depth) x yoke thickness`). A leg shows the room its outer face and both ends: the band
+under its coil is covered, the band on the former past the coil convects through the former's wall, and the band
+past the former convects bare. The coils' outer faces convect as on the concentric network.
+
+### The Temperature Plot
+
+`Painter::paint_temperature_field` draws each leg and yoke where it stands. A former has no node, so the plot
+draws each wound leg's wall on both sides of the leg: from the bore to the tube's outer face, over the leg's bobbin
+window, with the flanges of the record that owns that window. The outer face stands at the record's column width
+when the record's window for the leg starts there. Otherwise the record does not describe this leg's former, and
+the face stands at the leg's half width plus the record's wall, as the network takes it.
+
+The wall is coloured at the midpoint of the leg's temperature and the mean temperature of the leg's first layer.
+The first layer is every item the network joins to the leg through the wall: the turns and tapes of that leg's
+coil that no other item of the coil hides from the leg. Tapes count. A layer drawn less than 1e-9 m thick, with
+no stated thickness, is the winder's marker between touching layers; the network makes no node of it, so it hides
+nothing.
+
+Each turn and tape belongs to the leg its section is wound on, not to the leg whose axis is nearest. This holds
+for the walls' first layers, for the legs whose turns show their second crossings, and for the leg about whose
+axis a tape's far side is mirrored.
+
+```
+              A's axis    halfway     B's axis
+                 :           :           :
+            ┌──────────────────────────────┐
+            │             yoke             │
+            │         ┌────────────────┐   │
+  Tttttttttt│         │tttttttttT      │   │      x
+  Tttttttttt│    A    │tttttttttT      │ B │      x
+  Tttttttttt│         │tttttttttT      │   │      x
+            │         └────────────────┘   │
+            │             yoke             │
+            └──────────────────────────────┘
+
+  t  a turn of the coil wound on leg A        T  that coil's outer tape
+  x  where the nearest axis would put the tape's far side
+```
+
+Right of `halfway` the coil is nearer leg B's axis, yet its far sides stay on leg A's room side.
+
+An item that names no section belongs to the leg that the bobbin's only window names, or to the main leg if that
+window names none. Where the network cannot place an item, because it names no section and the bobbin has more
+than one window, or because it names a section the coil does not describe, the network refuses the coil. The
+plot, which can draw without the network, then takes the leg whose axis is nearest.
+
+The plot draws no wall in these cases:
+
+| Case | Network has a wall |
+|---|---|
+| The leg's record has a zero `columnThickness` | no |
+| Planar winding, which the network solves on the concentric path | no |
+| Core-only solve: the network reads no coil, so it builds no turn, tape or link to the leg | no |
+| Full solve, but the leg's own temperature is missing from the map | yes |
+| Full solve, but none of the leg's first-layer items has a temperature in the map | yes |
+
+The wall's title, `Bobbin_Column_<k> (between leg and first layer): <T> °C`, says it is not a node. The clearance
+between the bore and the leg is left as background.
+
+### What the Model Leaves Out
+
+- **Varnish.** The model assumes the former fits its leg closely and the part is vacuum varnished, so no air
+  lies between the former and the leg. The former's wall is the whole path, and the record's clearance is not
+  charged. MKF has no varnish setting, so the windings get **no varnish credit**: the spaces between turns and
+  layers are taken as air. This errs hot, by an amount no one has measured.
+- **The closed window.** Nothing in the window convects, and the core's window faces are not counted as
+  exterior. A face in the window exchanges heat only with what stands across it, by conduction through still
+  air, and by radiation to it and out through the window's open ends. Three-leg cores leave their window faces
+  out too, so the advisers compare like with like. The cost, on a large UI transformer with two equal coils that
+  fill the window:
+
+  | Case | Effect of the closed window on the hottest node |
+  |---|---|
+  | two equal coils | reads about 3 % hot (the window share would convect like the outer skin) |
+  | one coil, the other leg bare | the hottest node about 3 % hot; the bare leg about 6 % hot with its window face counted |
+  | bare core (as the advisers run every two-leg shape) | the legs about 5 K hot at the same losses; 12 % of the ferrite's surface is left out |
+
+  A window emptier than these errs more. An open window (convection in the window, and the window faces as
+  exterior) needs a slot correlation and is a follow-up.
+- **Flanged formers.** A flanged former has no flange node. Its end faces' room share looks at the flange but
+  convects as if bare, and the flange's own overhang, which would cool, is not modelled. The two errors have
+  opposite signs, and their sum is not known. A flange node per leg is a follow-up.
+- **Mid-leg gaps.** Each leg is one node, so a gap in the middle half of a leg sits at the node and is left out
+  (the run logs it). It matters only when the two yokes are cooled unequally, such as with a cold plate under
+  one. A gap without coordinates is left out too.
+- **One copper temperature.** The loss loop evaluates both coils' copper at one turn temperature. With equal
+  coils this changes nothing.
+
+### Plausible Range
+
+The ring tests pin the code to these formulas: heat balance, equal coils at equal temperatures, and every area,
+share, loss and link against a closed form. They cannot judge the formulas. On a large UI transformer with two
+equal coils, each untested choice moves the hottest node's rise by:
+
+| Choice | Effect if it were otherwise |
+|---|---|
+| no charge for the bore clearance | +2 % with varnish of k 0.2 W/(m K) in it; +12 % if the clearance stays air |
+| the closed window | -3 % if the window share convected like the skin |
+| the window's open ends for radiation | +1.4 % without them |
+| one node per leg and per yoke | against a sliced reference, the legs read about 5 % high and the yokes about 10 % low |
+| the film law (Churchill-Chu, vertical, core height) | +11 % at 0.85 of it, -9 % at 1.15 |
+| the ferrite's conductivity | about 1 % for k from 3.5 to 5.0 W/(m K) |
+
+So networks from about 4 % below to 11 % above the computed hottest-node rise pass every rule. Only a measured
+heat run, with thermocouples on a leg at the coil end, on the outer layer at mid-height and on a yoke, can say
+which is right. No two-leg part has been measured yet.
+
+---
+
 ## Material Properties
 
 ### Ferrite Core Materials
@@ -510,6 +744,8 @@ Insulation adds significant thermal resistance in the transverse direction.
 src/physical_models/
 ├── Temperature.h          # Main API and configuration
 ├── Temperature.cpp        # Implementation
+├── TemperatureRing.h      # Two-leg core (ring) description, private
+├── TemperatureRing.cpp    # Two-leg core network: trigger, core nodes and links, loss split, window share
 ├── ThermalNode.h          # Node and resistance structures
 ├── ThermalNode.cpp        # Node methods and utilities
 └── ThermalResistance.h    # Heat transfer calculations
