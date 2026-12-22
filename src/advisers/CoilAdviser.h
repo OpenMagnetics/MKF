@@ -33,6 +33,21 @@ inline bool coil_failed_validity_filters(Mas& mas) {
         && info->get_reference()->rfind(INVALID_COIL_REFERENCE_PREFIX, 0) == 0;
 }
 
+// ABT #3703: why a wound coil was rejected after it was wound, typed, so callers and tests read the kind and
+// not the words. SATURATION_FROM_HEAT: its core saturates only because its B_sat fell with the heat (its B peak is
+// within B_sat at ambient), whose remedy is losses or cooling (Alf, 2026-11-01). NO_THERMAL_OPERATING_POINT: its
+// losses have no steady temperature (a runaway past its conductor's data, ABT #2433, or a network that does not
+// converge). TEMPERATURE_LIMIT: its solved hot spot is above the limit. INSULATION_CLASS: its winding runs above
+// every insulation class (ABT #3528).
+enum class WoundCoilRejection {
+    SATURATION,
+    SATURATION_FROM_HEAT,
+    TEMPERATURE_LIMIT,
+    NO_THERMAL_OPERATING_POINT,
+    LOSSES_NOT_EVALUABLE,
+    INSULATION_CLASS
+};
+
 /**
  * @class CoilAdviser
  * @brief Recommends complete coil configurations including winding patterns, wire selection, and insulation.
@@ -152,7 +167,7 @@ class CoilAdviser : public WireAdviser {
         // (Coil::describe_wind_request): the same coil comes back under other names -- the winding orders that only swap the
         // halves of a pair, the insulation combinations that ask for the same wires, the retry beyond the wire limits -- and
         // is answered from here. Cleared when the call starts, since the core and the inputs are its own.
-        struct UnrankableCoil { bool saturates; std::string reason; };
+        struct UnrankableCoil { bool saturates; std::string reason; bool saturatesOnlyFromHeat = false; };
         std::unordered_map<std::string, std::string> _refusedPlannedWinds;
         std::unordered_map<std::string, UnrankableCoil> _unrankableCoils;
         // ABT #3668: and the losses of the coils it ranked, by the wound coil (Coil::describe_wound_coil): the walk winds the
@@ -164,6 +179,7 @@ class CoilAdviser : public WireAdviser {
         std::string _diagnosisTemperatureRejection;  // the first such rejection
         size_t _diagnosisSaturationRejections = 0;  // wound coils rejected because their core saturates (ABT #838)
         std::string _diagnosisSaturationRejection;  // the first such rejection
+        std::map<WoundCoilRejection, size_t> _woundCoilRejections;  // ABT #3703
         // Every wound coil the temperature gate rejected in the last get_advised_coil call: its reference and the
         // reason (ABT #1394), so a caller (MagneticAdviser) can report each one as a failed candidate.
         std::vector<std::pair<std::string, std::string>> _temperatureRejections;
@@ -192,6 +208,10 @@ class CoilAdviser : public WireAdviser {
         // reason) pairs, whether or not the call returned other coils.
         const std::vector<std::pair<std::string, std::string>>& get_last_temperature_rejections() const {
             return _temperatureRejections;
+        }
+        // ABT #3703: how many wound coils of the last get_advised_coil call were rejected, by kind.
+        const std::map<WoundCoilRejection, size_t>& get_last_wound_coil_rejections() const {
+            return _woundCoilRejections;
         }
         // ABT #3528: the wound coils refused in the last get_advised_coil call (or reject_coils_above_temperature_limit /
         // reject_coils_above_insulation_classes call) because the loss solve puts their winding above every insulation

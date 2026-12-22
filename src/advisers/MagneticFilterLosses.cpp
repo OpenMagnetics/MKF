@@ -662,6 +662,7 @@ std::pair<bool, double> MagneticFilterLosses::evaluate_magnetic(Magnetic* magnet
     double scoring = 0;
     _lossesBeforeHold.clear();
     _saturationRejection.reset();
+    _saturationOnlyFromHeat = false;
     _magneticSimulator.set_topology(magnetizing_model_topology(*inputs));
     _magneticSimulator.set_required_turns_ratios(magnetizing_model_turns_ratios(*inputs));
 
@@ -744,11 +745,16 @@ std::pair<bool, double> MagneticFilterLosses::evaluate_magnetic(Magnetic* magnet
             const bool saturatesOnlyFromHeat =
                 saturation.fluxDensityAboveSaturation && !saturation.permeabilityCollapsed && !saturation.fieldStrengthAboveSaturation &&
                 !saturation.noDcOperatingPoint && saturation.peakFluxDensity <= ambientSaturationFluxDensity;
+            _saturationOnlyFromHeat = saturatesOnlyFromHeat;
             if (saturatesOnlyFromHeat) {
                 saturation.message = saturation.messageWithoutRemedy + " It saturates at that temperature only: its B peak is within the " +
                     format_quantity(ambientSaturationFluxDensity, "T") + " B_sat of its material at the " +
                     format_significant(ambientTemperature) + " C ambient. The remedy is reducing its losses or improving its " +
                     "cooling, not more turns or gap.";
+            }
+            // Read after "its core saturates " (CoilAdviser): where it was judged, then the verdict.
+            if (saturationContext.empty()) {
+                saturationContext = "at the temperature its losses heat it to (" + format_significant(coreLosses.get_temperature()) + " C): ";
             }
             saturation.message = saturationContext + saturation.message;
             _saturationRejection = saturation.message;

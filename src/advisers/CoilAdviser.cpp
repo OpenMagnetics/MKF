@@ -88,6 +88,7 @@ struct WoundCoilLosses {
     Kind kind;
     double losses = 0;
     std::string reason;
+    bool saturatesOnlyFromHeat = false;  // SATURATES only: its B peak is within B_sat at ambient (Alf, 2026-11-01)
 };
 
 
@@ -153,6 +154,13 @@ WoundCoilLosses evaluate_wound_coil_losses(OpenMagnetics::MagneticFilterLosses& 
         if (valid) {
             return {Kind::EVALUATED, losses, ""};
         }
+        if (lossesFilter.get_last_saturation_rejection()) {
+            // ABT #3703: the filter's own verdict first. It judges the core where its losses heat it (or on the iterate
+            // before a hold, or at ambient), and says when it saturates only from the heat, whose remedy is losses or
+            // cooling (Alf, 2026-11-01); the analyzer's finding on the outputs would tell that core to add turns.
+            return {Kind::SATURATES, 0, "its core saturates " + lossesFilter.get_last_saturation_rejection().value(),
+                    lossesFilter.get_last_saturation_only_from_heat()};
+        }
         std::vector<OpenMagnetics::ResultFinding> saturationFindings;
         const auto& operatingPoints = woundMas.get_inputs().get_operating_points();
         for (size_t operatingPointIndex = 0; operatingPointIndex < outputs.size() && operatingPointIndex < operatingPoints.size(); ++operatingPointIndex) {
@@ -167,11 +175,6 @@ WoundCoilLosses evaluate_wound_coil_losses(OpenMagnetics::MagneticFilterLosses& 
         }
         if (!saturationFindings.empty()) {
             return {Kind::SATURATES, 0, "its core saturates at the temperature its losses heat it to: " + saturationFindings.front().message};
-        }
-        if (lossesFilter.get_last_saturation_rejection()) {
-            // Alf, 2026-11-01: judged on the iterate before the core was held at its material's data limit, which the
-            // held outputs above do not show (MagneticFilterLosses::evaluate_magnetic).
-            return {Kind::SATURATES, 0, "its core saturates " + lossesFilter.get_last_saturation_rejection().value()};
         }
         return {Kind::NOT_EVALUABLE, 0, "MagneticFilterLosses refused the coil (its windings do not match the operating point's excitations)"};
     }
@@ -715,6 +718,7 @@ namespace OpenMagnetics {
         _diagnosisSaturationRejections = 0;
         _diagnosisSaturationRejection.clear();
         _temperatureRejections.clear();
+        _woundCoilRejections.clear();
         _insulationClassRejections.clear();
         _wireAdviser.reset_real_winding_packing_diagnosis();
         _lastNoResultsReason = std::nullopt;
@@ -1910,12 +1914,14 @@ namespace OpenMagnetics {
             enum class Kind { RANKED, UNRANKED, REJECTED } kind;
             double losses = 0;
             std::string reason;
+            bool saturatesOnlyFromHeat = false;  // REJECTED only
         };
         auto evaluate_ranking_losses = [&](Mas& woundMas) -> RankingLosses {
             // A solve that ended without losses to rank by says the same of the same coil (_unrankableCoils).
             const std::string solveKey = woundMas.get_magnetic().get_coil().describe_wound_coil(sectionProportions, pattern, repetitions);
             if (const auto unrankable = _unrankableCoils.find(solveKey); unrankable != _unrankableCoils.end()) {
-                return {unrankable->second.saturates ? RankingLosses::Kind::REJECTED : RankingLosses::Kind::UNRANKED, 0, unrankable->second.reason};
+                return {unrankable->second.saturates ? RankingLosses::Kind::REJECTED : RankingLosses::Kind::UNRANKED, 0, unrankable->second.reason,
+                        unrankable->second.saturatesOnlyFromHeat};
             }
             if (const auto ranked = _rankedCoilLosses.find(solveKey); ranked != _rankedCoilLosses.end()) {
                 return {RankingLosses::Kind::RANKED, ranked->second, ""};
@@ -1926,14 +1932,15 @@ namespace OpenMagnetics {
             // A reason that names the coil is its own.
             if (evaluation.kind != WoundCoilLosses::Kind::EVALUATED &&
                 evaluation.reason.find(woundMas.get_mutable_magnetic().get_reference()) == std::string::npos) {
-                _unrankableCoils.emplace(solveKey, UnrankableCoil{evaluation.kind == WoundCoilLosses::Kind::SATURATES, evaluation.reason});
+                _unrankableCoils.emplace(solveKey, UnrankableCoil{evaluation.kind == WoundCoilLosses::Kind::SATURATES, evaluation.reason,
+                                                                       evaluation.saturatesOnlyFromHeat});
             }
             if (evaluation.kind == WoundCoilLosses::Kind::EVALUATED) {
                 _rankedCoilLosses.emplace(solveKey, evaluation.losses);
                 return {RankingLosses::Kind::RANKED, evaluation.losses, ""};
             }
             if (evaluation.kind == WoundCoilLosses::Kind::SATURATES) {
-                return {RankingLosses::Kind::REJECTED, 0, evaluation.reason};
+                return {RankingLosses::Kind::REJECTED, 0, evaluation.reason, evaluation.saturatesOnlyFromHeat};
             }
             return {RankingLosses::Kind::UNRANKED, 0, evaluation.reason};
         };
@@ -2014,6 +2021,8 @@ namespace OpenMagnetics {
                         continue;
                     }
                     if (evaluated.kind == RankingLosses::Kind::REJECTED) {
+                        ++_woundCoilRejections[evaluated.saturatesOnlyFromHeat ? WoundCoilRejection::SATURATION_FROM_HEAT
+                                                                                : WoundCoilRejection::SATURATION];
                         logEntry(describe_wound_coil(woundMas) + " rejected: " + evaluated.reason, "CoilAdviser", 3);
                         if (_diagnosisSaturationRejections++ == 0) {
                             _diagnosisSaturationRejection = describe_wound_coil(woundMas) + ": " + evaluated.reason;
@@ -2502,6 +2511,14 @@ namespace OpenMagnetics {
             else {
                 rejection = evaluation.reason;
             }
+            switch (evaluation.kind) {
+                case WoundCoilLosses::Kind::EVALUATED: ++_woundCoilRejections[WoundCoilRejection::TEMPERATURE_LIMIT]; break;
+                case WoundCoilLosses::Kind::NOT_EVALUABLE: ++_woundCoilRejections[WoundCoilRejection::LOSSES_NOT_EVALUABLE]; break;
+                case WoundCoilLosses::Kind::NO_THERMAL_OPERATING_POINT: ++_woundCoilRejections[WoundCoilRejection::NO_THERMAL_OPERATING_POINT]; break;
+                case WoundCoilLosses::Kind::SATURATES:
+                    ++_woundCoilRejections[evaluation.saturatesOnlyFromHeat ? WoundCoilRejection::SATURATION_FROM_HEAT : WoundCoilRejection::SATURATION];
+                    break;
+            }
             logEntry(coilDescription + " rejected: " + rejection, "CoilAdviser", 2);
             _temperatureRejections.push_back({scoredMas.get_mutable_magnetic().get_reference(), "rejected by the temperature limit: " + rejection});
             if (_diagnosisTemperatureRejections++ == 0) {
@@ -2514,6 +2531,7 @@ namespace OpenMagnetics {
     void CoilAdviser::record_insulation_class_rejection(const std::string& coilDescription, const std::string& reference,
                                                         const WindingAboveInsulationClasses& verdict) {
         const std::string rejection = "its winding runs above every insulation class: " + verdict.describe();
+        ++_woundCoilRejections[WoundCoilRejection::INSULATION_CLASS];
         logEntry(coilDescription + " rejected: " + rejection, "CoilAdviser", 2);
         _insulationClassRejections.push_back({reference, verdict});
         _temperatureRejections.push_back({reference, "rejected: " + rejection});

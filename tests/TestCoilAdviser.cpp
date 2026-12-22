@@ -1811,8 +1811,14 @@ TEST_CASE("Test_CoilAdviser_Random_8", "[adviser][coil-adviser][bug]") {
     REQUIRE(masMagneticsWithCoil.empty());
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
+    // ABT #3703 (Alf, 2026-12-22): its 2.6 kW of losses heat the 3C91 core to where its B_sat has fallen below its
+    // B peak (0.058 T at 220 C), so every wound coil is rejected because its core saturates there, only from the heat:
+    // the remedy is losses or cooling, not turns or gap (Alf, 2026-11-01). The saturation check comes first.
+    const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+    INFO(*noResultsReason);
+    REQUIRE(rejections.count(WoundCoilRejection::SATURATION_FROM_HEAT));
+    CHECK(rejections.at(WoundCoilRejection::SATURATION_FROM_HEAT) > 0);
+    CHECK_FALSE(rejections.count(WoundCoilRejection::SATURATION));
 }
 
 TEST_CASE("Test_CoilAdviser_Random_9", "[adviser][coil-adviser][bug]") {
@@ -2177,7 +2183,12 @@ TEST_CASE("Test_CoilAdviser_Random_13", "[adviser][coil-adviser][bug]") {
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
     CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
+    // ABT #3703 (Alf, 2026-12-22): since ABT #2433 a winding that settles past its conductor's data (copper 927 C) has no thermal operating point; the temperature gate rejects these coils as that typed runaway, not with a hot spot.
+    {
+        const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+        const auto runaways = rejections.count(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) ? rejections.at(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) : 0;
+        CHECK(runaways > 0);
+    }
 }
 
 TEST_CASE("Test_CoilAdviser_Random_14", "[adviser][coil-adviser][bug]") {
@@ -3489,7 +3500,12 @@ TEST_CASE("Test_CoilAdviser_Beyond_Wire_Limits_Only_As_Invalid", "[adviser][coil
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
     CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
+    // ABT #3703 (Alf, 2026-12-22): since ABT #2433 a winding that settles past its conductor's data (copper 927 C) has no thermal operating point; the temperature gate rejects these coils as that typed runaway, not with a hot spot.
+    {
+        const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+        const auto runaways = rejections.count(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) ? rejections.at(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) : 0;
+        CHECK(runaways > 0);
+    }
 
     // 32 A peak to peak: nothing within the limits fits either.
     auto overloadedInputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(175590, 10e-6, 25, WaveformLabel::SINUSOIDAL,
@@ -3502,7 +3518,12 @@ TEST_CASE("Test_CoilAdviser_Beyond_Wire_Limits_Only_As_Invalid", "[adviser][coil
     auto overloadedReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(overloadedReason.has_value());
     CHECK_THAT(*overloadedReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*overloadedReason, Catch::Matchers::ContainsSubstring("hot spot reaches"));
+    // ABT #3703 (Alf, 2026-12-22): since ABT #2433 a winding that settles past its conductor's data (copper 927 C) has no thermal operating point; the temperature gate rejects these coils as that typed runaway, not with a hot spot.
+    {
+        const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+        const auto runaways = rejections.count(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) ? rejections.at(WoundCoilRejection::NO_THERMAL_OPERATING_POINT) : 0;
+        CHECK(runaways > 0);
+    }
     settings.reset();
 }
 

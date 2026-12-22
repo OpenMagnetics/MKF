@@ -381,9 +381,13 @@ class MagneticFilterLosses : public MagneticFilterCoreLossesBased {
         const std::vector<std::optional<LossesBeforeHold>>& get_last_losses_before_hold() const { return _lossesBeforeHold; }
         // Why the last evaluate_magnetic rejected the magnetic for saturation, if it did.
         const std::optional<std::string>& get_last_saturation_rejection() const { return _saturationRejection; }
+        // Whether that rejection's core saturates only because its B_sat fell with the heat (its B peak is within
+        // B_sat at ambient): its remedy is losses or cooling, not turns or gap (Alf, 2026-11-01).
+        bool get_last_saturation_only_from_heat() const { return _saturationOnlyFromHeat; }
     private:
         std::vector<std::optional<LossesBeforeHold>> _lossesBeforeHold;
         std::optional<std::string> _saturationRejection;
+        bool _saturationOnlyFromHeat = false;
 };
 
 class MagneticFilterLossesNoProximity : public MagneticFilterCoreLossesBased {
