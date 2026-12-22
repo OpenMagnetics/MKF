@@ -679,8 +679,32 @@ std::pair<bool, double> MagneticFilterLosses::evaluate_magnetic(Magnetic* magnet
         // #1802), so a caller holds the part to a temperature limit without solving it again (CoilAdviser, ABT #1394).
         std::optional<WindingLossesOutput> solvedWindingLosses;
         std::optional<TemperatureOutput> solvedTemperature;
-        auto coreLosses = _magneticSimulator.calculate_core_losses(operatingPoint, *magnetic, &solvedWindingLosses, &solvedTemperature,
-                                                                   WindingLossesScope::FULL, NoThermalOperatingPointPolicy::THROW);
+        CoreLossesOutput coreLosses;
+        try {
+            coreLosses = _magneticSimulator.calculate_core_losses(operatingPoint, *magnetic, &solvedWindingLosses, &solvedTemperature,
+                                                                  WindingLossesScope::FULL, NoThermalOperatingPointPolicy::THROW);
+        }
+        catch (const NoThermalOperatingPointException& noOperatingPoint) {
+            // ABT #3703: a core that saturates already at ambient, before its losses heat it, saturates at whatever
+            // temperature they would reach: that is the verdict on it (ABT #1855), whether or not its losses then have
+            // a thermal operating point. Since ABT #2433 a winding past its conductor's data has none, and the solve
+            // refuses before the saturation check below could judge the core. Otherwise the refusal stands.
+            const auto& atAmbient = noOperatingPoint.get_losses_at_ambient();
+            if (!atAmbient.coreLosses.get_magnetic_flux_density()) {
+                throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT,
+                    "Losses filter: the loss solve's losses at ambient have no flux density");
+            }
+            auto saturationAtAmbient = ResultsAnalyzer::check_saturation(magnetic->get_mutable_core().resolve_material(),
+                ResultsAnalyzer::get_peak_flux_density(atAmbient.coreLosses.get_magnetic_flux_density().value()),
+                atAmbient.coreLosses.get_temperature());
+            if (!saturationAtAmbient.saturates) {
+                throw;
+            }
+            _saturationRejection = "already at the " + format_significant(atAmbient.coreLosses.get_temperature()) +
+                                   " C ambient, before its losses heat it: " + saturationAtAmbient.message;
+            logEntry(std::string("Losses filter: rejecting candidate: ") + _saturationRejection.value(), "MagneticFilter", 2);
+            return {false, 0.0};
+        }
         // A core that saturates at the temperature its losses heat it to is not a candidate: the loss solve
         // gives its numbers (ABT #1855) and the verdict is the saturation check analyze_results makes, on the
         // solved flux density at the solved core temperature. The outputs keep this operating point's losses so
