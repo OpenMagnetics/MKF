@@ -9558,8 +9558,35 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             // The lead's own section there, as its lane was planned for (its stated lead conductor, else the winding's
             // wire; its sleeve where it has one).
             const double half = lead_half(route);
-            const double below = openFrom - (row - half);
-            const double above = (row + half) - openTo;
+            // ABT #3735: how far the lead reaches along the column on its row. A round lead (and a stated lead conductor or
+            // a sleeve, whose lie is not stated) reaches its half section every way; a flat lead of the winding's own wire
+            // runs out on its row lying as its turn lies, so it reaches half its turn's axial dimension (an edge-wound
+            // 7.10 x 1.40 mm wire: 0.77 mm, not the 3.62 mm of its wide side).
+            const double axialHalf = [&]() {
+                const bool entranceEnd = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+                if (route.sleeveOuterDiameter ||
+                    resolve_lead_conductor(route.winding, entranceEnd ? End::START : End::FINISH, route.parallel)) {
+                    return half;
+                }
+                const std::string& turnName = entranceEnd ? route.toTurn : route.fromTurn;
+                const auto& turnsHere = mas_access::turns_description_ref(*this).value();
+                const auto turnIt = std::find_if(turnsHere.begin(), turnsHere.end(),
+                                                 [&](const Turn& t) { return t.get_name() == turnName; });
+                if (turnIt == turnsHere.end()) {
+                    throw std::runtime_error("Coil::get_connection_layout: the lead of " + riser_label(route) +
+                                             " attaches to turn '" + turnName + "', which the coil does not describe");
+                }
+                if (turnIt->get_cross_sectional_shape() && turnIt->get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
+                    return half;
+                }
+                if (!turnIt->get_dimensions() || turnIt->get_dimensions()->size() < 2) {
+                    throw std::runtime_error("Coil::get_connection_layout: turn '" + turnName +
+                                             "' is not round and has no dimensions, so how far its lead reaches along the column is unknown");
+                }
+                return turnIt->get_dimensions()->at(1) / 2;
+            }();
+            const double below = openFrom - (row - axialHalf);
+            const double above = (row + axialHalf) - openTo;
             if (!(below > contact || above > contact)) {
                 continue;
             }
@@ -9579,7 +9606,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             else if (!lane || route.liftLength || route.wrapDirection.value_or(-1) != -1) {
                 unrouted = "its lead is not a plain run at a lane of a clockwise turn";
             }
-            else if (openTo - openFrom < 2 * half - contact) {
+            else if (openTo - openFrom < 2 * axialHalf - contact) {
                 unrouted = "the opening is lower than the lead is high";
             }
             else if (std::abs(wp[wp.size() - 2].at(1) - row) > contact || !(std::abs(lane.value()) < wp[wp.size() - 2].at(0))) {
@@ -9589,7 +9616,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 const double x = lane.value();
                 const double borderX = wp.back().at(0);
                 const double runFromX = wp[wp.size() - 2].at(0);
-                const double exitRow = below > contact ? openFrom + half : openTo - half;
+                const double exitRow = below > contact ? openFrom + axialHalf : openTo - axialHalf;
                 const double windowOuter = windowCenterLayerAxis + windowSizeLayerAxis / 2;
                 const std::string attachTurn = entrance ? route.toTurn : route.fromTurn;
                 std::vector<double> candidates;
@@ -9676,7 +9703,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             }
             std::ostringstream witness;
             witness << std::setprecision(6) << "Real winding: the terminal lead of winding '" << route.winding << "' parallel " << route.parallel
-                    << (entrance ? " entrance" : " exit") << " leaves the winding window on its row " << row * 1e3 << " mm (" << half * 2e3
+                    << (entrance ? " entrance" : " exit") << " leaves the winding window on its row " << row * 1e3 << " mm (" << axialHalf * 2e3
                     << " mm high there), and the core's opening for the leads is open only from " << openFrom * 1e3 << " to " << openTo * 1e3
                     << " mm: the lead stands " << (below > contact ? below : above) * 1e3 << " mm " << (below > contact ? "below" : "above")
                     << " it, in the core's wall. It is not brought up into the opening: " << unrouted;

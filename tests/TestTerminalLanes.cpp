@@ -1946,6 +1946,61 @@ TEST_CASE("An RS set's lead whose riser does not fit inside the window with its 
     settings.reset();
 }
 
+// ABT #3735: a flat lead of the winding's own wire runs out on its row lying as its turn lies, so along the column it
+// reaches half its turn's axial dimension, not half the wire's wide side. An RS 42/29 inductor of 4 turns of edge-wound
+// 7.10 x 1.40 mm wire with a 9.5 mm bottom margin (the adviser sweep's RS rectangular inductor made buildable; approved
+// by Alf, 2026-12-21): its entrance leaves on row 8.11 mm and its exit on row 1.39 mm, both inside the slab's opening
+// (0 to 10.21 mm) by their turns' 1.545 mm height, though neither would be by the wire's 7.245 mm wide side.
+TEST_CASE("An RS set's flat lead of the winding's own wire fits the opening by its turn's axial height (RS 42/29, edge-wound)",
+          "[lead-exit][constructive-model][coil][abt3735]") {
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    auto fixture = load_fixture("realwinding_rs4229_rect_edgewound_4t.json");
+    auto magnetic = autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    REQUIRE(coil.get_core_lead_slot().has_value());
+    const auto slot = coil.get_core_lead_slot().value();
+    REQUIRE(slot.openFrom);
+    REQUIRE(slot.openTo);
+    const double openFrom = slot.openFrom.value();
+    const double openTo = slot.openTo.value();
+    const auto wire = coil.get_wires()[0];
+    const double wideHalf = std::max(wire.get_maximum_outer_width(), wire.get_maximum_outer_height()) / 2;
+    const auto turns = coil.get_turns_description().value();
+    const auto layout = coil.get_connection_layout();
+    size_t terminals = 0;
+    for (const auto& route : layout.routes) {
+        if (route.kind != ConnectionKind::TERMINAL_ENTRANCE && route.kind != ConnectionKind::TERMINAL_EXIT) {
+            continue;
+        }
+        const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+        CAPTURE(route.winding, route.parallel, entrance);
+        ++terminals;
+        const std::string& turnName = entrance ? route.toTurn : route.fromTurn;
+        const auto turn = std::find_if(turns.begin(), turns.end(), [&](const Turn& t) { return t.get_name() == turnName; });
+        REQUIRE(turn != turns.end());
+        REQUIRE(turn->get_cross_sectional_shape());
+        REQUIRE(turn->get_cross_sectional_shape().value() != TurnCrossSectionalShape::ROUND);
+        REQUIRE(turn->get_dimensions());
+        const double axialHalf = turn->get_dimensions()->at(1) / 2;
+        REQUIRE(axialHalf < wideHalf);
+        REQUIRE(route.waypoints.size() >= 2);
+        const std::vector<double> border = entrance ? route.waypoints.front() : route.waypoints.back();
+        // The premise: by the wire's wide side this lead would stand in the core's wall.
+        CHECK((border.at(1) - wideHalf < openFrom || border.at(1) + wideHalf > openTo));
+        // By its turn's height it leaves inside the opening, and it is not reported.
+        CHECK(border.at(1) - axialHalf >= openFrom - 1e-9);
+        CHECK(border.at(1) + axialHalf <= openTo + 1e-9);
+        for (const auto& finding : route.findings) {
+            CHECK(finding.kind != LeadFindingKind::LEAD_OUTSIDE_CORE_OPENING);
+        }
+    }
+    CHECK(terminals == 2);
+    settings.reset();
+}
+
 // The dragback rule refuses a lane that cannot hold its siblings. The same wound bifilar layout,
 // moved radially inward (every station by the same amount, so the layout's kinds -- decided by
 // the winding order and the layers -- are unchanged) until the source layer sits at 0.99 OD from
