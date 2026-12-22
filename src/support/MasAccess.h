@@ -88,6 +88,8 @@ MKF_MAS_OPTIONAL_REF(Turn, dimensions, std::optional<std::vector<double>>)
 MKF_MAS_OPTIONAL_REF(FieldPoint, label, std::optional<std::string>)
 
 MKF_MAS_OPTIONAL_REF(CoreMaterial, provenance, std::optional<std::vector<MAS::Provenance>>)
+MKF_MAS_OPTIONAL_REF(CoreMaterial, bh_cycle, std::optional<std::vector<MAS::BhCycleElement>>)
+MKF_MAS_OPTIONAL_REF(Permeabilities, complex, std::optional<MAS::ComplexPermeabilityData>)
 MKF_MAS_OPTIONAL_REF(Provenance, fields, std::optional<std::vector<std::string>>)
 
 } // namespace OpenMagnetics::mas_access

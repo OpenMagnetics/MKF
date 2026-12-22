@@ -259,17 +259,17 @@ struct LoopCurve {
 using LoopSamples = std::vector<std::pair<double, double>>;  // (H, B)
 
 bool has_bh_cycle(const CoreMaterial& coreMaterial) {
-    const auto cycle = coreMaterial.get_bh_cycle();
+    const auto& cycle = mas_access::bh_cycle_ref(coreMaterial);
     return cycle && !cycle->empty();
 }
 
 bool has_recorded_bh_cycle_source(const CoreMaterial& coreMaterial) {
-    const auto provenance = coreMaterial.get_provenance();
+    const auto& provenance = mas_access::provenance_ref(coreMaterial);
     if (!provenance) {
         return false;
     }
     for (const auto& entry : provenance.value()) {
-        const auto fields = entry.get_fields();
+        const auto& fields = mas_access::fields_ref(entry);
         if (fields && std::find(fields->begin(), fields->end(), "bhCycle") != fields->end()) {
             return true;
         }
@@ -614,6 +614,76 @@ std::vector<BhCycleElement> normalise_bh_cycle(const CoreMaterial& coreMaterial,
 }
 
 namespace {
+// Bitwise equality of two json trees: the same types, keys, strings, and the same bits in every number. Two trees equal
+// in this sense dump to the same text; json's own == does not promise that (0.0 == -0.0, 1 == 1.0).
+bool json_bitwise_equal(const json& a, const json& b) {
+    if (a.type() != b.type()) {
+        return false;
+    }
+    switch (a.type()) {
+        case json::value_t::object: {
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (auto itA = a.begin(), itB = b.begin(); itA != a.end(); ++itA, ++itB) {
+                if (itA.key() != itB.key() || !json_bitwise_equal(itA.value(), itB.value())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case json::value_t::array: {
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (size_t index = 0; index < a.size(); ++index) {
+                if (!json_bitwise_equal(a[index], b[index])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case json::value_t::string:
+            return a.get_ref<const json::string_t&>() == b.get_ref<const json::string_t&>();
+        case json::value_t::boolean:
+            return a.get<bool>() == b.get<bool>();
+        case json::value_t::number_integer:
+            return a.get<json::number_integer_t>() == b.get<json::number_integer_t>();
+        case json::value_t::number_unsigned:
+            return a.get<json::number_unsigned_t>() == b.get<json::number_unsigned_t>();
+        case json::value_t::number_float: {
+            const double valueA = a.get<double>();
+            const double valueB = b.get<double>();
+            return std::memcmp(&valueA, &valueB, sizeof(double)) == 0;
+        }
+        case json::value_t::null:
+            return true;
+        default:
+            // binary and discarded values do not come out of the MAS modifiers' to_json
+            return false;
+    }
+}
+
+// The json text of a permeability point's modifiers (the formula of a formula material), as json(modifiers).dump().
+// The permeability keys below read it at every call (~12 000 times per DMC core adviser run), always for the few
+// formula materials of the catalogue: the text of the last modifiers is kept per thread and reused while their json is
+// bitwise the same. The returned reference is valid until the next call on this thread.
+const std::string& modifiers_json_text(const std::map<std::string, InitialPermeabilitModifier>& modifiers) {
+    thread_local bool engaged = false;
+    thread_local json lastModifiers;
+    thread_local std::string lastText;
+    json current = modifiers;
+    if (!engaged || !json_bitwise_equal(current, lastModifiers)) {
+        engaged = false;
+        lastText = current.dump();
+        lastModifiers = std::move(current);
+        engaged = true;
+    }
+    return lastText;
+}
+} // namespace
+
+namespace {
 void append_key_bits(std::string& key, double value) {
     key.append(reinterpret_cast<const char*>(&value), sizeof(double));
 }
@@ -639,7 +709,7 @@ void append_key_point(std::string& key, const PermeabilityPoint& point) {
     append_key_optional(key, mas_access::tolerance_ref(point));
     key.push_back(mas_access::modifiers_ref(point) ? 1 : 0);
     if (mas_access::modifiers_ref(point)) {
-        const std::string modifiers = json(mas_access::modifiers_ref(point).value()).dump();
+        const std::string& modifiers = modifiers_json_text(mas_access::modifiers_ref(point).value());
         append_key_size(key, modifiers.size());
         key += modifiers;
     }
@@ -673,7 +743,7 @@ std::string magnetisation_curve_key(const CoreMaterial& coreMaterial, double tem
         append_key_bits(key, element.get_temperature());
     }
     if (has_bh_cycle(coreMaterial)) {
-        const auto cycle = coreMaterial.get_bh_cycle().value();
+        const auto& cycle = mas_access::bh_cycle_ref(coreMaterial).value();
         key.push_back(has_recorded_bh_cycle_source(coreMaterial) ? 'L' : 'U');
         append_key_size(key, cycle.size());
         for (const auto& element : cycle) {
@@ -1554,9 +1624,9 @@ void combine_permeability_point(std::size_t& seed, const PermeabilityPoint& poin
     combine_permeability_optional_double(seed, point.get_magnetic_field_peak());
     combine_permeability_optional_double(seed, point.get_magnetic_flux_density_peak());
     combine_permeability_optional_double(seed, point.get_tolerance());
-    if (point.get_modifiers()) {
+    if (mas_access::modifiers_ref(point)) {
         // the frequency/temperature/DC-bias formulas of a formula material: small, and rare
-        combine_permeability_hash(seed, std::hash<std::string>{}(json(point.get_modifiers().value()).dump()));
+        combine_permeability_hash(seed, std::hash<std::string>{}(modifiers_json_text(mas_access::modifiers_ref(point).value())));
     }
 }
 } // namespace

@@ -3,6 +3,7 @@
 
 #include "support/Utils.h"
 #include "support/NumberFormat.h"
+#include "support/MasAccess.h"
 #include <algorithm>
 #include <limits>
 #include <math.h>
@@ -320,7 +321,7 @@ std::string ComplexPermeability::cache_key(const CoreMaterial& coreMaterial) {
     std::size_t seed = 0;
     const auto& permeability = coreMaterial.get_permeability();
     combine_hash(seed, InitialPermeability::hash_permeability(permeability.get_initial()));
-    const auto complex = permeability.get_complex();
+    const auto& complex = mas_access::complex_ref(permeability);
     if (complex) {
         combine_hash(seed, 1);
         combine_hash(seed, InitialPermeability::hash_permeability(complex->get_real()));
