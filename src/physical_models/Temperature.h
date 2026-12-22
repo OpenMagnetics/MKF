@@ -396,6 +396,10 @@ private:
     struct LateralWrap { double axisX; double halfWidth; double halfDepth; double legFaceX; double wallThickness; ColumnShape shape; };
     LateralWrap lateralWrapGeometry(size_t columnIndex) const;
     size_t legNodeIndex(size_t columnIndex) const;
+    // ABT #3684: the room-facing runs of a U/C core's wound column that its winding leaves bare, through the bobbin tube.
+    static std::string bareTubeNodeName(std::optional<size_t> legIndex);
+    void addBareTubeExterior(size_t coreNodeIdx, std::optional<size_t> legIndex, double runArea, double columnHeight,
+                             size_t ambientIdx, double h_conv);
     // The film on a conductor's OUTER surface, the one that rests on a bobbin, core or wrap:
     // {thickness, thermal conductivity}; thickness 0 means bare metal. For litz it is the
     // serving when there is one and the outer strands' own enamel when there is not (ABT #1454).

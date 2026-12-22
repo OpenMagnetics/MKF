@@ -162,6 +162,7 @@ enum class ThermalNodePartType {
     BOBBIN_CENTRAL_COLUMN,
     BOBBIN_TOP_YOKE,
     BOBBIN_BOTTOM_YOKE,
+    BOBBIN_BARE_WALL,  // ABT #3684: a room-facing run of a U/C core's bobbin tube that its winding leaves bare
     TURN,
     INSULATION_LAYER,  // Solid insulation layer between turns/sections
     HEATSINK,          // Heatsink node (external cooling)

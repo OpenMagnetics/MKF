@@ -774,6 +774,82 @@ size_t Temperature::legNodeIndex(size_t columnIndex) const {
     throw std::runtime_error("Temperature::legNodeIndex: no node for outer leg column " + std::to_string(columnIndex) + ".");
 }
 
+std::string Temperature::bareTubeNodeName(std::optional<size_t> legIndex) {
+    return legIndex ? "Bobbin_Column_" + std::to_string(legIndex.value()) + "_Bare_Wall" : "Bobbin_CentralColumn_Outer_Bare_Wall";
+}
+
+void Temperature::addBareTubeExterior(size_t coreNodeIdx, std::optional<size_t> legIndex, double runArea, double columnHeight,
+                                      size_t ambientIdx, double h_conv) {
+    // ABT #3684: runs of a U or C core's wound column that face the room (runArea over the column's whole height: a
+    // wound leg's outer face and two ends; the main column's face away from the leg) are covered by the winding only
+    // over the height it spans; over the rest the bobbin tube alone covers them, one wall thick, and they face the
+    // room through it. That bare tube is heated by the ferrite under it, not by the winding beside it (along a
+    // plastic wall the winding's heat does not travel), so it is its own node, conducting from the column.
+    if (!(columnHeight > 0) || !(runArea > 0)) {
+        throw std::runtime_error("Temperature::addBareTubeExterior: " + _nodes[coreNodeIdx].name +
+                                 " has no positive height or room-facing area.");
+    }
+    std::vector<std::pair<double, double>> spans;
+    for (const auto& node : _nodes) {
+        if (node.part != ThermalNodePartType::TURN && node.part != ThermalNodePartType::INSULATION_LAYER) continue;
+        const bool onThisColumn = legIndex ? (node.woundColumnIndex && node.woundColumnIndex.value() == legIndex.value())
+                                           : !isLateralWound(node);
+        if (!onThisColumn) continue;
+        const double low = std::max(-columnHeight / 2, node.physicalCoordinates[1] - node.dimensions.height / 2);
+        const double high = std::min(columnHeight / 2, node.physicalCoordinates[1] + node.dimensions.height / 2);
+        if (high > low) spans.push_back({low, high});
+    }
+    if (spans.empty()) {
+        throw std::runtime_error("Temperature::addBareTubeExterior: " + _nodes[coreNodeIdx].name +
+                                 " is wound but no turn lies along it; the height its winding covers is unknown.");
+    }
+    std::sort(spans.begin(), spans.end());
+    double covered = 0, cursor = -columnHeight / 2;
+    for (const auto& [low, high] : spans) {
+        if (high > cursor) {
+            covered += high - std::max(low, cursor);
+            cursor = high;
+        }
+    }
+    const double bareArea = runArea * std::max(0.0, columnHeight - covered) / columnHeight;
+    if (!(bareArea > 0)) return;   // the winding spans the column's whole height: its turns are the column's skin
+
+    const std::string tubeName = bareTubeNodeName(legIndex);
+    size_t tubeIdx = _nodes.size();
+    for (size_t i = 0; i < _nodes.size(); ++i) {
+        if (_nodes[i].part == ThermalNodePartType::BOBBIN_BARE_WALL && _nodes[i].name == tubeName) tubeIdx = i;
+    }
+    ThermalResistanceElement film;
+    film.quadrantFrom = ThermalNodeFace::RADIAL_OUTER;
+    film.nodeToId = ambientIdx;
+    film.quadrantTo = ThermalNodeFace::NONE;
+    film.type = _config.includeForcedConvection ? HeatTransferType::FORCED_CONVECTION : HeatTransferType::NATURAL_CONVECTION;
+    film.area = bareArea;
+    film.resistance = ThermalResistance::calculateConvectionResistance(h_conv, bareArea);
+    if (tubeIdx == _nodes.size()) {
+        // A bobbin without walls (createBobbinNodes built no tube): the column itself faces the room there.
+        film.nodeFromId = coreNodeIdx;
+        _resistances.push_back(film);
+        return;
+    }
+    // The tube's wall, from the column's face to the node at mid-wall, then the film on its outer face.
+    const double wall = _nodes[tubeIdx].dimensions.width;
+    const double k = getBobbinThermalConductivity();
+    ThermalResistanceElement conduction;
+    conduction.nodeFromId = coreNodeIdx;
+    conduction.quadrantFrom = ThermalNodeFace::NONE;
+    conduction.nodeToId = tubeIdx;
+    conduction.quadrantTo = ThermalNodeFace::NONE;
+    conduction.type = HeatTransferType::CONDUCTION;
+    conduction.area = bareArea;
+    conduction.length = wall / 2;
+    conduction.thermalConductivity = k;
+    conduction.resistance = (wall / 2) / (k * bareArea);
+    _resistances.push_back(conduction);
+    film.nodeFromId = tubeIdx;
+    _resistances.push_back(film);
+}
+
 void Temperature::createToroidalCoreNodes() {
     auto core = _magnetic.get_core();
     auto dimensions = flatten_dimensions(core.resolve_shape().get_dimensions().value());
@@ -1243,8 +1319,42 @@ void Temperature::createBobbinNodes() {
     double bottomYokeRightCoverage = ThermalNetworkNode::calculateConcentricSurfaceCoverage(
         windingWindowWidth / 2, bottomYokeTurnWidths);
     bottomYokeWall.quadrants[0].surfaceCoverage = bottomYokeRightCoverage;  // RIGHT face
-    
+
     _nodes.push_back(bottomYokeWall);
+
+    // ABT #3684: on a U or C core, the runs of a wound column's bobbin tube that face the room (the main column's
+    // run away from the leg; a wound leg's outer face and ends) are the column's skin wherever the winding leaves the
+    // tube bare. Each is a node of its own, heated through the wall by the ferrite under it; its area is set where it
+    // is connected (createConcentricConvectionConnections, addBareTubeExterior), once the turns are known. The 3D
+    // reference sheds through exactly these tubes (U 30/25/16: bobbin wall 1937 mm2 with the leg wound, 761 mm2
+    // without); the network had given a wound leg no room-facing surface at all.
+    if (concentricCoreSection().returnSides == 1 && !_isPlanar) {
+        auto columns = processedCore->get_columns();
+        auto addTube = [&](std::optional<size_t> legIndex, double axisX, double width, double height, double depth) {
+            // a leg's outer runs lie away from the main column; the main column's outer run away from the leg
+            const double outward = legIndex ? (axisX > 0 ? 1.0 : -1.0) : (concentricCoreSection().yokeCenterX > 0 ? -1.0 : 1.0);
+            ThermalNetworkNode tube;
+            tube.part = ThermalNodePartType::BOBBIN_BARE_WALL;
+            tube.name = bareTubeNodeName(legIndex);
+            tube.temperature = _config.ambientTemperature;
+            tube.powerDissipation = 0.0;
+            if (legIndex) tube.woundColumnIndex = legIndex;
+            tube.physicalCoordinates = {axisX + outward * (width / 2 + columnThickness / 2), 0, 0};
+            tube.dimensions.width = columnThickness;
+            tube.dimensions.height = height;
+            tube.dimensions.depth = depth;
+            _nodes.push_back(tube);
+        };
+        const auto mainColumn = core.find_closest_column_by_coordinates({0, 0, 0});
+        addTube(std::nullopt, 0.0, mainColumn.get_width(), mainColumn.get_height(), mainColumn.get_depth());
+        if (_lateralPlacement) {
+            for (size_t legIndex : _lateralPlacement->outerLegs()) {
+                if (!isLegWound(legIndex)) continue;
+                const auto& leg = columns.at(legIndex);
+                addTube(legIndex, leg.get_coordinates()[0], leg.get_width(), leg.get_height(), leg.get_depth());
+            }
+        }
+    }
 }
 
 namespace {
@@ -5670,7 +5780,8 @@ void Temperature::createConvectionConnections() {
                     // convection only).
                     part == ThermalNodePartType::BOBBIN_TOP_YOKE ||
                     part == ThermalNodePartType::BOBBIN_BOTTOM_YOKE ||
-                    part == ThermalNodePartType::BOBBIN_CENTRAL_COLUMN;
+                    part == ThermalNodePartType::BOBBIN_CENTRAL_COLUMN ||
+                    part == ThermalNodePartType::BOBBIN_BARE_WALL;
                 if (!isOuterCoreSurface) continue;
 
                 double h_rad = ThermalResistance::calculateRadiationCoefficient(
@@ -7368,6 +7479,10 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
                 if (!isLegWound(legIndex)) {
                     addExterior(legNodeIndex(legIndex), ThermalNodeFace::RADIAL_OUTER,
                                 exterior.lateralLegs / static_cast<double>(legs.size()));
+                } else if (!_lateralPlacement->minusLegIndex) {
+                    addBareTubeExterior(legNodeIndex(legIndex), legIndex, exterior.lateralLegs,
+                                        _magnetic.get_core().get_processed_description()->get_columns().at(legIndex).get_height(),
+                                        ambientIdx, h_conv);
                 }
             }
         } else if (lateralIdx != _nodes.size()) {
@@ -7375,6 +7490,23 @@ void Temperature::createConcentricConvectionConnections(size_t ambientIdx, doubl
         } else if (exterior.lateralLegs > 0) {
             throw std::runtime_error("Temperature::createConcentricConvectionConnections: the core has a leg exterior "
                                      "but the network built no lateral column node to carry it.");
+        }
+        // ABT #3684: on a U or C core the wound column's run on the side away from the leg lies outside the core (there
+        // is no second window there): where the winding leaves the bobbin tube bare, that run of the tube is the
+        // column's skin and faces the room, as a wound leg's outer runs do.
+        if (concentricCoreSection().returnSides == 1 && !_isPlanar && !_config.coreOnly) {
+            auto core = _magnetic.get_core();
+            const auto mainColumn = core.find_closest_column_by_coordinates({0, 0, 0});
+            size_t mainColumnIdx = _nodes.size();
+            for (size_t i = 0; i < _nodes.size(); ++i) {
+                if (_nodes[i].part == ThermalNodePartType::CORE_CENTRAL_COLUMN) mainColumnIdx = i;
+            }
+            if (mainColumnIdx == _nodes.size()) {
+                throw std::runtime_error("Temperature::createConcentricConvectionConnections: a U or C core without a "
+                                         "wound column node.");
+            }
+            addBareTubeExterior(mainColumnIdx, std::nullopt, mainColumn.get_depth() * mainColumn.get_height(),
+                                mainColumn.get_height(), ambientIdx, h_conv);
         }
     }
 
@@ -8172,6 +8304,7 @@ std::map<std::string, double> Temperature::getTemperaturesByComponentType() cons
             case ThermalNodePartType::BOBBIN_CENTRAL_COLUMN:
             case ThermalNodePartType::BOBBIN_TOP_YOKE:
             case ThermalNodePartType::BOBBIN_BOTTOM_YOKE:
+            case ThermalNodePartType::BOBBIN_BARE_WALL:
                 category = "bobbin";
                 break;
             case ThermalNodePartType::TURN:

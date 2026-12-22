@@ -6310,9 +6310,10 @@ TEST_CASE("Temperature: a U core wound on both legs is solved in the concentric 
         }
     }
     // The same windings swapped between the legs. A U core is symmetric about its mid-plane, but the network is not:
-    // only the main column has bobbin nodes (column wall, flanges and their overhang); the leg's winding links
-    // straight to its leg and the yokes. Measured (2026-12-20): a winding on the leg rises 7.6 % (20 turns) and
-    // 10.8 % (10 turns) more than on the main column; the tolerance keeps that gap from growing unnoticed.
+    // only the main column has the window-side wall and flange nodes; the leg's winding links straight to its leg and
+    // the yokes (both columns' bare tubes face the room alike). Measured (2026-12-20): a winding on the leg rose 7.6 %
+    // (20 turns) and 10.8 % (10 turns) more than on the main column; 3.4 % and 5.4 % since the bare tubes (2026-12-22).
+    // The tolerance keeps that gap from growing unnoticed.
     auto mirrored = abt3684Solve(abt3684UCoreMagnetic({20, 10}, {1, 0}), 0.2, 0.02);
     for (const auto& winding : {"Primary", "Secondary"}) {
         REQUIRE(twoLegs.hottestTurn.count(winding));
@@ -6323,5 +6324,27 @@ TEST_CASE("Temperature: a U core wound on both legs is solved in the concentric 
     }
     CHECK_THAT(mirrored.coreTemperature.at("Core_Column_1") - 25.0,
                Catch::Matchers::WithinRel(twoLegs.coreTemperature.at("Core_Column_0") - 25.0, 0.15));
+    settings.reset();
+}
+
+TEST_CASE("Temperature: a U core wound on both legs sheds through its bare bobbin tubes as OMFEM 3D finds",
+          "[temperature][abt-3684]") {
+    // ABT #3684: U 30/25/16 3C97, 20 turns on the main column and 10 on the second leg, 1.0 W core and 0.05 W per
+    // turn, ambient 25 C. REFERENCE: OMFEM 3D (OMFEM fa0ecdf, MVB++ 16b80ed2, the ABT #3036 run3d recipe, k_core 4.25,
+    // k_bobbin 0.2) on this design: hottest Primary turn 62.26 C, hottest Secondary turn 57.14 C. Neither winding
+    // spans its column's height, and a U core's leg (outer face and ends) and the main column's face away from the
+    // leg lie outside the core: where the windings leave the bobbin tubes bare, the tubes are the columns' skin and
+    // shed to the room (the reference's bobbin wall is 1937 mm2 with the leg wound, 761 mm2 without). Without that
+    // path the wound leg had no room-facing surface and both windings ran 26 % and 43 % over the reference's rise.
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_core_per_column_winding_windows(true);
+    auto magnetic = abt3684UCoreMagnetic({20, 10}, {0, 1});
+    auto solved = abt3684Solve(magnetic, 1.0, 0.05);
+    REQUIRE(solved.hottestTurn.count("Primary"));
+    REQUIRE(solved.hottestTurn.count("Secondary"));
+    CAPTURE(solved.hottestTurn.at("Primary"), solved.hottestTurn.at("Secondary"));
+    CHECK_THAT(solved.hottestTurn.at("Primary") - 25.0, Catch::Matchers::WithinRel(62.26 - 25.0, 0.15));
+    CHECK_THAT(solved.hottestTurn.at("Secondary") - 25.0, Catch::Matchers::WithinRel(57.14 - 25.0, 0.15));
     settings.reset();
 }
