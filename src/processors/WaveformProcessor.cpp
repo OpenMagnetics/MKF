@@ -600,6 +600,20 @@ double WaveformProcessor::calculate_swing_centre(const SignalDescriptor& signal)
     return calculate_swing_centre(processed);
 }
 
+double WaveformProcessor::calculate_ac_amplitude(const SignalDescriptor& signal) {
+    if (!signal.get_processed()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "The AC amplitude of a signal needs its processed data");
+    }
+    const auto processed = signal.get_processed().value();  // get_processed returns a copy
+    if (processed.get_peak_to_peak()) {
+        return processed.get_peak_to_peak().value() / 2;
+    }
+    if (!processed.get_peak()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "The AC amplitude of a signal needs its processed peak to peak or its peak");
+    }
+    return processed.get_peak().value() - std::fabs(calculate_swing_centre(signal));
+}
+
 Waveform WaveformProcessor::compress_waveform(const Waveform& waveform, std::optional<double> frequency) {
     thread_local WaveformMemo<CompressEntry> memo{32, kWaveformMemoBytes};
     const bool memoized = !compressMemoBypassed;

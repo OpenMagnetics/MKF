@@ -5,6 +5,7 @@
 #include "support/Painter.h"
 #include "support/Settings.h"
 #include "support/Logger.h"
+#include "processors/WaveformProcessor.h"
 #include "processors/Inputs.h"
 #include "physical_models/MagnetizingInductance.h"
 #include "physical_models/LeakageInductance.h"
@@ -6832,4 +6833,52 @@ TEST_CASE("A line-cycle record is split into one switching period per cycle, als
     }
     CHECK(record->durations.size() == static_cast<size_t>(std::lround(total / switchingPeriod)));
     settings.reset();
+}
+
+// ABT #3765, #1806: a loss driven by the swing cannot depend on the sign of the bias. The AC amplitude was read as
+// the processed peak (the larger of |max| and |min|) less the swing centre, which adds the two for a negative bias:
+// 0.1 T peak to peak about -0.1 T was priced at three times its swing, 17.1 W instead of 0.172 W with Steinmetz.
+TEST_CASE("Core losses do not depend on the sign of the flux density bias", "[physical-model][core-losses][abt-3765][smoke-test]") {
+    auto core = OpenMagneticsTesting::get_quick_core("ETD 49", OpenMagneticsTesting::get_residual_gap(), 1, "3C95");
+    auto lossesAt = [&](CoreLossesModels model, WaveformLabel label, double offset) {
+        ProcessedWaveform asked;
+        asked.set_label(label);
+        asked.set_peak_to_peak(0.1);
+        asked.set_offset(offset);
+        asked.set_duty_cycle(0.5);
+        SignalDescriptor magneticFluxDensity;
+        magneticFluxDensity.set_waveform(OpenMagnetics::Inputs::create_waveform(asked, 100000));
+        magneticFluxDensity.set_processed(OpenMagnetics::Inputs::calculate_processed_data(magneticFluxDensity.get_waveform().value(), 100000, true));
+        OperatingPointExcitation excitation;
+        excitation.set_frequency(100000);
+        excitation.set_magnetic_flux_density(magneticFluxDensity);
+        return CoreLossesModel::factory(model)->get_core_losses(core, excitation, 60).get_core_losses();
+    };
+    for (auto model : {CoreLossesModels::STEINMETZ, CoreLossesModels::IGSE, CoreLossesModels::ALBACH, CoreLossesModels::MSE,
+                       CoreLossesModels::NSE, CoreLossesModels::BARG, CoreLossesModels::ROSHEN}) {
+        for (auto label : {WaveformLabel::SINUSOIDAL, WaveformLabel::TRIANGULAR}) {
+            const double positive = lossesAt(model, label, 0.1);
+            const double negative = lossesAt(model, label, -0.1);
+            CAPTURE(magic_enum::enum_name(model), magic_enum::enum_name(label), positive, negative);
+            REQUIRE(positive > 0);
+            CHECK(std::fabs(negative - positive) < 1e-3 * positive);
+        }
+    }
+}
+
+// The amplitude itself: half the swing, with or without the peak to peak stated, whatever the bias.
+TEST_CASE("The AC amplitude of a signal is half its swing", "[physical-model][core-losses][abt-3765][smoke-test]") {
+    for (double bias : {0.0, 0.03, 0.1, -0.03, -0.1}) {
+        ProcessedWaveform processed;
+        processed.set_label(WaveformLabel::SINUSOIDAL);
+        processed.set_offset(bias);
+        processed.set_peak(std::fabs(bias) + 0.05);
+        SignalDescriptor signal;
+        signal.set_processed(processed);
+        CAPTURE(bias);
+        CHECK(std::fabs(OpenMagnetics::WaveformProcessor::calculate_ac_amplitude(signal) - 0.05) < 1e-12);
+        processed.set_peak_to_peak(0.1);
+        signal.set_processed(processed);
+        CHECK(std::fabs(OpenMagnetics::WaveformProcessor::calculate_ac_amplitude(signal) - 0.05) < 1e-12);
+    }
 }

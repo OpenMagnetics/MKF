@@ -198,6 +198,11 @@ class WaveformProcessor {
     // The same for a signal: a custom processed block given without its peaks (the schema allows
     // it) takes the midpoint of the signal's own waveform, the data the shape is known from.
     static double calculate_swing_centre(const MAS::SignalDescriptor& signal);
+    // The amplitude of a signal's AC part: half its swing (ABT #1806, #3765). NOT the processed peak less
+    // the swing centre: that peak is the larger of |max| and |min|, so with a negative centre the two add up
+    // instead of cancelling. Without a peak to peak it is the peak less the centre's MAGNITUDE, which is the
+    // same number: max(|c + a|, |c - a|) = |c| + a.
+    static double calculate_ac_amplitude(const MAS::SignalDescriptor& signal);
     // Keeps only the corners of a waveform (points where the slope changes) and closes it
     // periodically. Without a frequency the axis is taken as sampled, open by one step
     // ([t0, t0 + T - dt]), and the first sample is appended at t_N-1 + dt. With the excitation

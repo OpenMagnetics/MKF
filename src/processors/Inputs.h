@@ -463,6 +463,9 @@ class Inputs : public MAS::Inputs {
                                                                    const std::vector<size_t>& valleys);
     static double get_switching_frequency(const OperatingPointExcitation& excitation);
     static double get_magnetic_flux_density_peak(const OperatingPointExcitation& excitation, double switchingFrequency);
+    // Amplitude of the flux density's AC part at the switching frequency: that harmonic's own amplitude when the
+    // excitation is a line-cycle record, half the swing otherwise. Free of any DC bias in both cases (ABT #3765).
+    static double get_magnetic_flux_density_ac_amplitude(const OperatingPointExcitation& excitation, double switchingFrequency);
     static double get_magnetic_flux_density_peak_to_peak(const OperatingPointExcitation& excitation, double switchingFrequency);
     // A multiport inductor's magnetizing current (ABT #1467). Flyback-labelled (the windings conduct
     // alternately): Faraday on the primary voltage, DC anchored at the primary current's peak

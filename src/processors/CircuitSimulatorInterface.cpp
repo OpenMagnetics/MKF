@@ -2745,8 +2745,8 @@ std::optional<CoreLossReferenceFlux> CircuitSimulatorExporter::core_loss_referen
     }
     else {
         double offset = magneticFluxDensity.get_processed()->get_offset();
-        // The AC peak is taken above the level the flux swings about, not above its mean (ABT #2718).
-        acPeak = std::fabs(magneticFluxDensity.get_processed()->get_peak().value() - WaveformProcessor::calculate_swing_centre(magneticFluxDensity));
+        // Half the swing, whatever the sign of the bias (ABT #2718, #3765).
+        acPeak = WaveformProcessor::calculate_ac_amplitude(magneticFluxDensity);
         reference.frequency = Inputs::get_switching_frequency(evaluated.get_excitations_per_winding()[0]);
         reference.magneticFluxDensityDcBias = offset;
     }

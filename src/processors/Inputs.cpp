@@ -4583,6 +4583,15 @@ double Inputs::get_magnetic_flux_density_peak(const OperatingPointExcitation& ex
     return mas_access::processed_ref(magneticFluxDensity).value().get_peak().value();
 }
 
+double Inputs::get_magnetic_flux_density_ac_amplitude(const OperatingPointExcitation& excitation, double switchingFrequency) {
+    const auto& magneticFluxDensity = mas_access::magnetic_flux_density_ref(excitation).value();
+    const auto& processed = mas_access::processed_ref(magneticFluxDensity);
+    if (!processed || !processed->get_peak_to_peak()) {
+        return WaveformProcessor::calculate_ac_amplitude(magneticFluxDensity);
+    }
+    return get_magnetic_flux_density_peak_to_peak(excitation, switchingFrequency) / 2;
+}
+
 double Inputs::get_magnetic_flux_density_peak_to_peak(const OperatingPointExcitation& excitation, double switchingFrequency) {
     const auto& magneticFluxDensity = mas_access::magnetic_flux_density_ref(excitation).value();
 
