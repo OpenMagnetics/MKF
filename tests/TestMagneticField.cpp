@@ -1659,6 +1659,65 @@ TEST_CASE("Test_Gmres_Batch_Throws_When_The_Operator_Returns_NaN", "[magnetic-fi
     CHECK_THROWS_AS(OpenMagnetics::solve_gmres_batch(apply, identity, rightHandSides, 1e-10, 10, 100), OpenMagnetics::NaNResultException);
 }
 
+TEST_CASE("Test_Gmres_Batch_Solves_A_Dense_Complex_System_With_Restarts", "[magnetic-field][gmres]" "[smoke-test]") {
+    // ABT #3691: the modified Gram-Schmidt runs in real arithmetic with four partial sums. A dense complex system of 37
+    // unknowns (not a multiple of four: the tail of the sums runs too), restarted every 10 steps, three right-hand sides in
+    // one batch: every system reaches the tolerance on its true residual, in as many steps as the complex-arithmetic
+    // Gram-Schmidt took (pinned), and a system solved in the batch is the one solved alone.
+    using Complex = std::complex<double>;
+    const size_t n = 37;
+    std::vector<Complex> matrix(n * n);
+    uint64_t state = 3691;
+    auto next = [&state]() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) / 9007199254740992.0 - 0.5;
+    };
+    for (size_t row = 0; row < n; ++row) {
+        for (size_t column = 0; column < n; ++column) {
+            matrix[row * n + column] = Complex(next(), next()) * 0.6 + (row == column ? Complex(2.0 + 0.05 * static_cast<double>(row), 1.0) : Complex(0));
+        }
+    }
+    auto multiply = [&](const std::vector<Complex>& x, std::vector<Complex>& y) {
+        for (size_t row = 0; row < n; ++row) {
+            Complex sum = 0;
+            for (size_t column = 0; column < n; ++column) {
+                sum += matrix[row * n + column] * x[column];
+            }
+            y[row] = sum;
+        }
+    };
+    OpenMagnetics::GmresBatchApply apply = [&](const std::vector<size_t>& systems, const std::vector<const std::vector<Complex>*>& inputs,
+                                               const std::vector<std::vector<Complex>*>& outputs) {
+        for (size_t index = 0; index < systems.size(); ++index) {
+            multiply(*inputs[index], *outputs[index]);
+        }
+    };
+    auto identity = [](const std::vector<Complex>& residual, std::vector<Complex>& result) { result = residual; };
+    std::vector<std::vector<Complex>> rightHandSides(3, std::vector<Complex>(n));
+    for (auto& rightHandSide : rightHandSides) {
+        for (auto& value : rightHandSide) {
+            value = Complex(next(), next());
+        }
+    }
+    const double tolerance = 1e-10;
+    std::vector<size_t> iterations;
+    const auto solutions = OpenMagnetics::solve_gmres_batch(apply, {identity, identity, identity}, rightHandSides, tolerance, 10, 1000, &iterations);
+    const std::vector<size_t> pinnedIterations = {31, 31, 32};
+    for (size_t system = 0; system < rightHandSides.size(); ++system) {
+        std::vector<Complex> product(n);
+        multiply(solutions[system], product);
+        double residual = 0, reference = 0;
+        for (size_t row = 0; row < n; ++row) {
+            residual += std::norm(rightHandSides[system][row] - product[row]);
+            reference += std::norm(rightHandSides[system][row]);
+        }
+        CHECK(std::sqrt(residual) <= tolerance * std::sqrt(reference));
+        CHECK(iterations[system] == pinnedIterations[system]);
+        const auto alone = OpenMagnetics::solve_gmres_batch(apply, {identity}, {rightHandSides[system]}, tolerance, 10, 1000);
+        CHECK(alone[0] == solutions[system]);
+    }
+}
+
 
 // ABT #2594 (Quicksilver): a hierarchical matrix whose pure parts are built on several threads (EntryPurity) is the same,
 // bit for bit, as one built in order on one thread: its products, the impure entries' order-dependent values, and which

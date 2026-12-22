@@ -1036,14 +1036,32 @@ std::vector<std::vector<std::complex<double>>> solve_gmres_batch(const GmresBatc
             auto& sines = system.sines;
             auto& g = system.g;
             std::vector<Complex> column(k + 2, 0.0);
-            for (size_t i = 0; i <= k; ++i) {  // modified Gram-Schmidt
-                Complex dot = 0;
-                for (size_t entry = 0; entry < n; ++entry) {
-                    dot += std::conj(basis[i][entry]) * work[entry];
+            for (size_t i = 0; i <= k; ++i) {  // modified Gram-Schmidt, in real arithmetic with four partial sums
+                const double* b = reinterpret_cast<const double*>(basis[i].data());
+                double* w = reinterpret_cast<double*>(work.data());
+                double partialReal[4] = {};
+                double partialImaginary[4] = {};
+                size_t entry = 0;
+                for (; entry + 4 <= n; entry += 4) {
+                    for (size_t lane = 0; lane < 4; ++lane) {
+                        const double br = b[2 * (entry + lane)], bi = b[2 * (entry + lane) + 1];
+                        const double wr = w[2 * (entry + lane)], wi = w[2 * (entry + lane) + 1];
+                        partialReal[lane] += br * wr + bi * wi;
+                        partialImaginary[lane] += br * wi - bi * wr;
+                    }
                 }
-                column[i] = dot;
-                for (size_t entry = 0; entry < n; ++entry) {
-                    work[entry] -= dot * basis[i][entry];
+                double dotReal = (partialReal[0] + partialReal[1]) + (partialReal[2] + partialReal[3]);
+                double dotImaginary = (partialImaginary[0] + partialImaginary[1]) + (partialImaginary[2] + partialImaginary[3]);
+                for (; entry < n; ++entry) {
+                    const double br = b[2 * entry], bi = b[2 * entry + 1], wr = w[2 * entry], wi = w[2 * entry + 1];
+                    dotReal += br * wr + bi * wi;
+                    dotImaginary += br * wi - bi * wr;
+                }
+                column[i] = Complex(dotReal, dotImaginary);
+                for (entry = 0; entry < n; ++entry) {
+                    const double br = b[2 * entry], bi = b[2 * entry + 1];
+                    w[2 * entry] -= dotReal * br - dotImaginary * bi;
+                    w[2 * entry + 1] -= dotReal * bi + dotImaginary * br;
                 }
             }
             const double nextNorm = norm(work);
