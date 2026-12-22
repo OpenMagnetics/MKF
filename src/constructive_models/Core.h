@@ -148,6 +148,9 @@ class Core : public MAS::MagneticCore {
     void process_data();
     CoreMaterial resolve_material();
     CoreMaterial resolve_material() const;
+    // resolve_material() without the copy: the same record, stored the same way, returned by reference to where it is
+    // stored (this Core's functional description, or its multi-grade cache). Valid until this Core is changed.
+    const CoreMaterial& resolve_material_in_place();
     // The same record resolve_material() returns, WITHOUT storing anything into this Core (no
     // write-back into the functional description, no cache): a material already held is returned by
     // reference; a name or a multi-grade list is resolved into `storage` and that is returned. For
@@ -302,7 +305,7 @@ class Core : public MAS::MagneticCore {
     static MAS::MagneticApplication guess_material_application(CoreMaterial coreMaterial);
     static MAS::MagneticApplication guess_material_application(std::string coreMaterialName);
     bool check_material_application(MAS::MagneticApplication application);
-    static bool check_material_application(CoreMaterial coreMaterial, MAS::MagneticApplication application);
+    static bool check_material_application(const CoreMaterial& coreMaterial, MAS::MagneticApplication application);
     int64_t get_number_stacks() const;
     std::vector<VolumetricCoreLossesMethodType> get_available_core_losses_methods() const;
     static std::vector<VolumetricCoreLossesMethodType> get_available_core_losses_methods(CoreMaterial coreMaterial);

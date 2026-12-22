@@ -1798,6 +1798,22 @@ void Core::process_gap_or_throw() {
 // record in every core: the catalogue's 18,943 cores then took ~2.2 GB, every copy of an
 // adviser candidate pool as much again, and the browser engine ran out of memory
 // (std::bad_alloc) the moment a design fell back to the manufacturer catalogue.
+const CoreMaterial& Core::resolve_material_in_place() {
+    // The same steps as resolve_material() below, returning where the record is stored instead of a copy of it.
+    if (std::holds_alternative<CoreMaterial>(get_functional_description().get_material())) {
+        _cachedResolvedMaterial.reset();
+        return std::get<CoreMaterial>(get_functional_description().get_material());
+    }
+    auto material = resolve_material(get_functional_description().get_material());
+    if (!std::holds_alternative<std::vector<MaterialElement>>(get_functional_description().get_material())) {
+        get_mutable_functional_description().set_material(std::move(material));
+        _cachedResolvedMaterial.reset();
+        return std::get<CoreMaterial>(get_functional_description().get_material());
+    }
+    _cachedResolvedMaterial = std::move(material);
+    return *_cachedResolvedMaterial;
+}
+
 CoreMaterial Core::resolve_material() {
     if (std::holds_alternative<CoreMaterial>(get_functional_description().get_material())) {
         // Already resolved and written back: return it as the path below would (one copy, not the
@@ -3385,11 +3401,10 @@ MAS::MagneticApplication Core::guess_material_application(CoreMaterial coreMater
 }
 
 bool Core::check_material_application(MAS::MagneticApplication application) {
-    auto coreMaterial = resolve_material();
-    return check_material_application(coreMaterial, application);
+    return check_material_application(resolve_material_in_place(), application);
 }
 
-bool Core::check_material_application(CoreMaterial coreMaterial, MAS::MagneticApplication application) {
+bool Core::check_material_application(const CoreMaterial& coreMaterial, MAS::MagneticApplication application) {
     // Narrow fix for Interference Suppression queries: modern power ferrites
     // (N87, 3C94, …) ship complex-permeability curves to help EMI analysis,
     // and the complex-permeability heuristic below misclassifies them as
@@ -3425,7 +3440,7 @@ bool Core::check_material_application(CoreMaterial coreMaterial, MAS::MagneticAp
         // Powder materials lacking BOTH (e.g. MPP 19 — Magnetics, no
         // frequencyFactor polynomial published) get skipped so dual-tagged
         // catalog entries can't crash CMC/DMC adviser runs.
-        bool hasExplicitComplex = coreMaterial.get_permeability().get_complex().has_value();
+        bool hasExplicitComplex = mas_access::complex_ref(coreMaterial.get_permeability()).has_value();
         bool canDeriveComplex = InitialPermeability::has_frequency_dependency(coreMaterial);
         if (!hasExplicitComplex && !canDeriveComplex) {
             return false;
