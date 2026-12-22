@@ -15,6 +15,9 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <tuple>
 #include <set>
 #include <atomic>
 #include <math.h>
@@ -470,6 +473,29 @@ void load_cores(std::optional<std::string> fileToLoad) {
     // Constructor flags are kept identical to the pre-refactor behaviour
     // (stock path skipped geometricalDescription; main path used defaults).
     std::string database = load_ndjson_data(resourcePath, fileToLoad);
+    // ABT #1897: room for the records this load keeps, counted on the text up front (a toroid's record names
+    // "toroidal"; the count only sizes the vector, it decides nothing). Core's move constructor is not noexcept, so
+    // each growth of the vector copied every core loaded so far, with the old and the new block alive together.
+    {
+        size_t records = 0;
+        size_t toroidalRecords = 0;
+        const std::string_view text(database);
+        for (size_t start = 0; start < text.size();) {
+            size_t end = text.find('\n', start);
+            if (end == std::string_view::npos) {
+                end = text.size();
+            }
+            if (end > start) {
+                ++records;
+                if (text.substr(start, end - start).find("\"toroidal\"") != std::string_view::npos) {
+                    ++toroidalRecords;
+                }
+            }
+            start = end + 1;
+        }
+        coreDatabase.reserve(coreDatabase.size() + (includeToroidalCores ? toroidalRecords : 0) +
+                             (includeConcentricCores ? records - toroidalRecords : 0));
+    }
     parse_ndjson(database, [includeToroidalCores, includeConcentricCores, stockPath](const json& jf) {
         CoreType type;
         from_json(jf["functionalDescription"]["type"], type);
@@ -1539,10 +1565,48 @@ Wire find_wire_by_name(std::string name) {
 }
 
 
+static Wire find_wire_by_dimension_in_database(double dimension, std::optional<WireType> wireType, std::optional<WireStandard> wireStandard, bool obfuscate, std::optional<InsulationWireCoatingType> coatingType);
+
+// ABT #1897: the impedance filter of the core adviser asks for the wire of the same conducting area once per
+// candidate core (thousands per advise), and each answer walks the whole wire catalogue. The answer depends only
+// on the arguments and on the catalogue, so it is memoized per thread, keyed on every argument (the dimension by
+// its bits) and invalidated like get_wires(): by the catalogue generation (bumped by every clear, load and
+// LibraryContext swap) and the database size. Only answers are stored: a search that throws is searched (and
+// throws) again on every call.
 Wire find_wire_by_dimension(double dimension, std::optional<WireType> wireType, std::optional<WireStandard> wireStandard, bool obfuscate, std::optional<InsulationWireCoatingType> coatingType) {
     if (wireDatabase.empty()) {
         load_wires();
     }
+    using Key = std::tuple<uint64_t, int, int, bool, int>;
+    static thread_local std::map<Key, Wire> answers;
+    static thread_local size_t answersDatabaseSize = 0;
+    static thread_local uint64_t answersCatalogueGeneration = 0;
+    static thread_local bool answersBuilt = false;
+    const uint64_t currentCatalogueGeneration = catalogueGeneration.load(std::memory_order_relaxed);
+    if (!answersBuilt || answersDatabaseSize != wireDatabase.size() || answersCatalogueGeneration != currentCatalogueGeneration
+        || answers.size() >= 4096) {
+        answers.clear();
+        answersDatabaseSize = wireDatabase.size();
+        answersCatalogueGeneration = currentCatalogueGeneration;
+        answersBuilt = true;
+    }
+    uint64_t dimensionBits;
+    std::memcpy(&dimensionBits, &dimension, sizeof(dimensionBits));
+    Key key{dimensionBits,
+            wireType ? static_cast<int>(*wireType) : -1,
+            wireStandard ? static_cast<int>(*wireStandard) : -1,
+            obfuscate,
+            coatingType ? static_cast<int>(*coatingType) : -1};
+    auto it = answers.find(key);
+    if (it != answers.end()) {
+        return it->second;
+    }
+    Wire wire = find_wire_by_dimension_in_database(dimension, wireType, wireStandard, obfuscate, coatingType);
+    answers.emplace(key, wire);
+    return wire;
+}
+
+static Wire find_wire_by_dimension_in_database(double dimension, std::optional<WireType> wireType, std::optional<WireStandard> wireStandard, bool obfuscate, std::optional<InsulationWireCoatingType> coatingType) {
 
     // PERF: avoid the get_wires() copy. This function is called per-core
     // inside MagneticFilterCoreMinimumImpedance and the previous get_wires()

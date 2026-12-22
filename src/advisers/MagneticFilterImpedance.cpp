@@ -8,6 +8,7 @@
 #include "physical_models/WindingSkinEffectLosses.h"
 #include "processors/ResultsAnalyzer.h"
 #include "support/Exceptions.h"
+#include "support/MasAccess.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,14 @@ namespace OpenMagnetics {
 // The bias's permeability is the one the impedance model reads at that frequency: the check's second
 // criterion (the bias collapsed it to mu_r = 1, Alf 2026-10-14) asks the material's model there.
 static bool core_saturates_at_bias(const Core& core, double magneticFieldDcBias, double temperature, double frequency) {
-    auto coreMaterial = core.resolve_material();
+    // A material already resolved into the core is read in place (Core::resolve_material() const returns a copy of it,
+    // and does nothing else in that case); any other form goes through resolve_material() as before (ABT #1897).
+    std::optional<CoreMaterial> resolvedMaterial;
+    const auto& materialField = core.get_functional_description().get_material();
+    if (!std::holds_alternative<CoreMaterial>(materialField)) {
+        resolvedMaterial = core.resolve_material();
+    }
+    const CoreMaterial& coreMaterial = resolvedMaterial ? *resolvedMaterial : std::get<CoreMaterial>(materialField);
     double biasFluxDensity = InitialPermeability::get_flux_density_for_magnetic_field_dc_bias(coreMaterial, magneticFieldDcBias, temperature);
     auto saturation = ResultsAnalyzer::check_saturation(coreMaterial, biasFluxDensity, temperature, 1.0,
                                                         DcBiasPoint{magneticFieldDcBias, temperature, frequency, std::nullopt});
@@ -53,7 +61,10 @@ std::pair<bool, double> MagneticFilterCoreMinimumImpedance::evaluate_magnetic(Ma
     // Phase 6 (perf): cache operating-points by const-ref to avoid OperatingPoint deep copies.
     const auto& operatingPoints = inputs->get_operating_points();
     for (size_t operatingPointIndex = 0; operatingPointIndex < operatingPoints.size(); ++operatingPointIndex) {
-        primaryCurrentRms = std::max(primaryCurrentRms, Inputs::get_primary_excitation(operatingPoints[operatingPointIndex]).get_current().value().get_processed().value().get_rms().value());
+        // The primary excitation read in place: Inputs::get_primary_excitation and the MAS optional getters return
+        // copies of it (waveforms included), once per candidate core (ABT #1897).
+        const auto& primaryCurrent = mas_access::current_ref(operatingPoints[operatingPointIndex].get_excitations_per_winding()[0]);
+        primaryCurrentRms = std::max(primaryCurrentRms, mas_access::processed_ref(primaryCurrent.value()).value().get_rms().value());
     }
 
     std::string shapeName = core.get_shape_name();
@@ -96,14 +107,16 @@ std::pair<bool, double> MagneticFilterCoreMinimumImpedance::evaluate_magnetic(Ma
     double effectiveLength = core.get_processed_description()->get_effective_parameters().get_effective_length();
     if (inputs->get_operating_points().size() > 0) {
         auto& primaryExcitation = inputs->get_operating_points()[0].get_excitations_per_winding()[0];
-        if (primaryExcitation.get_magnetizing_current() &&
-            primaryExcitation.get_magnetizing_current()->get_processed() &&
-            primaryExcitation.get_magnetizing_current()->get_processed()->get_peak()) {
-            magnetizingCurrentPeak = primaryExcitation.get_magnetizing_current()->get_processed()->get_peak().value();
-        } else if (primaryExcitation.get_current() &&
-                   primaryExcitation.get_current()->get_processed() &&
-                   primaryExcitation.get_current()->get_processed()->get_peak()) {
-            magnetizingCurrentPeak = primaryExcitation.get_current()->get_processed()->get_peak().value();
+        const auto& magnetizingCurrent = mas_access::magnetizing_current_ref(primaryExcitation);
+        const auto& current = mas_access::current_ref(primaryExcitation);
+        if (magnetizingCurrent &&
+            mas_access::processed_ref(*magnetizingCurrent) &&
+            mas_access::processed_ref(*magnetizingCurrent)->get_peak()) {
+            magnetizingCurrentPeak = mas_access::processed_ref(*magnetizingCurrent)->get_peak().value();
+        } else if (current &&
+                   mas_access::processed_ref(*current) &&
+                   mas_access::processed_ref(*current)->get_peak()) {
+            magnetizingCurrentPeak = mas_access::processed_ref(*current)->get_peak().value();
         }
     }
 

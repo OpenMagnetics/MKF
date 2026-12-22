@@ -95,7 +95,8 @@ evaluate_and_cull(std::vector<std::pair<Magnetic, double>>* unfilteredMagnetics,
         if (valid) {
             newScoring.push_back(scoring);
             if (kept != magneticIndex) {
-                pool[kept] = pool[magneticIndex];
+                // Moved: the source slot is only ever overwritten or dropped after this (ABT #1897).
+                pool[kept] = std::move(pool[magneticIndex]);
             }
             ++kept;
         }

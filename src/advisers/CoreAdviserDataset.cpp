@@ -308,7 +308,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::create_magnetic_dataset(In
                     magneticmanufacturerinfo.set_reference(core.get_name().value_or("unnamed"));
                 }
                 magnetic.set_manufacturer_info(magneticmanufacturerinfo);
-                magnetics.push_back(std::pair<Magnetic, double>{magnetic, 0});
+                magnetics.emplace_back(magnetic, 0.0);  // built in place, not copied into a temporary pair first
             }
         }
         else {
@@ -320,7 +320,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::create_magnetic_dataset(In
             MagneticManufacturerInfo magneticmanufacturerinfo;
             magneticmanufacturerinfo.set_reference(core.get_name().value_or("unnamed"));
             magnetic.set_manufacturer_info(magneticmanufacturerinfo);
-            magnetics.push_back(std::pair<Magnetic, double>{magnetic, 0});
+            magnetics.emplace_back(magnetic, 0.0);  // built in place, not copied into a temporary pair first
         }
     }
 
@@ -430,7 +430,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::create_magnetic_dataset(In
                 MagneticManufacturerInfo magneticManufacturerInfo;
                 magneticManufacturerInfo.set_reference(variantName);
                 magnetic.set_manufacturer_info(magneticManufacturerInfo);
-                magnetics.push_back(std::pair<Magnetic, double>{magnetic, 0});
+                magnetics.emplace_back(magnetic, 0.0);  // built in place, not copied into a temporary pair first
             }
         }
         else {
@@ -442,7 +442,7 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::create_magnetic_dataset(In
             MagneticManufacturerInfo magneticManufacturerInfo;
             magneticManufacturerInfo.set_reference(core.get_name().value_or("unnamed"));
             magnetic.set_manufacturer_info(magneticManufacturerInfo);
-            magnetics.push_back(std::pair<Magnetic, double>{magnetic, 0});
+            magnetics.emplace_back(magnetic, 0.0);  // built in place, not copied into a temporary pair first
         }
     }
 
@@ -551,7 +551,7 @@ void CoreAdviser::expand_magnetic_dataset_with_stacks(Inputs inputs, std::vector
                     material_is_catalogue_record(std::get<CoreMaterial>(material), catalogueMaterialVerdicts)) {
                     magnetic.get_mutable_core().get_mutable_functional_description().set_material(std::get<CoreMaterial>(material).get_name());
                 }
-                (*magnetics).push_back(std::pair<Magnetic, double>{magnetic, 0});
+                (*magnetics).emplace_back(magnetic, 0.0);  // built in place, not copied into a temporary pair first
             }
         }
 

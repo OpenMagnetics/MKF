@@ -611,7 +611,7 @@ std::complex<double> Impedance::calculate_impedance(Core core, Coil coil, double
     // Same magnetizing tank as the unbiased path, with the complex permeability
     // scaled by µ(H_dc)/µ(0) to account for permeability rolloff under DC bias.
     WidebandImpedanceModel model;
-    model.coreMaterial = coreMaterial;
+    model.coreMaterial = std::move(coreMaterial);  // read no further here: moved, not copied (ABT #1897)
     model.tabulatedComplexPermeabilityOnly = _tabulatedComplexPermeabilityOnly;
     if (core.get_processed_description() && !core.get_processed_description()->get_columns().empty()) {
         auto column = core.get_processed_description()->get_columns()[0];

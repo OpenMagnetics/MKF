@@ -294,7 +294,15 @@ std::optional<std::vector<CoreGeometricalDescriptionElement>> Core::create_geome
         }
     }
 
-    piece.set_material(resolve_material().get_name());
+    // A record already in the core is read in place: resolve_material() would only drop the multi-grade memo and
+    // return a copy of it (ABT #1897).
+    if (std::holds_alternative<CoreMaterial>(get_functional_description().get_material())) {
+        _cachedResolvedMaterial.reset();
+        piece.set_material(std::get<CoreMaterial>(get_functional_description().get_material()).get_name());
+    }
+    else {
+        piece.set_material(resolve_material().get_name());
+    }
     piece.set_shape(std::get<CoreShape>(get_functional_description().get_shape()));
     auto topPiece = piece;
     auto bottomPiece = piece;
@@ -832,8 +840,9 @@ void Core::scale_to_stacks(int64_t numberStacks) {
     }
     set_processed_description(processedDescription);
 
-    auto functionalDescription = get_functional_description();
-    auto gapping = functionalDescription.get_gapping();
+    // ABT #1897: only the gapping changes, so only the gapping is written: copying the functional description out
+    // and back copied the material record twice for every core processed.
+    auto gapping = get_functional_description().get_gapping();
     std::vector<CoreGap> scaledGapping;
     for (auto& gapInfo : gapping) {
         if (gapInfo.get_section_dimensions()) {
@@ -846,8 +855,7 @@ void Core::scale_to_stacks(int64_t numberStacks) {
         }
         scaledGapping.push_back(gapInfo);
     }
-    functionalDescription.set_gapping(scaledGapping);
-    set_functional_description(functionalDescription);
+    get_mutable_functional_description().set_gapping(scaledGapping);
 }
 
 void Core::set_gap_length(double gapLength) {
@@ -1799,7 +1807,8 @@ CoreMaterial Core::resolve_material() {
     }
     auto material = resolve_material(get_functional_description().get_material());
     if (!std::holds_alternative<std::vector<MaterialElement>>(get_functional_description().get_material())) {
-        get_mutable_functional_description().set_material(material);
+        // Assigned in place: set_material copies the record into a temporary union first (ABT #1897).
+        get_mutable_functional_description().get_mutable_material() = material;
         _cachedResolvedMaterial.reset();
     }
     else {
@@ -1827,7 +1836,7 @@ CoreMaterial Core::resolve_material() const {
     auto material = resolve_material(get_functional_description().get_material());
     // Same guard as the non-const overload: never collapse a multi-grade list to its primary.
     if (!std::holds_alternative<std::vector<MaterialElement>>(get_functional_description().get_material())) {
-        const_cast<Core*>(this)->get_mutable_functional_description().set_material(material);
+        const_cast<Core*>(this)->get_mutable_functional_description().get_mutable_material() = material;
     }
     else {
         _cachedResolvedMaterial = material;
@@ -1870,9 +1879,7 @@ CoreMaterial Core::resolve_material(CoreMaterialDataOrNameUnion coreMaterial) {
             coreMaterial.set_saturation({saturationPoint25, saturationPoint100});
             return coreMaterial;
         }
-        auto coreMaterialData = find_core_material_by_name(std::get<std::string>(coreMaterial));
-        coreMaterial = coreMaterialData;
-        return coreMaterialData;
+        return find_core_material_by_name(std::get<std::string>(coreMaterial));
     }
     // ABT #576: a multi-grade assembly lists its pieces, primary first. Everything that asks for
     // "the" material of the core means the primary (wound) piece — the drum of a drum+ring, the
@@ -2139,6 +2146,10 @@ bool Core::is_ferrite_core() const {
     // specifications. Anything we cannot read a material for is treated as not-ferrite, which
     // keeps the powder/legacy values these cores already used.
     try {
+        // A record already in the core is read in place (resolve_material() const would return a copy of it).
+        if (std::holds_alternative<CoreMaterial>(get_functional_description().get_material())) {
+            return std::get<CoreMaterial>(get_functional_description().get_material()).get_material() == MaterialType::FERRITE;
+        }
         return resolve_material().get_material() == MaterialType::FERRITE;
     }
     catch (const std::exception&) {
@@ -2696,13 +2707,29 @@ void Core::process_data() {
         std::get<std::string>(get_functional_description().get_material()) != "Dummy") {
         auto material_data = find_core_material_by_name(
             std::get<std::string>(get_functional_description().get_material()));
-        get_mutable_functional_description().set_material(material_data);
+        // Moved in: set_material copies the record twice (into the union, then into the field) (ABT #1897).
+        get_mutable_functional_description().get_mutable_material() = std::move(material_data);
     }
 
     // Automatically select effective parameter standard based on material type
     // Powder materials use IEC 63182, others use IEC 60205
     auto& settings = Settings::GetInstance();
-    auto coreMaterial = resolve_material();
+    // The material is read in place, with the effects resolve_material() has (ABT #1897): a record already in the core
+    // only drops the multi-grade memo (resolve_material() would also return a copy of it); a name is resolved and
+    // written back, moved in rather than kept a second time; a multi-grade list goes through resolve_material().
+    std::optional<CoreMaterial> resolvedMaterial;
+    if (std::holds_alternative<CoreMaterial>(get_functional_description().get_material())) {
+        _cachedResolvedMaterial.reset();
+    }
+    else if (std::holds_alternative<std::vector<MaterialElement>>(get_functional_description().get_material())) {
+        resolvedMaterial = resolve_material();
+    }
+    else {
+        auto material = resolve_material(get_functional_description().get_material());
+        get_mutable_functional_description().get_mutable_material() = std::move(material);
+        _cachedResolvedMaterial.reset();
+    }
+    const CoreMaterial& coreMaterial = resolvedMaterial ? *resolvedMaterial : std::get<CoreMaterial>(get_functional_description().get_material());
     if (coreMaterial.get_material() == MAS::MaterialType::POWDER) {
         settings.set_effective_parameter_standard(EffectiveParameterStandard::IEC_63182);
     } else {

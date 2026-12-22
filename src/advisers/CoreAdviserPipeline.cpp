@@ -969,7 +969,9 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_suppress
     filterTurnCount.set_filter_configuration(&_filterConfiguration);
     filterTurnCount.set_filter_scoring_store(&_filterScorings);  // ABT #3066
 
-    std::vector<std::pair<Magnetic, double>> magneticsWithScoring = *magnetics;
+    // ABT #1897: the pool is taken over, not copied (its one caller, get_advised_core, drops it on return).
+    std::vector<std::pair<Magnetic, double>> magneticsWithScoring;
+    magneticsWithScoring.swap(*magnetics);
 
     // DMC pre-filter: differential-mode chokes carry the full line current
     // through the winding (no flux cancellation). Ungapped high-µᵢ ferrite
@@ -981,11 +983,18 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_suppress
     // The declared role: the topology or the subApplication.
     auto declaredRole = declared_magnetic_role(inputs);
     if (declaredRole && declaredRole->role == MagneticRole::DIFFERENTIAL_MODE_CHOKE) {
-        std::vector<std::pair<Magnetic, double>> dmcFiltered;
-        dmcFiltered.reserve(magneticsWithScoring.size());
-        for (auto& entry : magneticsWithScoring) {
-            auto core = entry.first.get_core();
-            auto coreMaterial = core.resolve_material();
+        // ABT #1897: the survivors are compacted in place, in order (as evaluate_and_cull does), instead of being copied
+        // into a second pool. Each core, and a material already resolved into it, is read in place; any other form of
+        // material is resolved on a copy of the core, as before, so the pool's cores are left as they were.
+        size_t kept = 0;
+        for (size_t magneticIndex = 0; magneticIndex < magneticsWithScoring.size(); ++magneticIndex) {
+            const auto& core = magneticsWithScoring[magneticIndex].first.get_core();
+            std::optional<CoreMaterial> resolvedMaterial;
+            if (!std::holds_alternative<CoreMaterial>(core.get_functional_description().get_material())) {
+                auto coreCopy = core;
+                resolvedMaterial = coreCopy.resolve_material();
+            }
+            const CoreMaterial& coreMaterial = resolvedMaterial ? *resolvedMaterial : std::get<CoreMaterial>(core.get_functional_description().get_material());
             auto materialType = coreMaterial.get_material();
             bool isHighSatMaterial = (materialType == MAS::MaterialType::POWDER ||
                                       materialType == MAS::MaterialType::AMORPHOUS ||
@@ -1006,10 +1015,17 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_suppress
                 }
             }
             if (isHighSatMaterial || hasGap) {
-                dmcFiltered.push_back(entry);
+                if (kept != magneticIndex) {
+                    // Moved: the source slot is only ever overwritten or dropped after this.
+                    magneticsWithScoring[kept] = std::move(magneticsWithScoring[magneticIndex]);
+                }
+                ++kept;
             }
         }
-        magneticsWithScoring = std::move(dmcFiltered);
+        // Shrinking only destroys the tail: no reallocation, no copies.
+        while (magneticsWithScoring.size() > kept) {
+            magneticsWithScoring.pop_back();
+        }
         log_probe("DMC material/gap pre-filter", magneticsWithScoring.size());
     }
 
