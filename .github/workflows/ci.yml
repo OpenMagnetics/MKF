@@ -222,7 +222,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake ninja-build g++-13 lcov
+        sudo apt-get install -y cmake ninja-build g++-13 lcov libjson-xs-perl
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 100
 
@@ -258,20 +258,23 @@ jobs:
       run: ./MKF_tests "[smoke-test]" --reporter console
 
     - name: Collect coverage
+      # gcov must be the compiler's own version: the runner's default one is GCC 15's and refuses GCC 13's data.
+      # Only MKF's own src is captured. lcov 2 stops on GCC's contradictory exception and branch counts of inlined header
+      # code (seen in nlohmann, Catch2 and Logger.h); those two checks are about the report, the tests have passed by here.
       run: |
-        lcov --capture \
+        lcov --capture --parallel 4 \
+             --gcov-tool gcov-13 \
              --directory ${{github.workspace}}/build \
+             --include '${{github.workspace}}/src/*' \
              --output-file coverage.info \
-             --rc lcov_branch_coverage=1
-        lcov --remove coverage.info \
-             '*/tests/*' '*/build/_deps/*' '/usr/*' \
-             --output-file coverage_filtered.info \
-             --rc lcov_branch_coverage=1
-        genhtml coverage_filtered.info \
+             --ignore-errors mismatch \
+             --rc branch_coverage=1
+        genhtml coverage.info \
                 --output-directory coverage_html \
                 --branch-coverage \
-                --title "MKF Coverage"
-        lcov --summary coverage_filtered.info --rc lcov_branch_coverage=1
+                --title "MKF Coverage" \
+                --rc check_data_consistency=0
+        lcov --summary coverage.info --rc branch_coverage=1 --rc check_data_consistency=0
 
     - name: Upload coverage report
       uses: actions/upload-artifact@v4
