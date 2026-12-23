@@ -305,6 +305,37 @@ double ResultsAnalyzer::get_peak_flux_density(const SignalDescriptor& magneticFl
     throw InvalidInputException(ErrorCode::MISSING_DATA, "The magnetic flux density has neither a processed peak nor a waveform");
 }
 
+// What to change on a core that saturates (ABT #3920), from what drives its flux density. A swing set by the volt-seconds is
+// V t / (N Ae): more turns lower it. A bias set by the direct current grows with N I: more turns raise it, so the advice that
+// serves a transformer sends an inductor deeper into saturation. A toroid has no gap to widen (as ABT #2739).
+static std::string saturation_remedy(const Core& core, bool biasDominates) {
+    const bool toroid = core.get_shape_family() == CoreShapeFamily::T;
+    if (biasDominates) {
+        return std::string("The direct current drives it there, and more turns would raise its flux density. Use fewer turns, ") +
+               (toroid ? "choose a lower-permeability material" : "add or widen the gap") +
+               " (each lowers the inductance), choose a larger core, or lower the direct current";
+    }
+    return std::string("Add turns, ") + (toroid ? "choose a lower-permeability material" : "add or widen the gap") +
+           ", choose a larger core, or lower the volt-seconds";
+}
+
+// Whether the flux density's bias is larger than its swing about it: then the peak grows with the turns, else it falls with
+// them (d(peak)/d(ln N) = bias - swing). A transformer reset every cycle (a forward converter's) swings from zero to its peak,
+// so its bias equals its swing though its volt-seconds set both: there the bias must be clearly the larger, by a tenth.
+static bool flux_density_bias_dominates(const SignalDescriptor& magneticFluxDensity, bool transformer) {
+    const double margin = transformer ? 1.1 : 1;
+    if (!magneticFluxDensity.get_waveform() || magneticFluxDensity.get_waveform()->get_data().empty()) {
+        if (!magneticFluxDensity.get_processed() || !magneticFluxDensity.get_processed()->get_peak_to_peak()) {
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "The magnetic flux density has neither a waveform nor a processed peak-to-peak");
+        }
+        const auto processed = magneticFluxDensity.get_processed().value();
+        return std::fabs(processed.get_offset()) > margin * processed.get_peak_to_peak().value() / 2;
+    }
+    const auto data = magneticFluxDensity.get_waveform()->get_data();
+    const auto [lowest, highest] = std::minmax_element(data.begin(), data.end());
+    return std::fabs(*highest + *lowest) > margin * (*highest - *lowest);
+}
+
 std::vector<ResultFinding> ResultsAnalyzer::analyze_saturation(const Magnetic& magnetic, const OperatingPoint& operatingPoint,
                                                                const Outputs& output, size_t operatingPointIndex,
                                                                std::optional<Topology> topology) {
@@ -354,7 +385,11 @@ std::vector<ResultFinding> ResultsAnalyzer::analyze_saturation(const Magnetic& m
     if (!verdict.saturates) {
         return {};
     }
-    std::vector<ResultFinding> findings{make_finding(operatingPoint, operatingPointIndex, ResultFindingCode::CORE_SATURATES, "At " + where + ": " + verdict.message)};
+    const bool transformer = magnetic.get_coil().get_functional_description().size() > 1 && topology &&
+                             topology_magnetic_role(topology.value()) == MagneticRole::TRANSFORMER;
+    std::vector<ResultFinding> findings{make_finding(operatingPoint, operatingPointIndex, ResultFindingCode::CORE_SATURATES, "At " + where + ": " + verdict.messageWithoutRemedy +
+        " The results of this operating point are those of a saturated core. " +
+        saturation_remedy(magnetic.get_core(), flux_density_bias_dominates(coreLosses.get_magnetic_flux_density().value(), transformer)))};
     if (verdict.beyondPhysicalCeiling) {
         auto finding = make_finding(operatingPoint, operatingPointIndex, ResultFindingCode::OUTSIDE_MODEL_VALIDITY,
             "At " + where + ": the core's flux density is above " + format_number(verdict.fluxDensityCeiling.value()) +
@@ -655,8 +690,9 @@ std::vector<ResultFinding> ResultsAnalyzer::analyze_flux_density_past_magnetisat
     return {make_finding(operatingPoint, operatingPointIndex, ResultFindingCode::CORE_SATURATES,
         "At " + where + ": the core saturates. " + reason + ". Its magnetizing inductance, flux density, core losses and "
         "temperatures are not calculated for this operating point (its winding losses are those of its currents at the ambient "
-        "temperature, " + format_number(operatingPoint.get_conditions().get_ambient_temperature()) + " C). Add turns, add or "
-        "widen the gap, choose a larger core, or lower the volt-seconds")};
+        "temperature, " + format_number(operatingPoint.get_conditions().get_ambient_temperature()) + " C). " +
+        (magnetic.get_core().get_shape_family() == CoreShapeFamily::T ? "Choose a lower-permeability material" : "Add or widen the gap") +
+        ", choose a larger core, or lower the current and the volt-seconds")};
 }
 
 std::vector<ResultFinding> ResultsAnalyzer::analyze_lead_collisions(const Magnetic& magnetic) {

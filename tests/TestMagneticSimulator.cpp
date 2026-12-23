@@ -2433,6 +2433,45 @@ TEST_CASE("Simulate gives every operating point its numbers and analyze_results 
     settings.reset();
 }
 
+// ABT #3920: a core saturated by its direct current was told to "Add turns", which saturates it further (B = mu0 N I / gap).
+// The advice follows what drives the flux: the same core with a quarter of the turns, as the finding now says, holds; a core
+// saturated by its volt-seconds is still told to add turns.
+TEST_CASE("The remedy for a saturated core follows what drives its flux", "[simulator][results-analyzer][abt-3920][smoke-test]") {
+    settings.reset();
+    auto saturationMessages = [](const OpenMagnetics::Mas& simulated) {
+        std::vector<std::string> messages;
+        for (const auto& finding : ResultsAnalyzer::analyze_results(simulated)) {
+            if (finding.code == ResultFindingCode::CORE_SATURATES) {
+                messages.push_back(finding.message);
+            }
+        }
+        return messages;
+    };
+    auto inductor = [&](int64_t numberTurns) {
+        OpenMagnetics::Magnetic magnetic;
+        auto gapping = OpenMagneticsTesting::get_ground_gap(0.0005);
+        magnetic.set_core(OpenMagneticsTesting::get_quick_core("E 42/21/20", gapping, 1, "3C97"));
+        magnetic.set_coil(OpenMagneticsTesting::get_quick_coil({numberTurns}, {1}, "E 42/21/20"));
+        const double inductance = MagnetizingInductance().calculate_inductance_from_number_turns_and_gapping(magnetic.get_core(), magnetic.get_coil()).get_magnetizing_inductance().get_nominal().value();
+        // 6 A of direct current and 20 V peak to peak at 100 kHz.
+        auto inputs = OpenMagnetics::Inputs::create_quick_operating_point(100000, inductance, 25, WaveformLabel::TRIANGULAR, 20, 0.5, 6);
+        return saturationMessages(MagneticSimulator().simulate(inputs, magnetic));
+    };
+    const auto messages = inductor(40);
+    REQUIRE(messages.size() == 1);
+    INFO(messages[0]);
+    CHECK_THAT(messages[0], Catch::Matchers::ContainsSubstring("Use fewer turns"));
+    CHECK_THAT(messages[0], !Catch::Matchers::ContainsSubstring("Add turns"));
+    CHECK(inductor(10).empty());
+
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_dir(std::source_location::current()) / "simplest_transformer.json");
+    const auto transformer = saturationMessages(MagneticSimulator().simulate(mas.get_inputs(), mas.get_magnetic()));
+    REQUIRE(transformer.size() == 1);
+    INFO(transformer[0]);
+    CHECK_THAT(transformer[0], Catch::Matchers::ContainsSubstring("Add turns"));
+    settings.reset();
+}
+
 // ABT #2109 (Alf, 2026-10-27): since the overlap reporting of ABT #2071, analyze_results threw for a
 // stored design whose turns store no cross-sectional shape ("Turn 'Primary parallel 0 turn 0' has no
 // cross-sectional shape"), and every finding was lost. A turn without a stored cross-section takes its

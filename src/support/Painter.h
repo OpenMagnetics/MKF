@@ -497,6 +497,27 @@ class Painter : public PainterInterface {
     // setting, with ideal winding too. True when the -x half is drawn.
     static bool draws_whole_section();
     static bool mirrorIdealWholeSection(Coil coil);
+    // ABT #2713: true when what is computed for the +x window holds, reflected about the main column's axis, for the -x one:
+    // the whole section is drawn, the core is symmetric about that axis with one winding window, and the coil is wound. With
+    // ideal winding the coil is a solid of revolution; under real winding a field plot is the section half way round
+    // (Coil::azimuthShown), which is where the turns cross -x.
+    static bool computed_half_holds_at_both_sides(Magnetic& magnetic);
+    // While true, paint_rectangle and paint_circle draw each shape at -x as well.
+    bool _paintsBothSides = false;
+    // The colour scale of a painted field, drawn by export_svg to the right of everything else.
+    struct ColorBar {
+        std::string quantity;
+        std::string unit;
+        double minimum;
+        double maximum;
+        bool logarithmic;
+        bool uniform;  // one value everywhere: the bar states that value alone
+        std::string minimumColor;
+        std::string maximumColor;
+    };
+    std::optional<ColorBar> _colorBar;
+    // Widens the frame for the bar and returns the bar's own SVG.
+    std::string frame_color_bar();
     // The sections round the main column (drawn at -x as well); empty unless draws_whole_section().
     std::set<std::string> sections_wound_round_the_main_column(Magnetic& magnetic);
     // The -x crossing of every turn round the main column, keyed by turn index, already at -x: under real winding the
@@ -504,6 +525,9 @@ class Painter : public PainterInterface {
     // reflected about the main column's axis (an ideal coil is a solid of revolution about it). Empty when
     // mainColumnSections is.
     static std::map<size_t, std::vector<double>> far_crossings_round_the_main_column(Coil& coil, const std::set<std::string>& mainColumnSections);
+    // The same crossings keyed by the turn whose losses and temperature the revolution has: the station it ENDS at, which
+    // carries its length (ABT #3574). Empty for a toroid, whose turns state both crossings.
+    std::map<size_t, std::vector<double>> far_crossings_by_ending_turn(Magnetic& magnetic);
     static bool wraps_the_main_column(const std::set<std::string>& mainColumnSections, const std::optional<std::string>& section,
                                       const std::string& what);
     void paint_toroidal_margin(Magnetic magnetic);

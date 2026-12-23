@@ -139,6 +139,8 @@ class Settings
         bool _painterDrawSpacer = true;
         // ABT #2747: draw the whole cross-section (the -x half too) with ideal winding as well. Keep in sync with reset().
         bool _painterWholeSection = false;
+        // ABT #2713: the field, wire loss and electric field drawings carry their colour scale, with units. Keep in sync with reset().
+        bool _painterShowColorBar = false;
         bool _painterSimpleLitz = true;
         bool _painterAdvancedLitz = false;
         std::optional<double> _painterMaximumValueColorbar = std::nullopt;
@@ -536,6 +538,10 @@ class Settings
         // Off by default: the ideal-winding drawing is the +x half, as before.
         bool get_painter_whole_section() const;
         void set_painter_whole_section(bool value);
+
+        // ABT #2713: a colour bar with its quantity and units beside the magnetic field, electric field and wire loss drawings.
+        bool get_painter_show_color_bar() const;
+        void set_painter_show_color_bar(bool value);
 
         bool get_painter_simple_litz() const;
         void set_painter_simple_litz(bool value);

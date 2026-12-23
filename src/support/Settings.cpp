@@ -149,6 +149,7 @@ namespace {
         add_to_fingerprint(text, _painterIncludeFringing);
         add_to_fingerprint(text, _painterDrawSpacer);
         add_to_fingerprint(text, _painterWholeSection);
+        add_to_fingerprint(text, _painterShowColorBar);
         add_to_fingerprint(text, _painterSimpleLitz);
         add_to_fingerprint(text, _painterAdvancedLitz);
         add_to_fingerprint(text, _painterMaximumValueColorbar);
@@ -306,6 +307,7 @@ namespace {
         _painterIncludeFringing = true;
         _painterDrawSpacer = true;
         _painterWholeSection = false;
+        _painterShowColorBar = false;
         _painterSimpleLitz = true;
         _painterAdvancedLitz = false;
         _painterMaximumValueColorbar = std::nullopt;
@@ -727,6 +729,12 @@ namespace {
         _painterDrawSpacer = value;
     }
 
+    bool Settings::get_painter_show_color_bar() const {
+        return _painterShowColorBar;
+    }
+    void Settings::set_painter_show_color_bar(bool value) {
+        _painterShowColorBar = value;
+    }
     bool Settings::get_painter_whole_section() const {
         return _painterWholeSection;
     }

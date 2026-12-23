@@ -6444,6 +6444,222 @@ namespace {
         settings.reset();
     }
 
+    // ABT #2713: with the whole section drawn, what the field, the losses and the temperatures are painted with covers -x
+    // too, and painterShowColorBar puts the scale, with its units, to the right of the drawing. Same design as above.
+    namespace whole_section {
+        // The polygons and circles whose title ends in `unit`, as {signed x of the centre, y, title}.
+        std::vector<std::tuple<double, double, std::string>> labelled_shapes(const std::string& svg, const std::string& unit) {
+            std::vector<std::tuple<double, double, std::string>> shapes;
+            for (size_t begin = svg.find("<title>"); begin != std::string::npos; begin = svg.find("<title>", begin + 1)) {
+                const size_t end = svg.find("</title>", begin);
+                const std::string title = svg.substr(begin + 7, end - begin - 7);
+                if (title.find(unit) == std::string::npos) {
+                    continue;
+                }
+                const size_t tagBegin = svg.rfind('<', begin - 1);
+                const std::string tag = svg.substr(tagBegin, begin - tagBegin);
+                std::smatch match;
+                if (std::regex_search(tag, match, std::regex("points=\"([^\"]+)\""))) {
+                    std::string points = match.str(1);
+                    std::replace(points.begin(), points.end(), ',', ' ');
+                    std::stringstream stream(points);
+                    double x, y, sumX = 0, sumY = 0;
+                    size_t count = 0;
+                    while (stream >> x >> y) {
+                        sumX += x;
+                        sumY += y;
+                        ++count;
+                    }
+                    REQUIRE(count > 0);
+                    shapes.push_back({sumX / count, sumY / count, title});
+                }
+                else {
+                    std::smatch cy;
+                    REQUIRE(std::regex_search(tag, match, std::regex("cx=\"([^\"]+)\"")));
+                    REQUIRE(std::regex_search(tag, cy, std::regex("cy=\"([^\"]+)\"")));
+                    shapes.push_back({std::stod(match.str(1)), std::stod(cy.str(1)), title});
+                }
+            }
+            return shapes;
+        }
+        // Every shape at +x has one at -x with the same height and the same title, and the other way round.
+        void check_both_sides_the_same(const std::string& svg, const std::string& unit) {
+            std::multiset<std::tuple<long, long, std::string>> right, left;
+            for (const auto& [x, y, title] : labelled_shapes(svg, unit)) {
+                REQUIRE(x != 0);
+                auto name = std::regex_replace(title, std::regex(" \\(far side\\)"), "");
+                (x > 0 ? right : left).insert({std::lround(std::abs(x)), std::lround(y), name});
+            }
+            CHECK(right.size() > 10);
+            CHECK(right == left);
+        }
+        std::string painted(const std::function<void(Painter&)>& paint) {
+            auto outFile = outputFilePath;
+            outFile.append("Test_Painter_Whole_Section_Painted.svg");
+            Painter painter(outFile);
+            paint(painter);
+            return painter.export_svg();
+        }
+    }  // namespace whole_section
+
+    TEST_CASE("Test_Painter_Whole_Section_Values_At_Both_Sides", "[support][painter][whole-view][abt-2713][smoke-test]") {
+        settings.reset();
+        settings.set_painter_whole_section(true);
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        const auto operatingPoint = whole_section::pq_26_25_two_windings_inputs().get_operating_point(0);
+        whole_section::check_both_sides_the_same(whole_section::painted([&](Painter& painter) { painter.paint_magnetic_field(operatingPoint, magnetic); }), "A/m");
+        whole_section::check_both_sides_the_same(whole_section::painted([&](Painter& painter) { painter.paint_electric_field(operatingPoint, magnetic); }), "J/m^3");
+        whole_section::check_both_sides_the_same(whole_section::painted([&](Painter& painter) { painter.paint_wire_losses(magnetic, std::nullopt, operatingPoint); }), " W");
+        std::map<std::string, double> temperatures = {{"Core_Column_0", 90}, {"Core_Column_1", 70}, {"Core_Column_2", 70}, {"Core_Top_Yoke", 75}, {"Core_Bottom_Yoke", 75}};
+        const auto turns = magnetic.get_coil().get_turns_description().value();
+        for (const auto& turn : turns) {
+            temperatures[turn.get_name()] = 100 + 1000 * turn.get_coordinates()[0];
+        }
+        whole_section::check_both_sides_the_same(whole_section::painted([&](Painter& painter) {
+            painter.paint_temperature_field(magnetic, temperatures, false, ColorPalette::BLUE_TO_RED, 25);
+        }), "°C");
+        settings.reset();
+    }
+
+    // The electric field's background fills the core's winding window: it was painted half a window further out, over the
+    // outer column and past the core, because the window's centre was taken for its inner edge (ABT #2713).
+    TEST_CASE("Test_Painter_Electric_Field_Background_Fills_The_Window", "[support][painter][whole-view][abt-2713][smoke-test]") {
+        settings.reset();
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        const auto operatingPoint = whole_section::pq_26_25_two_windings_inputs().get_operating_point(0);
+        const auto window = magnetic.get_mutable_core().get_winding_window();
+        const double inner = (window.get_coordinates().value()[0] - window.get_width().value() / 2) * constants.coilPainterScale;
+        const double outer = (window.get_coordinates().value()[0] + window.get_width().value() / 2) * constants.coilPainterScale;
+        const auto svg = whole_section::painted([&](Painter& painter) { painter.paint_electric_field(operatingPoint, magnetic); });
+        // The background is the widest polygon painted.
+        double widest = 0, left = 0, right = 0;
+        const std::regex polygon("points=\"([^\"]+)\"");
+        for (auto it = std::sregex_iterator(svg.begin(), svg.end(), polygon); it != std::sregex_iterator(); ++it) {
+            std::string points = it->str(1);
+            std::replace(points.begin(), points.end(), ',', ' ');
+            std::stringstream stream(points);
+            double x, y, low = std::numeric_limits<double>::max(), high = std::numeric_limits<double>::lowest();
+            while (stream >> x >> y) {
+                low = std::min(low, x);
+                high = std::max(high, x);
+            }
+            if (high - low > widest) {
+                widest = high - low;
+                left = low;
+                right = high;
+            }
+        }
+        CHECK_THAT(left, Catch::Matchers::WithinAbs(inner, 1));
+        CHECK_THAT(right, Catch::Matchers::WithinAbs(outer, 1));
+        settings.reset();
+    }
+
+    // Under real winding a field plot is the section half way round, where the turns cross -x: field and copper are both
+    // drawn there, at both sides, and the losses colour every revolution's own crossing at -x.
+    TEST_CASE("Test_Painter_Real_Winding_Field_And_Losses_At_The_Far_Side", "[support][painter][whole-view][real-winding][abt-2713]") {
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        REQUIRE(magnetic.get_coil().has_opening_crossings());
+        const auto operatingPoint = whole_section::pq_26_25_two_windings_inputs().get_operating_point(0);
+        const auto field = whole_section::painted([&](Painter& painter) {
+            painter.paint_magnetic_field(operatingPoint, magnetic);
+            painter.paint_coil_turns(magnetic, true);
+        });
+        whole_section::check_both_sides_the_same(field, "A/m");
+        const auto circles = whole_section::copper_circles(field);
+        size_t farTurns = 0;
+        for (const auto& [name, circle] : circles) {
+            const auto far = name.find(" (far side)");
+            if (far == std::string::npos) {
+                continue;
+            }
+            ++farTurns;
+            const auto& near = circles.at(name.substr(0, far));
+            CHECK(circle.cx == -near.cx);
+            CHECK(circle.cy == near.cy);
+        }
+        CHECK(farTurns == 14 + 16);
+
+        const auto losses = whole_section::painted([&](Painter& painter) { painter.paint_wire_losses(magnetic, std::nullopt, operatingPoint); });
+        std::vector<std::pair<long, long>> painted, expected;
+        for (const auto& [x, y, title] : whole_section::labelled_shapes(losses, " W")) {
+            if (x < 0) {
+                painted.push_back({std::lround(x), std::lround(y)});
+            }
+        }
+        for (const auto& revolution : OpenMagnetics::Coil(magnetic.get_coil()).get_revolutions_at_half_path()) {
+            expected.push_back({std::lround(-revolution.coordinates[0] * constants.coilPainterScale), std::lround(-revolution.coordinates[1] * constants.coilPainterScale)});
+        }
+        std::sort(painted.begin(), painted.end());
+        std::sort(expected.begin(), expected.end());
+        CHECK(expected.size() == 14 + 16);
+        CHECK(painted.size() == expected.size());
+        for (size_t index = 0; index < std::min(painted.size(), expected.size()); ++index) {
+            INFO("crossing " << index << ": painted at " << painted[index].first << ", " << painted[index].second << ", expected at " << expected[index].first << ", " << expected[index].second);
+            // The SVG's coordinates are written rounded: one drawing unit.
+            CHECK(std::labs(painted[index].first - expected[index].first) <= 1);
+            CHECK(std::labs(painted[index].second - expected[index].second) <= 1);
+        }
+        settings.reset();
+    }
+
+    TEST_CASE("Test_Painter_Color_Bar", "[support][painter][whole-view][abt-2713][smoke-test]") {
+        settings.reset();
+        auto magnetic = whole_section::pq_26_25_two_windings();
+        const auto operatingPoint = whole_section::pq_26_25_two_windings_inputs().get_operating_point(0);
+        auto field = [&] { return whole_section::painted([&](Painter& painter) { painter.paint_magnetic_field(operatingPoint, magnetic); }); };
+        const auto without = field();
+        CHECK(without.find("color_bar") == std::string::npos);
+
+        settings.set_painter_show_color_bar(true);
+        settings.set_painter_color_text("0xd4d4d4");
+        settings.set_painter_minimum_value_colorbar(0);
+        settings.set_painter_maximum_value_colorbar(20000);
+        const auto linear = field();
+        for (const std::string text : {">Magnetic field<", ">0 A/m<", ">5.00 kA/m<", ">10.0 kA/m<", ">15.0 kA/m<", ">20.0 kA/m<", "fill=\"#d4d4d4\""}) {
+            INFO(text);
+            CHECK(linear.find(text) != std::string::npos);
+        }
+        // The frame is as high as before and wider: the bar stands beside the drawing, not on it.
+        auto frame = [](const std::string& svg) {
+            std::smatch match;
+            const std::string head = svg.substr(0, svg.find('>'));
+            REQUIRE(std::regex_search(head, match, std::regex("viewBox=\"([^ ]+) ([^ ]+) ([^ ]+) ([^\"]+)\"")));
+            return std::vector<double>{std::stod(match.str(1)), std::stod(match.str(2)), std::stod(match.str(3)), std::stod(match.str(4))};
+        };
+        const auto before = frame(without);
+        const auto after = frame(linear);
+        CHECK(after[0] == before[0]);
+        CHECK(after[1] == before[1]);
+        CHECK(after[2] > before[2]);
+        CHECK(after[3] == before[3]);
+        const std::string bar = linear.substr(linear.find("<g class=\"color_bar\">"));
+        const std::regex rectangle("<rect x=\"([^\"]+)\"");
+        for (auto it = std::sregex_iterator(bar.begin(), bar.end(), rectangle); it != std::sregex_iterator(); ++it) {
+            CHECK(std::stod(it->str(1)) >= before[0] + before[2]);
+        }
+
+        // On a logarithmic scale the limits are log10 of the field and the labels say the field.
+        settings.set_painter_logarithmic_scale(true);
+        settings.set_painter_minimum_value_colorbar(1);
+        settings.set_painter_maximum_value_colorbar(5);
+        const auto logarithmic = field();
+        for (const std::string text : {">10.0 A/m<", ">100 A/m<", ">1.00 kA/m<", ">10.0 kA/m<", ">100 kA/m<"}) {
+            INFO(text);
+            CHECK(logarithmic.find(text) != std::string::npos);
+        }
+        settings.set_painter_logarithmic_scale(false);
+        settings.set_painter_minimum_value_colorbar(std::nullopt);
+        settings.set_painter_maximum_value_colorbar(std::nullopt);
+        const auto losses = whole_section::painted([&](Painter& painter) { painter.paint_wire_losses(magnetic, std::nullopt, operatingPoint); });
+        CHECK(losses.find(">Losses per turn<") != std::string::npos);
+        const auto electric = whole_section::painted([&](Painter& painter) { painter.paint_electric_field(operatingPoint, magnetic); });
+        CHECK(electric.find(">Electric energy density<") != std::string::npos);
+        CHECK(electric.find("J/m³<") != std::string::npos);
+        settings.reset();
+    }
+
     // The painting time, flag off against on, for the record (ABT #2747): printed, not asserted.
     TEST_CASE("Test_Painter_Whole_Section_Timing", "[.][support][painter][whole-view][abt-2747-timing]") {
         auto timeOf = [](bool wholeSection, bool field) {

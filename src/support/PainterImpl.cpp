@@ -370,6 +370,13 @@ void Painter::paint_rectangle(double xCoordinate, double yCoordinate, double xDi
 }
 
 void Painter::paint_rectangle(double xCoordinate, double yCoordinate, double xDimension, double yDimension, std::string cssClassName, SVG::Group* group, double angle, std::vector<double> center, std::optional<std::string> label) {
+    if (_paintsBothSides) {
+        _paintsBothSides = false;
+        paint_rectangle(xCoordinate, yCoordinate, xDimension, yDimension, cssClassName, group, angle, center, label);
+        paint_rectangle(-xCoordinate, yCoordinate, xDimension, yDimension, cssClassName, group, -angle, {-center[0], center[1]}, label);
+        _paintsBothSides = true;
+        return;
+    }
     std::vector<SVG::Point> turnPoints = {};
     turnPoints.push_back(SVG::Point(xCoordinate - xDimension / 2, yCoordinate + yDimension / 2));
     turnPoints.push_back(SVG::Point(xCoordinate + xDimension / 2, yCoordinate + yDimension / 2));
@@ -395,6 +402,13 @@ void Painter::paint_circle(double xCoordinate, double yCoordinate, double radius
 }
 
 void Painter::paint_circle(double xCoordinate, double yCoordinate, double radius, std::string cssClassName, SVG::Group* group, double fillAngle, double angle, std::vector<double> center, std::optional<std::string> label) {
+    if (_paintsBothSides) {
+        _paintsBothSides = false;
+        paint_circle(xCoordinate, yCoordinate, radius, cssClassName, group, fillAngle, angle, center, label);
+        paint_circle(-xCoordinate, yCoordinate, radius, cssClassName, group, fillAngle, -angle, {-center[0], center[1]}, label);
+        _paintsBothSides = true;
+        return;
+    }
     if (group == nullptr) {
         group = _root.add_child<SVG::Group>();
     }
@@ -519,6 +533,28 @@ bool Painter::mirrorIdealWholeSection(Coil coil) {
     return settings.get_painter_whole_section() && !settings.get_coil_use_real_winding_geometry() && !coil.is_planar();
 }
 
+bool Painter::computed_half_holds_at_both_sides(Magnetic& magnetic) {
+    if (!draws_whole_section() || magnetic.get_mutable_coil().is_planar()) {
+        return false;
+    }
+    switch (magnetic.get_mutable_core().get_shape_family()) {
+        case CoreShapeFamily::T:
+        case CoreShapeFamily::U:
+        case CoreShapeFamily::UR:
+        case CoreShapeFamily::UT:
+        case CoreShapeFamily::UI:
+        case CoreShapeFamily::C:
+            return false;
+        default:
+            break;
+    }
+    if (!magnetic.get_core().get_processed_description()) {
+        throw CoreNotProcessedException();
+    }
+    return magnetic.get_core().get_processed_description()->get_winding_windows().size() == 1 &&
+           magnetic.get_mutable_core().find_closest_column_by_coordinates({0, 0, 0}).get_coordinates()[0] == 0;
+}
+
 bool Painter::draws_whole_section() {
     return settings.get_coil_use_real_winding_geometry() || settings.get_painter_whole_section();
 }
@@ -571,7 +607,9 @@ std::map<size_t, std::vector<double>> Painter::far_crossings_round_the_main_colu
     // ABT #2257 (Alf, 2026-11-04): under real winding the far crossings are the conductor's REVOLUTIONS half way round,
     // from MKF's own turn geometry, keyed by the station each revolution leaves.
     std::map<size_t, std::vector<double>> revolutionByStation;
-    const bool realWinding = settings.get_coil_use_real_winding_geometry();
+    // A coil that is already the section half way round (Coil::section_at_azimuth) holds turns, not stations: each is where
+    // its revolution crosses -x (ABT #2713), and reading its turns as stations put one turn too few there, half a pitch off.
+    const bool realWinding = settings.get_coil_use_real_winding_geometry() && coil.get_drawn_coil() == nullptr;
     if (realWinding) {
         for (const auto& revolution : coil.get_revolutions_at_half_path()) {
             revolutionByStation[revolution.fromTurn] = revolution.coordinates;
@@ -601,6 +639,24 @@ std::map<size_t, std::vector<double>> Painter::far_crossings_round_the_main_colu
         }
     }
     return farCrossingByTurn;
+}
+
+std::map<size_t, std::vector<double>> Painter::far_crossings_by_ending_turn(Magnetic& magnetic) {
+    if (magnetic.get_mutable_core().get_shape_family() == CoreShapeFamily::T) {
+        return {};
+    }
+    auto& coil = magnetic.get_mutable_coil();
+    const auto byStation = far_crossings_round_the_main_column(coil, sections_wound_round_the_main_column(magnetic));
+    if (byStation.empty() || !settings.get_coil_use_real_winding_geometry() || coil.get_drawn_coil() != nullptr) {
+        return byStation;
+    }
+    std::map<size_t, std::vector<double>> byEndingTurn;
+    for (const auto& revolution : coil.get_revolutions_at_half_path()) {
+        if (const auto far = byStation.find(revolution.fromTurn); far != byStation.end()) {
+            byEndingTurn[revolution.toTurn] = far->second;
+        }
+    }
+    return byEndingTurn;
 }
 
 bool Painter::wraps_the_main_column(const std::set<std::string>& mainColumnSections, const std::optional<std::string>& section,
@@ -2435,10 +2491,9 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
     // leakage model (calculate_toroidal_magnetic_field), which covers the bore, the ferrite and the
     // outside. An inputField is painted as given, toroid or not.
     ComplexField field = inputField ? inputField.value() : calculate_magnetic_field(operatingPoint, magnetic, harmonicIndex);
-    // ABT #2747: under painterWholeSection (or real winding) the geometry is drawn whole, but the field only where the
-    // field step computes it. On a single-window core that is the +x window: the field step's frame is that window
-    // (CoilMesherCenterModel images every turn there), so it has no H of its own for the -x window, and a reflected
-    // copy of the +x one is not drawn in its place.
+    // ABT #2713: on a single-window core the field step's frame is the +x window. Where the whole section is drawn and the
+    // section is the same at -x (computed_half_holds_at_both_sides), each point is painted at both sides.
+    const bool bothSides = !inputField && computed_half_holds_at_both_sides(magnetic);
 
     // |H| (peak of the harmonic), or log10 |H|. A zero field has log10 = -inf, which is the bottom
     // of the scale (get_color clamps it); it is left out of the percentiles only.
@@ -2465,12 +2520,16 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
     size_t index95 = static_cast<size_t>(0.98 * (modules.size() - 1));
     double minimumModule = settings.get_painter_minimum_value_colorbar().value_or(modules[index05]);
     double maximumModule = settings.get_painter_maximum_value_colorbar().value_or(modules[index95]);
-    if (minimumModule == maximumModule) {
+    const bool uniform = minimumModule == maximumModule;
+    if (uniform) {
         minimumModule = maximumModule - 1;
     }
 
     auto magneticFieldMinimumColor = settings.get_painter_color_magnetic_field_minimum();
     auto magneticFieldMaximumColor = settings.get_painter_color_magnetic_field_maximum();
+    if (settings.get_painter_show_color_bar()) {
+        _colorBar = ColorBar{"Magnetic field", "A/m", minimumModule, maximumModule, logarithmicScale, uniform, magneticFieldMinimumColor, magneticFieldMaximumColor};
+    }
     auto [pixelXDimension, pixelYDimension] = Painter::get_pixel_dimensions(magnetic);
     // A given field comes on its own grid, not on the painter's, and its cells need not be equal (the leakage field's
     // follow the coil's layers): when its points fill a rectangular grid, each is painted over its own cell.
@@ -2496,6 +2555,7 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
         stream << std::scientific << std::setprecision(1) << value;
         std::string label = stream.str() + (logarithmicScale ? " log10(A/m)" : " A/m");
         auto& point = datum.get_point();
+        _paintsBothSides = bothSides && point[0] > 0;
         if (cellExtentsX.empty()) {
             paint_field_point(point[0], point[1], pixelXDimension, pixelYDimension, color, label);
         }
@@ -2505,6 +2565,7 @@ void Painter::paint_magnetic_field(OperatingPoint operatingPoint, Magnetic magne
             paint_field_point((startX + endX) / 2, (startY + endY) / 2, endX - startX, endY - startY, color, label);
         }
     }
+    _paintsBothSides = false;
 }
 
 namespace {
@@ -2674,13 +2735,14 @@ void Painter::paint_core_flux_density(Magnetic magnetic, OperatingPoint operatin
             paint_rectangle(barX, barPosition(stepY), barWidth, stepHeight, cssClassName, group);
         }
         std::string outlineClass = generate_random_string();
-        _root.style("." + outlineClass).set_attr("fill", "none").set_attr("stroke", "#000000").set_attr("stroke-width", "1");
+        const std::string barTextColor = std::regex_replace(settings.get_painter_color_text(), std::regex("0x"), "#");
+        _root.style("." + outlineClass).set_attr("fill", "none").set_attr("stroke", barTextColor).set_attr("stroke-width", "1");
         paint_rectangle(barX, barY, barWidth, barHeight, outlineClass, group);
         double fontSize = barHeight * _scale * 0.06;
         auto addText = [&](double x, double y, const std::string& content, const std::string& anchor) {
             double textY = -barPosition(y) * _scale;
             auto* text = _root.add_child<SVG::Text>(x * _scale, textY, escape_xml(content));
-            text->set_attr("font-size", std::to_string(fontSize)).set_attr("fill", "#000000").set_attr("text-anchor", anchor);
+            text->set_attr("font-size", std::to_string(fontSize)).set_attr("fill", barTextColor).set_attr("text-anchor", anchor);
             if (toroid) {
                 text->set_attr("transform", "matrix(1 0 0 -1 0 " + std::to_string(2 * textY) + ")");
             }
@@ -3418,7 +3480,8 @@ void Painter::paint_electric_field(OperatingPoint operatingPoint, Magnetic magne
     if (settings.get_painter_minimum_value_colorbar().has_value()) {
         minimumModule = settings.get_painter_minimum_value_colorbar().value();
     }
-    if (minimumModule == maximumModule) {
+    const bool uniform = minimumModule == maximumModule;
+    if (uniform) {
         minimumModule = maximumModule - 1;
     }
 
@@ -3446,12 +3509,20 @@ void Painter::paint_electric_field(OperatingPoint operatingPoint, Magnetic magne
         unitLabel = " J/m^3";
     }
 
+    if (settings.get_painter_show_color_bar()) {
+        const bool volts = outputUnit == ElectricFieldOutputUnit::VOLTS_PER_METER;
+        _colorBar = ColorBar{volts ? "Electric field" : "Electric energy density", volts ? "V/m" : "J/m³", minimumModule, maximumModule,
+                             logarithmicScale, uniform, magneticFieldMinimumColor, magneticFieldMaximumColor};
+    }
+    const bool bothSides = !inputField && computed_half_holds_at_both_sides(magnetic);
+    _paintsBothSides = bothSides;
     if (family != MAS::CoreShapeFamily::T) {
         // Rectangular cores - use winding window
         if (windingWindow.get_width() && windingWindow.get_coordinates() && windingWindow.get_height()) {
             auto coords = windingWindow.get_coordinates().value();
             if (coords.size() >= 2) {
-                paint_rectangle(coords[0] + windingWindow.get_width().value() / 2, coords[1], windingWindow.get_width().value(), windingWindow.get_height().value(), cssClassName);
+                // The window's coordinates are its centre.
+                paint_rectangle(coords[0], coords[1], windingWindow.get_width().value(), windingWindow.get_height().value(), cssClassName);
             }
         }
     } else {
@@ -3461,6 +3532,8 @@ void Painter::paint_electric_field(OperatingPoint operatingPoint, Magnetic magne
         double margin = 1.15;
         paint_rectangle(0, 0, _imageWidth * margin, _imageHeight * margin, cssClassName, nullptr, 0, {0, 0}, "0" + unitLabel);
     }
+
+    _paintsBothSides = false;
 
     for (auto datum : field.get_data()) {
         double rawValue = datum.get_value();
@@ -3484,9 +3557,11 @@ void Painter::paint_electric_field(OperatingPoint operatingPoint, Magnetic magne
         std::string label = stream.str() + unitLabel;
         auto& point = datum.get_point();
         if (point.size() >= 2) {
+            _paintsBothSides = bothSides && point[0] > 0;
             paint_field_point(point[0], point[1], pixelXDimension, pixelYDimension, color, label);
         }
     }
+    _paintsBothSides = false;
 }
 
 void Painter::paint_wire_losses(Magnetic magnetic, std::optional<Outputs> outputs, std::optional<OperatingPoint> operatingPoint, double temperature) {
@@ -3544,7 +3619,8 @@ void Painter::paint_wire_losses(Magnetic magnetic, std::optional<Outputs> output
     if (settings.get_painter_minimum_value_colorbar().has_value()) {
         minimumModule = settings.get_painter_minimum_value_colorbar().value();
     }
-    if (minimumModule == maximumModule) {
+    const bool uniform = minimumModule == maximumModule;
+    if (uniform) {
         minimumModule = maximumModule - 1;
     }
 
@@ -3556,6 +3632,12 @@ void Painter::paint_wire_losses(Magnetic magnetic, std::optional<Outputs> output
         throw CoilNotProcessedException("Winding turns not created");
     }
 
+    if (settings.get_painter_show_color_bar()) {
+        _colorBar = ColorBar{"Losses per turn", "W", minimumModule, maximumModule, logarithmicScale, uniform, windingLossesMinimumColor, windingLossesMaximumColor};
+    }
+
+    // ABT #2713: each turn's crossing at -x is coloured with the losses of the revolution that crosses there.
+    const auto farCrossingsByLossTurn = far_crossings_by_ending_turn(magnetic);
     auto turns = coil.get_turns_description().value();
     auto shapes = _root.add_child<SVG::Group>();
 
@@ -3598,6 +3680,19 @@ void Painter::paint_wire_losses(Magnetic magnetic, std::optional<Outputs> output
         std::stringstream stream;
         stream << std::scientific << std::setprecision(2) << lossValue;
         std::string label = stream.str() + " W";
+
+        if (const auto far = farCrossingsByLossTurn.find(i); far != farCrossingsByLossTurn.end()) {
+            std::string cssClassName = generate_random_string();
+            _root.style("." + cssClassName).set_attr("fill", color);
+            const auto dimensions = turns[i].get_dimensions().value();
+            const std::string farLabel = label + " (far side)";
+            if (turns[i].get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
+                paint_circle(far->second[0], far->second[1], dimensions[0] / 2, cssClassName, shapes, 360, 0, {0, 0}, farLabel);
+            }
+            else {
+                paint_rectangle(far->second[0], far->second[1], dimensions[0], dimensions[1], cssClassName, shapes, 0, {0, 0}, farLabel);
+            }
+        }
 
         if (turns[i].get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
             double xCoordinate = turns[i].get_coordinates()[0];
@@ -3710,6 +3805,10 @@ void Painter::paint_temperature_field(Magnetic magnetic, const std::map<std::str
     Core core = magnetic.get_mutable_core();
     
     auto shapes = _root.add_child<SVG::Group>();
+    // ABT #2713: the thermal network is the half of a symmetric core; the other half has its temperatures.
+    const bool bothSides = computed_half_holds_at_both_sides(magnetic);
+    const auto farCrossings = bothSides ? far_crossings_by_ending_turn(magnetic) : std::map<size_t, std::vector<double>>{};
+    _paintsBothSides = bothSides;
     
     // Helper function to find a node temperature by exact name match
     auto findNodeTemperatureExact = [&nodeTemperatures](const std::string& name) -> std::optional<double> {
@@ -4322,6 +4421,8 @@ void Painter::paint_temperature_field(Magnetic magnetic, const std::map<std::str
         }
     }
     
+    _paintsBothSides = false;
+
     // Paint coil turns with their temperatures
     if (coil.get_turns_description()) {
         auto turns = coil.get_turns_description().value();
@@ -4391,6 +4492,13 @@ void Painter::paint_temperature_field(Magnetic magnetic, const std::map<std::str
                 std::string cssClassName = generate_random_string();
                 _root.style("." + cssClassName).set_attr("fill", color).set_attr("opacity", "1.0");
                 
+                if (const auto far = farCrossings.find(i); far != farCrossings.end()) {
+                    if (isRound) {
+                        paint_circle(far->second[0], far->second[1], conductingWidth / 2, cssClassName, shapes, 360, 0, {0, 0}, label);
+                    } else {
+                        paint_rectangle(far->second[0], far->second[1], conductingWidth, conductingHeight, cssClassName, shapes, 0, {0, 0}, label);
+                    }
+                }
                 if (isRound) {
                     paint_circle(xCoordinate, yCoordinate, conductingWidth / 2, cssClassName, shapes, 360, 0, {0, 0}, label);
                 } else {
@@ -4600,6 +4708,77 @@ void Painter::paint_temperature_field(Magnetic magnetic, const std::map<std::str
     }
 }
 
+namespace {
+// A value with its SI prefix and three significant digits: 12.3 kA/m, 4.56 mW.
+std::string with_si_prefix(double value, const std::string& unit) {
+    if (value == 0) {
+        return "0 " + unit;
+    }
+    static const std::vector<std::pair<double, std::string>> prefixes = {
+        {1e9, "G"}, {1e6, "M"}, {1e3, "k"}, {1, ""}, {1e-3, "m"}, {1e-6, "µ"}, {1e-9, "n"}, {1e-12, "p"}};
+    std::stringstream stream;
+    for (const auto& [factor, prefix] : prefixes) {
+        // 0.9995: what rounds to 1.00 of a prefix is written with it.
+        if (std::abs(value) >= 0.9995 * factor) {
+            const double scaled = value / factor;
+            stream << std::fixed << std::setprecision(std::abs(scaled) >= 99.95 ? 0 : std::abs(scaled) >= 9.995 ? 1 : 2) << scaled << " " << prefix << unit;
+            return stream.str();
+        }
+    }
+    stream << std::scientific << std::setprecision(1) << value << " " << unit;
+    return stream.str();
+}
+}  // namespace
+
+std::string Painter::frame_color_bar() {
+    const auto& bar = _colorBar.value();
+    std::stringstream frame(_root.attr.at("viewBox"));
+    double x, y, width, height;
+    if (!(frame >> x >> y >> width >> height) || !(width > 0) || !(height > 0)) {
+        throw InvalidInputException(ErrorCode::CALCULATION_INVALID_RESULT, "Painter: the drawing has no frame to put the colour bar beside");
+    }
+    const double fontSize = 0.035 * std::max(height, width / 2);
+    const double barHeight = std::min(0.75 * height, height - 5 * fontSize);
+    const double barWidth = 1.2 * fontSize;
+    const double barX = x + width + fontSize;
+    const double barTop = y + (height - barHeight) / 2 + fontSize;
+    auto label_at = [&](double position) {
+        const double value = bar.minimum + position * (bar.maximum - bar.minimum);
+        return with_si_prefix(bar.logarithmic ? std::pow(10, value) : value, bar.unit);
+    };
+    const std::string textColor = std::regex_replace(settings.get_painter_color_text(), std::regex("0x"), "#");
+    std::stringstream svg;
+    svg << std::fixed << std::setprecision(2) << "<g class=\"color_bar\">\n";
+    const size_t numberSteps = bar.uniform ? 1 : 48;
+    for (size_t step = 0; step < numberSteps; ++step) {
+        const double position = bar.uniform ? 1 : (static_cast<double>(step) + 0.5) / static_cast<double>(numberSteps);
+        const auto color = get_color(bar.minimum, bar.maximum, bar.minimumColor, bar.maximumColor, bar.minimum + position * (bar.maximum - bar.minimum));
+        const double stepHeight = barHeight / static_cast<double>(numberSteps);
+        svg << "<rect x=\"" << barX << "\" y=\"" << barTop + barHeight - static_cast<double>(step + 1) * stepHeight << "\" width=\"" << barWidth
+            << "\" height=\"" << stepHeight << "\" fill=\"" << color << "\" stroke=\"" << color << "\" stroke-width=\"" << 0.02 * fontSize << "\"/>\n";
+    }
+    size_t widestText = bar.quantity.size();
+    auto add_text = [&](double textX, double textY, const std::string& content) {
+        svg << "<text x=\"" << textX << "\" y=\"" << textY << "\" font-size=\"" << fontSize << "\" fill=\"" << textColor << "\">" << escape_xml(content) << "</text>\n";
+    };
+    add_text(barX, barTop - 0.9 * fontSize, bar.quantity);
+    // The bar's ends are the 2nd and 98th percentile of the values, or the limits set: what lies beyond takes the end colour.
+    const std::vector<double> positions = bar.uniform ? std::vector<double>{1} : std::vector<double>{0, 0.25, 0.5, 0.75, 1};
+    for (const double position : positions) {
+        const std::string content = label_at(position);
+        widestText = std::max(widestText, content.size() + 3);
+        const double textY = barTop + barHeight * (bar.uniform ? 0.5 : 1 - position);
+        add_text(barX + barWidth + 0.4 * fontSize, textY + 0.35 * fontSize, content);
+    }
+    svg << "</g>\n";
+    width += 2 * fontSize + 0.62 * fontSize * static_cast<double>(widestText);
+    std::stringstream widened;
+    widened << std::fixed << std::setprecision(2) << x << " " << y << " " << width << " " << height;
+    _root.set_attr("viewBox", widened.str());
+    _root.set_attr("width", width).set_attr("height", height);
+    return svg.str();
+}
+
 std::string Painter::export_svg() {
     // Autoscale to fit all content before exporting, except a wire drawing, which paint_wire
     // already framed with the wire's own canvas.
@@ -4608,6 +4787,7 @@ std::string Painter::export_svg() {
     }
     
     std::string svgString;
+    std::string colorBar;
     
     // For toroidal cores, ensure symmetric viewBox and flip Y-axis so the SVG
     // matches the physical/3D coordinate system (Y pointing up instead of SVG convention Y-down)
@@ -4647,6 +4827,10 @@ std::string Painter::export_svg() {
             _root.set_attr("height", newHeight);
         }
         
+        if (_colorBar) {
+            colorBar = frame_color_bar();
+        }
+
         // Get the SVG string and wrap the content in a group that flips Y-axis
         // This converts from SVG convention (Y-down) to physical convention (Y-up)
         svgString = std::string(_root);
@@ -4665,7 +4849,18 @@ std::string Painter::export_svg() {
         }
     }
     else {
+        if (_colorBar) {
+            colorBar = frame_color_bar();
+        }
         svgString = std::string(_root);
+    }
+    if (!colorBar.empty()) {
+        // Beside the drawing and outside a toroid's flipped group, so the bar reads upright.
+        const auto closing = svgString.rfind("</svg>");
+        if (closing == std::string::npos) {
+            throw InvalidInputException(ErrorCode::CALCULATION_INVALID_RESULT, "Painter: the drawing has no end to put the colour bar before");
+        }
+        svgString.insert(closing, colorBar);
     }
     
     if (!_filepath.empty()) {
