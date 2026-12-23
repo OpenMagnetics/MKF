@@ -613,6 +613,16 @@ bool LossSolveWithoutThermalNetworkScope::active() {
     return lossSolveWithoutThermalNetworkScopes > 0;
 }
 
+// How far the winding may move from the temperature its field step was solved at before a coil with resolved flat turns
+// solves it again, in kelvin (ABT #3998). Against a field solved at every iterate: hot spots within 4 K on 18 planar coils
+// that settle between 200 and 275 C, for 2 field solves instead of 3 or 4.
+static constexpr double flatTurnsFieldTemperatureStep = 20;
+
+static bool resolves_flat_turns(const WindingLosses::WindingLossesField& field) {
+    return (field.parallelCurrentSplit && field.parallelCurrentSplit->has_flat_turns()) ||
+           std::any_of(field.otherSections.begin(), field.otherSections.end(), resolves_flat_turns);
+}
+
 SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const OperatingPoint& operatingPoint,
                                                                                          Magnetic& magnetic,
                                                                                          WindingLossesScope windingLossesScope) {
@@ -667,11 +677,15 @@ SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const Oper
     std::optional<CoreDataCeiling> dataCeiling;
     bool dataCeilingTaken = false;
     // The winding losses' field step (H at every turn, and the current split between a winding's
-    // parallels that feeds it, ABT #1314) is computed ONCE, at ambient, and every iterate runs only
-    // the per-turn kernels at its own winding temperature (the architecture's two steps): the
+    // parallels that feeds it, ABT #1314) is computed at ambient, and the iterates run only the
+    // per-turn kernels at their own winding temperature (the architecture's two steps): the
     // conductors' resistance follows the iterate, the field and the split do not (decided by Alf
     // 2026-10-13). Without parallels H does not depend on the temperature at all; with parallels
     // the losses differ from a field redone at the solved temperature by about 1e-5 relative.
+    // Not so where the split resolves flat turns into width cells (ABT #3998): it then holds each cell's eddy current,
+    // which falls as the conductor's resistivity rises. Kept from ambient it overstated a planar coil's loss by 23 % at
+    // 130 C and 50 % at 277 C, so such a coil's field step is solved again once its winding has moved by more than
+    // flatTurnsFieldTemperatureStep since the last one (Alf, 2026-12-23).
     WindingLosses windingLossesModel;
     std::optional<WindingLosses::WindingLossesField> windingLossesField;
     // Set once the losses drive the core to that ceiling (see below): from then on the core is held at
@@ -771,6 +785,10 @@ SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const Oper
                                                       &Settings::set_magnetic_field_mirroring_dimension, 1);
                     if (!windingLossesField) {
                         windingLossesField = windingLossesModel.calculate_magnetic_field(magnetic, operatingPoint, ambientTemperature);
+                    }
+                    else if (std::abs(windingAt - windingLossesField->temperature) > flatTurnsFieldTemperatureStep &&
+                             resolves_flat_turns(windingLossesField.value())) {
+                        windingLossesField = windingLossesModel.calculate_magnetic_field(magnetic, operatingPoint, windingAt);
                     }
                     evaluation.windingLosses = windingLossesModel.calculate_losses(magnetic, windingLossesField.value(), windingAt);
                     break;

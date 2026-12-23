@@ -4328,6 +4328,31 @@ TEST_CASE("Test_Rewind_With_Every_Section_In_The_Main_Window_Keeps_Second_Crossi
 // on a T 48/23/19 x 2 NPF 26 core at 20 C ambient, approved by Alf for these tests.
 // The current is scaled by 1.1 (Alf, 2026-12-22): cooled over the height of both its rings (ABT #3887) the design as it is
 // stays below the highest class, at 247 C; with 10 % more current its winding solves at 278 C.
+TEST_CASE("A flat winding's losses are those of its eddy currents at the temperature it reaches", "[processor][magnetic-simulator][abt-3998][smoke-test]") {
+    // ABT #3998: the loss solve kept the width cells' eddy currents of the ambient temperature and gave them the hot
+    // copper's resistivity: 4.53 W and 241 C on this planar transformer, against 3.35 W and 197 C.
+    settings.reset();
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) +
+                                                "/../MAS/examples/09_planar_xfmr_er2510_3c94.json");
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
+    auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);
+    MagneticFilterLosses lossesFilter;
+    std::vector<OpenMagnetics::Outputs> outputs;
+    lossesFilter.evaluate_magnetic(&magnetic, &inputs, &outputs);
+    REQUIRE(outputs.size() == 1);
+    REQUIRE(outputs[0].get_winding_losses());
+    const auto windingLosses = outputs[0].get_winding_losses().value();
+    REQUIRE(windingLosses.get_temperature());
+    const double windingTemperature = windingLosses.get_temperature().value();
+    CHECK(windingTemperature > 130);
+
+    settings.set_magnetic_field_mirroring_dimension(1);
+    const double solvedHot = WindingLosses().calculate_losses(magnetic, inputs.get_operating_points()[0], windingTemperature).get_winding_losses();
+    INFO("winding at " << windingTemperature << " C: " << windingLosses.get_winding_losses() << " W, its field solved there: " << solvedHot << " W");
+    CHECK_THAT(windingLosses.get_winding_losses(), Catch::Matchers::WithinRel(solvedHot, 0.02));
+    settings.reset();
+}
+
 TEST_CASE("A design whose winding solves above every insulation class keeps its results and gets its own warning",
           "[processor][magnetic-simulator][abt-3528][smoke-test]") {
     settings.reset();
