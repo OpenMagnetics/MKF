@@ -770,9 +770,13 @@ TEST_CASE("Test_CoilAdviser_Insulation_Margin", "[adviser][coil-adviser][margin]
 
 TEST_CASE("CoilAdviser no coil means none exists whatever the number asked for", "[adviser][coil-adviser][margin]") {
     // Alf, 2026-11-02. The design is the Insulation_Margin fixture as it was before its point became a real flyback: on it,
-    // every non-interleaved coil is far above the temperature limit and an interleaved one passes. The enumeration stops
+    // every non-interleaved coil was far above the temperature limit and an interleaved one passed. The enumeration stopped
     // early at 3N wound coils, which for few coils asked for are all non-interleaved; the gate then emptied the pool and
-    // the adviser said "no coil". It must go on from where it stopped.
+    // the adviser said "no coil".
+    // Rewritten 2026-12-23 (Alf approved, ABT #3703; the design is unchanged): two non-interleaved coils now pass the limit, at
+    // 121 and 123 C, and with an early stop one of them was the answer to "one coil" (22.0 W) while an interleaved one gives
+    // 20.4 W. So: whatever the number asked for, every coil is valid and within the limit, and the first is the same coil,
+    // the interleaved one, with its hot spot pinned.
     // ABT #721: this test pins the historical 50/50 tape split (margin == creepage/2 per
     // section); margin equalization (default-on) re-splits it by section space — disable
     // to keep the pinned contract.
@@ -827,15 +831,16 @@ TEST_CASE("CoilAdviser no coil means none exists whatever the number asked for",
     settings.set_coil_allow_insulated_wire(false);
     settings.set_coil_try_rewind(false);
 
-        for (size_t numberCoils : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(12)}) {
+    std::string bestReference;
+    for (size_t numberCoils : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(12)}) {
         CAPTURE(numberCoils);
         CoilAdviser coilAdviser;
         auto masMagneticsWithCoil = coilAdviser.get_advised_coil(masMagnetic, numberCoils);
         REQUIRE(masMagneticsWithCoil.size() >= 1);
-        for (auto& masMagneticWithCoil : masMagneticsWithCoil) {
+        for (size_t coilIndex = 0; coilIndex < masMagneticsWithCoil.size(); ++coilIndex) {
+            auto& masMagneticWithCoil = masMagneticsWithCoil[coilIndex];
             const std::string reference = masMagneticWithCoil.get_mutable_magnetic().get_reference();
-            CAPTURE(reference);
-            CHECK_THAT(reference, Catch::Matchers::ContainsSubstring(", Interleaved"));
+            CAPTURE(coilIndex, reference);
             CHECK_FALSE(coil_failed_validity_filters(masMagneticWithCoil));
             MagneticFilterLosses lossesFilter;
             std::vector<OpenMagnetics::Outputs> lossesOutputs;
@@ -847,7 +852,14 @@ TEST_CASE("CoilAdviser no coil means none exists whatever the number asked for",
             auto [withinLimit, hotSpot] = temperatureFilter.evaluate_solved_outputs(lossesOutputs);
             CAPTURE(hotSpot);
             CHECK(withinLimit);
-            CHECK_THAT(hotSpot, Catch::Matchers::WithinAbs(105.6, 1.0));
+            if (coilIndex == 0) {
+                if (bestReference.empty()) {
+                    bestReference = reference;
+                }
+                CHECK(reference == bestReference);
+                CHECK_THAT(reference, Catch::Matchers::ContainsSubstring(", Interleaved"));
+                CHECK_THAT(hotSpot, Catch::Matchers::WithinAbs(104.5, 1.0));
+            }
         }
     }
     settings.reset();
@@ -4384,5 +4396,37 @@ TEST_CASE("The planar coil adviser answers a design with insulation requirements
         }
     }
     CHECK(facingPairs > 0);
+    settings.reset();
+}
+
+// ABT #3703: the core adviser only asks whether a core can hold a coil, for some thirty cores a request. can_wind_a_coil
+// answers that at the first coil that passes; the answer, and the reason of a "no", must be those of the whole search.
+TEST_CASE("CoilAdviser's yes or no on a core is the verdict of the whole search", "[adviser][coil-adviser][abt-3703][smoke-test]") {
+    settings.reset();
+    std::vector<int64_t> numberTurns = {40, 20};
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(100000, 100e-6, 25, WaveformLabel::TRIANGULAR,
+                                                                                  4, 0.5, 2, {2.0});
+    inputs.process();
+    size_t yes = 0;
+    size_t no = 0;
+    for (std::string shape : {"EFD 10/5/3", "EFD 20/10/7"}) {
+        CAPTURE(shape);
+        OpenMagnetics::Mas mas;
+        mas.set_inputs(inputs);
+        mas.set_magnetic(OpenMagneticsTesting::get_quick_magnetic(shape, OpenMagneticsTesting::get_ground_gap(0.001), numberTurns, 1, "3C91"));
+        CoilAdviser wholeSearch;
+        auto wires = wholeSearch.get_catalogue_wires();
+        const bool found = !wholeSearch.get_advised_coil(&wires, mas, 1).empty();
+        CoilAdviser onlyVerdict;
+        CHECK(onlyVerdict.can_wind_a_coil(&wires, mas) == found);
+        if (!found) {
+            CHECK(onlyVerdict.get_last_no_results_reason() == wholeSearch.get_last_no_results_reason());
+        }
+        ++(found ? yes : no);
+        // Asked for a coil after a verdict, the same adviser searches whole again.
+        CHECK(onlyVerdict.get_advised_coil(&wires, mas, 1).empty() == !found);
+    }
+    CHECK(yes > 0);
+    CHECK(no > 0);
     settings.reset();
 }

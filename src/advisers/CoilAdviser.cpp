@@ -682,6 +682,15 @@ namespace OpenMagnetics {
         return get_advised_coil(&wires, mas, maximumNumberResults);
     }
 
+    bool CoilAdviser::can_wind_a_coil(std::vector<Wire>* wires, const Mas& mas) {
+        struct OnlyVerdictGuard {
+            bool& flag;
+            explicit OnlyVerdictGuard(bool& f) : flag(f) { flag = true; }
+            ~OnlyVerdictGuard() { flag = false; }
+        } onlyVerdictGuard(_onlyVerdict);
+        return !get_advised_coil(wires, mas, 1).empty();
+    }
+
     std::vector<Mas> CoilAdviser::get_advised_coil(std::vector<Wire>* wires, Mas mas, size_t maximumNumberResults){
         logEntry("Starting Coil Adviser", "CoilAdviser", 3);
         // Exact repeats of a loss solve (the per-pattern loss ranking, then the temperature gate, ABT #1394, on the
@@ -697,29 +706,32 @@ namespace OpenMagnetics {
         WireAdviceMemoScope wireAdviceMemo;
         WireAdviceMemoScope wireAdviceMemoScope(wires);
         // ABT #415: fresh diagnosis per call; composed into _lastNoResultsReason on an empty return.
-        _diagnosisWireCandidates = 0;
-        _diagnosisWindAttempts = 0;
-        _diagnosisGuardSkips = 0;
-        _diagnosisNoWiresSurvived = false;
-        _diagnosisNoWiresDetail.clear();
-        _diagnosisBestOverfill = std::numeric_limits<double>::max();
-        _diagnosisBestFailure.clear();
-        _diagnosisRealWindingRefusals = 0;
-        _diagnosisRealWindingRefusal.clear();
         _lastWindingRefusals.clear();
         _refusedPlannedWinds.clear();
         _unrankableCoils.clear();
         _rankedCoilLosses.clear();
         _retryBeyondWireLimitsDeferred = false;
-        _diagnosisInsulationOutsideWindow = 0;
-        _diagnosisInsulationOutsideWindowReason.clear();
-        _diagnosisTemperatureRejections = 0;
-        _diagnosisTemperatureRejection.clear();
-        _diagnosisSaturationRejections = 0;
-        _diagnosisSaturationRejection.clear();
-        _temperatureRejections.clear();
-        _woundCoilRejections.clear();
-        _insulationClassRejections.clear();
+        auto reset_diagnosis = [&]() {
+            _diagnosisWireCandidates = 0;
+            _diagnosisWindAttempts = 0;
+            _diagnosisGuardSkips = 0;
+            _diagnosisNoWiresSurvived = false;
+            _diagnosisNoWiresDetail.clear();
+            _diagnosisBestOverfill = std::numeric_limits<double>::max();
+            _diagnosisBestFailure.clear();
+            _diagnosisRealWindingRefusals = 0;
+            _diagnosisRealWindingRefusal.clear();
+            _diagnosisInsulationOutsideWindow = 0;
+            _diagnosisInsulationOutsideWindowReason.clear();
+            _diagnosisTemperatureRejections = 0;
+            _diagnosisTemperatureRejection.clear();
+            _diagnosisSaturationRejections = 0;
+            _diagnosisSaturationRejection.clear();
+            _temperatureRejections.clear();
+            _woundCoilRejections.clear();
+            _insulationClassRejections.clear();
+        };
+        reset_diagnosis();
         _wireAdviser.reset_real_winding_packing_diagnosis();
         _lastNoResultsReason = std::nullopt;
         auto core = mas.get_magnetic().get_core();
@@ -810,43 +822,56 @@ namespace OpenMagnetics {
         size_t maximumNumberResultsPerPattern = std::max(2.0, ceil(static_cast<double>(maximumNumberResults) / (patterns.size() * repetitions.size())));
         logEntry("Trying " + std::to_string(repetitions.size()) + " repetitions and " + std::to_string(patterns.size()) + " patterns", "CoilAdviser", 3);
 
-        // Early-termination cap. For multi-winding coils (Flyback, LLC,
-        // Push-Pull, IBB, Vienna, Weinberg…) the patterns × repetitions ×
-        // insulation-combinations enumeration easily exceeds the 240 s
-        // Playwright @heavy timeout — and once we have a comfortable pool
-        // of candidates for scoring, additional iterations add nothing.
-        // Allow 3× the caller's request so the stable_sort has some
-        // headroom while still letting single-result calls
-        // (calculate_advised_coil(mas, 1) from the frontend) bail out of
-        // the outer enumeration after the first 3 magnetics. The previous
-        // 10× rule kept the loop running through entire failing repetition
-        // passes on toroids where rep=1 found enough but rep=2 produced
-        // nothing for many seconds.
-        const size_t earlyTerminationCap = std::max<size_t>(maximumNumberResults * 3, 3);
+        // Size of the pool the coils returned are chosen from: 3x the caller's request, so the ranking has some headroom.
+        const size_t coilPoolSize = std::max<size_t>(maximumNumberResults * 3, 3);
 
         std::vector<Mas> masesWithCoil;
-        bool earlyTerminated = false;
-        // Where an early-terminated enumeration stopped, so that it can go on from there: an early stop only says that the
-        // pool is comfortable, and the temperature gate can still empty that pool.
-        size_t nextRepetitionIndex = 0;
-        size_t nextPatternIndex = 0;
-        size_t nextInsulationIndex = 0;
-        std::optional<size_t> repetitionInProgress;
+        // ABT #3703 (Alf, 2026-12-22): every combination of repetition, pattern and insulation is wound before the pool is
+        // ranked. The walk used to stop once the pool was full, which for few coils asked for was after the first
+        // combinations, so the coil returned depended on the number asked for. The pool is shared among the combinations
+        // instead: each gives resultsPerCombination coils.
+        size_t numberCombinations = 0;
+        for (auto repetition : repetitions) {
+            for (auto pattern : patterns) {
+                std::tie(pattern, repetition) = mas.get_mutable_magnetic().get_mutable_coil().check_pattern_and_repetitions_integrity(pattern, repetition);
+                numberCombinations += mas.get_mutable_inputs().get_wiring_technology() == WiringTechnology::WOUND
+                    ? InsulationCoordinator::get_solid_insulation_requirements_for_wires(mas.get_mutable_inputs(), pattern, repetition).size()
+                    : 1;
+            }
+        }
+        size_t resultsPerCombination = maximumNumberResultsPerPattern;
+        bool combinationFilled = false;  // some combination gave all it was asked for, so it can hold more
+        if (numberCombinations > 0) {
+            resultsPerCombination = std::min(maximumNumberResultsPerPattern, (coilPoolSize + numberCombinations - 1) / numberCombinations);
+        }
+        // The next combination to wind. Coils to return come from all of them; for a verdict (can_wind_a_coil) the walk stops
+        // at each combination that gives coils, and goes on from there only when none of them passes.
+        size_t nextCombination = 0;
         auto advise_all_patterns = [&]() {
-        earlyTerminated = false;
-        for (size_t repetitionIndex = nextRepetitionIndex; repetitionIndex < repetitions.size(); ++repetitionIndex) {
-            const bool resumingRepetition = repetitionIndex == nextRepetitionIndex && repetitionInProgress.has_value();
+        if (nextCombination == 0) {
+            combinationFilled = false;
+        }
+        size_t combination = 0;
+        auto stop_at_coils = [&]() {
+            if (!_onlyVerdict || masesWithCoil.empty()) {
+                return false;
+            }
+            nextCombination = combination;
+            return true;
+        };
+        for (auto repetition : repetitions) {
             // A pattern's integrity check can change the repetition, and that change carries to the next patterns.
-            auto repetition = resumingRepetition ? repetitionInProgress.value() : repetitions[repetitionIndex];
-            for (size_t patternIndex = resumingRepetition ? nextPatternIndex : 0; patternIndex < patterns.size(); ++patternIndex) {
-                const size_t firstInsulationIndex = (resumingRepetition && patternIndex == nextPatternIndex) ? nextInsulationIndex : 0;
+            for (size_t patternIndex = 0; patternIndex < patterns.size(); ++patternIndex) {
                 auto pattern = patterns[patternIndex];
                 auto aux = mas.get_mutable_magnetic().get_mutable_coil().check_pattern_and_repetitions_integrity(pattern, repetition);
                 pattern = aux.first;
                 repetition = aux.second;
                 if (mas.get_mutable_inputs().get_wiring_technology() == WiringTechnology::WOUND) {
                     auto combinationsSolidInsulationRequirementsForWires = InsulationCoordinator::get_solid_insulation_requirements_for_wires(mas.get_mutable_inputs(), pattern, repetition);
-                    for(size_t insulationIndex = firstInsulationIndex; insulationIndex < combinationsSolidInsulationRequirementsForWires.size(); ++insulationIndex) {
+                    for(size_t insulationIndex = 0; insulationIndex < combinationsSolidInsulationRequirementsForWires.size(); ++insulationIndex) {
+                        if (combination++ < nextCombination) {
+                            continue;
+                        }
                         auto solidInsulationRequirementsForWires = combinationsSolidInsulationRequirementsForWires[insulationIndex];
                         std::string reference = "Custom";
                         if (mas.get_magnetic().get_manufacturer_info() && mas.get_magnetic().get_manufacturer_info()->get_reference()) {
@@ -875,23 +900,17 @@ namespace OpenMagnetics {
                         reference += " " + std::to_string(insulationIndex);
 
 
-                        auto resultsPerPattern = get_advised_coil_for_pattern(wires, mas, pattern, repetition, solidInsulationRequirementsForWires, maximumNumberResultsPerPattern, reference);
+                        auto resultsPerPattern = get_advised_coil_for_pattern(wires, mas, pattern, repetition, solidInsulationRequirementsForWires, resultsPerCombination, reference);
 
+                        combinationFilled = combinationFilled || resultsPerPattern.size() >= resultsPerCombination;
                         std::move(resultsPerPattern.begin(), resultsPerPattern.end(), std::back_inserter(masesWithCoil));
-                        if (masesWithCoil.size() >= earlyTerminationCap) {
-                            logEntry("CoilAdviser early-terminating: " + std::to_string(masesWithCoil.size()) +
-                                     " candidates (cap=" + std::to_string(earlyTerminationCap) + ")", "CoilAdviser", 3);
-                            earlyTerminated = true;
-                            nextRepetitionIndex = repetitionIndex;
-                            nextPatternIndex = patternIndex;
-                            nextInsulationIndex = insulationIndex + 1;
-                            repetitionInProgress = repetition;
+                        if (stop_at_coils()) {
                             return;
                         }
                     }
 
                 }
-                else {
+                else if (combination++ >= nextCombination) {
                     std::string reference = "Custom";
                     if (mas.get_magnetic().get_manufacturer_info() && mas.get_magnetic().get_manufacturer_info()->get_reference()) {
                         reference = mas.get_magnetic().get_manufacturer_info().value().get_reference().value();
@@ -899,21 +918,16 @@ namespace OpenMagnetics {
 
                     reference += ", Turns: ";
                     reference += std::to_string(mas.get_magnetic().get_coil().get_functional_description()[0].get_number_turns());
-                    auto resultsPerPattern = get_advised_planar_coil_for_pattern(wires, mas, pattern, repetition, maximumNumberResultsPerPattern, reference);
+                    auto resultsPerPattern = get_advised_planar_coil_for_pattern(wires, mas, pattern, repetition, resultsPerCombination, reference);
+                    combinationFilled = combinationFilled || resultsPerPattern.size() >= resultsPerCombination;
                     std::move(resultsPerPattern.begin(), resultsPerPattern.end(), std::back_inserter(masesWithCoil));
-                    if (masesWithCoil.size() >= earlyTerminationCap) {
-                        logEntry("CoilAdviser early-terminating (planar): " + std::to_string(masesWithCoil.size()) +
-                                 " candidates (cap=" + std::to_string(earlyTerminationCap) + ")", "CoilAdviser", 3);
-                        earlyTerminated = true;
-                        nextRepetitionIndex = repetitionIndex;
-                        nextPatternIndex = patternIndex + 1;
-                        nextInsulationIndex = 0;
-                        repetitionInProgress = repetition;
+                    if (stop_at_coils()) {
                         return;
                     }
                 }
             }
         }
+        nextCombination = numberCombinations;
         };
 
         // Names the limits a coil breaks: the validity filters it fails (with the current density
@@ -978,11 +992,8 @@ namespace OpenMagnetics {
             logEntry("No coil fits within the wire limits; retrying beyond them, results marked INVALID", "CoilAdviser", 2);
             RelaxedWireLimitsGuard relaxedWireLimitsGuard(_relaxedWireLimits);
             searchedBeyondWireLimits = true;
-            nextRepetitionIndex = 0;
-            nextPatternIndex = 0;
-            nextInsulationIndex = 0;
-            repetitionInProgress = std::nullopt;
             mas = masBeforeSearch;
+            nextCombination = 0;
             advise_all_patterns();
             for (auto& candidate : masesWithCoil) {
                 stamp_invalid(candidate);
@@ -1053,10 +1064,9 @@ namespace OpenMagnetics {
             }
         }
 
-        // Alf, 2026-11-02: "no coil" means that none exists. A pool stopped early can be emptied by the temperature gate
-        // while the patterns not yet tried hold a coil that passes (non-interleaved all too hot, interleaved fine), so
-        // the enumeration then goes on from where it stopped and the gate judges what it finds, until a coil passes or
-        // the patterns run out.
+        // Alf, 2026-11-02: "no coil" means that none exists. The temperature gate can refuse the few coils each combination
+        // gave while the combination holds others that pass, so when none is left the combinations are walked once more,
+        // each giving its whole maximumNumberResultsPerPattern.
         std::vector<std::pair<Mas, double>> invalidMagneticsWithScoring;
         std::vector<std::pair<Mas, double>> masMagneticsWithScoring;
         std::vector<Mas> masesWithoutScoring;
@@ -1112,13 +1122,19 @@ namespace OpenMagnetics {
             }
         }
 
-        // Without the temperature filter only the insulation classes can have rejected coils here (ABT #3528).
-        const bool temperatureRejectedCoils = settings.get_core_adviser_enable_temperature_filter() || !_insulationClassRejections.empty();
-        if (!masesWithoutScoring.empty() || !earlyTerminated || !temperatureRejectedCoils) {
+        if (!masesWithoutScoring.empty()) {
             break;
         }
-        logEntry("The temperature limit rejected all " + std::to_string(masesWithCoil.size()) +
-                 " coils of an early-terminated search; going on with the patterns not yet tried", "CoilAdviser", 3);
+        if (nextCombination >= numberCombinations) {
+            if (resultsPerCombination >= maximumNumberResultsPerPattern || !combinationFilled) {
+                break;
+            }
+            logEntry("None of the " + std::to_string(masesWithCoil.size()) +
+                     " coils is left; walking the combinations again with more coils of each", "CoilAdviser", 3);
+            resultsPerCombination = maximumNumberResultsPerPattern;
+            reset_diagnosis();  // the second walk meets the same wires and coils again
+            nextCombination = 0;
+        }
         masesWithCoil.clear();
         if (searchedBeyondWireLimits) {
             RelaxedWireLimitsGuard relaxedWireLimitsGuard(_relaxedWireLimits);

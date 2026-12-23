@@ -512,7 +512,7 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
                                               &Settings::set_coil_use_real_winding_geometry, false);
             CoilAdviser idealCoilAdviser;
             idealCoilAdviser.set_wire_constraints(constraints);
-            if (idealCoilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
+            if (!idealCoilAdviser.can_wind_a_coil(catalogueWires, mas)) {
                 idealRefusal = idealCoilAdviser.get_last_no_results_reason().value_or("the coil adviser gave no reason");
             }
         }
@@ -529,7 +529,7 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
     }
     CoilAdviser coilAdviser;
     coilAdviser.set_wire_constraints(constraints);
-    if (!coilAdviser.get_advised_coil(catalogueWires, mas, 1).empty()) {
+    if (coilAdviser.can_wind_a_coil(catalogueWires, mas)) {
         return true;
     }
     logEntry("CoreAdviser: dropping core on which the coil adviser winds no coil (backfilling): " +

@@ -131,6 +131,8 @@ class CoilAdviser : public WireAdviser {
         // parallels (the four configurations every search used to run), and every coil found that
         // way comes back marked INVALID with the limit it breaks, never as a valid design.
         bool _relaxedWireLimits = false;
+        // Set by can_wind_a_coil: the caller wants to know whether a coil passes, not which is best.
+        bool _onlyVerdict = false;
         // ABT #3668 (Alf, 2026-12-15): whether get_advised_coil searches beyond the wire limits itself when no coil fits
         // within them. MagneticAdviser turns it off and asks again, with it on, only once every core has failed to wind
         // validly; _retryBeyondWireLimitsDeferred says the last call skipped it.
@@ -276,6 +278,9 @@ class CoilAdviser : public WireAdviser {
     // ABT #1176, behind Settings::get_coil_adviser_size_magnetic_shunts().
     void add_magnetic_shunts_for_leakage_target(std::vector<Mas>& candidates);
         std::vector<Mas> get_advised_coil(std::vector<Wire>* wires, Mas mas, size_t maximumNumberResults=1);
+        // Whether get_advised_coil would return a coil for this magnetic, without choosing the best: it stops at the first
+        // one that passes. The reason for a "no" is in get_last_no_results_reason, as after get_advised_coil.
+        bool can_wind_a_coil(std::vector<Wire>* wires, const Mas& mas);
         // withMarginTape=false builds the sections of a combination whose wires carry the
         // insulation themselves (InsulationCoordinator::needs_margin false): no creepage margin
         // is reserved, and the inter-section tape is the no-margin build.
