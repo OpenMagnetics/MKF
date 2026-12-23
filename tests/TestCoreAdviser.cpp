@@ -1309,7 +1309,9 @@ TEST_CASE("Test_CoreAdviserAvailableCores_No_Toroids_Two_Windings","[adviser][co
     // (hot spots 144-152 C with 5.0-5.9 W; stand-in 67-77 C with 2.4-3.4 W), EQ 30 - 3C95 - Gapped 0.528 mm
     // (140 C, 4.99 W) and E 25/10/6 - 3C96 - Gapped 0.2 mm 3 stacks (134 C, 5.26 W). The 5 left: ETD 34 - 3C97 -
     // Gapped 0.2 and 0.5 mm, P 30/19 - 3C90 - Gapped 1.06 mm, E 35/18/10 - 3C95 - Gapped 0.2 and 0.5 mm.
-    REQUIRE(masMagnetics.size() == 5);
+    // Re-pinned 2026-12-23, 5 -> 3 (Alf approved; fixture unchanged): with the thermal contact of f7ef04f6 (ABT #1816)
+    // E 35/18/10 - 3C95 - Gapped 0.2 and 0.5 mm reach 133.1 C, above the 130 C limit. The other three are the same cores.
+    REQUIRE(masMagnetics.size() == 3);
 
     // Verify all results are non-toroidal (by name pattern) and have valid scores
     for (auto& [mas, scoring] : masMagnetics) {

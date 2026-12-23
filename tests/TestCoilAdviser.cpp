@@ -1696,8 +1696,13 @@ TEST_CASE("Test_CoilAdviser_Random_6", "[adviser][coil-adviser][bug]") {
     REQUIRE(masMagneticsWithCoil.empty());
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("no thermal operating point"));
+    // ABT #3703 (Alf, 2026-12-23): the core would need 28.4 T and 3C91 saturates at 0.473 T at the 23 C ambient, before any
+    // loss heats it, so that is why each coil is refused.
+    const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+    INFO(*noResultsReason);
+    REQUIRE(rejections.count(WoundCoilRejection::SATURATION));
+    CHECK(rejections.at(WoundCoilRejection::SATURATION) > 0);
+    CHECK_FALSE(rejections.count(WoundCoilRejection::SATURATION_FROM_HEAT));
 }
 
 TEST_CASE("Test_CoilAdviser_Random_7", "[adviser][coil-adviser][bug]") {
@@ -1759,8 +1764,13 @@ TEST_CASE("Test_CoilAdviser_Random_7", "[adviser][coil-adviser][bug]") {
     REQUIRE(masMagneticsWithCoil.empty());
     auto noResultsReason = coilAdviser.get_last_no_results_reason();
     REQUIRE(noResultsReason.has_value());
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("rejected by the temperature limit"));
-    CHECK_THAT(*noResultsReason, Catch::Matchers::ContainsSubstring("no thermal operating point"));
+    // ABT #3703 (Alf, 2026-12-23): the core would need 6.9 T and 3C91 saturates at 0.473 T at the 23 C ambient, before any
+    // loss heats it, so that is why each coil is refused.
+    const auto& rejections = coilAdviser.get_last_wound_coil_rejections();
+    INFO(*noResultsReason);
+    REQUIRE(rejections.count(WoundCoilRejection::SATURATION));
+    CHECK(rejections.at(WoundCoilRejection::SATURATION) > 0);
+    CHECK_FALSE(rejections.count(WoundCoilRejection::SATURATION_FROM_HEAT));
 }
 
 TEST_CASE("Test_CoilAdviser_Random_8", "[adviser][coil-adviser][bug]") {
