@@ -330,6 +330,11 @@ endif()
 option(ENABLE_COVERAGE "Build with gcov coverage instrumentation" OFF)
 if(ENABLE_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(--coverage -O0 -g)
+    # GCC books the access function it generates for an extern thread_local variable at line 0 and then refuses its own
+    # line numbers, an error by default with --coverage. No source of ours is wrong: keep it as a warning (ABT #3703).
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13)
+        add_compile_options(-Wno-error=coverage-invalid-line-number)
+    endif()
     add_link_options(--coverage)
 endif()
 
