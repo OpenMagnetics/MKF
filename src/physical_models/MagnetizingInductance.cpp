@@ -467,6 +467,29 @@ struct MagnetizingCurrentStamp {
     // flyback): Ampere holds there whatever the inductance, so its flux is the load line's (ABT #2502).
     std::optional<double> peakAnchorCurrent;
 };
+// Whether any winding's current flows both ways over the period. A current within Inputs::negligibleCurrentFraction of
+// its peak is no current (calculate_winding_conduction), so a sign is read only where the winding conducts, whatever
+// polarity its current is stored in.
+static bool any_winding_current_reverses(const OperatingPoint& operatingPoint) {
+    const auto conduction = Inputs::calculate_winding_conduction(operatingPoint);
+    if (!conduction) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "any_winding_current_reverses: the operating point has no winding current to read a direction from");
+    }
+    for (size_t windingIndex = 0; windingIndex < conduction->currents.size(); ++windingIndex) {
+        bool forwards = false;
+        bool backwards = false;
+        for (size_t pointIndex = 0; pointIndex < conduction->currents[windingIndex].size(); ++pointIndex) {
+            if (conduction->conducting[windingIndex][pointIndex]) {
+                (conduction->currents[windingIndex][pointIndex] > 0 ? forwards : backwards) = true;
+            }
+        }
+        if (forwards && backwards) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static MagnetizingCurrentStamp stamp_magnetizing_current(OperatingPoint* operatingPoint, Core& core, Coil& coil, std::optional<Topology> topology,
                                                          const std::optional<std::vector<double>>& requiredTurnsRatios,
                                                          double magnetizingInductance, double frequency) {
@@ -1226,7 +1249,17 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
                             auto anchoredWaveform = magneticFluxDensity.get_waveform().value();
                             auto& anchoredData = anchoredWaveform.get_mutable_data();
                             // The anchor is the flux linkage's maximum (calculate_magnetizing_current_dc_anchor).
-                            const double anchorShift = std::copysign(anchorFluxDensity, anchorCurrent) - *std::max_element(anchoredData.begin(), anchoredData.end());
+                            double anchorShift = std::copysign(anchorFluxDensity, anchorCurrent) - *std::max_element(anchoredData.begin(), anchoredData.end());
+                            // ABT #2573: when the volt-seconds swing the flux by more than B at that peak, the anchor puts
+                            // the bottom of the swing below zero, a magnetizing current flowing backwards. Windings whose
+                            // currents never reverse (a flyback with an output diode) cannot carry one: the magnetizing
+                            // current reaches zero, by Ampere B is zero there, and Faraday gives the top, as in a dead
+                            // time. The winding current's peak is then below the one these volt-seconds need. Windings
+                            // whose currents do reverse (a synchronous or active-clamp flyback) keep the peak anchor.
+                            const double lowestFluxDensity = *std::min_element(anchoredData.begin(), anchoredData.end());
+                            if (anchorCurrent > 0 && lowestFluxDensity + anchorShift < 0 && !any_winding_current_reverses(*operatingPoint)) {
+                                anchorShift = -lowestFluxDensity;
+                            }
                             for (auto& datum : anchoredData) {
                                 datum += anchorShift;
                             }

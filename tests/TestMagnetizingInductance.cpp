@@ -4128,3 +4128,90 @@ TEST_CASE("Test_Sizing_Saturation_Refusal_Remedy_Fits_The_Core", "[physical-mode
         CHECK_THAT(refusal.message, !Catch::Matchers::ContainsSubstring("lower-permeability"));
     }
 }
+
+namespace {
+// The flyback of Henry's turn-solve case (ABT #2573): 250 V to 24 V (41:9, 0.6 V diode drop), 60 W at 90 %, 70 kHz,
+// designed at the edge of continuous conduction for 700 uH: the primary current rises from zero to 1.58 A over the
+// on-time and the secondary's falls back to zero over the rest. `lowestCurrent` below zero makes the windings carry a
+// reversed current, as a synchronous rectifier allows.
+json abt2573_flyback_operating_point(double lowestCurrent) {
+    const double period = 1.0 / 70000;
+    const double turnsRatio = 41.0 / 9;
+    const double reflectedVoltage = turnsRatio * 24.6;
+    const double onTime = period * reflectedVoltage / (250 + reflectedVoltage);
+    const double peakCurrent = lowestCurrent + 250 * onTime / 700e-6;
+    json primary;
+    primary["frequency"] = 70000;
+    primary["name"] = "Primary";
+    primary["current"]["waveform"]["time"] = {0., onTime, onTime, period};
+    primary["current"]["waveform"]["data"] = {lowestCurrent, peakCurrent, 0., 0.};
+    primary["voltage"]["waveform"]["time"] = {0., onTime, onTime, period};
+    primary["voltage"]["waveform"]["data"] = {250., 250., -reflectedVoltage, -reflectedVoltage};
+    json secondary;
+    secondary["frequency"] = 70000;
+    secondary["name"] = "Secondary";
+    secondary["current"]["waveform"]["time"] = {0., onTime, onTime, period};
+    secondary["current"]["waveform"]["data"] = {0., 0., peakCurrent * turnsRatio, lowestCurrent * turnsRatio};
+    secondary["voltage"]["waveform"]["time"] = {0., onTime, onTime, period};
+    secondary["voltage"]["waveform"]["data"] = {-250. / turnsRatio, -250. / turnsRatio, 24.6, 24.6};
+    json operatingPoint;
+    operatingPoint["conditions"]["ambientTemperature"] = 50;
+    operatingPoint["excitationsPerWinding"] = {primary, secondary};
+    return operatingPoint;
+}
+}
+
+TEST_CASE("Test_Flyback_Magnetizing_Current_Does_Not_Reverse_Through_The_Output_Diode", "[physical-model][magnetizing-inductance][dc-bias][abt-2573]" "[smoke-test]") {
+    // At 14 turns on an ungapped ETD 34/17/11 the volt-seconds swing B by 0.81 T. Anchored on the winding current's
+    // peak alone (ABT #2502), B went from 0.47 T down to -0.34 T: a magnetizing current of -0.5 A in windings that only
+    // conduct one way, a peak under B_sat (0.49 T), and a turns solve that answered 14 turns for a core that saturates.
+    settings.reset();
+    clear_databases();
+    std::vector<int64_t> numberTurns = {14, 3};
+    auto magnetic = OpenMagnetics::magnetic_autocomplete(OpenMagneticsTesting::get_quick_magnetic(
+        "ETD 34/17/11", json::array(), numberTurns, 1, "3C95"));
+    auto core = magnetic.get_core();
+    auto coil = magnetic.get_coil();
+    const double effectiveArea = core.get_processed_description()->get_effective_parameters().get_effective_area();
+    const double saturationFluxDensity = core.get_magnetic_flux_density_saturation(50, false);
+    auto evaluate = [&](double lowestCurrent) {
+        MagnetizingInductance model;
+        model.set_topology(MAS::Topology::FLYBACK_CONVERTER);
+        OperatingPoint operatingPoint(abt2573_flyback_operating_point(lowestCurrent));
+        auto [inductance, magneticFluxDensity] = model.calculate_inductance_and_magnetic_flux_density(core, coil, &operatingPoint);
+        auto magnetizingCurrent = operatingPoint.get_excitations_per_winding()[0].get_magnetizing_current()->get_waveform()->get_data();
+        return std::make_pair(magneticFluxDensity.get_waveform()->get_data(), magnetizingCurrent);
+    };
+
+    const double onTime = (41.0 / 9 * 24.6) / (250 + 41.0 / 9 * 24.6) / 70000;
+    const double swing = 250 * onTime / (14 * effectiveArea);
+    {
+        INFO("output diode, volt-seconds swing " << swing << " T");
+        auto [fluxDensity, magnetizingCurrent] = evaluate(0);
+        auto [lowest, highest] = std::minmax_element(fluxDensity.begin(), fluxDensity.end());
+        CHECK_THAT(*highest - *lowest, Catch::Matchers::WithinRel(swing, 0.02));
+        CHECK_THAT(*lowest, Catch::Matchers::WithinAbs(0, 1e-6));
+        CHECK(*highest > saturationFluxDensity);
+        CHECK(*std::min_element(magnetizingCurrent.begin(), magnetizingCurrent.end()) > -1e-6);
+    }
+    {
+        // Windings that carry current both ways: the winding current's peak stays the anchor, and B may go below zero.
+        INFO("synchronous rectifier");
+        auto [fluxDensity, magnetizingCurrent] = evaluate(-0.5);
+        auto [lowest, highest] = std::minmax_element(fluxDensity.begin(), fluxDensity.end());
+        CHECK_THAT(*highest - *lowest, Catch::Matchers::WithinRel(swing, 0.02));
+        CHECK(*lowest < -0.1);
+        CHECK(*highest < saturationFluxDensity);
+    }
+
+    json inputsJson;
+    inputsJson["designRequirements"]["magnetizingInductance"]["nominal"] = 700e-6;
+    inputsJson["designRequirements"]["turnsRatios"] = json::array({json{{"nominal", 41.0 / 9}}});
+    inputsJson["designRequirements"]["topology"] = "Flyback Converter";
+    inputsJson["operatingPoints"] = json::array({abt2573_flyback_operating_point(0)});
+    OpenMagnetics::Inputs inputs(inputsJson, false);
+    MagnetizingInductance model;
+    model.set_topology(MAS::Topology::FLYBACK_CONVERTER);
+    REQUIRE_THROWS_AS(model.calculate_number_turns_from_gapping_and_inductance(core, coil, &inputs), SaturationException);
+    settings.reset();
+}
