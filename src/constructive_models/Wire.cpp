@@ -1,4 +1,5 @@
 #include "constructive_models/Wire.h"
+#include "support/SplineFit.h"
 #include "physical_models/WindingSkinEffectLosses.h"
 #include <cmath>
 #include <filesystem>
@@ -392,11 +393,11 @@ namespace OpenMagnetics {
                 }
             }
         }
-        tk::spline interpFillingFactor(x, yFillingFactor, tk::spline::cspline_hermite, true);
-        tk::spline interpCoatingThicknessProportion(x, yCoatingThicknessProportion, tk::spline::cspline_hermite, true);
+        tk::spline interpFillingFactor = fit_spline(x, yFillingFactor, tk::spline::cspline_hermite, true);
+        tk::spline interpCoatingThicknessProportion = fit_spline(x, yCoatingThicknessProportion, tk::spline::cspline_hermite, true);
         tk::spline interpPackingFactor;
         if (wireType == WireType::LITZ && xPackingFactor.size() > 0) {
-            interpPackingFactor = tk::spline(xPackingFactor, yPackingFactor, tk::spline::cspline_hermite, true);
+            interpPackingFactor = fit_spline(xPackingFactor, yPackingFactor, tk::spline::cspline_hermite, true);
         }
         wireFillingFactorInterps[key] = interpFillingFactor;
         wireCoatingThicknessProportionInterps[key] = interpCoatingThicknessProportion;
@@ -492,7 +493,7 @@ namespace OpenMagnetics {
         }
         tk::spline interpPackingFactor;
         if (x.size() > 0) {
-            interpPackingFactor = tk::spline(x, y, tk::spline::cspline_hermite, true);
+            interpPackingFactor = fit_spline(x, y, tk::spline::cspline_hermite, true);
             wirePackingFactorInterps[key] = interpPackingFactor;
         }
     }
@@ -546,7 +547,7 @@ namespace OpenMagnetics {
         }
         tk::spline interpConductingAreaProportion;
         if (x.size() > 0) {
-            interpConductingAreaProportion = tk::spline(x, y, tk::spline::cspline_hermite, true);
+            interpConductingAreaProportion = fit_spline(x, y, tk::spline::cspline_hermite, true);
             wireConductingAreaProportionInterps[key] = interpConductingAreaProportion;
         }
     }

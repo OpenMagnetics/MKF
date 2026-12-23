@@ -1,4 +1,5 @@
 #include "constructive_models/Core.h"
+#include "support/SplineFit.h"
 #include "support/MasAccess.h"
 #include "constructive_models/MasMigration.h"
 #include "constructive_models/Wire.h"
@@ -246,7 +247,7 @@ double interp(std::vector<std::pair<double, double>> data, double temperature) {
             result = y[0] + (temperature - x[0]) * (y[1] - y[0]) / (x[1] - x[0]);
         }
         else {
-            tk::spline interp(x, y, tk::spline::cspline_hermite, true);
+            tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite, true);
             result = interp(temperature);
         }
     }

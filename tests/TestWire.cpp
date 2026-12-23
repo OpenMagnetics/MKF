@@ -1,5 +1,6 @@
 #include <source_location>
 #include "constructive_models/Wire.h"
+#include "support/SplineFit.h"
 #include "support/Utils.h"
 #include "json.hpp"
 
@@ -388,6 +389,30 @@ namespace {
         double expectedOuterDiameter = 0.33978;
 
         REQUIRE_THAT(expectedOuterDiameter, Catch::Matchers::WithinAbs(outerDiameter, max_error * expectedOuterDiameter));
+    }
+
+    // ABT #1612: two points are a straight line, one is a constant, none is an error; three or more are the library's
+    // spline. Given two, the library read past its coefficients (6.19 halfway between 5 and 7).
+    TEST_CASE("Test_Curve_Through_Few_Points", "[constructive-model][wire][smoke-test]") {
+        for (bool monotonic : {true, false}) {
+            auto line = fit_spline({1, 2}, {5, 7}, tk::spline::cspline_hermite, monotonic);
+            for (double x : {1.0, 1.25, 1.5, 1.75, 2.0}) {
+                CHECK_THAT(line(x), Catch::Matchers::WithinRel(3 + 2 * x, 1e-12));
+            }
+        }
+        auto constant = fit_spline({2}, {5}, tk::spline::cspline_hermite, true);
+        CHECK(constant(1.5) == 5);
+        CHECK(constant(2) == 5);
+        CHECK(constant(2.5) == 5);
+        CHECK_THROWS_AS(fit_spline({}, {}, tk::spline::cspline_hermite), std::invalid_argument);
+        CHECK_THROWS_AS(fit_spline({1, 2}, {5}, tk::spline::cspline_hermite), std::invalid_argument);
+
+        std::vector<double> x = {1, 2, 4, 5}, y = {5, 7, 8, 8.5};
+        auto curve = fit_spline(x, y, tk::spline::cspline_hermite, true);
+        tk::spline library(x, y, tk::spline::cspline_hermite, true);
+        for (double at : {0.5, 1.3, 2.9, 4.4, 6.0}) {
+            CHECK(curve(at) == library(at));
+        }
     }
 
     TEST_CASE("Test_Filling_Factor_Thick_Litz_Insulated_Wire_3_Layers_Thick_Layer_Thickness_Few_Strands", "[constructive-model][wire][smoke-test]") {

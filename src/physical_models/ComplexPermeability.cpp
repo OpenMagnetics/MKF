@@ -1,4 +1,5 @@
 #include "physical_models/ComplexPermeability.h"
+#include "support/SplineFit.h"
 #include "physical_models/InitialPermeability.h"
 
 #include "support/Utils.h"
@@ -512,7 +513,7 @@ std::string ComplexPermeability::ensure_interpolators(const CoreMaterial& coreMa
         if (x.size() < 2) {
             throw InvalidInputException(ErrorCode::MISSING_DATA, "Not enough complex permeability " + part + " data for " + materialName);
         }
-        interps[cacheKey] = tk::spline(x, y, tk::spline::cspline_hermite);
+        interps[cacheKey] = fit_spline(x, y, tk::spline::cspline_hermite);
         spans[cacheKey] = {x.front(), x.back()};
     };
 

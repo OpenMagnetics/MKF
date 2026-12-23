@@ -1,4 +1,5 @@
 #include "constructive_models/MasMigration.h"
+#include "support/SplineFit.h"
 #include "support/MasAccess.h"
 #include "constructive_models/CorePiece.h"
 #include "physical_models/CoreLosses.h"
@@ -3318,7 +3319,7 @@ double CoreLossesBargModel::compute_core_volumetric_losses(const CoreMaterial& c
     // extrapolates linearly (e.g. a negative plateau duty gave factors ~1.85).
     // Clamp the duty into the documented domain before interpolating.
     double clampedDutyCycle = std::clamp(dutyCycle, 0.1, 0.5);
-    tk::spline interp(plateauDutyCycleValues, factorValues, tk::spline::cspline_hermite, true);
+    tk::spline interp = fit_spline(plateauDutyCycleValues, factorValues, tk::spline::cspline_hermite, true);
     double dutyCycleFactor = std::max(1., interp(clampedDutyCycle));
 
     return dutyCycleFactor * lossesFrameT1;

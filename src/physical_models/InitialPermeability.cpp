@@ -1,4 +1,5 @@
 #include "physical_models/InitialPermeability.h"
+#include "support/SplineFit.h"
 #include "physical_models/BhCycle.h"
 #include "support/MasAccess.h"
 #include "physical_models/AmplitudePermeability.h"
@@ -1799,7 +1800,7 @@ double InitialPermeability::get_initial_permeability_temperature_dependent(const
         }
 
         if (x.size() >= 3) {
-            tk::spline interp(x, y, tk::spline::cspline_hermite);
+            tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite);
             initialPermeabilityTemperatureInterps[cacheKey] =
                 [interp](double t) { return interp(t); };
         }
@@ -1900,7 +1901,7 @@ double InitialPermeability::get_initial_permeability_frequency_dependent(const C
         }
 
         if (x.size() > 1) {
-            tk::spline interp(x, y, tk::spline::cspline_hermite);
+            tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite);
             initialPermeabilityFrequencyInterps[cacheKey] = interp;
         }
         else {
@@ -1958,7 +1959,7 @@ double InitialPermeability::get_initial_permeability_magnetic_field_dc_bias_depe
         }
 
         if (x.size() > 1) {
-            tk::spline interp(x, y, tk::spline::cspline_hermite);
+            tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite);
             initialPermeabilityMagneticFieldDcBiasInterps[cacheKey] = interp;
         }
         else {

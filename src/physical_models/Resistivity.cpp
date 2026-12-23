@@ -1,4 +1,5 @@
 #include "physical_models/Resistivity.h"
+#include "support/SplineFit.h"
 #include "spline.h"
 
 #include <algorithm>
@@ -67,7 +68,7 @@ double ResistivityCoreMaterialModel::get_resistivity(ResistivityMaterial materia
             }
         }
 
-        tk::spline interp(x, y, tk::spline::cspline_hermite, true);
+        tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite, true);
         resistivity = interp(temperature);
     }
     return resistivity;

@@ -1,4 +1,5 @@
 #include "support/Utils.h"
+#include "support/SplineFit.h"
 #include "constructive_models/InsulationMaterial.h"
 #include "support/Exceptions.h"
 #include <cmath>
@@ -130,7 +131,7 @@ namespace OpenMagnetics {
                 }
             }
 
-            tk::spline interp(x, y, tk::spline::cspline_hermite, true);
+            tk::spline interp = fit_spline(x, y, tk::spline::cspline_hermite, true);
             relativePermittivity = interp(thickness);
         }
         return relativePermittivity;

@@ -1,5 +1,6 @@
 #include <magic_enum.hpp>
 #include "support/Utils.h"
+#include "support/SplineFit.h"
 #include "constructive_models/Bobbin.h"
 #include "constructive_models/BobbinFamilyGeometry.h"
 #include <algorithm>
@@ -616,28 +617,28 @@ void load_interpolators() {
                                    [](const auto& s) { return s.fillingFactor; });
             minBobbinWidth = x.front();
             maxBobbinWidth = x.back();
-            bobbinFillingFactorInterpWidth = tk::spline(x, y, tk::spline::cspline_hermite, true);
+            bobbinFillingFactorInterpWidth = fit_spline(x, y, tk::spline::cspline_hermite, true);
         }
         {
             auto [x, y] = fitKnots(auxFillingFactorHeight, [](const auto& s) { return s.windingWindowHeight; },
                                    [](const auto& s) { return s.fillingFactor; });
             minBobbinHeight = x.front();
             maxBobbinHeight = x.back();
-            bobbinFillingFactorInterpHeight = tk::spline(x, y, tk::spline::cspline_hermite, true);
+            bobbinFillingFactorInterpHeight = fit_spline(x, y, tk::spline::cspline_hermite, true);
         }
         {
             auto [x, y] = fitKnots(auxWindingWindowWidth, [](const auto& s) { return s.windingWindowWidth; },
                                    [](const auto& s) { return s.windingWindowProportion; });
             minWindingWindowWidth = x.front();
             maxWindingWindowWidth = x.back();
-            bobbinWindingWindowProportionInterpWidth = tk::spline(x, y, tk::spline::linear, false);
+            bobbinWindingWindowProportionInterpWidth = fit_spline(x, y, tk::spline::linear, false);
         }
         {
             auto [x, y] = fitKnots(auxWindingWindowHeight, [](const auto& s) { return s.windingWindowHeight; },
                                    [](const auto& s) { return s.windingWindowProportion; });
             minWindingWindowHeight = x.front();
             maxWindingWindowHeight = x.back();
-            bobbinWindingWindowProportionInterpHeight = tk::spline(x, y, tk::spline::linear, false);
+            bobbinWindingWindowProportionInterpHeight = fit_spline(x, y, tk::spline::linear, false);
         }
 
         bobbinColumnCornerSamples.clear();
