@@ -440,16 +440,8 @@ TEST_CASE("Test_Adviser_Proposes_Molded_Reconstructions", "[catalog][molded][adv
     auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(
         1000000, targetInductance, 25, WaveformLabel::TRIANGULAR, 0.05, 0.5, 0.1);
 
-    // WHY THE FLOW IS TRIMMED HERE — a real limitation, not a workaround. Run the default
-    // catalogue flow and every molded candidate is rejected, because the IMPEDANCE filter throws
-    // [MATERIAL_DATA_MISSING] for a fitted material: reconstructing mu_eff0 from public L/DCR
-    // data gives a permeability, not the complex-permeability curves that impedance needs. A
-    // control candidate (E 25/13/7, catalogue material) passes the same flow, so this is specific
-    // to fitted materials, not to the molded family or the flow itself. Consequence for ABT #357
-    // phase 2: to be adviser-ready against impedance requirements, a fitted molded material would
-    // need complex permeability measured or fitted too — inventing it here would be fabrication.
-    // This design has no impedance requirement, so the flow is trimmed to the filters its
-    // requirements actually imply.
+    // First the flow this design's requirements imply: it has no impedance requirement, so no IMPEDANCE filter. The default
+    // flow, with it, is checked below.
     OpenMagnetics::MagneticAdviser adviser;
     std::vector<MagneticFilterOperation> filterFlow;
     for (auto& operation : adviser._defaultCatalogueMagneticFilterFlow) {
@@ -466,10 +458,16 @@ TEST_CASE("Test_Adviser_Proposes_Molded_Reconstructions", "[catalog][molded][adv
         CHECK(std::isfinite(score));
     }
 
-    // The default flow (with IMPEDANCE) is pinned as the known limitation, so the day fitted
-    // materials carry complex permeability this test fails and gets updated deliberately.
-    auto resultsWithImpedance = adviser.get_advised_magnetic(inputs, catalogueMagnetics, 3, false);
-    CHECK(resultsWithImpedance.empty());
+    // The default flow, IMPEDANCE included (Alf, 2026-12-23): a fitted grade has no complex permeability of its own, and since
+    // MKF 6bf9b8c1 a powder without it takes the median of the powders of its composition, scaled to its own mu_i. Before
+    // that this flow returned nothing.
+    std::vector<std::pair<OpenMagnetics::Mas, double>> resultsWithImpedance;
+    REQUIRE_NOTHROW(resultsWithImpedance = adviser.get_advised_magnetic(inputs, catalogueMagnetics, 3, false));
+    CHECK(resultsWithImpedance.size() > 0);
+    for (auto& [mas, score] : resultsWithImpedance) {
+        CHECK(mas.get_magnetic().get_core().get_shape_family() == CoreShapeFamily::MOLDED);
+        CHECK(std::isfinite(score));
+    }
 
     // The fitted grade must not outlive this test: it was injected into the process-global
     // material database, and leaving it there changes what every later test resolves.
