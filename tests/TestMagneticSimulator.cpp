@@ -1855,11 +1855,14 @@ namespace {
         }
     }
 
-    TEST_CASE("The loss-temperature solve computes the winding's magnetic field once", "[processor][magnetic-simulator]") {
+    TEST_CASE("The loss-temperature solve computes the winding's magnetic field once, and once more when flat turns heat up", "[processor][magnetic-simulator]") {
         // ABT #838: H at every turn follows from the currents and the geometry, not from the
         // temperature, so the solve computes it once and evaluates only the per-turn kernels at each
         // iterate's winding temperature. Counted through the field's turn-sum lookups: one solve must
         // make exactly the lookups of ONE winding-loss evaluation, although it iterates.
+        // ABT #3998 (approved by Alf 2026-12-24): resolved flat turns' eddy currents do follow the temperature, so 03_buck's
+        // flat wire has its field solved a second time once the winding has moved by more than 20 K. Two solves, not one per
+        // iterate, and its loss is that of a field solved at the final temperature.
         const double tolerance = MagneticSimulator::kOperatingTemperatureTolerance;
         for (const std::string filename : {"01_simple_inductor_etd34_n87.json", "03_buck_inductor_pq3230_n95.json"}) {
             INFO(filename);
@@ -1894,11 +1897,12 @@ namespace {
             // The first iterate is at ambient; a converged temperature this far from it took more
             // than one iterate, so a field computed per iterate would show up as extra lookups.
             REQUIRE(solved.get_temperature() > ambientTemperature + tolerance);
-            CHECK(lookupsPerSolve == lookupsPerEvaluation);
+            const bool flatTurns = filename == "03_buck_inductor_pq3230_n95.json";
+            CHECK(lookupsPerSolve == (flatTurns ? 2 : 1) * lookupsPerEvaluation);
 
-            // The field AND the current split between a winding's parallels (ABT #1314) are those
-            // of ambient at every iterate; only the conductors' resistance follows the iterate
-            // (decided by Alf 2026-10-13). The solved winding temperature is read back from the
+            // Without resolved flat turns, the field AND the current split between a winding's
+            // parallels (ABT #1314) are those of ambient at every iterate; only the conductors'
+            // resistance follows the iterate (decided by Alf 2026-10-13). The solved winding temperature is read back from the
             // solved DC losses, which are linear in it.
             auto& settings = Settings::GetInstance();
             SettingsGuard<int> mirroringGuard(settings, &Settings::get_magnetic_field_mirroring_dimension,
@@ -1928,7 +1932,13 @@ namespace {
             const double lossesFieldAtAmbient = windingLossesModel.calculate_losses(magnetic, fieldAtAmbient, solvedWindingTemperature).get_winding_losses();
             const double lossesFieldAtSolved = windingLossesModel.calculate_losses(magnetic, operatingPoint, solvedWindingTemperature).get_winding_losses();
             CAPTURE(solvedWindingTemperature, solvedWindingLosses->get_winding_losses(), lossesFieldAtAmbient, lossesFieldAtSolved);
-            CHECK_THAT(solvedWindingLosses->get_winding_losses(), Catch::Matchers::WithinRel(lossesFieldAtAmbient, 1e-9));
+            if (flatTurns) {
+                // 0.25 % off on 2026-12-24 (3.607 W against 3.598 W); the ambient field's loss is 2.5 % off.
+                CHECK_THAT(solvedWindingLosses->get_winding_losses(), Catch::Matchers::WithinRel(lossesFieldAtSolved, 1e-2));
+            }
+            else {
+                CHECK_THAT(solvedWindingLosses->get_winding_losses(), Catch::Matchers::WithinRel(lossesFieldAtAmbient, 1e-9));
+            }
             bool hasParallels = false;
             for (auto& winding : magnetic.get_coil().get_functional_description()) {
                 hasParallels = hasParallels || winding.get_number_parallels() > 1;
