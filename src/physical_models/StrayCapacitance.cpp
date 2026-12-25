@@ -743,6 +743,12 @@ double get_effective_relative_permittivity(double firstThickness, double firstRe
     return firstRelativePermittivity * secondRelativePermittivity * (firstThickness + secondThickness) / (firstThickness * secondRelativePermittivity + secondThickness * firstRelativePermittivity);
 }
 
+// An unserved litz bundle: its MAS coating type is BARE, or it has no coating at all.
+static bool litz_bundle_is_bare(const Wire& wire) {
+    const auto coating = Wire::resolve_coating(wire);
+    return !coating || (coating->get_type() && coating->get_type().value() == InsulationWireCoatingType::BARE);
+}
+
 /**
  * @brief Returns the effective relative permittivity of a wire's insulation coating.
  *
@@ -767,6 +773,10 @@ double get_wire_insulation_relative_permittivity(Wire wire) {
         // otherwise fall back to the strand enamel empirical formula.
         // Reference: Albach "Induktivitaeten in der Leistungselektronik", Chapter 3
         // Reference: Biela/Kolar "Using Transformer Parasitics for Resonant Converters"
+        if (litz_bundle_is_bare(wire)) {   // no serving: the strand enamel, as for an enamelled round wire
+            auto strand = wire.resolve_strand();
+            return 2.5 + 0.7 / sqrt(resolve_dimensional_values(strand.get_conducting_diameter()) * 1000);
+        }
         try {
             return wire.get_coating_relative_permittivity();
         }
@@ -908,7 +918,7 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
         
         // The "coating thickness" is only the serving/outer insulation
         wireCoatingThicknessFirstWire = (outerDiameterFirstWire - bareBundleDiameter) / 2;
-        if (wireCoatingThicknessFirstWire <= 0) {
+        if (litz_bundle_is_bare(firstWire) || wireCoatingThicknessFirstWire <= 0) {
             // AN UNSERVED BUNDLE IS NOT A BARE CONDUCTOR. With no serving the outer diameter IS
             // the bare bundle diameter, so this came out zero and two adjacent turns were treated
             // as touching with no dielectric between them -- an infinite turn-to-turn capacitance,
@@ -918,11 +928,14 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
             //
             // This is the same reasoning get_wire_insulation_relative_permittivity already applies
             // to the litz PERMITTIVITY, which falls back to the strand enamel; only the THICKNESS
-            // was missing it. Reached only when the serving is absent, i.e. only in cases that
-            // previously produced an infinity and threw, so no working result can move.
+            // was missing it. Decided by the coating TYPE (ABT #4085): the stated outer diameter of an
+            // unserved bundle and the bundle formula differ by rounding, and a positive difference
+            // (0.02-0.04 um for Litz 20x0.1 and 60x0.1) passed as the insulation of a 6.25 um enamel.
             wireCoatingThicknessFirstWire =
                 (Wire::get_outer_diameter_round(strandConductingDiameter, grade, standard)
                  - strandConductingDiameter) / 2;
+            // the surface strands touch the stated outline: their copper lies one enamel inside it
+            conductingDiameterFirstWire = outerDiameterFirstWire - 2 * wireCoatingThicknessFirstWire;
         }
     } else {
         // ROUND wire
@@ -954,11 +967,13 @@ std::vector<double> StrayCapacitanceModel::preprocess_data_for_round_wires(Turn 
         conductingDiameterSecondWire = bareBundleDiameter;
         
         wireCoatingThicknessSecondWire = (outerDiameterSecondWire - bareBundleDiameter) / 2;
-        if (wireCoatingThicknessSecondWire <= 0) {
+        if (litz_bundle_is_bare(secondWire) || wireCoatingThicknessSecondWire <= 0) {
             // Unserved bundle: the strand enamel is the surface insulation -- see the first wire.
             wireCoatingThicknessSecondWire =
                 (Wire::get_outer_diameter_round(strandConductingDiameter, grade, standard)
                  - strandConductingDiameter) / 2;
+            // the surface strands touch the stated outline: their copper lies one enamel inside it
+            conductingDiameterSecondWire = outerDiameterSecondWire - 2 * wireCoatingThicknessSecondWire;
         }
     } else {
         // ROUND wire

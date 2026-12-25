@@ -4701,6 +4701,55 @@ TEST_CASE("Stray capacitance of litz turns the winder laid touching at the bundl
     REQUIRE_THROWS_AS(StrayCapacitance().calculate_static_capacitance_between_two_turns(first, wire, overlapping, wire), OpenMagnetics::InvalidInputException);
 }
 
+TEST_CASE("Unserved litz turns are insulated by the strand enamel", "[physical-model][stray-capacitance][litz][abt-4085][smoke-test]") {
+    // ABT #4085: an unserved bundle's insulation was read as its stated outer diameter less the bundle formula, a rounding
+    // residue: 0.04 um for Litz 60x0.1, where the strand enamel is 6.25 um. Touching turns got 256 pF.
+    settings.reset();
+    const double vacuumPermittivity = 8.8541878128e-12;
+    size_t wiresChecked = 0;
+    for (const auto& wire : get_wires()) {
+        if (wire.get_type() != WireType::LITZ) continue;
+        const auto coating = OpenMagnetics::Wire::resolve_coating(wire);
+        if (!coating || !coating->get_type() || coating->get_type().value() != InsulationWireCoatingType::BARE) continue;
+        ++wiresChecked;
+        auto bundle = wire;
+        const double stated = bundle.get_maximum_outer_width();
+        auto strand = bundle.resolve_strand();
+        const auto strandCoating = OpenMagnetics::Wire::resolve_coating(strand);
+        REQUIRE(strandCoating);
+        REQUIRE(strandCoating->get_grade());
+        const double strandDiameter = resolve_dimensional_values(strand.get_conducting_diameter());
+        const double enamel = (OpenMagnetics::Wire::get_outer_diameter_round(strandDiameter, strandCoating->get_grade().value(), WireStandard::IEC_60317) - strandDiameter) / 2;
+        auto makeTurn = [&](const std::string& name, double y) {
+            Turn turn;
+            turn.set_name(name);
+            turn.set_winding("primary");
+            turn.set_parallel(0);
+            turn.set_coordinates({0.016, y});
+            turn.set_dimensions(std::vector<double>{stated, stated});
+            turn.set_cross_sectional_shape(TurnCrossSectionalShape::ROUND);
+            turn.set_rotation(0.0);
+            turn.set_length(0.1);
+            return turn;
+        };
+        auto first = makeTurn("primary parallel 0 turn 0", 0.0);
+        auto touching = makeTurn("primary parallel 0 turn 1", stated);
+        auto aux = StrayCapacitanceAlbachModel().preprocess_data_for_round_wires(first, bundle, touching, bundle, std::nullopt, std::nullopt);
+        INFO(bundle.get_name().value() << ": coating " << aux[0] << " m, strand enamel " << enamel << " m");
+        CHECK_THAT(aux[0], Catch::Matchers::WithinRel(enamel, 1e-9));
+        CHECK_THAT(2 * (aux[2] + aux[0]), Catch::Matchers::WithinRel(stated, 1e-12));
+        // Two cylinders of the copper outline with the enamel's permittivity in ALL the space around them: no model may exceed it.
+        const double permittivity = 2.5 + 0.7 / sqrt(strandDiameter * 1000);
+        CHECK_THAT(aux[5], Catch::Matchers::WithinRel(permittivity, 1e-9));
+        const double bound = permittivity * std::numbers::pi * vacuumPermittivity * 0.1 / std::acosh(stated / (stated - 2 * enamel));
+        const double capacitance = StrayCapacitance().calculate_static_capacitance_between_two_turns(first, bundle, touching, bundle);
+        INFO("touching pair " << capacitance << " F, bound " << bound << " F");
+        CHECK(capacitance > 0);
+        CHECK(capacitance < bound);
+    }
+    CHECK(wiresChecked > 100);
+}
+
 TEST_CASE("Stray capacitance of turns that store no cross-sectional shape takes the shape from their wire", "[physical-model][stray-capacitance][turn-outline][abt-2522]") {
     // ABT #2522: MAS makes a turn's crossSectionalShape optional, and turns written before the winder stored it (the
     // migrated designs of TestMasMigration, huge_losses.json) carry dimensions only. The turn-pair outlines needed the
