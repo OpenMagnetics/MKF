@@ -890,8 +890,8 @@ class MagneticFilterInductorTurnsAndGapByLosses : public MagneticFilterCoreLosse
 
     public:
         MagneticFilterInductorTurnsAndGapByLosses(Inputs inputs, std::map<std::string, std::string> models);
-        // Designs this applies to: energy-storing inductors with an inductance target, not
-        // suppression chokes (sized by impedance).
+        // Designs this applies to: inductors with an inductance target and transformers whose inductance has a
+        // nominal or a maximum (ABT #4083); not suppression chokes (sized by impedance).
         static bool applies_to_design(const Inputs& inputs);
         // Candidates this applies to: a discrete-gap core (not a toroid, not PQI/UI) with the
         // adviser's one-winding stand-in coil.

@@ -233,15 +233,21 @@ const std::vector<MagneticEntry> kTopThreeWinding = {
     //   "79 P 14/8/I gapped 0.30 mm, Turns: 26, Order: 021, Non-Interleaved, Margin Taped 01", 36.0 || 44.0 || 41.0 Single Build, 2
     //   "79 RM 6/I-R gapped 0.30 mm, Turns: 28, Order: 021, Non-Interleaved, Margin Taped 00", 33.0 || 38.0 || 38.0 Single Build, 1.1716032439500208
     // New top 3: coil-adviser losses 0.331 / 0.322 / 0.369 W, the same two cores in winding order 102.
-    {"79 P 14/8/I gapped 0.30 mm, Turns: 26, Order: 102, Non-Interleaved, Margin Taped 00",
-     "Round 36.0 - Single Build || Round 41.0 - Single Build || Round 41.0 - Single Build",
-     2.4165906971317161},
-    {"79 RM 6/I-R gapped 0.30 mm, Turns: 28, Order: 102, Non-Interleaved, Margin Taped 00",
-     "Round 33.0 - Single Build || Round 38.0 - Single Build || Round 38.0 - Single Build",
-     2},
-    {"79 RM 6/I-R gapped 0.30 mm, Turns: 28, Order: 102, Non-Interleaved, Margin Taped 01",
-     "Round 33.0 - Heavy Build || Round 38.0 - Single Build || Round 38.0 - Single Build",
-     1.641471883537829},
+    // Re-pinned 2026-12-25 (approved by Alf): the fixture's secondaries now share the primary's current (ABT #3527), and a
+    // transformer's turns and gap are chosen by losses (ABT #4083). Simulated losses of the new first design: 0.13 W.
+    // Old top 3:
+    //   "79 P 14/8/I gapped 0.30 mm, Turns: 26, Order: 102, Non-Interleaved, Margin Taped 00", 36.0 || 41.0 || 41.0 Single Build, 2.4165906971317161
+    //   "79 RM 6/I-R gapped 0.30 mm, Turns: 28, Order: 102, Non-Interleaved, Margin Taped 00", 33.0 || 38.0 || 38.0 Single Build, 2
+    //   "79 RM 6/I-R gapped 0.30 mm, Turns: 28, Order: 102, Non-Interleaved, Margin Taped 01", 33.0 Heavy || 38.0 || 38.0 Single Build, 1.641471883537829
+    {"79 RM 6R N gapped 0.50 mm, Turns: 31, Order: 102, Interleaved, Margin Taped 00",
+     "Round 38.0 - Single Build || Round 39.5 - Single Build || Round 39.5 - Single Build",
+     2.0001201519427161},
+    {"79 P 18/11/I gapped 0.40 mm, Turns: 26, Order: 102, Interleaved, Margin Taped 01",
+     "Round 37.5 - Single Build || Round 40.0 - Single Build || Round 39.5 - Single Build",
+     1.5173824153841944},
+    {"79 P 18/11/I gapped 0.40 mm, Turns: 26, Order: 012, Interleaved, Margin Taped 01",
+     "Round 37.5 - Single Build || Round 40.0 - Single Build || Round 39.5 - Single Build",
+     1.1068169427217316},
 };
 
 } // namespace
@@ -249,6 +255,38 @@ const std::vector<MagneticEntry> kTopThreeWinding = {
 // =============================================================================
 // CHARACTERISATION SNAPSHOT
 // =============================================================================
+
+// ABT #4083: a transformer whose inductance has a nominal was left at the fewest turns its flux allows, where every
+// gapped ferrite of this design lost more than the budget and only stacked toroids survived (76 cm3, 0.7 W). With its
+// turns and gap chosen by losses, as an inductor's are, a small gapped ferrite comes first.
+TEST_CASE("Core adviser chooses a transformer's turns and gap by losses when its inductance has a nominal",
+          "[adviser][core-adviser][abt-4083]") {
+    settings.reset();
+    clear_databases();
+    settings.set_use_only_cores_in_stock(false);
+    auto inputs = make_three_winding_inputs();
+    CHECK(MagneticFilterInductorTurnsAndGapByLosses::applies_to_design(inputs));
+
+    CoreAdviser adviser;
+    adviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    auto results = adviser.get_advised_core(inputs, 1);
+    REQUIRE(results.size() == 1);
+    auto& magnetic = results[0].first.get_mutable_magnetic();
+    INFO(magnetic.get_core().get_name().value_or("unnamed"));
+    CHECK(magnetic.get_core().get_functional_description().get_type() != CoreType::TOROIDAL);
+    CHECK(!magnetic.get_core().get_functional_description().get_gapping().empty());
+    CHECK(magnetic.get_core().get_effective_volume() < 10e-6);
+
+    // A minimum alone leaves no gap to solve: such a transformer keeps its turns.
+    auto minimumOnly = inputs;
+    auto requirements = minimumOnly.get_design_requirements();
+    DimensionWithTolerance inductance;
+    inductance.set_minimum(80e-6);
+    requirements.set_magnetizing_inductance(inductance);
+    minimumOnly.set_design_requirements(requirements);
+    CHECK_FALSE(MagneticFilterInductorTurnsAndGapByLosses::applies_to_design(minimumOnly));
+    settings.reset();
+}
 
 // ABT #4091: the stand-in coil of a centre-tapped LLC (48 V to 12 V, 100 W, 250 kHz) kept window groups naming its
 // first winding "primary" after the windings were renamed as the converter names them; winding it again threw, so every

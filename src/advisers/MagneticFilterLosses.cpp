@@ -989,8 +989,16 @@ MagneticFilterInductorTurnsAndGapByLosses::MagneticFilterInductorTurnsAndGapByLo
 }
 
 bool MagneticFilterInductorTurnsAndGapByLosses::applies_to_design(const Inputs& inputs) {
-    // An inductor-style (gapped, inductance-targeted) design: anything the role does not make a transformer.
-    if (inputs.get_operating_points().empty() || is_transformer_role(inputs)) {
+    if (inputs.get_operating_points().empty()) {
+        return false;
+    }
+    // A gapped, inductance-targeted design: anything the role does not make a transformer, and a transformer whose
+    // inductance has a nominal or a maximum, which its gap holds as it does an inductor's (ABT #4083). A transformer
+    // with a minimum only has no gap to solve.
+    const auto& required = inputs.get_design_requirements().get_magnetizing_inductance();
+    const bool heldByGap = (required.get_nominal() && required.get_nominal().value() > 0) ||
+                           (required.get_maximum() && required.get_maximum().value() > 0);
+    if (is_transformer_role(inputs) && !heldByGap) {
         return false;
     }
     // Suppression chokes are sized by impedance, not by an inductance target and losses.

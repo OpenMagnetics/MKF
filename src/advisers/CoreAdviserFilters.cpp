@@ -28,6 +28,7 @@
 #include "support/Logger.h"
 #include "support/Settings.h"
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -416,8 +417,26 @@ std::vector<std::pair<Magnetic, double>> CoreAdviser::MagneticCoreFilterLosses::
         memo->emplace(std::move(candidateKey), std::move(verdict));
         return result;
     };
+    // The loss budget drops a core without a word of its own; when it drops many, an advice made of odd survivors has no
+    // visible reason (ABT #4083). A verdict that is false with losses above zero is the budget's.
+    size_t overBudget = 0;
+    double lowestLossesOverBudget = std::numeric_limits<double>::max();
+    auto evaluateAndCount = [&](Magnetic* m, Inputs* i) {
+        auto result = evaluate(m, i);
+        if (!result.first && result.second > 0) {
+            ++overBudget;
+            lowestLossesOverBudget = std::min(lowestLossesOverBudget, result.second);
+        }
+        return result;
+    };
+    const size_t numberCandidates = unfilteredMagnetics->size();
     auto [filteredMagneticsWithScoring, newScoring] = evaluate_and_cull(
-        unfilteredMagnetics, inputs, evaluate, /*writeBack=*/true, "Losses");
+        unfilteredMagnetics, inputs, evaluateAndCount, /*writeBack=*/true, "Losses");
+    if (overBudget > 0) {
+        logEntry("Losses filter: " + std::to_string(overBudget) + " of " + std::to_string(numberCandidates) +
+                 " cores rejected for losses above the design's loss budget; the lowest of them loses " +
+                 std::to_string(lowestLossesOverBudget) + " W", "CoreAdviser", 2);
+    }
     apply_normalized_scoring(&filteredMagneticsWithScoring, newScoring, weight, CoreAdviser::CoreAdviserFilters::EFFICIENCY, MagneticFilters::CORE_DC_AND_SKIN_LOSSES);
     return filteredMagneticsWithScoring;
 }
