@@ -1497,7 +1497,7 @@ TEST_CASE("Test_Autocomplete_Keeps_The_Declared_Material_Of_A_Litz_Outer_Coating
     // insulated wire material") and every plot of the imported design came back empty.
     settings.reset();
     clear_databases();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -1549,7 +1549,7 @@ TEST_CASE("Test_Autocomplete_Throws_On_An_Unknown_Litz_Outer_Coating_Material", 
     // must fail loudly, never be completed with another material.
     settings.reset();
     clear_databases();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();

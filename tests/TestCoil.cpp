@@ -13345,7 +13345,7 @@ TEST_CASE("Test_Abt967_Autocomplete_Accepts_A_Database_Foil", "[constructive-mod
     // only what the wire states, and leave the rest to the wind.
     settings.reset();
     clear_databases();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13378,7 +13378,7 @@ TEST_CASE("Test_Autocomplete_Of_An_Autocompleted_Foil_Is_Accepted", "[constructi
     // (two_switch_forward_transformer_complete in the OMFEM corpus).
     settings.reset();
     clear_databases();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13407,7 +13407,7 @@ TEST_CASE("Test_Abt1151_Autocompleted_Foil_Outer_Width_Is_Its_Conductor", "[cons
     // the foil's interleaf, counted once in its WOUND width, not in the wire's outer size.
     settings.reset();
     clear_databases();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13483,7 +13483,7 @@ TEST_CASE("Test_Abt881_Foil_Has_No_Crossing_Station", "[constructive-model][coil
     settings.reset();
     clear_databases();
     settings.set_coil_use_real_winding_geometry(true);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/17_cllc_xfmr_e5528_3c92a.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13548,7 +13548,7 @@ TEST_CASE("Test_Foil_Parallels_Are_N_Filar", "[constructive-model][coil][real-ge
     settings.reset();
     clear_databases();
     settings.set_coil_use_real_winding_geometry(true);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/17_cllc_xfmr_e5528_3c92a.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13674,7 +13674,7 @@ TEST_CASE("Test_Foil_Sheets_Of_A_Stack_Share_One_Height", "[constructive-model][
     settings.reset();
     clear_databases();
     settings.set_coil_use_real_winding_geometry(true);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/22_margin_tape_forward_e4218_3c95.json");
     auto magneticIn = mas.get_magnetic();
     auto& windings = magneticIn.get_mutable_coil().get_mutable_functional_description();
@@ -13869,7 +13869,7 @@ TEST_CASE("Test_Real_Geometry_Planar_Winds_As_Pcb", "[constructive-model][coil][
     // connection-resistance path is still the wound-magnetics lead model and keeps refusing planar coils.
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/09_planar_xfmr_er2510_3c94.json");
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
     REQUIRE(magnetic.get_mutable_coil().wind());
@@ -13901,7 +13901,7 @@ TEST_CASE("Test_Planar_Printed_Group_Sits_At_Its_Pcb_Core_To_Track_Without_Real_
     // placement can only come from reading the group's pcb.
     settings.reset();
     settings.set_coil_use_real_winding_geometry(false);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/09_planar_xfmr_er2510_3c94.json");
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
     const std::vector<size_t> stackUp = {0, 1, 0, 1, 0, 1};
@@ -19612,7 +19612,7 @@ TEST_CASE("Test_Real_Winding_Helical_Turns_Stay_Inside_The_Window_With_The_Pitch
     settings.reset();
     clear_databases();
     settings.set_coil_use_real_winding_geometry(true);
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/14_dab_xfmr_pm8770_n97.json");
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
     auto& coil = magnetic.get_mutable_coil();

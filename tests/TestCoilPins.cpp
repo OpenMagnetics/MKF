@@ -1468,7 +1468,7 @@ TEST_CASE("A terminal stub ramps or not by its height at its exit slot, not at i
     clear_databases();
     settings.set_coil_use_real_winding_geometry(true);
     settings.set_coil_lead_bend_radius_factor(1.05);   // what MVB++ builds 14_dab with
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                                                 + "/../MAS/examples/14_dab_xfmr_pm8770_n97.json");
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
     auto& coil = magnetic.get_mutable_coil();
@@ -1532,7 +1532,7 @@ TEST_CASE("A terminal stub ramps or not by its height at its exit slot, not at i
 TEST_CASE("Every terminal lead has MKF's planned bend radius, routed or not (ABT #1336)",
           "[constructive-model][coil][pins][abt1336]") {
     auto& settings = OpenMagnetics::Settings::GetInstance();
-    const std::string here = std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'));
+    const std::string here = std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"));
     SECTION("a concentric coil: every terminal route carries exactly the rule's radius") {
         settings.reset();
         clear_databases();

@@ -4342,7 +4342,7 @@ TEST_CASE("A flat winding's losses are those of its eddy currents at the tempera
     // ABT #3998: the loss solve kept the width cells' eddy currents of the ambient temperature and gave them the hot
     // copper's resistivity: 4.53 W and 241 C on this planar transformer, against 3.35 W and 197 C.
     settings.reset();
-    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) +
+    auto mas = OpenMagneticsTesting::mas_loader(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\")) +
                                                 "/../MAS/examples/09_planar_xfmr_er2510_3c94.json");
     auto magnetic = OpenMagnetics::magnetic_autocomplete(mas.get_magnetic());
     auto inputs = OpenMagnetics::inputs_autocomplete(mas.get_inputs(), magnetic);

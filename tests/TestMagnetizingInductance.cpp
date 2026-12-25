@@ -2563,7 +2563,7 @@ TEST_CASE("Test_Forward_Transformer_Load_Current_Is_Not_Core_Bias", "[physical-m
     // cancels, do not bias the core: |B offset| is about 3.5 mT and the inductance is the unbiased one.
     settings.reset();
     clear_databases();
-    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                        + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     REQUIRE(file.is_open());
     json masJson = json::parse(file);
@@ -2603,7 +2603,7 @@ TEST_CASE("Test_Forward_And_Multi_Operating_Point_Transformers_Load_Current_Is_N
                                 Example{"19_multi_op_xfmr_etd3920_pc95", 1583.49e-6, 0.03}}) {
         settings.reset();
         clear_databases();
-        std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+        std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                            + "/../MAS/examples/" + example.file + ".json");
         REQUIRE(file.is_open());
         json masJson = json::parse(file);
@@ -2642,7 +2642,7 @@ TEST_CASE("Test_Magnetizing_Current_Throws_When_A_Winding_Has_No_Current", "[phy
     // voltages alone (no winding with a current) stays a voltage-only one: no DC from currents.
     settings.reset();
     clear_databases();
-    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                        + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     REQUIRE(file.is_open());
     json masJson = json::parse(file);
@@ -2681,7 +2681,7 @@ TEST_CASE("Test_Gapping_Reads_The_Magnetizing_Current_Of_The_Target_Inductance",
     // at the target inductance, as the inductance model does: the carried current does not change the gaps.
     settings.reset();
     clear_databases();
-    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                        + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     REQUIRE(file.is_open());
     json masJson = json::parse(file);
@@ -2777,7 +2777,7 @@ TEST_CASE("Test_Transformer_Derives_Its_Magnetizing_Current_From_The_Voltage", "
     // from JSON: either way the core is driven by the current the voltage gives at the inductance evaluated.
     settings.reset();
     clear_databases();
-    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/'))
+    std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\"))
                        + "/../MAS/examples/04_forward_xfmr_e3216_n87.json");
     REQUIRE(file.is_open());
     json masJson = json::parse(file);

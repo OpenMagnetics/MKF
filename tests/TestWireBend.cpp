@@ -403,7 +403,7 @@ TEST_CASE("Test_WireBend_Toroid_Edge_Comes_From_The_Coating", "[wire][wire-bend]
     for (const std::string name : {"05_pfc_inductor_t4020_hf60", "07_cmc_t2515_w800",
                                    "12_boost_inductor_t5026_26"}) {
         const std::filesystem::path example =
-            std::filesystem::path(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')))
+            std::filesystem::path(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\")))
             / "../MAS/examples" / (name + ".json");
         std::ifstream stream(example);
         if (!stream.good()) {

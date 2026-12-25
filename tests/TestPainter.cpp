@@ -1433,7 +1433,7 @@ namespace {
         outFile.append("Test_Coil_Painter_Web_5.svg");
         std::filesystem::remove(outFile);
         std::string file_path_1513 = std::source_location::current().file_name();
-        auto json_path_1513 = file_path_1513.substr(0, file_path_1513.rfind("/")).append("/testData/test_coil_painter_web_5_1513.json");
+        auto json_path_1513 = file_path_1513.substr(0, file_path_1513.find_last_of("/\\")).append("/testData/test_coil_painter_web_5_1513.json");
         std::ifstream json_file_1513(json_path_1513);
         OpenMagnetics::Magnetic magnetic(json::parse(json_file_1513));
 

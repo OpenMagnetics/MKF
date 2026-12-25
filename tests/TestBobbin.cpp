@@ -1462,7 +1462,7 @@ TEST_CASE("Test_Autocompleted_Bobbin_Winding_Windows_Carry_Coordinates", "[const
     clear_databases();
     for (std::string example : {"01_simple_inductor_etd34_n87.json", "01_simple_inductor_etd34_n87_1Hz.json"}) {
         INFO(example);
-        std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) + "/../MAS/examples/" + example);
+        std::ifstream file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\")) + "/../MAS/examples/" + example);
         REQUIRE(file.good());
         json masJson = json::parse(file);
         json magneticJson = masJson.at("magnetic");
