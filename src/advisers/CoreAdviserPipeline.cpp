@@ -197,6 +197,29 @@ void correct_windings(std::vector<std::pair<Magnetic, double>> *magneticsWithSco
 
             (*magneticsWithScoring)[i].first.get_mutable_coil().get_mutable_functional_description().push_back(winding);
         }
+
+        // The windings now carry other names and there may be more of them. A stand-in that was already wound keeps
+        // the window groups of its old windings, and the winder looks those names up: every core of a centre-tapped
+        // LLC was dropped as "No such a winding name: primary". Groups that do not name exactly the coil's windings
+        // describe another coil, so they go and the next wind lays out its own (ABT #4091).
+        auto& correctedCoil = (*magneticsWithScoring)[i].first.get_mutable_coil();
+        if (correctedCoil.get_groups_description()) {
+            const auto groups = correctedCoil.get_groups_description().value();
+            std::set<std::string> namesInGroups;
+            for (const auto& group : groups) {
+                for (const auto& partialWinding : group.get_partial_windings()) {
+                    namesInGroups.insert(partialWinding.get_winding());
+                }
+            }
+            std::set<std::string> windingNames;
+            for (const auto& winding : correctedCoil.get_functional_description()) {
+                windingNames.insert(winding.get_name());
+            }
+            if (namesInGroups != windingNames) {
+                correctedCoil.unwind();
+                correctedCoil.set_groups_description(std::nullopt);
+            }
+        }
     }
 }
 

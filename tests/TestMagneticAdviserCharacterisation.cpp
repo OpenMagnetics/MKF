@@ -46,7 +46,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "advisers/CoreAdviser.h"
 #include "advisers/MagneticAdviser.h"
+#include "converter_models/KirchhoffBridge.h"
 #include "constructive_models/Mas.h"
 #include "processors/Inputs.h"
 #include "physical_models/InitialPermeability.h"
@@ -247,6 +249,30 @@ const std::vector<MagneticEntry> kTopThreeWinding = {
 // =============================================================================
 // CHARACTERISATION SNAPSHOT
 // =============================================================================
+
+// ABT #4091: the stand-in coil of a centre-tapped LLC (48 V to 12 V, 100 W, 250 kHz) kept window groups naming its
+// first winding "primary" after the windings were renamed as the converter names them; winding it again threw, so every
+// core was dropped and the adviser returned nothing.
+TEST_CASE("Core adviser returns cores for a centre-tapped LLC transformer", "[adviser][core-adviser][abt-4091]") {
+    settings.reset();
+    clear_databases();
+    settings.set_use_only_cores_in_stock(false);
+    nlohmann::json spec;
+    spec["designRequirements"]["efficiency"] = 0.97;
+    spec["designRequirements"]["inputVoltage"] = {{"minimum", 45.6}, {"nominal", 48}, {"maximum", 50.4}};
+    spec["designRequirements"]["switchingFrequency"]["nominal"] = 250000;
+    spec["designRequirements"]["outputs"] = nlohmann::json::array({{{"name", "out"}, {"voltage", {{"nominal", 12}}}, {"regulation", "voltage"}}});
+    spec["operatingPoints"] = nlohmann::json::array({{{"inputVoltage", 48}, {"outputs", nlohmann::json::array({{{"power", 100}}})}}});
+    auto inputs = OpenMagnetics::design_requirements_from_tas(OpenMagnetics::design_converter_tas("llc", spec));
+    inputs.process();
+    REQUIRE(inputs.get_operating_points()[0].get_excitations_per_winding().size() == 3);
+
+    CoreAdviser adviser;
+    adviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
+    auto results = adviser.get_advised_core(inputs, 3);
+    CHECK(results.size() == 3);
+    settings.reset();
+}
 
 // ABT #1328: El Magnetic's /v1/design/custom with coreMode "available cores" on an ordinary buck
 // inductor (11 V -> 5 V, 10 W, 100 kHz, ripple 0.4; inputs from its Kirchhoff buck wizard) grew
