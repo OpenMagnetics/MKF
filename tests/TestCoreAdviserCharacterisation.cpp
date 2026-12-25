@@ -254,11 +254,13 @@ void check_top_n(const std::string& label,
 // Re-pinned 2026-11-01 (ABT #1582, approved by Alf): a core uses its own catalogue former. Top-1 was PQ 20/20 3C97
 // (4.7177); now 4 cores, EP 20 3C91 first (4.9435), PQ 20/20 3C97 fourth (3.6317). The 4 cores and the EP 20 3C91 head
 // are there without the former rule too (4.7405, PQ 20/20 3C97 second at 4.7358); the rule gives this order and scores.
+// Re-pinned 2026-12-24 (ABT #3703, approved by Alf): a core on which the coil adviser winds no coil is dropped (ABT
+// #3036). PQ 20/20 3C97 (3.6317) leaves: its wound coils reach 147-148 C against the 130 C limit. The other three stay
+// in order; old scores 4.9435, 4.2927, 3.9046.
 const std::vector<TopEntry> kTopAvailablePower = {
-    {"EP 20 - 3C91 - Gapped 0.605 mm",             4.943470355219393},
-    {"EP 20 - 3C96 - Gapped 0.598 mm",             4.2926866290278287},
-    {"EP 20 - 3F3 - Gapped 0.587 mm",              3.9045732982307388},
-    {"PQ 20/20 - 3C97 - Gapped 0.477 mm",          3.6316751164323198},
+    {"EP 20 - 3C91 - Gapped 0.605 mm",             4.9662364031908348},
+    {"EP 20 - 3C96 - Gapped 0.598 mm",             4.3245090148828922},
+    {"EP 20 - 3F3 - Gapped 0.587 mm",              3.9230041413848094},
 };
 
 // STANDARD_CORES x POWER: top-5 unique standard-shape ferrite candidates.
@@ -323,12 +325,17 @@ const std::vector<TopEntry> kTopAvailablePower = {
 // value, 0.0038 T, and the winding hot spot settles at 350 C. Not a bug: the core stage scores core + DC
 // copper only (ABT #1891) and reports 0.93 W core, 0.51 W copper, B_peak 0.16 T, 65 C for this pick; the
 // stand-in coil is not a winding design, the coil stage chooses the wire.
+// Re-pinned 2026-12-24 (ABT #3703, approved by Alf): a core on which the coil adviser winds no coil is dropped (ABT
+// #3036), and every candidate is ranked on one common scale (ABT #3066). The PQ 27/15 leave: their wound coils reach
+// 193-199 C (95) and 202 C (97) against the 130 C limit.
+// Old: 95 PQ 27/15 0.80 mm 4.4914 | 97 PQ 27/15 0.80 mm 4.4568 | 95 EQ 26/19/7 1.00 mm 4.2896 |
+//      97 EQ 26/19/7 1.00 mm 4.2684 | 95 HS 26/16 3 x 0.40 mm 4.2165.
 const std::vector<TopEntry> kTopStandardPower = {
-    {"95 PQ 27/15 gapped 0.80 mm",                 4.4913804397265293},
-    {"97 PQ 27/15 gapped 0.80 mm",                 4.4567991311202562},
-    {"95 EQ 26/19/7 gapped 1.00 mm",               4.2895670911736117},
-    {"97 EQ 26/19/7 gapped 1.00 mm",               4.2684387660094609},
-    {"95 HS 26/16 gapped 3 x 0.40 mm",             4.2165161259258195},
+    {"95 E 20/10/5 3 stacks gapped 5 x 0.30 mm",   4.3761258344710079},
+    {"97 E 20/10/5 3 stacks gapped 5 x 0.30 mm",   4.3189519626460964},
+    {"95 HS 26/16 gapped 3 x 0.40 mm",             4.2535833265519232},
+    {"95 EQ 26/19/7 gapped 1.00 mm",               4.220443371477872},
+    {"95 E 19/8/9 2 stacks gapped 3 x 0.40 mm",    4.2137394632174381},
 };
 
 // Refreshed 2026-06-16 (ABT #10) after landing the suppression returns-0 fix

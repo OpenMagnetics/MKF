@@ -202,9 +202,16 @@ const std::vector<CoilStructural> kTopFlyback = {
     //   {"ETD 59", "3C91", "82x1 || 5x3", "Litz TXXL19/40TXXX-1.5(MWXX) || Round T14A01PXXX-3", 8, 68, 87},
     //   {"ETD 59", "3C91", "82x1 || 5x3", "Litz TCA3 19/40 LITZ (MWXX) || Round T14A01PXXX-3",  8, 68, 87},
     // New top 3 by losses: 2.373 W, 2.387 W (the old #1), 2.397 W.
-    {"ETD 59", "3C91", "82x1 || 5x2", "Litz TXXL19/40TXXX-2(MWXX) || Round T10A01PXXX-3",      4, 35, 87},
-    {"ETD 59", "3C91", "82x1 || 5x2", "Litz TXXL40/40FXXX-2(MWXX) || Round T10A01PXXX-3",      4, 35, 87},
-    {"ETD 59", "3C91", "82x1 || 5x3", "Litz TXXL19/40TXXX-1.5(MWXX) || Round T14A01PXXX-3",    8, 68, 87},
+    // Re-pinned 2026-12-24 (ABT #3703, approved by Alf). First place moved between the builds of 12 and 15 December, most
+    // likely with the wire ranking of ABT #3612 (wires within 10 % of the lowest loss are equal, the fewest strands
+    // first); not confirmed by reverting it. Simulated losses old -> new: first 1.58 -> 1.62 W, second 1.58 -> 1.83 W
+    // (why the second is 16 % worse is not explained), third now 1.89 W. Old top 3:
+    //   {"ETD 59", "3C91", "82x1 || 5x2", "Litz TXXL19/40TXXX-2(MWXX) || Round T10A01PXXX-3",   4, 35, 87},
+    //   {"ETD 59", "3C91", "82x1 || 5x2", "Litz TXXL40/40FXXX-2(MWXX) || Round T10A01PXXX-3",   4, 35, 87},
+    //   {"ETD 59", "3C91", "82x1 || 5x3", "Litz TXXL19/40TXXX-1.5(MWXX) || Round T14A01PXXX-3", 8, 68, 87},
+    {"ETD 59", "3C91", "82x1 || 5x2", "Litz TCA3 150/44 LITZ (MWXX) || Round T12A01PXXX-3",    4, 36, 87},
+    {"ETD 59", "3C91", "82x1 || 5x2", "Litz DXXL230/44TXX-2(MWXX) || Round T12A01PXXX-3",      4, 36, 87},
+    {"ETD 59", "3C91", "82x2 || 5x5", "Round T28A01TXXX-3 || Round T17A01PXXX-3",              8, 70, 87},
 };
 
 } // namespace
