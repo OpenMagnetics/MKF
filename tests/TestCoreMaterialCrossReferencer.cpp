@@ -95,7 +95,9 @@ namespace {
         // leaves the five; 3C95 enters.
         // Re-pinned 2026-11-05 (ABT #2270, Alf-approved): MAS 38dac2d/65b8b82 fit TDG, Cosmo and JFE grades to their
         // own data-sheet loss curves; TPG30 and TP4C (TDG) enter, 3C95 and MBT2 leave the five.
-        require_shortlisted(crossReferencedCoreMaterials, {"DMR95", "KL97W", "TPG30", "TP4C", "TPW30"});
+        // Re-pinned 2026-12-25 (ABT #3742, Alf-approved): MAS 08eccff adds 51 ferrite grades; TPG33 (TDG) enters and
+        // TPW30 leaves the five.
+        require_shortlisted(crossReferencedCoreMaterials, {"DMR95", "TPG33", "KL97W", "TPG30", "TP4C"});
 
         auto scorings = coreMaterialCrossReferencer.get_scorings();
         auto scoredValues = coreMaterialCrossReferencer.get_scored_values();

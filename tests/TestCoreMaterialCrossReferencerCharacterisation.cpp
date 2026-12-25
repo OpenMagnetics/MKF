@@ -158,12 +158,15 @@ void check_top_n(const std::string& label,
 // Re-pinned 2026-11-05 (ABT #2270, Alf-approved): MAS 38dac2d/65b8b82 give TDG, Cosmo, JFE and TDK grades
 // fits to their own data-sheet loss curves. TPG30 and TP4C (TDG) enter at slots 2-3, TPW30 drops to slot 4,
 // and MBT2 and 3C95 leave the five. DMR95 and KL97W keep their scores to the last digit.
+// Re-pinned 2026-12-25 (ABT #3741, Alf-approved): MAS 08eccff adds 51 ferrite grades; TPG33 (TDG, mu_i 3550, 0.53 T,
+// 282 kW/m3 at 100 kHz / 0.2 T / 25 C against 3C97's 3313, 0.53 T, 320) enters at slot 1 and TPW30 (was slot 4,
+// 2.6871098284794162) leaves the five. The other four keep their scores to the last digit.
 const std::vector<TopEntry> kTopFerriteDefault = {
     {"DMR95", 2.7060437087952227},
+    {"TPG33", 2.7000203439060706},
     {"KL97W", 2.6947271284425089},
     {"TPG30", 2.6881498521549756},
     {"TP4C",  2.6874785553804186},
-    {"TPW30", 2.6871098284794162},
 };
 
 // Refreshed 2026-08-20 (ABT #834): identical five names and order; scores +0.27%
