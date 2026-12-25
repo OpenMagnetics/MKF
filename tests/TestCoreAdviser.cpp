@@ -1471,6 +1471,87 @@ TEST_CASE("Test_CoreAdviser_Scorings_Describe_The_Last_Advise_Only", "[adviser][
     settings.reset();
 }
 
+TEST_CASE("Test_CoreAdviser_Stops_At_The_Sufficient_Number_Of_Results", "[adviser][core-adviser][abt-4101]") {
+    // ABT #4101: a caller that needs a few of the cores it asks for gets the first ones of the same ranking, and
+    // the whole list when the ranked cores could not complete the request.
+    clear_databases();
+    settings.reset();
+    load_core_shapes();
+    OpenMagnetics::Inputs inputs = OpenMagneticsTesting::fixtures::get_json("core-adviser-web-inductor-inputs");
+    settings.set_use_toroidal_cores(false);
+
+    auto references = [](const std::vector<std::pair<OpenMagnetics::Mas, double>>& results) {
+        std::vector<std::string> names;
+        for (const auto& [mas, scoring] : results) {
+            names.push_back(mas.get_magnetic().get_core().get_name().value());
+        }
+        return names;
+    };
+    auto advise = [&](auto* cores, CoreAdviser::CoreAdviserModes mode, size_t requested, std::optional<size_t> sufficient) {
+        CoreAdviser coreAdviser;
+        coreAdviser.set_mode(mode);
+        coreAdviser.set_unique_core_shapes(true);
+        coreAdviser.set_sufficient_number_results(sufficient);
+        auto results = coreAdviser.get_advised_core(inputs, cores, requested);
+        return std::make_pair(results, coreAdviser.has_stopped_at_sufficient_number_results());
+    };
+    auto check_prefix = [&](const std::vector<std::pair<OpenMagnetics::Mas, double>>& cutShort, const std::vector<std::pair<OpenMagnetics::Mas, double>>& full) {
+        REQUIRE(cutShort.size() < full.size());
+        for (size_t index = 0; index < cutShort.size(); ++index) {
+            CHECK(references(cutShort)[index] == references(full)[index]);
+            CHECK(cutShort[index].second == full[index].second);
+        }
+    };
+
+    SECTION("standard cores") {
+        std::vector<MAS::CoreShape> shapes;
+        std::set<std::string> names;
+        for (const auto& [key, shape] : coreShapeDatabase) {
+            if (shape.get_family() == MAS::CoreShapeFamily::PQ && names.insert(shape.get_name().value()).second) {
+                shapes.push_back(shape);
+            }
+        }
+        const auto mode = CoreAdviser::CoreAdviserModes::STANDARD_CORES;
+        auto [full, fullStopped] = advise(&shapes, mode, 5, std::nullopt);
+        CHECK(!fullStopped);
+        REQUIRE(full.size() == 5);
+        auto [cutShort, stopped] = advise(&shapes, mode, 5, 2);
+        CHECK(stopped);
+        CHECK(cutShort.size() == 2);
+        check_prefix(cutShort, full);
+
+        // More cores than there are shapes: the search has to run to its end, with or without a sufficient number.
+        const size_t tooMany = shapes.size() + 1;
+        auto [all, allStopped] = advise(&shapes, mode, tooMany, std::nullopt);
+        auto [allAgain, allAgainStopped] = advise(&shapes, mode, tooMany, 2);
+        CHECK(!allStopped);
+        CHECK(!allAgainStopped);
+        CHECK(all.size() > 2);
+        CHECK(references(allAgain) == references(all));
+
+        // As many cores as the shapes can give: none to spare, so one dropped further down would leave the list short. In full.
+        const size_t noneToSpare = all.size();
+        auto [exact, exactStopped] = advise(&shapes, mode, noneToSpare, std::nullopt);
+        auto [exactAgain, exactAgainStopped] = advise(&shapes, mode, noneToSpare, 2);
+        CHECK(!exactStopped);
+        CHECK(!exactAgainStopped);
+        CHECK(references(exactAgain) == references(exact));
+    }
+
+    SECTION("available cores") {
+        auto cores = load_test_data();
+        const auto mode = CoreAdviser::CoreAdviserModes::AVAILABLE_CORES;
+        auto [full, fullStopped] = advise(&cores, mode, 3, std::nullopt);
+        CHECK(!fullStopped);
+        REQUIRE(full.size() == 3);
+        auto [cutShort, stopped] = advise(&cores, mode, 3, 2);
+        CHECK(stopped);
+        CHECK(cutShort.size() == 2);  // and no second search with stacked cores
+        check_prefix(cutShort, full);
+    }
+    settings.reset();
+}
+
 TEST_CASE("Test_CoreAdviser_Web_1", "[adviser][core-adviser][available-cores][bug]") {
     clear_databases();
     json inputsJson = OpenMagneticsTesting::fixtures::get_json("core-adviser-web-inductor-inputs");

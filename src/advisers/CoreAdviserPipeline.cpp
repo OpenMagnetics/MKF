@@ -561,7 +561,13 @@ static bool coil_stage_winds_a_coil(const Mas& postProcessed, std::vector<Wire>*
     return false;
 }
 
-void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
+// ABT #4101: how many parts the ranked cores must be able to give, per part requested, for the post-processing to stop at the
+// sufficient number. A pool with few to spare can still come up short (parts are dropped further down the list), and the full
+// search then walks to larger cores and ranks everything again. On 50 designs, the lists that came up short after a clean start
+// had up to 1.45 times the parts requested; the 31 with 1.5 or more were all completed.
+static constexpr double sufficientNumberResultsPoolMargin = 1.5;
+
+bool CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
                                           Inputs& inputs,
                                           size_t maximumNumberResults,
                                           bool stacksAreDistinctShapes,
@@ -582,6 +588,23 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
     log_probe("entering post_process_and_cut", magneticsWithScoring.size());
     size_t candidatesExamined = 0;
     size_t candidatesDropped = 0;
+    // ABT #4101: only the first list post-processed may stop early (see set_sufficient_number_results); one appended to
+    // parts already kept is a backfill or a walk to larger cores.
+    bool mayStopEarly = _sufficientNumberResults && _sufficientNumberResults.value() < maximumNumberResults && masWithScoring.empty();
+    // How many parts the ranked cores from `next` on could add, one per shape not used yet with unique core shapes.
+    auto count_possible_parts = [&](size_t next) {
+        if (!uniqueShapes) {
+            return magneticsWithScoring.size() - next;
+        }
+        std::set<std::string> shapesLeft;
+        for (size_t index = next; index < magneticsWithScoring.size(); ++index) {
+            shapesLeft.insert(unique_core_shape_key(magneticsWithScoring[index].first.get_core(), stacksAreDistinctShapes));
+        }
+        for (const auto& usedShape : usedShapes) {
+            shapesLeft.erase(usedShape);
+        }
+        return shapesLeft.size();
+    };
     std::map<std::string, std::vector<std::string>> alternativeMaterialsCache;
     // A core the coil stage cannot give every winding a wire within its limits would only come
     // back as INVALID coils; drop it here and let the next-scored core backfill. Wound windings
@@ -608,9 +631,20 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
     WireAdviceMemoScope wireAdviceMemoScope;
     std::optional<std::vector<Wire>> coilStageCatalogueWires;
     std::optional<WireAdviceMemoScope> coilStageCatalogueRegistration;
-    for (auto& magneticWithScoring : magneticsWithScoring) {
+    for (size_t candidateIndex = 0; candidateIndex < magneticsWithScoring.size(); ++candidateIndex) {
+        auto& magneticWithScoring = magneticsWithScoring[candidateIndex];
         if (masWithScoring.size() >= maximumNumberResults) {
             break;
+        }
+        if (mayStopEarly && masWithScoring.size() >= _sufficientNumberResults.value()) {
+            const double partsNeeded = sufficientNumberResultsPoolMargin * static_cast<double>(maximumNumberResults);
+            if (candidatesDropped == 0 && static_cast<double>(masWithScoring.size() + count_possible_parts(candidateIndex)) >= partsNeeded) {
+                logEntry("Post-processed the first " + std::to_string(masWithScoring.size()) + " of " + std::to_string(maximumNumberResults) +
+                             " cores requested; that many are sufficient for the caller", "CoreAdviser", 2);
+                _stoppedAtSufficientNumberResults = true;
+                return true;
+            }
+            mayStopEarly = false;  // the verdict cannot improve further down the list
         }
         ++candidatesExamined;
         std::string shapeName;
@@ -706,6 +740,7 @@ void CoreAdviser::post_process_and_append(std::vector<std::pair<Magnetic, double
                   ", dropped " + std::to_string(candidatesDropped) + ")",
                   magneticsWithScoring.size());
     }
+    return false;
 }
 
 std::vector<std::pair<Mas, double>> CoreAdviser::filter_available_cores_power_application(std::vector<std::pair<Magnetic, double>>* magnetics, Inputs inputs, std::map<CoreAdviserFilters, double> weights, size_t maximumMagneticsAfterFiltering, size_t maximumNumberResults){
@@ -1357,7 +1392,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // kept first and powder parts appended after them, the order the single post-processing of the
     // ferrite-then-powder list had.
     std::vector<std::pair<Mas, double>> results;
-    post_process_and_append(ferriteCores, inputs, maximumNumberResults, /*stacksAreDistinctShapes=*/false, /*withAlternativeMaterials=*/true, solvedTemperatureLimit, results);
+    const bool ferriteStoppedEarly = post_process_and_append(ferriteCores, inputs, maximumNumberResults, /*stacksAreDistinctShapes=*/false, /*withAlternativeMaterials=*/true, solvedTemperatureLimit, results);
     const size_t ferriteFirstPass = ferriteCores.size();
 
     // ABT #1412: when losses, not saturation, size the core (a resonant inductor with no
@@ -1367,7 +1402,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // never let through. Walk up the area-product survivors by volume, above the largest
     // core the gate has already seen, a batch at a time, until enough pass. The walk is
     // bounded by the same maximumMagneticsAfterFiltering budget the first pass uses.
-    if (temperatureGateActive && largestVolumeAtTemperatureGate > 0 && results.size() < maximumNumberResults) {
+    if (temperatureGateActive && largestVolumeAtTemperatureGate > 0 && !ferriteStoppedEarly && results.size() < maximumNumberResults) {
         std::vector<std::pair<Magnetic, double>> largerCores;
         for (const auto& [magnetic, scoring] : magneticsWithScoring) {
             if (magnetic.get_core().get_functional_description().get_type() != CoreType::TOROIDAL &&
@@ -1401,6 +1436,9 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // only (the coolest of 4 first-pass survivors got the whole temperature credit); the gapped
     // parts are ranked together, each filter's score normalised over every core it scored.
     rank_on_common_scale(results, 0, results.size());
+    if (ferriteStoppedEarly) {
+        return results;  // ABT #4101: the gapped cores complete the request; the powder cores only backfill
+    }
 
     // ========================================================================
     // STEP 4: Process POWDER cores (ungapped toroidal) - if appropriate or if toroidal cores explicitly requested
@@ -1514,7 +1552,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // front, making the per-advise re-rank winding cost redundant. See the
     // matching note in the standard-cores pipeline above.
     const size_t ferriteResults = results.size();
-    post_process_and_append(powderCores, inputs, maximumNumberResults, /*stacksAreDistinctShapes=*/false, /*withAlternativeMaterials=*/true, solvedTemperatureLimit, results);
+    const bool powderStoppedEarly = post_process_and_append(powderCores, inputs, maximumNumberResults, /*stacksAreDistinctShapes=*/false, /*withAlternativeMaterials=*/true, solvedTemperatureLimit, results);
 
     // The ABT #1412 walk to larger cores, for the powder toroids. Their pre-inductance prune keeps the best-scored
     // candidates, which are the small toroids, and the temperature gate can reject all of them (a 100 uH, 600 Vpp,
@@ -1527,7 +1565,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::filter_standard_cores_power_app
     // starts one fixed volume ratio above the previous one instead (Alf, 2026-10-31: sample the sizes up the
     // range), the ratio chosen so the budget's last batch is the largest cores: the walk spans the whole range
     // with the same number of cores examined.
-    if (temperatureGateActive && largestPowderVolumeAtTemperatureGate > 0 && results.size() < maximumNumberResults) {
+    if (temperatureGateActive && largestPowderVolumeAtTemperatureGate > 0 && !powderStoppedEarly && results.size() < maximumNumberResults) {
         std::vector<std::pair<Magnetic, double>> largerCores;
         for (const auto& [magnetic, scoring] : magneticsWithScoring) {
             if (magnetic.get_core().get_functional_description().get_type() == CoreType::TOROIDAL &&

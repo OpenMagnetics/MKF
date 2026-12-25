@@ -949,6 +949,10 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     size_t numberEvaluatedToroidalCores = 0;
     size_t previouslyObtainedCores = SIZE_MAX;
     const size_t mostRequestedCores = expectedWoundCores + 40;  // two requests of 20 more cores each
+    // ABT #4101: the first request lets the core adviser stop at the cores this search needs and two spare ones; when they do not
+    // give enough wound cores, the same request is made again in full.
+    const size_t sufficientCores = expectedWoundCores + 2;
+    bool coreRequestCutShort = false;
     const size_t maxEvaluatedCores = 40;  // OPTIMIZATION: Balanced - 40 cores to capture variety including medium-sized
     // ABT #3536: the cores on which no coil could be wound with the real geometry. The core adviser used to leave them out of
     // the list it returns, so they count neither for the cores asked of it nor for the cores evaluated.
@@ -1081,17 +1085,30 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
     };
     while (coresWound < expectedWoundCores && requestedCores - coresWithoutCoil < mostRequestedCores &&
            evaluatedCores.size() - coresWithoutCoil < maxEvaluatedCores && !globalCapReached) {
-        requestedCores += 20;  // Linear growth instead of exponential
+        const bool repeatInFull = coreRequestCutShort;
+        if (!repeatInFull) {
+            requestedCores += 20;  // Linear growth instead of exponential
+        }
+        if (!repeatInFull && previouslyObtainedCores == SIZE_MAX) {
+            coreAdviser.set_sufficient_number_results(sufficientCores);
+        }
         // ABT #164: constraint-aware overload filters a LOCAL core/shape view
         // (ctx=nullptr; any ctx catalog override was already applied by the
         // outer LibraryContext::Scope). Empty _constraints => identical to the
         // plain get_advised_core(inputs, weights, requestedCores) path.
         auto masMagneticsWithCore = coreAdviser.get_advised_core(inputs, coreWeights, requestedCores, nullptr, _constraints);
+        coreAdviser.set_sufficient_number_results(std::nullopt);
+        coreRequestCutShort = coreAdviser.has_stopped_at_sufficient_number_results();
 
-        if (previouslyObtainedCores == masMagneticsWithCore.size()) {
-            break;
+        if (!coreRequestCutShort) {
+            if (previouslyObtainedCores == masMagneticsWithCore.size()) {
+                break;
+            }
+            previouslyObtainedCores = masMagneticsWithCore.size();
         }
-        previouslyObtainedCores = masMagneticsWithCore.size();
+        // Coils asked per core: shared out over the cores of the full request, also when it was cut short.
+        const size_t numberCoresOffered = coreRequestCutShort ? requestedCores : masMagneticsWithCore.size();
+        const double coilsPerCore = std::max(2.0, ceil(double(maximumNumberResults) / numberCoresOffered));
 
         for (auto& [mas, coreScoring] : masMagneticsWithCore) {
             auto coreNameOpt = mas.get_magnetic().get_core().get_name();
@@ -1119,8 +1136,8 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic(Inputs
             logEntry("core: " + coreName, "MagneticAdviser", 2);
             logEntry("Getting coil", "MagneticAdviser", 2);
             std::vector<std::pair<size_t, double>> usedNumberSectionsAndMargin;
-            auto advisedCoils = advise_coils_or_refuse(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())));
-            defer_core_beyond_wire_limits(mas, coreName, std::max(2.0, ceil(double(maximumNumberResults) / masMagneticsWithCore.size())), advisedCoils);
+            auto advisedCoils = advise_coils_or_refuse(mas, coreName, coilsPerCore);
+            defer_core_beyond_wire_limits(mas, coreName, coilsPerCore, advisedCoils);
             if (settings.get_coil_use_real_winding_geometry() && (!advisedCoils || advisedCoils->empty())) {
                 coresWithoutCoil++;
             }

@@ -157,6 +157,8 @@ class CoreAdviser {
         std::map<std::string, std::string> _models;
         bool _uniqueCoreShapes = false;
         bool _checkRealWinding = true;
+        std::optional<size_t> _sufficientNumberResults;
+        bool _stoppedAtSufficientNumberResults = false;
         std::map<CoreAdviserFilters, double> _weights;
         MagneticSimulator _magneticSimulator;
         WindingOhmicLosses _windingOhmicLosses;
@@ -305,6 +307,7 @@ class CoreAdviser {
                         _coreAdviser._scoringReferenceOfResult.clear();
                         _coreAdviser._emptyAdvice.clear();
                         _coreAdviser._insulationClassRejections.clear();
+                        _coreAdviser._stoppedAtSufficientNumberResults = false;
                         _coreAdviser._stagePool = 0;
                     }
                     ++_coreAdviser._adviseDepth;
@@ -353,6 +356,13 @@ class CoreAdviser {
         // itself and drops a core on which none fits.
         void set_check_real_winding(bool value) { _checkRealWinding = value; }
         bool get_check_real_winding() const { return _checkRealWinding; }
+        // ABT #4101: for a caller that asks for many cores and usually takes the first few. The search and its ranking stay
+        // those of the full request; only the post-processing of the ranked cores (stand-in coil wound and solved, trial coil),
+        // most of the time of an advise, stops at this many. It stops only while no core has been dropped and the ranked cores
+        // left could complete the request with plenty to spare: otherwise the search may walk to larger cores, which may rank
+        // first, so it runs in full. Whether the last advise stopped is read below; the same request without this returns the rest.
+        void set_sufficient_number_results(std::optional<size_t> value) { _sufficientNumberResults = value; }
+        bool has_stopped_at_sufficient_number_results() const { return _stoppedAtSufficientNumberResults; }
         void set_application(MAS::MagneticApplication value);
         MAS::MagneticApplication get_application();
         void set_mode(CoreAdviserModes value);
@@ -421,7 +431,8 @@ class CoreAdviser {
         // skipped. post_process_and_cut(list) is post_process_and_append(list, ..., kept = {}), and
         // appending two lists one after the other keeps what post-processing their concatenation would.
         // The pipeline's temperature walk counts its "enough" on `kept`, the parts these gates pass.
-        void post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
+        // Returns whether it stopped at the sufficient number of results (set_sufficient_number_results) instead.
+        bool post_process_and_append(std::vector<std::pair<Magnetic, double>>& magneticsWithScoring,
                                      Inputs& inputs,
                                      size_t maximumNumberResults,
                                      bool stacksAreDistinctShapes,

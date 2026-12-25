@@ -583,6 +583,14 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs,
 
     throw_if_inputs_are_not_processed(inputs);
 
+    // ABT #4101: the batches are ranked together below, so each is post-processed in full.
+    struct SufficientNumberResultsGuard {
+        std::optional<size_t>& current;
+        std::optional<size_t> before;
+        ~SufficientNumberResultsGuard() { current = before; }
+    } sufficientNumberResultsGuard{_sufficientNumberResults, _sufficientNumberResults};
+    _sufficientNumberResults = std::nullopt;
+
     std::vector<std::pair<Mas, double>> results;
 
 
@@ -637,7 +645,7 @@ std::vector<std::pair<Mas, double>> CoreAdviser::get_advised_core(Inputs inputs,
     
     if (get_application() == MAS::MagneticApplication::POWER) {
         filteredMagnetics = filter_available_cores_power_application(&magnetics, inputs, weights, maximumMagneticsAfterFiltering, maximumNumberResults);
-        if (filteredMagnetics.size() >= maximumNumberResults) {
+        if (filteredMagnetics.size() >= maximumNumberResults || _stoppedAtSufficientNumberResults) {
             return filteredMagnetics;
         }
 
