@@ -228,7 +228,7 @@ class MagnetizingInductance {
                                                    double targetMagneticFluxDensity,
                                                    double magnetizingCurrentPeak);
 
-    // Open-core (drum/rod) magnetizing inductance via the demagnetising-factor bracket model
+    // Bare drum magnetizing inductance: the air around the drum and in its groove, in series with the ferrite
     // (ABT #331); routed automatically for CoreShapeFamily::DRUM. Throws on gapped cores and on
     // missing drum dimensions.
     static double calculate_open_core_magnetizing_inductance(Core core, double numberTurns, double temperature);

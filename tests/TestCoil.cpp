@@ -18667,7 +18667,8 @@ TEST_CASE("A toroid ring never holds more turns than go round it (ABT #2512)", "
 
 // Alf, 2026-10-27: served litz flattens as far as built windings show, k >= 0.72. Power Integrations' DER-720
 // choke (PQ 32/20, 56 T of 40 x #38 served litz) is wound in 7 layers of 8 turns; at the old 0.90 floor MKF
-// needed 7 layers 6.855 mm deep in a 5.567 mm window and refused it.
+// refused it. The report states no bundle diameter: the fixture holds MKF's own for NEMA strands, 0.876 mm. Until
+// 2026-12-26 it held 0.979 mm, computed with the bundle factor of IEC strands, which no PQ 32/20 former has room for.
 TEST_CASE("A published served-litz PFC choke winds with its bundles flattened below 0.90 (DER-720)", "[constructive-model][coil][litz][litz-floor]") {
     auto [fits, coil] = wind_published_design("der720_pfc_275w_litz_choke.json", {0});
     INFO(coil.get_last_fit_failure());

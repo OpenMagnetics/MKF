@@ -71,17 +71,7 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
 //
 //     mu_rod = mu_i / (1 + N_d (mu_i - 1)),   N_d = axial factor of the equivalent spheroid.
 //
-// For a DRUM (post + two flanges) no exact closed form exists, so the estimate is the log-midpoint
-// of two PHYSICAL BOUNDS:
-//   upper: the flange-envelope spheroid (treats the whole drum as solid ferrite of flange
-//          diameter) — measured bias +14% on the validation set;
-//   lower: series reluctance of the envelope air return plus the ferrite post — bias -12%.
-// The midpoint validates at mean 5.4% / max 9.9% against the published AL of the four Fair-Rite
-// bobbins whose dimension mapping is weight-verified (9643001015: 38 nH, 9677282509: 95 nH,
-// 9677182209: 65 nH, 9677282009: 100 nH) — see the pinned test. A key property this reproduces:
-// AL is nearly material-independent (Fair-Rite publishes the SAME AL for 43 (mu_i 800) and 77
-// (mu_i 2000) variants of one geometry) because for mu_i >> 1/N_d the result saturates at the
-// geometry-set limit ~1/N_d.
+// That treatment serves the ROD below. A DRUM (post + two flanges) has its own model, next to its function.
 static double open_core_axial_demagnetizing_factor(double aspectLengthOverDiameter) {
     double m = aspectLengthOverDiameter;
     if (fabs(m - 1) < 1e-4) {
@@ -93,6 +83,73 @@ static double open_core_axial_demagnetizing_factor(double aspectLengthOverDiamet
     }
     double s = sqrt(1 - m * m);
     return (1 / (1 - m * m)) * (1 - m * acos(m) / s);
+}
+
+// ===================== DRUM magnetizing inductance =====================
+// The permeance seen by the winding is that of the air around the drum, in series with the ferrite:
+//
+//     1 / P = 1 / (P_outside + P_groove) + R_ferrite
+//
+//   P_groove:  the flux that crosses the groove from flange to flange through the winding, exact for a winding that
+//              fills the groove up to the smaller flange with uniform current.
+//   P_outside: the flux that returns around the flanges. It depends only on the outer shape of the drum, so it is
+//              P_outside = mu0 D g(B/D, E/B, smaller/larger flange), with D the mean flange diameter. g has no closed
+//              form; it is a polynomial fitted to axisymmetric field solutions of drums of infinite permeability (no
+//              measured value enters it). Fit error: 0.4 % rms with equal flanges, 1.1 % rms (5 % max) with unequal ones.
+//   R_ferrite: post, the radial spread of the flux in each flange, and half of each flange's thickness.
+//
+// Against field solutions of the 265 catalogue drums: within 4 % at mu_i 2000, 6 % at 60, 10 % at 20 and 19 % at 8. The model
+// this replaces (geometric mean of two demagnetising-factor bounds) was up to 43 % away at 2000 and 88 % at 60.
+// A winding that does not reach the edge of the flanges has more inductance than this: up to about 17 % for a groove
+// that is one fifth full.
+static double drum_outside_permeance(double firstFlangeDiameter, double secondFlangeDiameter, double height, double grooveHeight) {
+    double meanDiameter = (firstFlangeDiameter + secondFlangeDiameter) / 2;
+    double flangeRatio = std::min(firstFlangeDiameter, secondFlangeDiameter) / std::max(firstFlangeDiameter, secondFlangeDiameter);
+    double aspect = height / meanDiameter;
+    double grooveShare = grooveHeight / height;
+    // Range of the field solutions; a polynomial says nothing outside it.
+    if (aspect < 0.04 || aspect > 10 || grooveShare < 0.05 || grooveShare > 0.98 || flangeRatio < 0.3) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+            "Drum proportions are outside the range of the inductance model: height over mean flange diameter " +
+            std::to_string(aspect) + " (0.04 to 10), groove height over height " + std::to_string(grooveShare) +
+            " (0.05 to 0.98), smaller over larger flange diameter " + std::to_string(flangeRatio) + " (0.3 to 1)");
+    }
+    // Rows: powers of log10(aspect). Columns: 1, ln(grooveShare), grooveShare, grooveShare^2, grooveShare^3.
+    static constexpr double equalFlanges[5][5] = {
+        {3.22033, -0.896481, -1.79365, 1.81684, -1.23396},
+        {1.44149, 0.0287645, -1.88271, 1.25797, -0.875707},
+        {1.28501, -0.257317, 0.509655, -1.75674, 0.680227},
+        {1.28758, 0.024541, -1.26151, 0.682972, -0.322589},
+        {1.15234, 0.261056, -2.63514, 2.936, -1.3568}};
+    // Rows: d, d^2, d ln(d) with d = 1 - flangeRatio. Columns: 1, u, u^2, v, u v, v^2 with u = log10(aspect), v = grooveShare.
+    static constexpr double unequalFlanges[3][6] = {
+        {0.298374, 1.36455, -1.40307, 2.33031, -2.09935, -1.35442},
+        {-0.891005, -1.01231, 1.42159, -2.4023, 2.40004, 1.45698},
+        {-0.52256, 1.43413, -0.917287, 2.06636, -1.19746, -1.16857}};
+    double u = log10(aspect);
+    double v = grooveShare;
+    double columns[5] = {1, log(v), v, v * v, v * v * v};
+    double normalizedPermeance = 0;
+    double powerOfU = 1;
+    for (const auto& row : equalFlanges) {
+        for (size_t index = 0; index < 5; ++index) {
+            normalizedPermeance += row[index] * powerOfU * columns[index];
+        }
+        powerOfU *= u;
+    }
+    double d = 1 - flangeRatio;
+    if (d > 0) {
+        double rows[3] = {d, d * d, d * log(d)};
+        double terms[6] = {1, u, u * u, v, u * v, v * v};
+        double excess = 0;
+        for (size_t row = 0; row < 3; ++row) {
+            for (size_t term = 0; term < 6; ++term) {
+                excess += unequalFlanges[row][term] * rows[row] * terms[term];
+            }
+        }
+        normalizedPermeance *= 1 + excess;
+    }
+    return Constants().vacuumPermeability * meanDiameter * normalizedPermeance;
 }
 
 double MagnetizingInductance::calculate_open_core_magnetizing_inductance(Core core, double numberTurns, double temperature) {
@@ -111,31 +168,42 @@ double MagnetizingInductance::calculate_open_core_magnetizing_inductance(Core co
                 "An open-circuit (drum) core cannot be gapped: its return path is already air");
         }
     }
-    // Asymmetric drums (A2 = second flange OD): the envelope the air return sees is between the
-    // two flange discs; the geometric mean keeps the symmetric case exact and matched the WE-TI
-    // reconstruction (both bounds are envelope-driven, so this is the sensitive choice).
-    double flangeDiameter = dimensions["A"];
+    // A and A2 are the flange diameters (A2 only when they differ), F and D their thicknesses, C the post and H its bore.
+    double firstFlangeDiameter = dimensions["A"];
+    double secondFlangeDiameter = firstFlangeDiameter;
     if (dimensions.find("A2") != dimensions.end() && dimensions["A2"] > 0) {
-        flangeDiameter = sqrt(dimensions["A"] * dimensions["A2"]);
+        secondFlangeDiameter = dimensions["A2"];
     }
     double height = dimensions["B"];
     double postDiameter = dimensions["C"];
     double bore = (dimensions.find("H") != dimensions.end()) ? dimensions["H"] : 0.0;
     double grooveHeight = dimensions["E"];
+    double smallerFlangeDiameter = std::min(firstFlangeDiameter, secondFlangeDiameter);
+    if (!(bore >= 0 && postDiameter > bore && smallerFlangeDiameter > postDiameter && grooveHeight > 0 &&
+          height > grooveHeight && dimensions["D"] > 0 && dimensions["F"] > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+            "Drum dimensions do not describe a post between two flanges: flange diameters A " + std::to_string(firstFlangeDiameter) +
+            " and A2 " + std::to_string(secondFlangeDiameter) + ", post C " + std::to_string(postDiameter) + ", bore H " +
+            std::to_string(bore) + ", height B " + std::to_string(height) + ", groove E " + std::to_string(grooveHeight) +
+            ", flange thicknesses D " + std::to_string(dimensions["D"]) + " and F " + std::to_string(dimensions["F"]) + " (m)");
+    }
     double initialPermeability = InitialPermeability::get_initial_permeability(core.resolve_material(), temperature);
-
     double vacuumPermeability = Constants().vacuumPermeability;
-    double demagnetizingFactor = open_core_axial_demagnetizing_factor(height / flangeDiameter);
-    double envelopeArea = std::numbers::pi / 4 * pow(flangeDiameter, 2);
+
+    double grooveDepth = (smallerFlangeDiameter - postDiameter) / 2;
+    double groovePermeance = 2 * std::numbers::pi * vacuumPermeability * grooveDepth / grooveHeight *
+                             (postDiameter / 6 + grooveDepth / 4);
+    double outsidePermeance = drum_outside_permeance(firstFlangeDiameter, secondFlangeDiameter, height, grooveHeight);
+
     double postArea = std::numbers::pi / 4 * (pow(postDiameter, 2) - pow(bore, 2));
-    double rodPermeability = initialPermeability / (1 + demagnetizingFactor * (initialPermeability - 1));
+    auto flangeLengthOverArea = [&](double diameter, double thickness) {
+        return log(diameter / postDiameter) / (2 * std::numbers::pi * thickness) + thickness / 2 / postArea;
+    };
+    double ferriteReluctance = (grooveHeight / postArea + flangeLengthOverArea(firstFlangeDiameter, dimensions["F"]) +
+                                flangeLengthOverArea(secondFlangeDiameter, dimensions["D"])) /
+                               (vacuumPermeability * initialPermeability);
 
-    double upperBound = vacuumPermeability * rodPermeability * envelopeArea / grooveHeight * pow(numberTurns, 2);
-    double airReluctance = demagnetizingFactor * height / (vacuumPermeability * envelopeArea);
-    double ferriteReluctance = height / (vacuumPermeability * initialPermeability * postArea);
-    double lowerBound = pow(numberTurns, 2) / (airReluctance + ferriteReluctance);
-
-    return sqrt(upperBound * lowerBound);
+    return pow(numberTurns, 2) / (1 / (outsidePermeance + groovePermeance) + ferriteReluctance);
 }
 
 // ===================== ROD magnetizing inductance (open circuit), ABT #933 =====================
@@ -951,11 +1019,11 @@ std::pair<MagnetizingInductanceOutput, SignalDescriptor> MagnetizingInductance::
         MagnetizingInductanceOutput openCoreOutput;
         DimensionWithTolerance openCoreWithTolerance;
         openCoreWithTolerance.set_nominal(openCoreInductance);
-        // Documented model envelope from the Fair-Rite validation set (max 9.9%).
+        // The spread left open by the model: how far the winding fills the groove (see drum_outside_permeance).
         openCoreWithTolerance.set_minimum(openCoreInductance * 0.88);
         openCoreWithTolerance.set_maximum(openCoreInductance * 1.12);
         openCoreOutput.set_magnetizing_inductance(openCoreWithTolerance);
-        openCoreOutput.set_method_used("OpenCoreDemagnetizingFactor");
+        openCoreOutput.set_method_used("DrumOutsidePermeance");
         openCoreOutput.set_origin(ResultOrigin::SIMULATION);
         std::pair<MagnetizingInductanceOutput, SignalDescriptor> openCoreResult;
         openCoreResult.first = openCoreOutput;

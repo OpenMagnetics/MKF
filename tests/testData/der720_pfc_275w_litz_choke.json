@@ -15,7 +15,7 @@
      "name": "Litz 40x#38 served (published build)",
      "numberConductors": 40,
      "outerDiameter": {
-      "nominal": 0.000979262263225846
+      "nominal": 0.0008764493376337523
      },
      "strand": "Round 38.0 - Single Build",
      "type": "litz"

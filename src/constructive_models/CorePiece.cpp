@@ -2734,7 +2734,7 @@ class CorePieceEi : public CorePieceE {
 // partial parameters — but it is NOT a closed magnetic circuit, and feeding it to the
 // closed-circuit reluctance path would silently drop the dominant air-return reluctance.
 // Open-core magnetizing inductance goes through the dedicated model in
-// MagnetizingInductance.cpp (demagnetising-factor bracket, validated against published
+// MagnetizingInductance.cpp (air permeance model, validated against field solutions and published
 // Fair-Rite AL), which routes on CoreShapeFamily::DRUM.
 class CorePieceDrum : public CorePiece {
   public:
