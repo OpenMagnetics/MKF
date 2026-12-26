@@ -2292,28 +2292,25 @@ TEST_CASE("Test_Number_Turns_From_Inductance_Unreachable_Under_Dc_Bias_Throws", 
 }
 
 TEST_CASE("Test_Gap_From_Inductance_Refuses_A_Bias_That_Collapses_The_Permeability", "[physical-model][magnetizing-inductance][gapping][abt-1855]") {
-    // ABT #1855 (Alf, 2026-10-14): a design operation refuses a solution the saturation check flags. 3C95's
+    // ABT #1855 (Alf, 2026-10-14): a design operation refuses a solution the saturation check flags. DN200L's
     // permeability model falls to the vacuum's at a field strength where its magnetisation curve still
     // carries less than B_sat (criterion 2). Sizing a gap for a DC bias there used to throw from the
     // permeability (main's SaturationException); with mu_r = 1 taken past the knee it would return the
     // gap of an air core instead.
+    // DN200L, a NiZn ferrite, since ABT #1869 (Alf, 2026-12-26): 3C95 without its loop, used before, now gets the MnZn
+    // curve estimate, which reaches B_sat before its permeability collapses, as 3C95's datasheet loop does.
     settings.reset();
     clear_databases();
     const double ambientTemperature = 25;
     const double frequency = 100000;
     const double numberTurns = 20;
     const double desiredMagnetizingInductance = 100e-6;
-    const std::string coreMaterial = "3C95";
+    const std::string coreMaterial = "DN200L";
     Core core;
     OpenMagnetics::Coil coil;
     OpenMagnetics::Inputs inputs;
     prepare_test_parameters(0, ambientTemperature, frequency, numberTurns, desiredMagnetizingInductance, {}, "E 42/21/20",
                             coreMaterial, core, coil, inputs);
-    // Without its B-H loop (Alf, 2026-11-22, ABT #2470): the collapse below B_sat is the integrated magnetisation
-    // curve's, which every material without a loop uses. On 3C95's datasheet loop it lies above B_sat.
-    auto materialWithoutLoop = core.resolve_material();
-    materialWithoutLoop.set_bh_cycle(std::nullopt);
-    core.get_mutable_functional_description().set_material(materialWithoutLoop);
     const auto material = core.resolve_material();
     std::optional<double> collapseField;
     for (double field = 10; field < 1e6; field *= 1.05) {
@@ -2325,7 +2322,7 @@ TEST_CASE("Test_Gap_From_Inductance_Refuses_A_Bias_That_Collapses_The_Permeabili
     REQUIRE(collapseField);
     const double collapseFluxDensity = InitialPermeability::get_flux_density_for_magnetic_field_dc_bias(material, collapseField.value(), ambientTemperature, frequency);
     const double saturationFluxDensity = Core::get_magnetic_flux_density_saturation(material, ambientTemperature, false);
-    INFO("3C95 permeability model collapses at H = " << collapseField.value() << " A/m, B = " << collapseFluxDensity
+    INFO(coreMaterial << " permeability model collapses at H = " << collapseField.value() << " A/m, B = " << collapseFluxDensity
          << " T on its curve, B_sat " << saturationFluxDensity << " T");
     REQUIRE(collapseFluxDensity < 0.97 * saturationFluxDensity);
     const double effectiveArea = core.get_processed_description()->get_effective_parameters().get_effective_area();
@@ -2908,7 +2905,7 @@ TEST_CASE("Test_Dcm_Imposed_Current_Flux_Density_Rises_From_Zero_On_The_Magnetis
     // 200 kHz cycle, average 2.25 A. One winding, so its current is the magnetizing current: the MMF is imposed. The load
     // line of the average MMF (H 275 A/m) and the ripple linear about it put B at 0.273 -> 0.537 T, a DC floor and a
     // peak above the magnetisation curve. The core comes back to zero MMF every cycle, so B is the curve's from zero:
-    // 0 when the current is, B_LL(N * 5.73 A) = 0.439 T at the peak, on the load line N i = H l_e + B A_e R_gap.
+    // 0 when the current is, B_LL(N * 5.73 A) = 0.470 T at the peak, on the load line N i = H l_e + B A_e R_gap.
     // (The fixture's voltage, 7.29 V for 2.25 us, implies 2.9 uH and contradicts its current; the current decides.)
     settings.reset();
     auto masJson = load_abt1942("low_filling_inductor.json");
@@ -2936,7 +2933,8 @@ TEST_CASE("Test_Dcm_Imposed_Current_Flux_Density_Rises_From_Zero_On_The_Magnetis
          << " T; curve peak " << curvePeak << " T; Lm " << resolve_dimensional_values(output.get_magnetizing_inductance()) * 1e6 << " uH");
     REQUIRE(currentMinimum == 0);
     REQUIRE_THAT(currentMaximum, Catch::Matchers::WithinRel(5.73, 0.01));
-    CHECK_THAT(curvePeak, Catch::Matchers::WithinAbs(0.439, 0.005));
+    // 0.439 T before ABT #1869 (updated with Alf's approval, 2026-12-26); the catalogue's datasheet loop of 78 carries 0.456 T there.
+    CHECK_THAT(curvePeak, Catch::Matchers::WithinAbs(0.470, 0.005));
     CHECK_THAT(fluxDensityMinimum, Catch::Matchers::WithinAbs(0, 1e-9));
     CHECK_THAT(fluxDensityMaximum, Catch::Matchers::WithinRel(curvePeak, 1e-3));
     settings.reset();
@@ -3155,10 +3153,10 @@ TEST_CASE("Test_Magnetomotive_Force_For_Flux_Density_Continues_Past_The_Curve_On
 TEST_CASE("Test_Dcm_Imposed_Current_Past_The_Knee_Is_Flagged_On_Hsat", "[physical-model][magnetizing-inductance][dc-bias][saturation][abt-1942]") {
     // ABT #1942 (Alf, 2026-10-18, peak H against the material's Hsat): where B is read on the magnetisation curve it
     // rises past the knee only on the vacuum slope, so it can stay under B_sat while the core is driven deep into
-    // saturation. low_filling_inductor (Fair-Rite 78, 0 -> 5.73 A) peaks at 0.439 T on its curve, under B_sat 0.455 T,
-    // but the curve gives it that flux at a field strength above Hsat 397 A/m (B(Hsat) = 0.404 T): the saturation check
-    // analyze_results and the advisers make flags it, on the field strength (813 A/m). At 40 % of the current it stays
-    // under Hsat and is not flagged.
+    // saturation. low_filling_inductor (Fair-Rite 78, 0 -> 5.73 A) peaks at 806 A/m, above Hsat 397 A/m: the saturation
+    // check analyze_results and the advisers make flags it on the field strength. Since ABT #1869 its curve reaches
+    // B_sat 0.455 T at Hsat, so its 0.470 T peak is flagged on the flux density too (updated with Alf's
+    // approval, 2026-12-26). At 40 % of the current it stays under Hsat and is not flagged.
     settings.reset();
     auto verdict_at = [](double scale) {
         auto masJson = load_abt1942("low_filling_inductor.json");
@@ -3184,7 +3182,7 @@ TEST_CASE("Test_Dcm_Imposed_Current_Past_The_Knee_Is_Flagged_On_Hsat", "[physica
     REQUIRE(full.peakFieldStrength);
     REQUIRE(full.saturationFieldStrength);
     CHECK(full.peakFieldStrength.value() > full.saturationFieldStrength.value());
-    CHECK_FALSE(full.fluxDensityAboveSaturation);
+    CHECK(full.fluxDensityAboveSaturation);
     CHECK(full.fieldStrengthAboveSaturation);
     CHECK(full.saturates);
 

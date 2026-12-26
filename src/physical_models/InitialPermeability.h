@@ -110,7 +110,8 @@ class InitialPermeability {
                                         double temperature,
                                         std::optional<double> frequency = std::nullopt);
         // The material's magnetisation curve B(H): the midline of its datasheet B-H loop where MAS has one
-        // (bhCycle, ABT #2470), else mu0 * integral of mu_rev; tabulated and cached per material,
+        // (bhCycle, ABT #2470); else, for a MnZn ferrite without DC-bias points, an estimate from its initial permeability
+        // and saturation point (ABT #1869); else mu0 * integral of mu_rev. Tabulated and cached per material,
         // temperature and frequency (ABT #1223). The cache keeps the most recently used curves only (ABT #838: the
         // loss-temperature loop asks for a new temperature on every pass, and an unbounded cache grew without end);
         // the caller shares ownership of the curve it gets, so an eviction never pulls it from under the caller.

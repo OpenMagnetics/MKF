@@ -2147,6 +2147,47 @@ TEST_CASE("Test_Magnetisation_Curve_Past_The_Loop_Tip", "[physical-model][permea
     settings.reset();
 }
 
+TEST_CASE("Test_Magnetisation_Curve_Of_MnZn_Without_Loops_Ends_At_Its_Saturation_Point", "[physical-model][permeability][magnetisation-curve][abt-1869]") {
+    // ABT #1869: without a B-H loop the curve was mu0 times the integral of B / (mu0 H), read as if it were dB/dH, and
+    // carried anything from 0.45 to 60 times B_sat at H_sat. A MnZn ferrite's is now an estimate through its saturation point.
+    settings.reset();
+    clear_databases();
+    load_core_materials();
+    size_t withoutLoop = 0;
+    std::vector<double> errors;
+    for (const auto& [name, material] : coreMaterialDatabase) {
+        const auto composition = material.get_material_composition();
+        if (material.get_material() != MaterialType::FERRITE || composition != MaterialComposition::MN_ZN ||
+            OpenMagnetics::InitialPermeability::has_magnetic_field_dc_bias_dependency(material)) {
+            continue;
+        }
+        INFO(name);
+        const double saturationFluxDensity = OpenMagnetics::Core::get_magnetic_flux_density_saturation(material, 25, false);
+        const double saturationFieldStrength = OpenMagnetics::Core::get_magnetic_field_strength_saturation(material, 25);
+        auto fluxDensityAt = [&](const MAS::CoreMaterial& ofMaterial, double fieldStrength) {
+            return OpenMagnetics::InitialPermeability::get_flux_density_for_magnetic_field_dc_bias(ofMaterial, fieldStrength, 25);
+        };
+        if (!material.get_bh_cycle()) {
+            CHECK_THAT(fluxDensityAt(material, saturationFieldStrength), Catch::Matchers::WithinRel(saturationFluxDensity, 1e-3));
+            ++withoutLoop;
+            continue;
+        }
+        // Against the grade's own datasheet loop, which the estimate does not read.
+        auto estimated = material;
+        estimated.set_bh_cycle(std::nullopt);
+        double sumOfSquares = 0;
+        for (double fraction : {0.02, 0.05, 0.1, 0.2, 0.4, 1.0}) {
+            sumOfSquares += pow((fluxDensityAt(estimated, fraction * saturationFieldStrength) - fluxDensityAt(material, fraction * saturationFieldStrength)) / saturationFluxDensity, 2);
+        }
+        errors.push_back(sqrt(sumOfSquares / 6));
+    }
+    CHECK(withoutLoop > 300);
+    REQUIRE(errors.size() > 30);
+    std::sort(errors.begin(), errors.end());
+    CHECK(errors[errors.size() / 2] < 0.1);
+    settings.reset();
+}
+
 TEST_CASE("Test_Magnetisation_Curve_Outside_The_Loop_Temperatures_Scales_With_Bsat", "[physical-model][permeability][magnetisation-curve][bh-cycle]") {
     settings.reset();
     clear_databases();

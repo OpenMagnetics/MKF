@@ -22,6 +22,7 @@
 #include <sstream>
 #include <streambuf>
 #include <algorithm>
+#include <limits>
 #include <vector>
 #include <cfloat>
 #include <array>
@@ -758,6 +759,9 @@ std::string magnetisation_curve_key(const CoreMaterial& coreMaterial, double tem
     }
     else {
         key.push_back('N');
+        // Which curve a material without loops gets depends on its class (ABT #1869).
+        const auto composition = coreMaterial.get_material_composition();
+        key += std::to_string(static_cast<int>(coreMaterial.get_material())) + ":" + (composition ? std::to_string(static_cast<int>(composition.value())) : "-") + ";";
     }
     append_key_bits(key, temperature);
     append_key_optional(key, frequency);
@@ -770,6 +774,69 @@ size_t InitialPermeability::get_magnetisation_curve_cache_size() {
     std::lock_guard<std::mutex> lock(cache.mutex);
     return cache.curves.size();
 }
+
+namespace {
+// ABT #1869: the magnetisation curve of a MnZn ferrite without B-H loops, an estimate from its initial permeability and
+// its saturation point:  B = mu0 H + X / (1 + (X / Ms)^p)^(1/p),  X = mu0 s (mu_i - 1) H,  Ms set by B(Hsat) = Bsat.
+// s (the measured midlines rise faster than mu_i before they bend) and p are fitted on the centred midlines of the 35
+// catalogue grades with datasheet loops (66 curves; Ferroxcube, TDK, Magnetics, Fair-Rite). Leaving each grade out of
+// its own fit, the rms error over Bsat is 0.068 (median; 90th percentile 0.108). Integrating the amplitude permeability
+// B / (mu0 H) as if it were the slope, as before, gave 0.232 (90th percentile 3.76) and need not reach Bsat at all.
+constexpr double mnznMidlineSlopeOverInitialPermeability = 2.657;
+constexpr double mnznKneeExponent = 1.418;
+
+bool has_mnzn_curve_estimate(const CoreMaterial& coreMaterial) {
+    const auto composition = coreMaterial.get_material_composition();
+    return coreMaterial.get_material() == MaterialType::FERRITE && composition && composition.value() == MaterialComposition::MN_ZN &&
+           !InitialPermeability::has_magnetic_field_dc_bias_dependency(coreMaterial);
+}
+
+void fill_mnzn_curve_estimate(const CoreMaterial& coreMaterial, double temperature,
+                              InitialPermeability::MagnetisationCurve& curve, double firstFieldStrength, double lastFieldStrength, double ratio) {
+    const double vacuumPermeability = Constants().vacuumPermeability;
+    const double p = mnznKneeExponent;
+    auto slopeAt = [&](double slopeTemperature) {
+        return vacuumPermeability * mnznMidlineSlopeOverInitialPermeability *
+               (InitialPermeability::get_initial_permeability(coreMaterial, slopeTemperature) - 1);
+    };
+    // Ms from the saturation point at this temperature; outside the tabulated temperatures, from the nearest one's,
+    // scaled by Bsat(T), as a loop is (ABT #2470): the saturation field strength is not a measured field there.
+    double lowestTemperature = std::numeric_limits<double>::max();
+    double highestTemperature = std::numeric_limits<double>::lowest();
+    for (const auto& element : coreMaterial.get_saturation()) {
+        lowestTemperature = std::min(lowestTemperature, element.get_temperature());
+        highestTemperature = std::max(highestTemperature, element.get_temperature());
+    }
+    const double pointTemperature = std::clamp(temperature, lowestTemperature, highestTemperature);
+    const double pointFluxDensity = Core::get_magnetic_flux_density_saturation(coreMaterial, pointTemperature, false);
+    const double pointFieldStrength = Core::get_magnetic_field_strength_saturation(coreMaterial, pointTemperature);
+    const double pointPolarisation = pointFluxDensity - vacuumPermeability * pointFieldStrength;
+    const double linearPolarisation = slopeAt(pointTemperature) * pointFieldStrength;
+    if (!(pointPolarisation > 0) || !(linearPolarisation > pointPolarisation)) {
+        throw MaterialException(ErrorCode::MATERIAL_INVALID_PROPERTY,
+            "Material " + coreMaterial.get_name() + ": its initial permeability cannot reach its saturation flux density of " +
+            format_significant(pointFluxDensity) + " T at its saturation field strength of " + format_significant(pointFieldStrength) +
+            " A/m at " + format_significant(pointTemperature) + " C, so it has no magnetisation curve");
+    }
+    const double limitPolarisation = pow(pow(pointPolarisation, -p) - pow(linearPolarisation, -p), -1 / p) *
+                                     curve.saturationFluxDensity / pointFluxDensity;
+    const double slope = slopeAt(temperature);
+    curve.method = "estimate for MnZn ferrites from the initial permeability and the saturation point";
+    curve.fieldStrength.push_back(0);
+    curve.fluxDensity.push_back(0);
+    auto append = [&](double fieldStrength) {
+        const double linear = slope * fieldStrength;
+        curve.fieldStrength.push_back(fieldStrength);
+        curve.fluxDensity.push_back(vacuumPermeability * fieldStrength + linear / pow(1 + pow(linear / limitPolarisation, p), 1 / p));
+    };
+    double fieldStrength = firstFieldStrength;
+    append(fieldStrength);
+    while (fieldStrength < lastFieldStrength) {
+        fieldStrength *= ratio;
+        append(fieldStrength);
+    }
+}
+} // namespace
 
 std::shared_ptr<const InitialPermeability::MagnetisationCurve> InitialPermeability::get_magnetisation_curve(const CoreMaterial& coreMaterial, double temperature, std::optional<double> frequency) {
     // Keyed on the data the curve is built from, not the name alone (a custom material may reuse a catalogue
@@ -807,6 +874,9 @@ std::shared_ptr<const InitialPermeability::MagnetisationCurve> InitialPermeabili
     const double ratio = 1.008;
     if (!curve->paramagnetic && has_bh_cycle(coreMaterial)) {
         fill_magnetisation_curve_from_loops(coreMaterial, temperature, *curve, firstFieldStrength, lastFieldStrength, ratio);
+    }
+    else if (!curve->paramagnetic && has_mnzn_curve_estimate(coreMaterial)) {
+        fill_mnzn_curve_estimate(coreMaterial, temperature, *curve, firstFieldStrength, lastFieldStrength, ratio);
     }
     else {
         curve->method = "mu0 times the integral of the reversible permeability";

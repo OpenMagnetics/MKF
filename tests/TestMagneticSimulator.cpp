@@ -2592,9 +2592,11 @@ TEST_CASE("analyze_results reports the turn overlaps not evaluable when neither 
 
 // ABT #1855, second saturation criterion (Alf, 2026-10-14): a DC bias that drives the material's
 // permeability model to or below the vacuum's (main's SaturationException condition until #1855) is a
-// saturation even when the flux density on the material's magnetisation curve stays under B_sat. 3C95
-// on an ER 28 with a 1 mm gap and 12 turns: the model takes mu_r = 1 from ~44.6 A, while B stays under
-// 0.53 T up to 260 A, so the B criterion alone would let the air-core point pass.
+// saturation even when the flux density on the material's magnetisation curve stays under B_sat. DN200L
+// on an ER 28 with a 1 mm gap and 12 turns: at 100 A the model takes mu_r = 1 while B stays under
+// B_sat, so the B criterion alone would let the air-core point pass.
+// DN200L, a NiZn ferrite, since ABT #1869 (Alf, 2026-12-26): 3C95 without its loop, used before, now gets the MnZn
+// curve estimate, which reaches B_sat before its permeability collapses, as 3C95's datasheet loop does.
 TEST_CASE("A DC bias that collapses the permeability to mu_r = 1 is a saturation with B under B_sat",
           "[processor][magnetic-simulator][abt-1855]" "[smoke-test]") {
     settings.reset();
@@ -2602,16 +2604,10 @@ TEST_CASE("A DC bias that collapses the permeability to mu_r = 1 is a saturation
     auto coil = OpenMagneticsTesting::get_quick_coil({12}, {1}, shapeName, 1, WindingOrientation::OVERLAPPING,
                                                      WindingOrientation::OVERLAPPING, CoilAlignment::SPREAD,
                                                      CoilAlignment::CENTERED, {find_wire_by_name("Round 0.25 - FIW 6")}, true);
-    auto core = OpenMagneticsTesting::get_quick_core(shapeName, OpenMagneticsTesting::get_ground_gap(0.001), 1, "3C95");
+    auto core = OpenMagneticsTesting::get_quick_core(shapeName, OpenMagneticsTesting::get_ground_gap(0.001), 1, "DN200L");
     OpenMagnetics::Magnetic magnetic;
     magnetic.set_core(core);
     magnetic.set_coil(coil);
-    // Without its B-H loop (Alf, 2026-11-22, ABT #2470): the collapse under B_sat is the integrated magnetisation
-    // curve's, which every material without a loop uses. On 3C95's datasheet loop B is already above B_sat there.
-    auto materialWithoutLoop = core.resolve_material();
-    materialWithoutLoop.set_bh_cycle(std::nullopt);
-    core.get_mutable_functional_description().set_material(materialWithoutLoop);
-    magnetic.set_core(core);
     auto coreMaterial = core.resolve_material();
     const double temperature = 25;
     const double frequency = 100000;
