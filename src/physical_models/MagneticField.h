@@ -331,6 +331,9 @@ struct ParallelCurrentSplit {
     // impedance of the geometry's frame (`model`, an impedance model): the leakage solve's split, which keeps the parallels
     // equal (Alf, 2026-11-09) and still solves a foil's induced current.
     bool equalParallels = false;
+    // Whether the conductors were at the operating point's ambient temperature (every loss loop's first solve). No result
+    // reads it: it only decides which operators are kept for a later solve (OperatorCache).
+    bool solvedAtAmbient = true;
     // The flat turns resolved across their width, cut once per band of harmonics (empty when no turn is resolved): every
     // harmonic's cells are cut for its own skin depth (FlatTurnCells::harmonicBandRatio, ABT #2594), and
     // geometryPerFrequency names the cut each solved frequency was solved on. Every cut resolves the same turns in the same

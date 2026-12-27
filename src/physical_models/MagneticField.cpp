@@ -407,6 +407,97 @@ namespace {
 std::atomic<size_t> splitOperatorsCacheGeneration{0};  // clear_split_operators_cache() moves it on; the cache empties at its next lookup
 std::atomic<size_t> splitOperatorsCacheHits{0};
 std::atomic<size_t> splitOperatorsCacheMisses{0};
+
+// What the operators of a split are kept by (never what they are found by): the design they belong to, and whether they
+// were solved with its conductors at the operating point's ambient, where every operating point's loss loop starts. A
+// solve at a temperature the losses drove the winding to (ABT #3998) is seldom asked for again.
+struct OperatorUse {
+    uint64_t design = 0;
+    bool atAmbient = true;
+};
+
+uint64_t design_of(const std::vector<Turn>& turns) {
+    uint64_t hash = turns.size();
+    for (const auto& turn : turns) {
+        for (double coordinate : turn.get_coordinates()) {
+            uint64_t bits;
+            std::memcpy(&bits, &coordinate, sizeof(bits));
+            hash = (hash ^ bits) * 0x9E3779B97F4A7C15ull;
+            hash ^= hash >> 32;
+        }
+    }
+    return hash;
+}
+
+// Operators built from a key, shared by every thread (ABT #3691, #4191): looked up by the whole key, compared bit for bit;
+// an entry never changes once stored, and a reader holds it. At most `maximumValues` in all. To make room the least
+// recently used entry goes first: of the other designs', then of this design's solved off ambient, then of the rest. Dropped
+// in plain order of use, the hot solve of one operating point threw out the ambient operators the next one starts from.
+// clear_split_operators_cache() empties it.
+template <typename Value>
+class OperatorCache {
+  public:
+    explicit OperatorCache(size_t maximumValues) : _maximumValues(maximumValues) {}
+
+    std::shared_ptr<const Value> find(const std::vector<double>& key) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return find_locked(key);
+    }
+
+    void keep(std::vector<double> key, std::shared_ptr<const Value> value, size_t values, const OperatorUse& use) {
+        if (values > _maximumValues) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (find_locked(key)) {
+            return;  // another thread built the same operators meanwhile
+        }
+        while (!_entries.empty() && _values + values > _maximumValues) {
+            auto victim = _entries.end();
+            int victimRank = -1;
+            for (auto entry = _entries.end(); entry != _entries.begin();) {
+                --entry;  // from the least recently used
+                const int rank = entry->use.design != use.design ? 2 : (entry->use.atAmbient ? 0 : 1);
+                if (rank > victimRank) {
+                    victim = entry;
+                    victimRank = rank;
+                }
+            }
+            _values -= victim->values;
+            _entries.erase(victim);
+        }
+        _entries.push_front({std::move(key), std::move(value), values, use});
+        _values += values;
+    }
+
+  private:
+    struct Entry {
+        std::vector<double> key;
+        std::shared_ptr<const Value> value;
+        size_t values;
+        OperatorUse use;
+    };
+    std::shared_ptr<const Value> find_locked(const std::vector<double>& key) {
+        if (const size_t generation = splitOperatorsCacheGeneration.load(); _generation != generation) {
+            _entries.clear();
+            _values = 0;
+            _generation = generation;
+        }
+        for (auto entry = _entries.begin(); entry != _entries.end(); ++entry) {
+            if (entry->key.size() == key.size() && std::memcmp(entry->key.data(), key.data(), key.size() * sizeof(double)) == 0) {
+                _entries.splice(_entries.begin(), _entries, entry);
+                return _entries.front().value;
+            }
+        }
+        return nullptr;
+    }
+
+    const size_t _maximumValues;
+    std::mutex _mutex;
+    std::list<Entry> _entries;  // most recently used first
+    size_t _values = 0;
+    size_t _generation = 0;
+};
 }  // namespace
 
 void MagneticField::clear_split_operators_cache() {
@@ -1895,17 +1986,6 @@ struct RingSlotCorrection {
 }  // namespace
 
 namespace {
-// The calling thread's cache of field operators, emptied (set by the function that holds the cache).
-thread_local void (*releaseFieldOperatorCache)() = nullptr;
-// A job of BandThreads ends as the new thread each job had before ended: with no field operators kept for a later job on
-// its thread (their cache's key leaves out inputs the operators read, ABT #2691), nor their memory held. The split's cell
-// operators are not per thread: they live in one cache shared by every thread, keyed by every input they read (ABT #3691).
-void release_operator_caches() {
-    if (releaseFieldOperatorCache) {
-        releaseFieldOperatorCache();
-    }
-}
-
 // Long-lived threads for the independent jobs of a banded solve: the bands of a parallel current split and the passes of a
 // banded field (ABT #2897). A thread that ends leaves what it freed in its allocator's caches, where no other thread reuses
 // it: hundreds of MB per band of a split (the near-field preconditioner's LU fill), piling up over a run. A thread that
@@ -2047,7 +2127,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                                 FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                                 MagneticField field = fresh_field();
                                 run_pass(field, geometry);
-                                release_operator_caches();
                             };
                             BandThreads::instance().start(passJobs[geometry]);
                             startedPasses = geometry + 1;
@@ -6650,9 +6729,14 @@ struct FarLattice {
     std::vector<int> classPerImage;    // per image index: its mirror class, or -1 when not far (the conductor among them)
     static constexpr size_t valuesPerNode = 9;
     static constexpr size_t stencilNodes = 4;  // per axis, the nodes the cubic interpolation reads
+    std::vector<size_t> nearImages;    // the image indices left to sum per entry, in order (classPerImage < 0)
     std::array<Table, 4> tables;
     std::array<bool, 4> used{};
     bool valid = false;
+
+    // The images an entry sums itself, one by one: `numberImages` of them, or with the tables the near ones only.
+    size_t summed_images(size_t numberImages) const { return valid ? nearImages.size() : numberImages; }
+    size_t summed_image(size_t index) const { return valid ? nearImages[index] : index; }
 
     // `positions` and `imagesPerSource` (x, y, weight per image) of every source; `conductorIndexPerSource`; the largest reach
     // of any section; the operator tolerance.
@@ -6797,6 +6881,11 @@ struct FarLattice {
                 }
             }
             lattice.used[c] = true;
+        }
+        for (size_t k = 0; k < images; ++k) {
+            if (lattice.classPerImage[k] < 0) {
+                lattice.nearImages.push_back(k);
+            }
         }
         lattice.valid = true;
         return lattice;
@@ -6963,6 +7052,90 @@ struct ToroidRegions {
     }
 };
 
+// The potentials of a window's wall sheets over the sections they were already summed for (ABT #4191). The sum over the
+// sheets, in their order, depends on the section and on the sheets alone, so every band of a split and every operating
+// point with the same sheets share it: kept per set of sheets (the last few sets used, compared bit for bit), shared by
+// every thread. clear_split_operators_cache() empties it with the split's operators.
+class WallPotentialsOfSheets {
+  public:
+    struct Section {
+        std::array<double, 7> values;
+        bool operator==(const Section& other) const { return std::memcmp(values.data(), other.values.data(), sizeof(values)) == 0; }
+    };
+    struct SectionHash {
+        size_t operator()(const Section& section) const {
+            uint64_t hash = 0;
+            for (double value : section.values) {
+                uint64_t bits;
+                std::memcpy(&bits, &value, sizeof(bits));
+                hash = (hash ^ bits) * 0x9E3779B97F4A7C15ull;
+                hash ^= hash >> 32;
+            }
+            return static_cast<size_t>(hash);
+        }
+    };
+    struct Sums {
+        std::vector<double> sheets;
+        std::mutex mutex;
+        std::unordered_map<Section, double, SectionHash> perSection;
+    };
+    std::shared_ptr<Sums> sums;
+
+    // Whether the section's sum is known; then it is written to `potential`.
+    bool find(const SplitSection& section, double& potential) const {
+        std::lock_guard<std::mutex> lock(sums->mutex);
+        const auto found = sums->perSection.find(key_of(section));
+        if (found == sums->perSection.end()) {
+            return false;
+        }
+        potential = found->second;
+        return true;
+    }
+    void keep(const SplitSection& section, double potential) const {
+        constexpr size_t maximumSections = 65536;  // a few MB: sections past it are summed each time
+        std::lock_guard<std::mutex> lock(sums->mutex);
+        if (sums->perSection.size() < maximumSections) {
+            sums->perSection.emplace(key_of(section), potential);
+        }
+    }
+
+  private:
+    // Every field of the section that split_mean_log reads.
+    static Section key_of(const SplitSection& section) {
+        return {{section.x, section.y, section.halfWidth, section.halfHeight, section.radius, section.round ? 1.0 : 0.0, section.angle}};
+    }
+};
+
+WallPotentialsOfSheets wall_potentials_of(const std::vector<WindowWallSheet>& sheets) {
+    constexpr size_t maximumSheetSets = 4;
+    static std::mutex mutex;
+    static std::list<std::shared_ptr<WallPotentialsOfSheets::Sums>> sets;
+    static size_t generation = 0;
+    std::vector<double> key;
+    key.reserve(5 * sheets.size());
+    for (const auto& sheet : sheets) {
+        key.insert(key.end(), {sheet.start[0], sheet.start[1], sheet.end[0], sheet.end[1], sheet.current});
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (const size_t current = splitOperatorsCacheGeneration.load(); generation != current) {
+        sets.clear();
+        generation = current;
+    }
+    for (auto set = sets.begin(); set != sets.end(); ++set) {
+        if ((*set)->sheets.size() == key.size() && std::memcmp((*set)->sheets.data(), key.data(), key.size() * sizeof(double)) == 0) {
+            sets.splice(sets.begin(), sets, set);
+            return {sets.front()};
+        }
+    }
+    auto fresh = std::make_shared<WallPotentialsOfSheets::Sums>();
+    fresh->sheets = std::move(key);
+    sets.push_front(fresh);
+    if (sets.size() > maximumSheetSets) {
+        sets.pop_back();
+    }
+    return {std::move(fresh)};
+}
+
 // A source of the screened width-cell model (FlatTurnCells): a cell of a flat turn, or one of its two face sheets, with
 // the image lattice of the CENTER mesher (the turns' own lattice and image factors, so the cells and the face sheets are
 // imaged exactly like the turns they cut).
@@ -7074,10 +7247,11 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
     constexpr double tolerance = FlatTurnCells::operatorTolerance;  // the split's own operator accuracy
     const auto sources = build_flat_cell_sources(split.single_flat_turns(), turns, wirePerWinding, windingPerTurn, core, axisymmetricWindow.has_value());
     const auto toroidRegions = ToroidRegions::of(core);
-    // The operators depend on the sources and the points alone, not on frequency or temperature: a repeated call on the
-    // same design reuses them from a per-thread cache, keyed by every input they are computed from and compared exactly.
-    // Only operators of moderate size are kept (64 MB), so a large design leaves no memory behind.
-    constexpr size_t maximumCachedValues = 8 * 1024 * 1024;
+    // The operators depend on the sources, the points and the window alone, not on frequency or temperature: a repeated
+    // call on the same design (each operating point evaluates every band's pass again, ABT #4191) reuses them from one
+    // cache shared by every thread, like the split's cell operators (OperatorCache), keyed by every input they are computed from.
+    constexpr size_t maximumCachedValues = 8 * 1024 * 1024;         // 64 MB, one entry
+    constexpr size_t maximumSharedValues = 24 * 1024 * 1024;        // 192 MB, every entry together
     std::vector<double> key;
     key.reserve(16 * sources.size() + 4 * sources.size() * sources.front().images.size() + 5 * inducedPoints.size());
     key.insert(key.end(), {static_cast<double>(sources.size()), static_cast<double>(inducedPoints.size()), tolerance, axisymmetricWindow ? 1.0 : 0.0,
@@ -7088,8 +7262,17 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
                                static_cast<double>(source.turnIndex), source.sign, source.kernel.a, source.kernel.b, source.section.x, source.section.y,
                                source.section.angle, static_cast<double>(source.images.size())});
         for (const auto& image : source.images) {
-            key.insert(key.end(), {image.x, image.y, image.weight, image.isImage ? 1.0 : 0.0, static_cast<double>(image.region), image.window ? static_cast<double>(image.window.value()) : -1.0});
+            // Small whole numbers, packed exactly: the image's flag, its region and its window.
+            const double where = (image.isImage ? 1.0 : 0.0) + 2.0 * static_cast<double>(image.region) + 16.0 * (image.window ? 1.0 + static_cast<double>(image.window.value()) : 0.0);
+            key.insert(key.end(), {image.x, image.y, image.weight, where});
         }
+    }
+    // What gates a source at a point (ABT #2691): the toroid's regions and a multi-window core's windows; and the turns
+    // a point's index is checked against.
+    key.insert(key.end(), {toroidRegions.toroid ? 1.0 : 0.0, toroidRegions.innerRadiusSquared, toroidRegions.outerRadiusSquared,
+                           static_cast<double>(toroidRegions.windows.size()), static_cast<double>(turns.size())});
+    for (const auto& window : toroidRegions.windows) {
+        key.insert(key.end(), {window.x0, window.y0, window.x1, window.y1});
     }
     for (size_t pointIndex = 0; pointIndex < inducedPoints.size(); ++pointIndex) {
         const auto& point = inducedPoints[pointIndex];
@@ -7098,17 +7281,10 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
         key.insert(key.end(), {skipPoint[pointIndex] ? 1.0 : 0.0, point.get_point()[0], point.get_point()[1],
                                inducedTurn ? static_cast<double>(inducedTurn.value()) : -1.0, cellSample ? 1.0 : 0.0});
     }
-    struct FieldOperatorCache {
-        std::vector<double> key;
-        std::shared_ptr<const FlatCellFieldOperator> fieldOperator;
-    };
-    thread_local FieldOperatorCache cache;
-    releaseFieldOperatorCache = []() { cache = FieldOperatorCache(); };
-    if (cache.fieldOperator && cache.key.size() == key.size() && std::memcmp(cache.key.data(), key.data(), key.size() * sizeof(double)) == 0) {
-        return cache.fieldOperator;
+    static OperatorCache<FlatCellFieldOperator> cache(maximumSharedValues);
+    if (auto found = cache.find(key)) {
+        return found;
     }
-    cache.key.clear();
-    cache.fieldOperator.reset();
 
     // Per cell: its own source and its two face sheets.
     size_t numberCells = 0;
@@ -7223,15 +7399,13 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
         const bool farTable = withCorrection && farLattice.valid;
         auto add_source = [&](size_t sourceIndex) {
             const auto& source = sources[sourceIndex];
-            for (size_t k = 0; k < source.images.size(); ++k) {
-                const auto& image = source.images[k];
+            const size_t summedImages = farTable ? farLattice.nearImages.size() : source.images.size();  // the conductor among them
+            for (size_t index = 0; index < summedImages; ++index) {
+                const auto& image = source.images[farTable ? farLattice.nearImages[index] : index];
                 if (farTable && !image.isImage) {
                     const auto [farX, farY] = farLattice.field(x, y, source.section.x, source.section.y, source.kernel.moments);
                     fieldX += image.weight * source.sign * farX;
                     fieldY += image.weight * source.sign * farY;
-                }
-                if (farTable && farLattice.classPerImage[k] >= 0) {
-                    continue;
                 }
                 const double dx = x - image.x;
                 const double dy = y - image.y;
@@ -7302,9 +7476,9 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
             result->fieldY.add_sparse(row, numberCells + cell, -ownFaces.second);
         }
     }
-    if (result->stored_values() <= maximumCachedValues) {
-        cache.key = std::move(key);
-        cache.fieldOperator = result;
+    if (const size_t stored = result->stored_values(); stored <= maximumCachedValues) {
+        const size_t values = stored + key.size();
+        cache.keep(std::move(key), result, values, {design_of(turns), split.solvedAtAmbient});
     }
     return result;
 }
@@ -7583,6 +7757,7 @@ ParallelCurrentSplit ParallelCurrentSplit::restricted_to_geometry(size_t geometr
     }
     ParallelCurrentSplit restricted;
     restricted.model = model;
+    restricted.solvedAtAmbient = solvedAtAmbient;
     restricted.flatTurnsPerGeometry = {flatTurnsPerGeometry[geometry]};
     restricted.flatTurnPerTurn = flatTurnPerTurn;
     restricted.returnFlatTurnPerTurn = returnFlatTurnPerTurn;
@@ -7800,7 +7975,6 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                             Settings::GetInstance() = settings;
                             FlatTurnCells::frequencyInterpolationSamples = interpolationSamples;
                             solve_band(bandIndex);
-                            release_operator_caches();
                         };
                         BandThreads::instance().start(bandJobs[bandIndex]);
                         startedBands = bandIndex + 1;
@@ -7915,6 +8089,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // lattice + MMF_BOUNDARY wall sources) or a toroid's ring frame (its Kelvin images per region). Geometries without one
     // split by the explicit RESISTIVE model (see ParallelCurrentSplitModel).
     ParallelCurrentSplit split;
+    split.solvedAtAmbient = temperature == operatingPoint.get_conditions().get_ambient_temperature();
     // ABT #3578: EQUAL with flat turns to resolve keeps the parallels equal and solves the cells in the geometry's frame.
     split.equalParallels = requestedModel && anyFlatTurnsRequested;
     split.model = requestedModel && !anyFlatTurnsRequested ? requestedModel.value() : parallel_current_split_model(magnetic);
@@ -8172,6 +8347,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     }
 
     // Strand inductance: the neutral window frame's, or none for the RESISTIVE model (its strands split by resistance).
+    // With width cells the split is solved over the elements, never from this matrix: its sums over every pair of turns are
+    // left out (ABT #4191).
+    const bool strandSystem = flatTurnsOfBand.empty();
     Eigen::MatrixXd strandInductance = Eigen::MatrixXd::Zero(numberStrands, numberStrands);
     // Each crossing's section and its core images (the CENTER mesher's lattice and image factors), and the wall sources.
     std::vector<SplitSection> sectionPerTurn(turns.size());
@@ -8291,7 +8469,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
                 netDirectionPerStrand[split.strandPerTurn[turnIndex]] += directionPerTurn[turnIndex];
             }
-            for (size_t targetIndex = 0; targetIndex < turns.size(); ++targetIndex) {
+            for (size_t targetIndex = 0; strandSystem && targetIndex < turns.size(); ++targetIndex) {
                 const auto& target = sectionPerTurn[targetIndex];
                 const double targetDirection = directionPerTurn[targetIndex];
                 const size_t targetStrand = split.strandPerTurn[targetIndex];
@@ -8354,7 +8532,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             std::vector<std::vector<double>> wallPotentialPerTurnPerWinding(turns.size(), std::vector<double>(numberWindings, 0.0));
             for (const auto& sheet : sheets) {
                 const auto source = sheet_section(sheet);
-                for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+                for (size_t turnIndex = 0; strandSystem && turnIndex < turns.size(); ++turnIndex) {
                     if (windowPerTurn[turnIndex] == sheet.window) {
                         wallPotentialPerTurnPerWinding[turnIndex][sheet.winding.value()] -= mu0Over2Pi * sheet.current * split_mean_log(sectionPerTurn[turnIndex], source);
                     }
@@ -8384,7 +8562,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             if (source.halfWidth != 0 && source.halfHeight != 0) {
                 throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Parallel current split: a window-wall sheet is not axis-aligned");
             }
-            for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
+            for (size_t turnIndex = 0; strandSystem && turnIndex < turns.size(); ++turnIndex) {
                 wallPotentialPerTurn[turnIndex] -= mu0Over2Pi * sheet.current * split_mean_log(sectionPerTurn[turnIndex], source);
             }
         }
@@ -8394,7 +8572,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
             netDirectionPerStrand[split.strandPerTurn[turnIndex]] += directionPerTurn[turnIndex];
         }
-        for (size_t targetIndex = 0; targetIndex < turns.size(); ++targetIndex) {
+        for (size_t targetIndex = 0; strandSystem && targetIndex < turns.size(); ++targetIndex) {
             const double targetFactor = turns[targetIndex].get_length() * directionPerTurn[targetIndex];
             const size_t targetStrand = split.strandPerTurn[targetIndex];
             for (size_t sourceIndex = 0; sourceIndex < turns.size(); ++sourceIndex) {
@@ -8421,7 +8599,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     currentsPerTurn[turnIndex] = slotCorrection->currents_over_section(section.x, section.y, section.halfWidth, section.halfHeight, section.angle,
                                                                                        section.round, section.radius);
                 }
-                for (size_t targetIndex = 0; targetIndex < turns.size(); ++targetIndex) {
+                for (size_t targetIndex = 0; strandSystem && targetIndex < turns.size(); ++targetIndex) {
                     std::vector<double> potentialPerPiece(numberPieces, 0.0);
                     for (size_t piece = 0; piece < numberPieces; ++piece) {
                         for (const auto& sheet : slotCorrection->imagedSheetsPerPiece[piece]) {
@@ -8505,10 +8683,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // (sections, images, walls), not on frequency or temperature. Each is a hierarchical matrix (far pairs of clusters in
     // low rank, to splitOperatorTolerance), so its memory and its product grow about as N log N rather than N^2; the
     // exact blocks of each turn with itself are kept dense for the preconditioner. A repeated call on the same design
-    // (a frequency sweep, the loss-temperature loop) reuses them from a per-thread cache, keyed by every input they are
+    // (a frequency sweep, the loss-temperature loop) reuses them from a cache shared by every thread, keyed by every input they are
     // computed from and compared exactly; only operators of moderate size are kept, so a large design leaves no memory behind.
     struct SplitOperators {
-        std::vector<double> key;
         HierarchicalMatrix elementPotential;          // mu0 / (2 pi) x minus mean log of the images, per unit J_e'
         HierarchicalMatrix elementReactionPotential;  // per unit D of a cell's face sheets
         HierarchicalMatrix cellFieldPerElement;       // H along the faces at each cell, per unit J_e (walls apart)
@@ -8527,7 +8704,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         std::vector<std::vector<double>> fieldPerReactionPerGroup;
         size_t stored_values() const {
             size_t values = elementPotential.stored_values() + elementReactionPotential.stored_values() + cellFieldPerElement.stored_values() +
-                            cellFieldPerReaction.stored_values() + key.size();
+                            cellFieldPerReaction.stored_values();
             for (const auto* blocks : {&potentialPerGroup, &reactionPotentialPerGroup, &fieldPerElementPerGroup, &fieldPerReactionPerGroup}) {
                 for (const auto& block : *blocks) {
                     values += block.size();
@@ -8550,16 +8727,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
     // ABT #3691: the operators of the designs built last, shared by every thread of the process. One evaluation solves a
     // design's bands one after the other on one thread (and in WASM every band does), and a band job ends with its thread's
     // caches released, so a cache of one design per thread kept none of them for the next pass over the same coil (the
-    // adviser's loss-temperature solve builds every band twice). Looked up by the whole key, compared bit for bit, most
-    // recently used first, at most maximumSharedOperatorValues in all; an entry never changes once stored, and a reader holds it.
+    // adviser's loss-temperature solve builds every band twice).
     constexpr size_t maximumSharedOperatorValues = 32 * 1024 * 1024;  // 256 MB, every entry together
-    struct SharedSplitOperators {
-        std::mutex mutex;
-        std::list<std::shared_ptr<const SplitOperators>> entries;
-        size_t values = 0;
-        size_t generation = 0;
-    };
-    static SharedSplitOperators operatorCache;
+    static OperatorCache<SplitOperators> operatorCache(maximumSharedOperatorValues);
     std::shared_ptr<const SplitOperators> cachedOperators;
     SplitOperators freshOperators;
     const SplitOperators* operators = nullptr;
@@ -8728,14 +8898,31 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             }
         }
         else {
+            // The walls' sum over an element depends on its section and the sheets alone: elements a caller already summed
+            // (the round turns in every band, every element at another operating point) are taken from there (ABT #4191).
+            WallPotentialsOfSheets wallPotentials;
+            std::vector<size_t> freshElements;
+            if (!sheets.empty()) {
+                wallPotentials = wall_potentials_of(sheets);
+                for (size_t elementIndex = 0; elementIndex < numberElements; ++elementIndex) {
+                    if (elementWindow || !wallPotentials.find(elements[elementIndex].section, wallPotentialPerElement[elementIndex])) {
+                        freshElements.push_back(elementIndex);
+                    }
+                }
+            }
             for (const auto& sheet : sheets) {
                 SplitSection source;
                 source.x = 0.5 * (sheet.start[0] + sheet.end[0]);
                 source.y = 0.5 * (sheet.start[1] + sheet.end[1]);
                 source.halfWidth = 0.5 * std::abs(sheet.end[0] - sheet.start[0]);
                 source.halfHeight = 0.5 * std::abs(sheet.end[1] - sheet.start[1]);
-                for (size_t elementIndex = 0; elementIndex < numberElements; ++elementIndex) {
+                for (size_t elementIndex : freshElements) {
                     wallPotentialPerElement[elementIndex] -= mu0Over2Pi * sheet.current * split_mean_log(elements[elementIndex].section, source);
+                }
+            }
+            if (!elementWindow) {
+                for (size_t elementIndex : freshElements) {
+                    wallPotentials.keep(elements[elementIndex].section, wallPotentialPerElement[elementIndex]);
                 }
             }
         }
@@ -9084,10 +9271,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             double potential = 0;
             const auto& targetSection = elements[target].section;
             const auto& images = elements[source].images;
-            for (size_t k = 0; k < images.size(); ++k) {
-                if (elementFarLattice.valid && elementFarLattice.classPerImage[k] >= 0) {
-                    continue;
-                }
+            const size_t summedImages = elementFarLattice.summed_images(images.size());
+            for (size_t index = 0; index < summedImages; ++index) {
+                const size_t k = elementFarLattice.summed_image(index);
                 const auto& [image, weight] = images[k];
                 if (toroidRegions.reaches(image, targetSection.x, targetSection.y)) {
                     const bool conductor = elements[source].isImage.empty() ? !imageFlagsPerTurn[elements[source].turnIndex].at(k) : !elements[source].isImage[k];
@@ -9153,10 +9339,9 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                                                                   element.rectangle ? element.kernel.moments : filament);
                 field += along_faces(cell, {conductorWeightPerElement[source] * farX, conductorWeightPerElement[source] * farY});
             }
-            for (size_t imageIndex = 0; imageIndex < element.images.size(); ++imageIndex) {
-                if (elementFarLattice.valid && elementFarLattice.classPerImage[imageIndex] >= 0) {
-                    continue;
-                }
+            const size_t summedImages = elementFarLattice.summed_images(element.images.size());
+            for (size_t index = 0; index < summedImages; ++index) {
+                const size_t imageIndex = elementFarLattice.summed_image(index);
                 const auto& [image, weight] = element.images[imageIndex];
                 // A rectangle's own field vanishes at its centre: the cell itself adds nothing there.
                 if (element.globalCell && element.globalCell.value() == cell && !element.isImage[imageIndex]) {
@@ -9199,14 +9384,12 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 const auto& source = cellSources[face];
                 double field = 0;
                 const bool farTable = sheetFarLattice.valid;
-                for (size_t k = 0; k < source.images.size(); ++k) {
-                    const auto& image = source.images[k];
+                const size_t summedImages = sheetFarLattice.summed_images(source.images.size());  // the conductor among them
+                for (size_t index = 0; index < summedImages; ++index) {
+                    const auto& image = source.images[sheetFarLattice.summed_image(index)];
                     if (farTable && !image.isImage) {
                         const auto [farX, farY] = sheetFarLattice.field(cellX[cell], cellY[cell], source.section.x, source.section.y, source.kernel.moments);
                         field += along_faces(cell, {image.weight * farX, image.weight * farY});
-                    }
-                    if (farTable && sheetFarLattice.classPerImage[k] >= 0) {
-                        continue;
                     }
                     if (!toroidRegions.reaches(image, cellX[cell], cellY[cell])) {
                         continue;
@@ -9228,7 +9411,7 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         // The cache key: every input the operators are computed from.
         std::vector<double> geometryKey;
         {
-            geometryKey.reserve(16 * numberElements + 8 * cellSources.size() * (1 + cellSources.front().images.size()));
+            geometryKey.reserve((16 + 4 * cellSources.front().images.size()) * (numberElements + cellSources.size()));
             auto push_section = [&](const SplitSection& section) {
                 geometryKey.insert(geometryKey.end(), {section.x, section.y, section.halfWidth, section.halfHeight, section.radius, section.round ? 1.0 : 0.0,
                                                        section.angle, static_cast<double>(section.region), section.window ? static_cast<double>(section.window.value()) : -1.0});
@@ -9240,17 +9423,34 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                 geometryKey.insert(geometryKey.end(), {static_cast<double>(element.turnIndex), static_cast<double>(element.images.size()),
                                                        element.globalCell ? static_cast<double>(element.globalCell.value()) : -1.0,
                                                        element.rectangle ? 1.0 : 0.0, element.filamentRadiusSquared, element.kernel.a, element.kernel.b});
+                // An image is its element's section elsewhere: its place, weight and flags, and whatever of the section is not
+                // the element's own, bit for bit (ABT #4191: the images were half of what an entry of the cache holds).
+                const auto& own = element.section;
                 for (size_t imageIndex = 0; imageIndex < element.images.size(); ++imageIndex) {
-                    push_section(element.images[imageIndex].first);
-                    geometryKey.insert(geometryKey.end(), {element.images[imageIndex].second, element.isImage.empty() ? -1.0 : (element.isImage[imageIndex] ? 1.0 : 0.0)});
+                    const auto& [image, weight] = element.images[imageIndex];
+                    const double imageShape[4]{image.halfWidth, image.halfHeight, image.radius, image.angle};
+                    const double ownShape[4]{own.halfWidth, own.halfHeight, own.radius, own.angle};
+                    const bool sameShape = image.round == own.round && std::memcmp(imageShape, ownShape, sizeof(ownShape)) == 0;
+                    // Small whole numbers, packed exactly: the shape's flag, the image's flag (none, conductor, image), its
+                    // roundness, its region and its window.
+                    const double where = (sameShape ? 1.0 : 0.0) + 2.0 * (element.isImage.empty() ? 0.0 : (element.isImage[imageIndex] ? 2.0 : 1.0)) + 8.0 * (image.round ? 1.0 : 0.0) +
+                                         16.0 * static_cast<double>(image.region) + 128.0 * (image.window ? 1.0 + static_cast<double>(image.window.value()) : 0.0);
+                    geometryKey.insert(geometryKey.end(), {where, image.x, image.y, weight});
+                    if (!sameShape) {
+                        geometryKey.insert(geometryKey.end(), imageShape, imageShape + 4);
+                    }
                 }
             }
             for (const auto& source : cellSources) {
                 push_section(source.section);
                 geometryKey.insert(geometryKey.end(), {static_cast<double>(source.kind), static_cast<double>(source.globalCell), static_cast<double>(source.turnIndex),
                                                        source.sign, source.kernel.a, source.kernel.b, static_cast<double>(source.images.size())});
+                if (source.kind == 0) {
+                    continue;  // a cell's images are its element's, above
+                }
                 for (const auto& image : source.images) {
-                    geometryKey.insert(geometryKey.end(), {image.x, image.y, image.weight, image.isImage ? 1.0 : 0.0, static_cast<double>(image.region), image.window ? static_cast<double>(image.window.value()) : -1.0});
+                    const double where = (image.isImage ? 1.0 : 0.0) + 2.0 * static_cast<double>(image.region) + 16.0 * (image.window ? 1.0 + static_cast<double>(image.window.value()) : 0.0);
+                    geometryKey.insert(geometryKey.end(), {image.x, image.y, image.weight, where});
                 }
             }
             for (size_t cell = 0; cell < numberCells; ++cell) {
@@ -9289,23 +9489,8 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             geometryKey.insert(geometryKey.end(), cellY.begin(), cellY.end());
         }
         // Bitwise comparison: a key that matches was built from the same bits.
-        {
-            std::lock_guard<std::mutex> lock(operatorCache.mutex);
-            if (const size_t generation = splitOperatorsCacheGeneration.load(); operatorCache.generation != generation) {
-                operatorCache.entries.clear();  // a reader still holding an entry keeps it alive
-                operatorCache.values = 0;
-                operatorCache.generation = generation;
-            }
-            for (auto entry = operatorCache.entries.begin(); entry != operatorCache.entries.end(); ++entry) {
-                const auto& key = (*entry)->key;
-                if (key.size() == geometryKey.size() && std::memcmp(key.data(), geometryKey.data(), geometryKey.size() * sizeof(double)) == 0) {
-                    cachedOperators = *entry;
-                    operatorCache.entries.splice(operatorCache.entries.begin(), operatorCache.entries, entry);
-                    break;
-                }
-            }
-            ++(cachedOperators ? splitOperatorsCacheHits : splitOperatorsCacheMisses);
-        }
+        cachedOperators = operatorCache.find(geometryKey);
+        ++(cachedOperators ? splitOperatorsCacheHits : splitOperatorsCacheMisses);
         if (cachedOperators) {
             operators = cachedOperators.get();
         }
@@ -9635,17 +9820,10 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     std::rethrow_exception(first->thrown);
                 }
             }
-            freshOperators.key = std::move(geometryKey);
-            if (const size_t values = freshOperators.stored_values(); values <= maximumCachedOperatorValues) {
+            if (const size_t values = freshOperators.stored_values() + geometryKey.size(); values <= maximumCachedOperatorValues) {
                 cachedOperators = std::make_shared<const SplitOperators>(std::move(freshOperators));
                 operators = cachedOperators.get();
-                std::lock_guard<std::mutex> lock(operatorCache.mutex);
-                operatorCache.entries.push_front(cachedOperators);
-                operatorCache.values += values;
-                while (operatorCache.values > maximumSharedOperatorValues && operatorCache.entries.size() > 1) {
-                    operatorCache.values -= operatorCache.entries.back()->stored_values();
-                    operatorCache.entries.pop_back();
-                }
+                operatorCache.keep(std::move(geometryKey), cachedOperators, values, {design_of(turns), split.solvedAtAmbient});
             }
             else {
                 operators = &freshOperators;
@@ -9924,9 +10102,14 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
         };
         auto reaction_per_field_at = [&](double frequency) {
             std::vector<Complex> reactionPerField(numberCells);
+            std::vector<std::optional<double>> skinDepthPerWinding(numberWindings);  // one wire, so one skin depth, per winding
             for (size_t cell = 0; cell < numberCells; ++cell) {
                 const auto& flat = flatTurnsOfBand[flatTurnPerCell[cell]];
-                const double skinDepth = WindingSkinEffectLosses::calculate_skin_depth(wires[windingPerTurn[flat.turnIndex]], frequency, temperature);
+                auto& windingSkinDepth = skinDepthPerWinding[windingPerTurn[flat.turnIndex]];
+                if (!windingSkinDepth) {
+                    windingSkinDepth = WindingSkinEffectLosses::calculate_skin_depth(wires[windingPerTurn[flat.turnIndex]], frequency, temperature);
+                }
+                const double skinDepth = windingSkinDepth.value();
                 const std::complex<double> slab = std::complex<double>(1, 1) * flat.cellHeights.at(cellIndexPerGlobalCell[cell]) / (2 * skinDepth);  // a rounded end's cell is thinner
                 // A slab whose faces carry H_s screens its inside to H_s tanh(s) / s on average: the face sheets, D / w = H_s - H
                 // apart, hold D / w = (s coth s - 1) H with H the field inside, which counts the conductor's own sheets. The
@@ -10219,35 +10402,59 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
                     for (size_t cell = 0; cell < numberCells; ++cell) {
                         y[offsetField + cell] = x[offsetField + cell] - system.fields[cell] - wallFieldPerCell[cell] * totalCurrent;
                     }
-                    if (slotCorrection) {
-                        // The pieces' currents from every element and face pair, then their potential and field.
-                        const size_t numberPieces = slotCorrection->number_pieces();
-                        std::vector<Complex> pieceCurrents(numberPieces, Complex(0));
-                        for (size_t element = 0; element < numberElements; ++element) {
+                }
+                if (slotCorrection) {
+                    // The pieces' currents from every element and face pair, then their potential and field: every member at
+                    // once, so that each row of the pieces' coefficients is read from memory once for all of them.
+                    const size_t numberPieces = slotCorrection->number_pieces();
+                    std::vector<std::vector<Complex>> pieceCurrentsPerMember(members.size(), std::vector<Complex>(numberPieces, Complex(0)));
+                    for (size_t element = 0; element < numberElements; ++element) {
+                        const double* slotCurrents = slotCurrentsPerElement[element].data();
+                        for (size_t index = 0; index < members.size(); ++index) {
+                            const Complex current = (*inputs[index])[element];
+                            Complex* pieceCurrents = pieceCurrentsPerMember[index].data();
                             for (size_t piece = 0; piece < numberPieces; ++piece) {
-                                pieceCurrents[piece] += slotCurrentsPerElement[element][piece] * x[element];
+                                pieceCurrents[piece] += slotCurrents[piece] * current;
                             }
-                        }
-                        for (size_t cell = 0; cell < numberCells; ++cell) {
-                            for (size_t piece = 0; piece < numberPieces; ++piece) {
-                                pieceCurrents[piece] += slotCurrentsPerReaction[cell][piece] * system.reactions[cell];
-                            }
-                        }
-                        for (size_t element = 0; element < numberElements; ++element) {
-                            Complex potential(0);
-                            for (size_t piece = 0; piece < numberPieces; ++piece) {
-                                potential += slotPotentialPerElement[element][piece] * pieceCurrents[piece];
-                            }
-                            y[element] += system.jOmega * potential;
-                        }
-                        for (size_t cell = 0; cell < numberCells; ++cell) {
-                            Complex field(0);
-                            for (size_t piece = 0; piece < numberPieces; ++piece) {
-                                field += slotFieldPerCell[cell][piece] * pieceCurrents[piece];
-                            }
-                            y[offsetField + cell] -= field;
                         }
                     }
+                    for (size_t cell = 0; cell < numberCells; ++cell) {
+                        const double* slotCurrents = slotCurrentsPerReaction[cell].data();
+                        for (size_t index = 0; index < members.size(); ++index) {
+                            const Complex reaction = systems[members[index]].reactions[cell];
+                            Complex* pieceCurrents = pieceCurrentsPerMember[index].data();
+                            for (size_t piece = 0; piece < numberPieces; ++piece) {
+                                pieceCurrents[piece] += slotCurrents[piece] * reaction;
+                            }
+                        }
+                    }
+                    for (size_t element = 0; element < numberElements; ++element) {
+                        const double* slotPotentials = slotPotentialPerElement[element].data();
+                        for (size_t index = 0; index < members.size(); ++index) {
+                            const Complex* pieceCurrents = pieceCurrentsPerMember[index].data();
+                            Complex potential(0);
+                            for (size_t piece = 0; piece < numberPieces; ++piece) {
+                                potential += slotPotentials[piece] * pieceCurrents[piece];
+                            }
+                            (*outputs[index])[element] += systems[members[index]].jOmega * potential;
+                        }
+                    }
+                    for (size_t cell = 0; cell < numberCells; ++cell) {
+                        const double* slotFields = slotFieldPerCell[cell].data();
+                        for (size_t index = 0; index < members.size(); ++index) {
+                            const Complex* pieceCurrents = pieceCurrentsPerMember[index].data();
+                            Complex field(0);
+                            for (size_t piece = 0; piece < numberPieces; ++piece) {
+                                field += slotFields[piece] * pieceCurrents[piece];
+                            }
+                            (*outputs[index])[offsetField + cell] -= field;
+                        }
+                    }
+                }
+                for (size_t index = 0; index < members.size(); ++index) {
+                    const auto& system = systems[members[index]];
+                    const auto& x = *inputs[index];
+                    auto& y = *outputs[index];
                     if (multiWindowFrame) {
                         for (size_t windingIndex = 0; windingIndex < numberWindings; ++windingIndex) {
                             const Complex wallCurrent = wallCurrentsPerWinding[index][windingIndex];
