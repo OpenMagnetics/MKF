@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 
 namespace OpenMagnetics {
@@ -809,75 +810,90 @@ void HierarchicalMatrix::multiply_add_batch(const std::vector<const std::vector<
     std::vector<double> yImaginary(_rows * stride, 0.0);
     std::vector<double> projectedReal;
     std::vector<double> projectedImaginary;
-    for (const auto& block : _blocks) {
+    // One lane of a block, over its first `used` vectors: a last lane holding one or two vectors leaves its padding out
+    // (the browser engine has no vector instructions, so it paid for every padded entry, ABT #4191).
+    auto multiply_lane = [&](const Block& block, size_t lane, auto usedVectors) {
+        constexpr size_t used = decltype(usedVectors)::value;
         const Cluster& rows = _rowClusters[block.rowCluster];
         const Cluster& columns = _columnClusters[block.columnCluster];
         const size_t m = rows.end - rows.begin;
         const size_t n = columns.end - columns.begin;
         if (block.lowRank) {
-            projectedReal.assign(block.rank * stride, 0.0);
-            projectedImaginary.assign(block.rank * stride, 0.0);
-            for (size_t lane = 0; lane < lanes; ++lane) {
-                const double* inReal = xReal.data() + columns.begin * stride + lane * width;
-                const double* inImaginary = xImaginary.data() + columns.begin * stride + lane * width;
-                for (size_t k = 0; k < block.rank; ++k) {
-                    const double* vk = block.v.data() + k * n;
-                    double sumReal[width] = {};
-                    double sumImaginary[width] = {};
-                    for (size_t j = 0; j < n; ++j) {
-                        const double value = vk[j];
-                        for (size_t l = 0; l < width; ++l) {
-                            sumReal[l] += value * inReal[j * stride + l];
-                            sumImaginary[l] += value * inImaginary[j * stride + l];
-                        }
-                    }
-                    for (size_t l = 0; l < width; ++l) {
-                        projectedReal[k * stride + lane * width + l] = sumReal[l];
-                        projectedImaginary[k * stride + lane * width + l] = sumImaginary[l];
+            const double* inReal = xReal.data() + columns.begin * stride + lane * width;
+            const double* inImaginary = xImaginary.data() + columns.begin * stride + lane * width;
+            for (size_t k = 0; k < block.rank; ++k) {
+                const double* vk = block.v.data() + k * n;
+                double sumReal[used] = {};
+                double sumImaginary[used] = {};
+                for (size_t j = 0; j < n; ++j) {
+                    const double value = vk[j];
+                    for (size_t l = 0; l < used; ++l) {
+                        sumReal[l] += value * inReal[j * stride + l];
+                        sumImaginary[l] += value * inImaginary[j * stride + l];
                     }
                 }
-                double* outReal = yReal.data() + rows.begin * stride + lane * width;
-                double* outImaginary = yImaginary.data() + rows.begin * stride + lane * width;
-                for (size_t k = 0; k < block.rank; ++k) {
-                    const double* uk = block.u.data() + k * m;
-                    double pReal[width];
-                    double pImaginary[width];
-                    for (size_t l = 0; l < width; ++l) {
-                        pReal[l] = projectedReal[k * stride + lane * width + l];
-                        pImaginary[l] = projectedImaginary[k * stride + lane * width + l];
-                    }
-                    for (size_t i = 0; i < m; ++i) {
-                        const double value = uk[i];
-                        for (size_t l = 0; l < width; ++l) {
-                            outReal[i * stride + l] += value * pReal[l];
-                            outImaginary[i * stride + l] += value * pImaginary[l];
-                        }
+                for (size_t l = 0; l < used; ++l) {
+                    projectedReal[k * stride + lane * width + l] = sumReal[l];
+                    projectedImaginary[k * stride + lane * width + l] = sumImaginary[l];
+                }
+            }
+            double* outReal = yReal.data() + rows.begin * stride + lane * width;
+            double* outImaginary = yImaginary.data() + rows.begin * stride + lane * width;
+            for (size_t k = 0; k < block.rank; ++k) {
+                const double* uk = block.u.data() + k * m;
+                double pReal[used];
+                double pImaginary[used];
+                for (size_t l = 0; l < used; ++l) {
+                    pReal[l] = projectedReal[k * stride + lane * width + l];
+                    pImaginary[l] = projectedImaginary[k * stride + lane * width + l];
+                }
+                for (size_t i = 0; i < m; ++i) {
+                    const double value = uk[i];
+                    for (size_t l = 0; l < used; ++l) {
+                        outReal[i * stride + l] += value * pReal[l];
+                        outImaginary[i * stride + l] += value * pImaginary[l];
                     }
                 }
             }
         }
         else {
-            for (size_t lane = 0; lane < lanes; ++lane) {
-                const double* inReal = xReal.data() + columns.begin * stride + lane * width;
-                const double* inImaginary = xImaginary.data() + columns.begin * stride + lane * width;
-                double* outReal = yReal.data() + rows.begin * stride + lane * width;
-                double* outImaginary = yImaginary.data() + rows.begin * stride + lane * width;
-                for (size_t i = 0; i < m; ++i) {
-                    const double* row = block.dense.data() + i * n;
-                    double sumReal[width] = {};
-                    double sumImaginary[width] = {};
-                    for (size_t j = 0; j < n; ++j) {
-                        const double value = row[j];
-                        for (size_t l = 0; l < width; ++l) {
-                            sumReal[l] += value * inReal[j * stride + l];
-                            sumImaginary[l] += value * inImaginary[j * stride + l];
-                        }
-                    }
-                    for (size_t l = 0; l < width; ++l) {
-                        outReal[i * stride + l] += sumReal[l];
-                        outImaginary[i * stride + l] += sumImaginary[l];
+            const double* inReal = xReal.data() + columns.begin * stride + lane * width;
+            const double* inImaginary = xImaginary.data() + columns.begin * stride + lane * width;
+            double* outReal = yReal.data() + rows.begin * stride + lane * width;
+            double* outImaginary = yImaginary.data() + rows.begin * stride + lane * width;
+            for (size_t i = 0; i < m; ++i) {
+                const double* row = block.dense.data() + i * n;
+                double sumReal[used] = {};
+                double sumImaginary[used] = {};
+                for (size_t j = 0; j < n; ++j) {
+                    const double value = row[j];
+                    for (size_t l = 0; l < used; ++l) {
+                        sumReal[l] += value * inReal[j * stride + l];
+                        sumImaginary[l] += value * inImaginary[j * stride + l];
                     }
                 }
+                for (size_t l = 0; l < used; ++l) {
+                    outReal[i * stride + l] += sumReal[l];
+                    outImaginary[i * stride + l] += sumImaginary[l];
+                }
+            }
+        }
+    };
+    const size_t vectorsInLastLane = count - (lanes - 1) * width;
+    for (const auto& block : _blocks) {
+        if (block.lowRank) {
+            projectedReal.assign(block.rank * stride, 0.0);
+            projectedImaginary.assign(block.rank * stride, 0.0);
+        }
+        for (size_t lane = 0; lane < lanes; ++lane) {
+            if (lane + 1 < lanes || vectorsInLastLane > 2) {
+                multiply_lane(block, lane, std::integral_constant<size_t, width>());
+            }
+            else if (vectorsInLastLane == 2) {
+                multiply_lane(block, lane, std::integral_constant<size_t, 2>());
+            }
+            else {
+                multiply_lane(block, lane, std::integral_constant<size_t, 1>());
             }
         }
     }
