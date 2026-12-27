@@ -5,6 +5,7 @@
 #include "physical_models/WindingLossesModelSets.h"
 #include "support/Painter.h"
 #include "support/CoilMesher.h"
+#include "support/MasAccess.h"
 #include "constructive_models/Coil.h"
 #include "MAS.hpp"
 #include "support/Utils.h"
@@ -451,53 +452,99 @@ Field PainterInterface::calculate_electric_field(OperatingPoint operatingPoint, 
     auto electricEnergyAmongTurns = capacitanceOutput.get_electric_energy_among_turns().value();
     auto voltageDropAmongTurns = capacitanceOutput.get_voltage_drop_among_turns().value();
 
+    // Everything about a pair of turns that does not depend on the pixel, once per pair (it used to be looked up by
+    // name again for every pixel). Each pair once, in the order of the energy map: the sum below adds them in it.
+    std::vector<Turn> namedTurns;
+    std::map<std::string, size_t> namedTurnIndexes;
+    auto namedTurnIndex = [&](const std::string& name) {
+        auto it = namedTurnIndexes.find(name);
+        if (it == namedTurnIndexes.end()) {
+            namedTurns.push_back(coil.get_turn_by_name(name));
+            it = namedTurnIndexes.emplace(name, namedTurns.size() - 1).first;
+        }
+        return it->second;
+    };
+    struct PaintedPair {
+        size_t firstTurn;
+        size_t secondTurn;
+        TurnCrossSectionalShape firstShape;
+        TurnCrossSectionalShape secondShape;
+        double centreDistance;
+        double energyDensity;
+    };
+    std::vector<PaintedPair> paintedPairs;
     std::set<std::pair<size_t, size_t>> turnsCombinations;
-    for (size_t pointIndex = 0; pointIndex < inducedField.get_data().size(); ++pointIndex) {
-        auto inducedFieldPoint = inducedField.get_data()[pointIndex];
-        double fieldValue = 0;
-        std::set<std::pair<std::string, std::string>> turnsCombinations;
+    for (const auto& [firstTurnName, energyPerSecondTurn] : electricEnergyAmongTurns) {
+        const size_t firstTurnIndex = namedTurnIndex(firstTurnName);
+        const auto voltageDrops = voltageDropAmongTurns.find(firstTurnName);
+        for (const auto& [secondTurnName, energy] : energyPerSecondTurn) {
+            const size_t secondTurnIndex = namedTurnIndex(secondTurnName);
+            if (!turnsCombinations.insert(std::minmax(firstTurnIndex, secondTurnIndex)).second) {
+                continue;
+            }
+            const auto& firstTurn = namedTurns[firstTurnIndex];
+            const auto& secondTurn = namedTurns[secondTurnIndex];
+            const auto& firstDimensions = mas_access::dimensions_ref(firstTurn).value();
+            const auto& secondDimensions = mas_access::dimensions_ref(secondTurn).value();
+            const auto firstShape = firstTurn.get_cross_sectional_shape().value();
+            const auto secondShape = secondTurn.get_cross_sectional_shape().value();
+            const auto& firstCoordinates = firstTurn.get_coordinates();
+            const auto& secondCoordinates = secondTurn.get_coordinates();
+            const double centreDistance = hypot(secondCoordinates[0] - firstCoordinates[0], secondCoordinates[1] - firstCoordinates[1]);
 
-        for (auto [firstTurnName, aux] : electricEnergyAmongTurns) {
-            auto firstTurn = coil.get_turn_by_name(firstTurnName);
-            for (auto [secondTurnName, energy] : aux) {
-                auto key = std::make_pair(firstTurnName, secondTurnName);
-
-                if (turnsCombinations.contains(key) || turnsCombinations.contains(std::make_pair(secondTurnName, firstTurnName))) {
-                    continue;
-                }
-                turnsCombinations.insert(key);
-
-                auto secondTurn = coil.get_turn_by_name(secondTurnName);
-                double pixelArea = Painter::get_pixel_area_between_turns(firstTurn.get_coordinates(), firstTurn.get_dimensions().value(), firstTurn.get_cross_sectional_shape().value(), secondTurn.get_coordinates(), secondTurn.get_dimensions().value(), secondTurn.get_cross_sectional_shape().value(), inducedFieldPoint.get_point(), std::max(pixelXDimension, pixelYDimension));
-                if (pixelArea > 0) {
-                    // Calculate gap between turns
-                    double dx = firstTurn.get_coordinates()[0] - secondTurn.get_coordinates()[0];
-                    double dy = firstTurn.get_coordinates()[1] - secondTurn.get_coordinates()[1];
-                    double centerDist = std::sqrt(dx*dx + dy*dy);
-                    double r1 = firstTurn.get_dimensions().value()[0] / 2.0;
-                    double r2 = secondTurn.get_dimensions().value()[0] / 2.0;
-                    double gap = centerDist - r1 - r2;
-                    if (gap < 1e-9) gap = 1e-9;  // Minimum gap to avoid division by zero
-                    
-                    // Get voltage drop between these turns
-                    double voltageDrop = 0.0;
-                    if (voltageDropAmongTurns.contains(firstTurnName) && 
-                        voltageDropAmongTurns[firstTurnName].contains(secondTurnName)) {
-                        voltageDrop = fabs(voltageDropAmongTurns[firstTurnName][secondTurnName]);
-                    }
-                    
-                    if (voltageDrop > 0) {
-                        // Compute energy density directly from E-field: u = 0.5 * ε * (V/gap)²
-                        // This matches the SDF physics approach
-                        constexpr double epsilon0 = 8.854187817e-12;
-                        double E = voltageDrop / gap;
-                        double energyDensityVolume = 0.5 * epsilon0 * E * E;
-                        fieldValue += energyDensityVolume * pixelArea;
-                    }
+            double voltageDrop = 0.0;
+            if (voltageDrops != voltageDropAmongTurns.end()) {
+                if (auto drop = voltageDrops->second.find(secondTurnName); drop != voltageDrops->second.end()) {
+                    voltageDrop = fabs(drop->second);
                 }
             }
+            if (!(voltageDrop > 0)) {
+                continue;  // no field between them
+            }
+
+            // Calculate gap between turns
+            double dx = firstCoordinates[0] - secondCoordinates[0];
+            double dy = firstCoordinates[1] - secondCoordinates[1];
+            // dy first: with FMA the compiler rounds one square and fuses the other, and this order keeps the drawing's bits.
+            double centerDist = std::sqrt(dy*dy + dx*dx);
+            double r1 = firstDimensions[0] / 2.0;
+            double r2 = secondDimensions[0] / 2.0;
+            double gap = centerDist - r1 - r2;
+            if (gap < 1e-9) gap = 1e-9;  // Minimum gap to avoid division by zero
+
+            // Compute energy density directly from E-field: u = 0.5 * ε * (V/gap)²
+            // This matches the SDF physics approach
+            constexpr double epsilon0 = 8.854187817e-12;
+            double E = voltageDrop / gap;
+            double energyDensityVolume = 0.5 * epsilon0 * E * E;
+            paintedPairs.push_back({firstTurnIndex, secondTurnIndex, firstShape, secondShape, centreDistance, energyDensityVolume});
         }
-        inducedField.get_mutable_data()[pointIndex].set_value(fieldValue);
+    }
+
+    const double pixelDimension = std::max(pixelXDimension, pixelYDimension);
+    std::vector<double> distanceToTurn(namedTurns.size());
+    for (auto& inducedFieldPoint : inducedField.get_mutable_data()) {
+        const auto& point = inducedFieldPoint.get_point();
+        for (size_t turnIndex = 0; turnIndex < namedTurns.size(); ++turnIndex) {
+            const auto& coordinates = namedTurns[turnIndex].get_coordinates();
+            distanceToTurn[turnIndex] = hypot(coordinates[0] - point[0], coordinates[1] - point[1]);
+        }
+        double fieldValue = 0;
+        for (const auto& pair : paintedPairs) {
+            // get_pixel_proportion_between_turns is zero farther from either centre than the centres are from each other:
+            // nearly every pair, for a given pixel.
+            if (distanceToTurn[pair.firstTurn] > pair.centreDistance || distanceToTurn[pair.secondTurn] > pair.centreDistance) {
+                continue;
+            }
+            const auto& firstTurn = namedTurns[pair.firstTurn];
+            const auto& secondTurn = namedTurns[pair.secondTurn];
+            double pixelArea = Painter::get_pixel_area_between_turns(firstTurn.get_coordinates(), mas_access::dimensions_ref(firstTurn).value(), pair.firstShape,
+                                                                       secondTurn.get_coordinates(), mas_access::dimensions_ref(secondTurn).value(), pair.secondShape, point, pixelDimension);
+            if (pixelArea > 0) {
+                fieldValue += pair.energyDensity * pixelArea;
+            }
+        }
+        inducedFieldPoint.set_value(fieldValue);
     }
 
     return inducedField;
