@@ -621,14 +621,11 @@ namespace {
         coil.wind({0, 1, 2}, 1);
 
         int64_t numberStacks = 1;
-        std::string coreMaterial = "3C95";
+        // DN200L, a NiZn ferrite, since ABT #1869 (Alf, 2026-12-27): 3C95 without its loop, used before, now gets the MnZn
+        // curve estimate, which reaches B_sat before its permeability collapses, as 3C95's datasheet loop does.
+        std::string coreMaterial = "DN200L";
         auto gapping = OpenMagneticsTesting::get_ground_gap(0.001);
         auto core = OpenMagneticsTesting::get_quick_core(shapeName, gapping, numberStacks, coreMaterial);
-        // Without its B-H loop (Alf, 2026-11-22, ABT #2470): the collapse below B_sat this sweep guards is the integrated
-        // magnetisation curve's, which every material without a loop uses. On the datasheet loop B passes B_sat first.
-        auto materialWithoutLoop = core.resolve_material();
-        materialWithoutLoop.set_bh_cycle(std::nullopt);
-        core.get_mutable_functional_description().set_material(materialWithoutLoop);
         OpenMagnetics::Magnetic magnetic;
         magnetic.set_core(core);
         magnetic.set_coil(coil);
@@ -636,12 +633,12 @@ namespace {
         auto impedanceSweep = Sweeper().sweep_magnetizing_inductance_over_dc_bias(magnetic, 0, 260, 100);
 
         // ABT #1790: 12 turns on a 1 mm gap swept to 260 A (3120 A-turn) runs far past the saturation of
-        // 3C95. Rewritten for ABT #1855 (Alf approved 2026-10-14): MagnetizingInductance no longer refuses
+        // DN200L. Rewritten for ABT #1855 (Alf approved 2026-10-14): MagnetizingInductance no longer refuses
         // that bias, it takes mu_r = 1 past the knee, so every point of the curve is the model's own value
         // and the saturated ones are the air-core inductance. A point is flagged by the saturation check
         // analyze_results makes (ResultsAnalyzer::check_saturation). Here it is its second criterion that
-        // fires: 3C95's permeability model collapses below 1 from ~44.6 A while the flux density on its
-        // magnetisation curve stays under B_sat (0.49 T against 0.53 T), so B alone would flag nothing.
+        // fires: DN200L's permeability model collapses below 1 from ~26 A while the flux density on its
+        // magnetisation curve stays under B_sat, so B alone would flag nothing.
         {
             const auto& currents = impedanceSweep.get_x_points();
             const auto& inductances = impedanceSweep.get_y_points();
