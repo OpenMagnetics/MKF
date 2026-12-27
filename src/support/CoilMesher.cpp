@@ -985,6 +985,10 @@ std::vector<FieldPoint> CoilMesherCenterModel::generate_mesh_inducing_turn(const
                 mMinimum = std::max(mMinimum, -1);
                 mMaximum = std::min(mMaximum, 0);
             }
+            // Once for the whole lattice: growing the list copies every point already in it.
+            if (mMaximum >= mMinimum && nMaximum >= nMinimum) {
+                fieldPoints.reserve(fieldPoints.size() + static_cast<size_t>(mMaximum - mMinimum + 1) * static_cast<size_t>(nMaximum - nMinimum + 1));
+            }
             for (int m = mMinimum; m <= mMaximum; ++m)
             {
                 for (int n = nMinimum; n <= nMaximum; ++n)
