@@ -1302,4 +1302,41 @@ std::vector<std::pair<Winding, double>> WireAdviser::compute_advised_wire(std::v
 
     return coilsWithScoring;
 }
+
+std::vector<std::pair<Winding, double>> WireAdviser::get_most_compact_wires(std::vector<Wire>* wires,
+                                                                            Winding winding,
+                                                                            Section section,
+                                                                            SignalDescriptor current,
+                                                                            double temperature) {
+    auto candidates = create_dataset(winding, wires, section, current, temperature);
+    if (_wireSolidInsulationRequirements) {
+        candidates = filter_by_solid_insulation_requirements(&candidates, _wireSolidInsulationRequirements.value());
+    }
+    std::map<std::tuple<WireType, int64_t, int64_t>, size_t> mostCompactPerPacking;  // type, insulation layers, parallels
+    for (size_t index = 0; index < candidates.size(); ++index) {
+        auto& [candidate, score] = candidates[index];
+        auto wire = Coil::resolve_wire(candidate);
+        score = -(wire.get_maximum_outer_width() * wire.get_maximum_outer_height() * static_cast<double>(candidate.get_number_parallels()) *
+                  static_cast<double>(candidate.get_number_turns()));
+        const auto coating = wire.resolve_coating();
+        const int64_t insulationLayers = coating && coating->get_number_layers() ? coating->get_number_layers().value() : 0;
+        auto [kept, isFirst] = mostCompactPerPacking.emplace(std::tuple{wire.get_type(), insulationLayers, candidate.get_number_parallels()}, index);
+        if (!isFirst && score > candidates[kept->second].second) {
+            kept->second = index;
+        }
+    }
+    std::vector<std::pair<Winding, double>> mostCompact;
+    mostCompact.reserve(mostCompactPerPacking.size());
+    for (const auto& [packing, index] : mostCompactPerPacking) {
+        mostCompact.push_back(candidates[index]);
+    }
+    std::stable_sort(mostCompact.begin(), mostCompact.end(), [](const auto& left, const auto& right) { return left.second > right.second; });
+    std::string names;
+    for (const auto& [candidate, score] : mostCompact) {
+        names += (names.empty() ? ": " : ", ") + std::to_string(candidate.get_number_parallels()) + " x " +
+                 Coil::resolve_wire(candidate).get_name().value_or("unnamed wire");
+    }
+    logEntry("Most compact of " + std::to_string(candidates.size()) + " wires" + names, "WireAdviser", 3);
+    return mostCompact;
+}
 } // namespace OpenMagnetics

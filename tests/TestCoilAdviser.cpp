@@ -3699,17 +3699,12 @@ TEST_CASE("Test_CoilAdviser_Real_Winding_Web_Flyback_Advise_All_Is_Real_Windable
     settings.reset();
 }
 
-TEST_CASE("Test_CoilAdviser_Real_Winding_Web_Default_Two_Winding_PQ2715_Is_Not_Real_Windable", "[adviser][coil-adviser][bug][abt-1699]") {
-    // ABT #1699 flow 3 (Alf, 2026-10-10): the web's default two-winding design on PQ 27/15 (13 + 13
-    // turns, 2.9 A rms), with the balanced +-50 V primary built in-test (the captured one is refused
-    // up front, ABT #1718/#1719), advised with real winding geometry on. No coil the adviser may
-    // propose is real-windable in this window: with one crossing station per layer and parallel
-    // and the slots the connection leads block, every wire within the current-density limit needs
-    // more layers than a P|S section has. The adviser must return nothing, and say so: the reason
-    // names the stations and the lead blocking.
-    // Premise note (Alf, 2026-11-04, reported, fixture unchanged): the refusal is now partly thermal.
-    // Four coils are re-wound with their connection leads planned (so they ARE real-windable) and then
-    // rejected by the temperature limit (hot spot 179 C), which the reason also names.
+TEST_CASE("Test_CoilAdviser_Real_Winding_Web_Default_Two_Winding_PQ2715_Is_Real_Windable", "[adviser][coil-adviser][bug][abt-1699][abt-4005]") {
+    // ABT #1699 flow 3: the web's default two-winding design on PQ 27/15 (13 + 13 turns, 2.9 A rms), with the balanced
+    // +-50 V primary built in-test (the captured one is refused up front, ABT #1718/#1719), advised with real winding
+    // geometry on. None of the wires of least losses can be wound here in Z. ABT #4005 (Alf, 2026-12-27: fixture unchanged,
+    // the test asserted no coil until then): the adviser winds the same wires back and forth, and
+    // finds coils the real winder accepts (13 x 4 of 0.28 mm and 13 x 5 of 0.25 mm, 100.5 C against a limit of 130 C).
     settings.reset();
     settings.set_coil_delimit_and_compact(true);
     settings.set_preferred_wire_standard(MAS::WireStandard::IEC_60317);
@@ -3717,17 +3712,10 @@ TEST_CASE("Test_CoilAdviser_Real_Winding_Web_Default_Two_Winding_PQ2715_Is_Not_R
     auto mas = load_default_two_winding_for_balance_check(true);
     CoilAdviser coilAdviser;
     auto masMagneticsWithCoil = coilAdviser.get_advised_coil(mas, 1);
+    INFO(coilAdviser.get_last_no_results_reason().value_or("returned results"));
+    REQUIRE(masMagneticsWithCoil.size() >= 1);
+    check_advised_coils_are_real_windable(masMagneticsWithCoil);
     settings.reset();
-    CHECK(masMagneticsWithCoil.empty());
-    REQUIRE(coilAdviser.get_last_no_results_reason());
-    auto reason = coilAdviser.get_last_no_results_reason().value();
-    INFO(reason);
-    CHECK(reason.find("not real-windable in this window") != std::string::npos);
-    CHECK(reason.find("crossing stations") != std::string::npos);
-    // The lead blocking is named as the final wind's refusal (a3c80755/04b16f00 plan the leads only for the coils
-    // about to be returned): "with its connection leads planned it does not fit" (Alf, 2026-11-04: update to the
-    // current wording).
-    CHECK(reason.find("connection leads planned") != std::string::npos);
 }
 
 TEST_CASE("Test_MagneticFilterAreaWithParallels_Reserves_Crossing_Stations_Only_With_Real_Winding", "[adviser][coil-adviser][magnetic-filter][bug][abt-1699]") {

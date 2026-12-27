@@ -238,6 +238,16 @@ class WireAdviser {
                                                                      double temperature,
                                                                      uint8_t numberSections,
                                                                      size_t maximumNumberResults);
+        // The most compact wire of each type, number of insulation layers and parallels within the current density limits, whatever the
+        // section's room and the losses: the least room the winding can be wound in, for a coil adviser that found no coil
+        // among the wires of least losses. Each of them is its own way to pack: more parallels are thinner, but each one
+        // takes its own crossing in every layer and its own leads; insulation layers on the wire spare tape between windings. Most compact first, scored by minus the area
+        // its turns take.
+        std::vector<std::pair<Winding, double>> get_most_compact_wires(std::vector<Wire>* wires,
+                                                                       Winding winding,
+                                                                       Section section,
+                                                                       SignalDescriptor current,
+                                                                       double temperature);
         // ctx-aware variant: applies a per-call library override and the
         // wireType constraint before delegating to the standard pipeline.
         std::vector<std::pair<Winding, double>> get_advised_wire(Winding winding,

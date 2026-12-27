@@ -131,6 +131,9 @@ class CoilAdviser : public WireAdviser {
         // parallels (the four configurations every search used to run), and every coil found that
         // way comes back marked INVALID with the limit it breaks, never as a valid design.
         bool _relaxedWireLimits = false;
+        // Set only while get_advised_coil retries a design no coil was found for with the most compact wires within the
+        // limits (WireAdviser::get_most_compact_wires), every combination of them, instead of those of least losses.
+        bool _compactWires = false;
         // Set by can_wind_a_coil: the caller wants to know whether a coil passes, not which is best.
         bool _onlyVerdict = false;
         // ABT #3668 (Alf, 2026-12-15): whether get_advised_coil searches beyond the wire limits itself when no coil fits

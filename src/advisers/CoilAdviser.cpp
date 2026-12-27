@@ -973,13 +973,54 @@ namespace OpenMagnetics {
         // The search mutates `mas` (pattern integrity checks on its coil); the retry starts from
         // the same state the first search did.
         const Mas masBeforeSearch = mas;
-        advise_all_patterns();
-        struct RelaxedWireLimitsGuard {
-            bool& flag;
-            explicit RelaxedWireLimitsGuard(bool& f) : flag(f) { flag = true; }
-            ~RelaxedWireLimitsGuard() { flag = false; }
+        // How the wires and the winding order of a search are chosen. The first search takes the wires of least losses within
+        // the limits, wound in the order the design states (Z when it states none).
+        struct Search {
+            bool compactWires = false;
+            bool beyondWireLimits = false;
+            bool backAndForth = false;  // wound U, on a design that states no order
         };
-        bool searchedBeyondWireLimits = false;
+        struct FlagGuard {
+            bool& flag;
+            FlagGuard(bool& f, bool value) : flag(f) { flag = value; }
+            ~FlagGuard() { flag = false; }
+        };
+        Search search;
+        auto run_search = [&]() {
+            FlagGuard compactWiresGuard(_compactWires, search.compactWires);
+            FlagGuard relaxedWireLimitsGuard(_relaxedWireLimits, search.beyondWireLimits);
+            advise_all_patterns();
+            if (search.beyondWireLimits) {
+                for (auto& candidate : masesWithCoil) {
+                    stamp_invalid(candidate);
+                }
+            }
+        };
+        run_search();
+        // The bobbin the design is wound U on, when it can be: only the real winding tells U from Z, a ring is wound round its
+        // bore, and an order the design states is kept (Alf, 2026-12-24: back and forth if Z is refused).
+        auto bobbin_wound_back_and_forth = [&]() -> std::optional<Bobbin> {
+            if (!settings.get_coil_use_real_winding_geometry() || coreType == CoreType::TOROIDAL ||
+                mas.get_mutable_inputs().get_wiring_technology() != WiringTechnology::WOUND) {
+                return std::nullopt;
+            }
+            auto coilBeforeSearch = masBeforeSearch.get_magnetic().get_coil();
+            auto bobbin = coilBeforeSearch.resolve_bobbin();
+            if (!bobbin.get_processed_description()) {
+                return std::nullopt;
+            }
+            auto processedDescription = bobbin.get_processed_description().value();
+            auto windingWindows = processedDescription.get_winding_windows();
+            for (auto& windingWindow : windingWindows) {
+                if (windingWindow.get_winding_order()) {
+                    return std::nullopt;
+                }
+                windingWindow.set_winding_order(WindingOrder::U);
+            }
+            processedDescription.set_winding_windows(windingWindows);
+            bobbin.set_processed_description(processedDescription);
+            return bobbin;
+        };
         if (masesWithCoil.empty() && !_retryBeyondWireLimits) {
             logEntry("No coil fits within the wire limits; the search beyond them waits until no core winds validly", "CoilAdviser", 2);
             _retryBeyondWireLimitsDeferred = true;
@@ -989,14 +1030,33 @@ namespace OpenMagnetics {
             // still learns what the core would need, and mark every such coil INVALID with the limit
             // it breaks: they rank below any valid design and MagneticAdviser only falls back to
             // them when no core winds validly.
-            logEntry("No coil fits within the wire limits; retrying beyond them, results marked INVALID", "CoilAdviser", 2);
-            RelaxedWireLimitsGuard relaxedWireLimitsGuard(_relaxedWireLimits);
-            searchedBeyondWireLimits = true;
-            mas = masBeforeSearch;
-            nextCombination = 0;
-            advise_all_patterns();
-            for (auto& candidate : masesWithCoil) {
-                stamp_invalid(candidate);
+            // Before that (Alf, 2026-12-27), the ways to wind it within the limits that the first search does not try: back and
+            // forth, then the most compact wires. A verdict (can_wind_a_coil) runs them too: it is that of the whole search.
+            const auto backAndForthBobbin = bobbin_wound_back_and_forth();
+            std::vector<Search> searches;
+            if (mas.get_mutable_inputs().get_wiring_technology() == WiringTechnology::WOUND) {
+                searches = {{false, false, true}, {true, false, false}, {true, false, true}};
+            }
+            searches.push_back({false, true, false});
+            for (const auto& nextSearch : searches) {
+                if (nextSearch.backAndForth && !backAndForthBobbin) {
+                    continue;
+                }
+                search = nextSearch;
+                logEntry(std::string("No coil fits; searching again with ") +
+                         (search.beyondWireLimits ? "wires beyond the limits, results marked INVALID"
+                          : search.compactWires   ? "the most compact wires within the limits"
+                                                  : "the same wires") +
+                         (search.backAndForth ? ", wound back and forth" : ""), "CoilAdviser", 2);
+                mas = masBeforeSearch;
+                if (search.backAndForth) {
+                    mas.get_mutable_magnetic().get_mutable_coil().set_bobbin(backAndForthBobbin.value());
+                }
+                nextCombination = 0;
+                run_search();
+                if (!masesWithCoil.empty()) {
+                    break;
+                }
             }
         }
 
@@ -1136,16 +1196,7 @@ namespace OpenMagnetics {
             nextCombination = 0;
         }
         masesWithCoil.clear();
-        if (searchedBeyondWireLimits) {
-            RelaxedWireLimitsGuard relaxedWireLimitsGuard(_relaxedWireLimits);
-            advise_all_patterns();
-            for (auto& candidate : masesWithCoil) {
-                stamp_invalid(candidate);
-            }
-        }
-        else {
-            advise_all_patterns();
-        }
+        run_search();
         }
 
         if (masesWithoutScoring.size() > maximumNumberResults) {
@@ -1543,7 +1594,8 @@ namespace OpenMagnetics {
         std::optional<std::vector<Section>> narrowedSections;
         // A few misfitting combinations whose sections can be laid are measured, the first walked (the best scored); none in
         // the second pass.
-        const size_t kNarrowedSectionsTries = sectionsForWires ? 0 : 3;
+        // The most compact wires are the same whatever the sections.
+        const size_t kNarrowedSectionsTries = sectionsForWires || _compactWires ? 0 : 3;
         size_t narrowedSectionsTries = 0;
         // The room the sections leave the copper: insulation and margin both take from it.
         auto conduction_area_of = [](const std::vector<Section>& sectionsToMeasure) {
@@ -1729,6 +1781,12 @@ namespace OpenMagnetics {
             for (auto& wireConfiguration : wireConfigurations) {
                 _wireAdviser.set_maximum_effective_current_density(wireConfiguration["maximumEffectiveCurrentDensity"]);
                 _wireAdviser.set_maximum_number_parallels(wireConfiguration["maximumNumberParallels"]);
+                if (_compactWires) {
+                    candidatesPerConfiguration.push_back(_wireAdviser.get_most_compact_wires(
+                        wires, coil.get_functional_description()[windingIndex],
+                        sections[coil.convert_conduction_section_index_to_global(conductionSectionIndex)], maximumCurrent, maximumTemperature));
+                    continue;
+                }
                 logEntry("Trying wires with a current density of " + std::to_string(wireConfiguration["maximumEffectiveCurrentDensity"]) + " and " + std::to_string(wireConfiguration["maximumNumberParallels"]) + " maximum parallels", "CoilAdviser", 3);
 
                 auto sectionIndex = coil.convert_conduction_section_index_to_global(conductionSectionIndex);
@@ -1799,7 +1857,52 @@ namespace OpenMagnetics {
         // simultaneously. Allow more attempts when there are more candidates.
         size_t totalCandidates = 0;
         for (const auto& wpw : wireCoilPerWinding) totalCandidates += wpw.size();
-        const size_t kMaxConsecutiveFailuresWithNoSuccess = std::max<size_t>(25, totalCandidates);
+        // The most compact wires are few, one per type, insulation layers and parallels, and none is known to fit better with
+        // those of the other windings: every combination is tried, the one that takes the least room first.
+        std::vector<std::vector<size_t>> compactCombinations;
+        size_t compactCombination = 0;
+        if (_compactWires) {
+            // A winding whose wire is copied from another one (see the walk) follows that one's index.
+            std::vector<size_t> followed(numberWindings);
+            for (size_t w = 0; w < numberWindings; ++w) {
+                followed[w] = (isCmc || isDmcMultiWinding) ? 0 : w;
+                const auto& woundWith = coil.get_functional_description()[w].get_wound_with();
+                for (size_t other = 0; other < w && woundWith && !woundWith->empty(); ++other) {
+                    if (coil.get_functional_description()[other].get_name() == woundWith->front()) {
+                        followed[w] = followed[other];
+                    }
+                }
+            }
+            compactCombinations.push_back(std::vector<size_t>(numberWindings, 0));
+            for (size_t w = 0; w < numberWindings; ++w) {
+                std::vector<std::vector<size_t>> extended;
+                for (const auto& combination : compactCombinations) {
+                    for (size_t index = 0; index < (followed[w] == w ? wireCoilPerWinding[w].size() : 1); ++index) {
+                        extended.push_back(combination);
+                        extended.back()[w] = followed[w] == w ? index : std::min(combination[followed[w]], wireCoilPerWinding[w].size() - 1);
+                    }
+                }
+                compactCombinations = std::move(extended);
+            }
+            auto room_of = [&](const std::vector<size_t>& combination) {
+                double room = 0;
+                for (size_t w = 0; w < numberWindings; ++w) {
+                    room -= wireCoilPerWinding[w][combination[w]].second;
+                }
+                return room;
+            };
+            std::stable_sort(compactCombinations.begin(), compactCombinations.end(),
+                             [&](const auto& left, const auto& right) { return room_of(left) < room_of(right); });
+            const size_t kMaximumCompactCombinations = 300;
+            if (compactCombinations.size() > kMaximumCompactCombinations) {
+                logEntry("Trying the " + std::to_string(kMaximumCompactCombinations) + " most compact of " +
+                         std::to_string(compactCombinations.size()) + " wire combinations", "CoilAdviser", 2);
+                compactCombinations.resize(kMaximumCompactCombinations);
+            }
+            currentWireIndexPerWinding = compactCombinations.front();
+            timeout = static_cast<int>(compactCombinations.size());
+        }
+        const size_t kMaxConsecutiveFailuresWithNoSuccess = std::max<size_t>({25, totalCandidates, compactCombinations.size()});
         size_t consecutiveFailures = 0;
         const size_t windPoolSize = maximumNumberResults * kWoundCoilPoolMultiplier;
 
@@ -2370,6 +2473,13 @@ namespace OpenMagnetics {
             timeout--;
             if (timeout == 0) {
                 break;
+            }
+            if (_compactWires) {
+                if (++compactCombination == compactCombinations.size()) {
+                    break;
+                }
+                currentWireIndexPerWinding = compactCombinations[compactCombination];
+                continue;
             }
             // B18 FIX: score-guided wire advancement (advance winding with worst wire score)
             size_t lowestIndex = 0;
