@@ -904,7 +904,9 @@ void CoreMagneticFluxDensity::build_drum_family(Core core, std::optional<double>
         if (!(outerRadius > innerRadius)) {
             throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "Core flux density map: the drum's ring or shell has no thickness");
         }
-        double ringArea = pi * (outerRadius * outerRadius - innerRadius * innerRadius);
+        // The shell fills the J x K body around the round flange (CorePieceDrumSemishielded): it is drawn as wide as the body's
+        // side leaves it, but its section is the whole of it, corners included (ABT #4221).
+        double ringArea = (family == CoreShapeFamily::DRUM_RING ? pi * outerRadius * outerRadius : letter("J") * letter("K")) - pi * innerRadius * innerRadius;
         double ringWidth = outerRadius - innerRadius;
         add_straight_region(CoreFluxDensityRegionRole::RETURN_COLUMN, family == CoreShapeFamily::DRUM_RING ? "ring" : "shell", {innerRadius, -ringHeight / 2}, {0, 1}, ringHeight,
                             {1, 0}, ringWidth, ringArea * fluxShare / ringWidth, fluxShare);

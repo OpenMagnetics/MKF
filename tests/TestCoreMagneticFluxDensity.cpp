@@ -387,6 +387,31 @@ Core processed_core(json functionalDescription) {
 
 }  // namespace
 
+// ABT #4221: the shell was a round ring as wide as the body's side leaves it, 1.23 of its 4.66 mm2: 3.8 times the flux density.
+TEST_CASE("Core flux density map gives a semi-shielded drum's shell the whole J x K body around the flanges", "[physical-model][core-flux-density][drum-semishielded][abt-4221]") {
+    Settings::GetInstance().reset();
+    auto nominal = [](double value) { return json{{"nominal", value}}; };
+    // The drum of the test below.
+    json shape = {{"magneticCircuit", "closed"}, {"type", "custom"}, {"family", "drumSemishielded"}, {"aliases", json::array()}, {"name", "LQS-like 4018"},
+                  {"dimensions", {{"A", nominal(0.0038)}, {"B", nominal(0.0018)}, {"C", nominal(0.0015)}, {"D", nominal(0.0004)}, {"E", nominal(0.0010)},
+                                  {"F", nominal(0.0004)}, {"J", nominal(0.0040)}, {"K", nominal(0.0040)}, {"L", nominal(0.0018)}}}};
+    CoreMagneticFluxDensity map(processed_core({
+        {"type", "pieceAndPlate"}, {"material", "3C90"}, {"shape", shape}, {"gapping", json::array()}, {"numberStacks", 1},
+        {"coating", {{"type", "magneticEpoxy"}, {"thickness", nominal(0.0001)}, {"material", "Kool Mµ 26"}}}}), 25, 100000);
+    const double magneticFlux = 1e-8;
+    const double shellArea = 0.0040 * 0.0040 - std::numbers::pi / 4 * 0.0038 * 0.0038;
+    const auto instant = map.calculate_flux_densities(magneticFlux);
+    size_t shellCells = 0;
+    for (size_t cell = 0; cell < map.get_cells().size(); ++cell) {
+        if (map.get_cells()[cell].region == "shell") {
+            ++shellCells;
+            CHECK_THAT(instant.fluxDensities[cell], Catch::Matchers::WithinRel(magneticFlux / shellArea, 1e-6));
+        }
+    }
+    CHECK(shellCells > 0);
+    Settings::GetInstance().reset();
+}
+
 TEST_CASE("Core flux density map covers every closed and drum family, and prices their losses", "[physical-model][core-flux-density][smoke-test]") {
     struct ResetSettings {
         ~ResetSettings() { Settings::GetInstance().reset(); }
