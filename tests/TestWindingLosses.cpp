@@ -6976,6 +6976,27 @@ TEST_CASE("Width cells: the split's operators are shared by the same coil in ano
     CHECK(otherMaterialCached == originalFresh);
 }
 
+// ABT #4191: the cells were cut from the skin depth at each solve's temperature, so every solve of a heating winding
+// (ABT #3998) built its operators anew. They are cut at ambient: a hot solve reads the first one's.
+TEST_CASE("Width cells: a winding solved hot keeps the operators of its solve at ambient", "[physical-model][winding-losses][abt-4191]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    MagneticField::clear_split_operators_cache();  // no design built by an earlier test (the same coil is in several)
+    const auto magnetic = abt2594_choke();
+    const auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(18000, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+    const auto before = MagneticField::get_split_operators_cache_statistics();
+    const double ambientLosses = WindingLosses().calculate_losses(magnetic, operatingPoint, 25).get_winding_losses();
+    const auto afterAmbient = MagneticField::get_split_operators_cache_statistics();
+    REQUIRE(afterAmbient.misses > before.misses);
+    const double hotLosses = WindingLosses().calculate_losses(magnetic, operatingPoint, 100).get_winding_losses();
+    const auto afterHot = MagneticField::get_split_operators_cache_statistics();
+    CHECK(afterHot.hits > afterAmbient.hits);
+    CHECK(afterHot.misses == afterAmbient.misses);
+    // The operators alone are shared: the currents are solved at the hot resistivity.
+    CHECK(hotLosses != ambientLosses);
+    settings.reset();
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,

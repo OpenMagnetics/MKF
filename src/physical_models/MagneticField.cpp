@@ -7251,7 +7251,7 @@ std::shared_ptr<const FlatCellFieldOperator> build_flat_cell_field_operator(cons
     // call on the same design (each operating point evaluates every band's pass again, ABT #4191) reuses them from one
     // cache shared by every thread, like the split's cell operators (OperatorCache), keyed by every input they are computed from.
     constexpr size_t maximumCachedValues = 8 * 1024 * 1024;         // 64 MB, one entry
-    constexpr size_t maximumSharedValues = 24 * 1024 * 1024;        // 192 MB, every entry together
+    constexpr size_t maximumSharedValues = 12 * 1024 * 1024;        // 96 MB, every entry together (ABT #4225)
     std::vector<double> key;
     key.reserve(16 * sources.size() + 4 * sources.size() * sources.front().images.size() + 5 * inducedPoints.size());
     key.insert(key.end(), {static_cast<double>(sources.size()), static_cast<double>(inducedPoints.size()), tolerance, axisymmetricWindow ? 1.0 : 0.0,
@@ -8270,8 +8270,10 @@ std::optional<ParallelCurrentSplit> MagneticField::calculate_parallel_current_sp
             flat.centreX = turns[turnIndex].get_coordinates()[0];
             flat.centreY = turns[turnIndex].get_coordinates()[1];
             // The edge cells resolve a quarter of the skin depth at the band's frequency when that is under a thickness
-            // (calculate_cell_widths).
-            const double edgeCellWidth = std::min(thin, WindingSkinEffectLosses::calculate_skin_depth(wire, cutFrequency, temperature) / 4);
+            // (calculate_cell_widths). The skin depth is the one at ambient at every temperature: the cells are geometry, so the
+            // solves of a heating winding (ABT #3998) keep the operators of the first one (ABT #4191).
+            const double cutTemperature = operatingPoint.get_conditions().get_ambient_temperature();
+            const double edgeCellWidth = std::min(thin, WindingSkinEffectLosses::calculate_skin_depth(wire, cutFrequency, cutTemperature) / 4);
             flat.cellWidths = FlatTurnCells::calculate_cell_widths(wide, thin, edgeCellWidth);
             const double alongCentre = flat.along(flat.centreX, flat.centreY);
             if (!ringModel) {
