@@ -28,6 +28,10 @@ constexpr size_t leafSize = 32;
 constexpr double admissibility = 2.0;
 // Entries checked per low-rank block against the kernel.
 constexpr size_t checkedEntries = 12;
+// The cross approximation stops at terms this much smaller than the tolerance. Its error estimate is the norm of the whole
+// block, and columns much smaller than the rest (a conductor's charges beside its currents) carry solutions as large: stopped
+// at the tolerance itself, one block left a turn of a flyback's two-section winding with 1.5 times its loss (ABT #4191).
+constexpr double crossApproximationStop = 0.01;
 constexpr size_t minimumSharedEntries = SharedBuildTasks::minimumSharedEntries;
 unsigned build_threads() {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
@@ -716,7 +720,7 @@ bool HierarchicalMatrix::approximate(Block& block, const LocalEntry& entry) cons
         normSquared += uNorm * vNorm + 2 * cross;
         const double termNorm = std::sqrt(uNorm * vNorm);
         // Two terms in a row below the tolerance: one small term can come from a pivot that happens to be poor.
-        if (termNorm <= _tolerance * std::sqrt(std::max(normSquared, 0.0))) {
+        if (termNorm <= crossApproximationStop * _tolerance * std::sqrt(std::max(normSquared, 0.0))) {
             if (++consecutiveSmall >= 2) {
                 break;
             }

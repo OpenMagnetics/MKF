@@ -6997,6 +6997,51 @@ TEST_CASE("Width cells: a winding solved hot keeps the operators of its solve at
     settings.reset();
 }
 
+// ABT #4191: a poorly compressed block of the split's operators gave one turn of this secondary (6 turns x 2 parallels of
+// 2.0 x 0.8 mm in two sections) 48.5 mW above DC and its mirror image 39.5 mW: the coil and the core are the same above and
+// below the middle of the window. With every entry kept the pairs agree within 3 %. The design is a user's; its coil is wider
+// than the core's window, which does not enter the check.
+TEST_CASE("Width cells: mirrored turns of a flat winding in two sections lose the same", "[physical-model][winding-losses][abt-4191]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    MagneticField::clear_split_operators_cache();
+    auto mas = OpenMagneticsTesting::mas_loader(OpenMagneticsTesting::get_test_data_path(std::source_location::current(), "abt4191_flyback_two_section_rectangular_secondary.json"));
+    const auto magnetic = mas.get_magnetic();
+    const auto losses = WindingLosses().calculate_losses(magnetic, mas.get_inputs().get_operating_points()[0], 58);
+    const auto perTurn = losses.get_winding_losses_per_turn().value();
+    const auto coil = magnetic.get_coil();
+    const auto turns = coil.get_turns_description().value();
+    REQUIRE(perTurn.size() == turns.size());
+    std::vector<std::array<double, 3>> secondary;  // x, y, loss above DC
+    for (size_t index = 0; index < turns.size(); ++index) {
+        if (turns[index].get_winding() != "Secondary") {
+            continue;
+        }
+        double aboveDc = 0;
+        const auto proximity = perTurn[index].get_proximity_effect_losses().value();
+        const auto skin = perTurn[index].get_skin_effect_losses().value();
+        for (const auto& element : {proximity, skin}) {
+            for (double value : element.get_losses_per_harmonic()) {
+                aboveDc += value;
+            }
+        }
+        secondary.push_back({turns[index].get_coordinates()[0], turns[index].get_coordinates()[1], aboveDc});
+    }
+    REQUIRE(secondary.size() == 12);
+    size_t pairs = 0;
+    for (const auto& upper : secondary) {
+        for (const auto& lower : secondary) {
+            if (upper[1] > 0 && std::abs(upper[0] - lower[0]) < 1e-6 && std::abs(upper[1] + lower[1]) < 1e-6) {
+                ++pairs;
+                INFO("turns at x = " << upper[0] * 1e3 << " mm, y = +-" << upper[1] * 1e3 << " mm");
+                CHECK_THAT(upper[2], Catch::Matchers::WithinRel(lower[2], 0.05));
+            }
+        }
+    }
+    CHECK(pairs == 6);
+    settings.reset();
+}
+
 // ABT #2594: the width-cell kernel took the uniform sheet off over the sharp rectangle (|I|^2 / W) while the rounded cells
 // carry |I|^2 / A at DC and the skin step books the real section's loss: (W t / A - 1) of the sheet loss stayed as
 // proximity at every frequency, 2.7 % of DC on this 7.10 x 4.50 mm wire with 1 mm edges. 2-D OMFEM, 1 A sine at 60 Hz,
