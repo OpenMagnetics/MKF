@@ -3,6 +3,7 @@
 #include "support/Painter.h"
 #include "support/Utils.h"
 #include "processors/MagneticSimulator.h"
+#include "physical_models/CoreLosses.h"
 #include "physical_models/Temperature.h"
 #include "physical_models/InitialPermeability.h"
 #include "physical_models/MagnetizingInductance.h"
@@ -2424,6 +2425,35 @@ TEST_CASE("A moulded body loses the same whether its one grade is written once o
     const double everywhere = simulate_several_grades(build_several_grades_magnetic("molded", json::array({powder, powder, powder}))).get_outputs()[0].get_core_losses()->get_core_losses();
     REQUIRE(once > 0);
     CHECK_THAT(everywhere, Catch::Matchers::WithinRel(once, 0.02));
+    settings.reset();
+}
+
+// ABT #4222: the shell's path was longer than the body and no flux went through the air: the inductance was 60 % of a field
+// solution's, and the shell lost twice as much. References: axisymmetric field solution of this drum with the shell as the round
+// body of the same section, mu 26 against 2300, 20 and 12.5 um grids within 2 %
+// (120.98 nH per turn squared; at 99 mT in the post the shell loses what 4.72 mm3 of it lose at 37.4 mT).
+TEST_CASE("A semi-shielded drum has the inductance and shell loss of its field solution",
+          "[physical-model][magnetizing-inductance][core-losses][drum-semishielded][abt-4222]") {
+    settings.reset();
+    clear_databases();
+    auto shell = [](const std::string& grade) { return json{{"type", "magneticEpoxy"}, {"thickness", {{"nominal", 0.0001}}}, {"material", grade}}; };
+    const std::string powder = "Kool M\u00b5 26";
+    auto priced = build_several_grades_magnetic("drumSemishielded", "3C90", shell(powder)).get_core();
+    auto unpriced = build_several_grades_magnetic("drumSemishielded", "3C90", shell("Nanoperm 4000")).get_core();
+    CHECK_THAT(OpenMagnetics::MagnetizingInductance::calculate_semishielded_drum_magnetizing_inductance(priced, 1, 25),
+               Catch::Matchers::WithinRel(120.98e-9, 0.08));
+
+    auto excitationAt = [](double peak) {
+        json excitation;
+        excitation["frequency"] = 400000;
+        excitation["magneticFluxDensity"]["processed"] = {{"dutyCycle", 0.5}, {"label", "sinusoidal"}, {"offset", 0}, {"peak", peak}, {"peakToPeak", 2 * peak}};
+        return MAS::OperatingPointExcitation(excitation);
+    };
+    auto drumPart = [&](const OpenMagnetics::Core& core) { return OpenMagnetics::CoreLosses().calculate_core_losses(core, excitationAt(0.099), 25).get_core_losses(); };
+    const auto shellMaterial = OpenMagnetics::Core::resolve_material(MAS::CoreMaterialDataOrNameUnion(powder));
+    const double density = OpenMagnetics::CoreLosses().get_core_volumetric_losses(shellMaterial, excitationAt(0.0374), 25);
+    // The drum alone would lose the same under either shell: the difference is the shell's.
+    CHECK_THAT(drumPart(priced) - drumPart(unpriced), Catch::Matchers::WithinRel(density * 4.72e-9, 0.12));
     settings.reset();
 }
 

@@ -247,12 +247,17 @@ class MagnetizingInductance {
         static double calculate_rod_magnetizing_inductance(Core core, double numberTurns,
                                                            double windingLength, double temperature);
 
-    // Semi-shielded drum (ABT #362): ferrite drum closed by a magnetic-epoxy shell — mixed-
-    // material sectioned reluctance (drum mu + glue mu applied per section via the piece's c1
-    // split); routed automatically for CoreShapeFamily::DRUM_SEMISHIELDED. The shell material
-    // is functionalDescription.material[1], a magneticEpoxy grade (Core::resolve_semishielded_
-    // shell_material; the deprecated magneticEpoxy coating is still read); throws when the shell
-    // is missing, contradictory, or its material record is not found.
+    // Semi-shielded drum (ABT #362, #4222): the bare drum's circuit with the magnetic-epoxy shell in parallel to its air;
+    // routed automatically for CoreShapeFamily::DRUM_SEMISHIELDED. The shell material is functionalDescription.material[1], a
+    // magneticEpoxy grade (Core::resolve_semishielded_shell_material; the deprecated magneticEpoxy coating is still read);
+    // throws when the shell is missing, contradictory, or its material record is not found.
+    struct SemishieldedShellPath {
+        double area;        // m2, across the flux
+        double length;      // m, along it
+        double fluxShare;   // the shell's part of the wound post's flux; the air carries the rest
+        double reluctance;  // 1/H, of the whole drum with its shell
+    };
+    static SemishieldedShellPath get_semishielded_shell_path(Core core, double temperature);
     static double calculate_semishielded_drum_magnetizing_inductance(Core core, double numberTurns, double temperature);
 
     // Shielded drum whose ring is a DIFFERENT grade from the drum (ABT #576): the drum sections

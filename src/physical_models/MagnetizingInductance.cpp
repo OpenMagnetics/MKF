@@ -152,7 +152,13 @@ static double drum_outside_permeance(double firstFlangeDiameter, double secondFl
     return Constants().vacuumPermeability * meanDiameter * normalizedPermeance;
 }
 
-double MagnetizingInductance::calculate_open_core_magnetizing_inductance(Core core, double numberTurns, double temperature) {
+// The bare drum's two parts: the air around it and in its groove, and the ferrite the flux of that air crosses.
+struct DrumCircuit {
+    double airPermeance;
+    double ferriteReluctance;
+};
+
+static DrumCircuit drum_circuit(Core core, double temperature) {
     auto dimensions = flatten_dimensions(core.resolve_shape().get_dimensions().value());
     for (auto required : {"A", "B", "C", "D", "E", "F"}) {
         if (dimensions.find(required) == dimensions.end()) {
@@ -203,7 +209,12 @@ double MagnetizingInductance::calculate_open_core_magnetizing_inductance(Core co
                                 flangeLengthOverArea(secondFlangeDiameter, dimensions["D"])) /
                                (vacuumPermeability * initialPermeability);
 
-    return pow(numberTurns, 2) / (1 / (outsidePermeance + groovePermeance) + ferriteReluctance);
+    return {outsidePermeance + groovePermeance, ferriteReluctance};
+}
+
+double MagnetizingInductance::calculate_open_core_magnetizing_inductance(Core core, double numberTurns, double temperature) {
+    const auto drum = drum_circuit(core, temperature);
+    return pow(numberTurns, 2) / (1 / drum.airPermeance + drum.ferriteReluctance);
 }
 
 // ===================== ROD magnetizing inductance (open circuit), ABT #933 =====================
@@ -296,31 +307,55 @@ double MagnetizingInductance::calculate_rod_magnetizing_inductance(Core core, do
     return sqrt(upperBound * lowerBound);
 }
 
-// ABT #362: semi-shielded drum — a ferrite drum closed by a MAGNETIC-EPOXY shell. The circuit
-// crosses TWO materials, so neither the closed-circuit path (one mu over le/Ae) nor a gap
-// model fits: reluctance is applied PER SECTION using the piece's c1 split. The shell material is
-// the second entry of functionalDescription.material, a magneticEpoxy grade (ABT #2410/#2413; the
-// older magneticEpoxy coating form is still read); per the no-fallbacks rule every missing link
-// throws — the model never assumes air or guesses a mu.
-double MagnetizingInductance::calculate_semishielded_drum_magnetizing_inductance(Core core, double numberTurns, double temperature) {
-    auto corePiece = CorePiece::factory(core.resolve_shape());
-    auto mixedConstants = corePiece->get_mixed_material_constants();
-    if (!mixedConstants) {
-        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
-            "Semi-shielded drum piece did not expose its mixed-material shape constants");
+// ===================== SEMI-SHIELDED DRUM, ABT #362 / #4222 =====================
+// A ferrite drum closed by a magnetic-epoxy shell. The shell's permeability is low (3 to 30), so the air around the drum and
+// in its groove carries a good part of the flux beside it:
+//
+//     1 / P = 1 / (P_air + P_shell) + R_ferrite,    P_shell = mu0 (mu - 1) A / l
+//
+//   P_air, R_ferrite: the bare drum's (above). The shell adds to the air it replaces, hence mu - 1: at mu = 1 this is the
+//                     bare drum.
+//   A:                the J x K body outside the flange circle.
+//   l:                the groove, and at each end the length in which the flux enters the shell from the flange's rim,
+//                     (2 w / pi) ln 2 for a wall w thick: a strip of width w with one side fed along its length and the other
+//                     closed (conformal mapping). w is the wall of the round body of the same section.
+//
+// Against field solutions of six drums (4 to 8 mm, mu 4, 10, 26): inductance within 6 %, the shell's core loss within 11 %.
+// The closed circuit this replaces (half of each flange, a corner at each end, no air) gave 33 to 66 % of the inductance.
+MagnetizingInductance::SemishieldedShellPath MagnetizingInductance::get_semishielded_shell_path(Core core, double temperature) {
+    auto dimensions = flatten_dimensions(core.resolve_shape().get_dimensions().value());
+    for (auto required : {"A", "E", "J", "K"}) {
+        if (dimensions.find(required) == dimensions.end()) {
+            throw InvalidInputException(ErrorCode::INVALID_CORE_DATA,
+                std::string("Semi-shielded drum shape is missing dimension ") + required);
+        }
     }
-    double coreMaterialC1 = (*mixedConstants)[0];
-    double shellMaterialC1 = (*mixedConstants)[2];
-    double drumPermeability = InitialPermeability::get_initial_permeability(core.resolve_material(), temperature);
-
+    const double flangeRadius = dimensions["A"] / 2;
+    const double bodySection = dimensions["J"] * dimensions["K"];
+    const double wall = sqrt(bodySection / std::numbers::pi) - flangeRadius;
+    if (!(wall > 0)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_DATA, "Semi-shielded drum: the shell leaves no section outside the flanges");
+    }
     // The shell grade is material[1] (or the deprecated magneticEpoxy coating); see
     // Core::resolve_semishielded_shell_material, which throws when it is missing or contradictory.
-    auto shellMaterial = core.resolve_semishielded_shell_material();
-    double shellPermeability = InitialPermeability::get_initial_permeability(shellMaterial, temperature);
+    const double permeability = InitialPermeability::get_initial_permeability(core.resolve_semishielded_shell_material(), temperature);
+    if (!(permeability >= 1)) {
+        throw InvalidInputException(ErrorCode::INVALID_CORE_MATERIAL_DATA,
+            "Semi-shielded drum: the shell's relative permeability is " + std::to_string(permeability) + "; it cannot be below 1");
+    }
+    SemishieldedShellPath path;
+    path.area = bodySection - std::numbers::pi * pow(flangeRadius, 2);
+    path.length = dimensions["E"] + 2 * (2 * wall / std::numbers::pi * std::numbers::ln2);
+    const double vacuumPermeance = Constants().vacuumPermeability * path.area / path.length;
+    const auto drum = drum_circuit(core, temperature);
+    const double permeance = drum.airPermeance + (permeability - 1) * vacuumPermeance;
+    path.fluxShare = permeability * vacuumPermeance / permeance;
+    path.reluctance = 1 / permeance + drum.ferriteReluctance;
+    return path;
+}
 
-    double vacuumPermeability = Constants().vacuumPermeability;
-    double reluctance = (coreMaterialC1 / drumPermeability + shellMaterialC1 / shellPermeability) / vacuumPermeability;
-    return pow(numberTurns, 2) / reluctance;
+double MagnetizingInductance::calculate_semishielded_drum_magnetizing_inductance(Core core, double numberTurns, double temperature) {
+    return pow(numberTurns, 2) / get_semishielded_shell_path(core, temperature).reluctance;
 }
 
 // ABT #576: a shielded drum and its closing ring are routinely DIFFERENT grades — WE-DPC-6040 is

@@ -694,6 +694,8 @@ OperatingPointExcitation with_flux_density_scaled(OperatingPointExcitation excit
 //     le_i = c1_i^2/c2_i,  Ae_i = c1_i/c2_i,  Ve_i = c1_i^3/c2_i^2
 // Flux is continuous, so a section carrying a smaller area sees a proportionally larger B:
 //     B_i = B * A / Ae_i, with A the area the excitation's B is over (MagnetizingInductance::get_flux_density_reference_area)
+// The shell is not one of those sections: its length, its area and its share of the flux are the inductance model's
+// (MagnetizingInductance::get_semishielded_shell_path, ABT #4222).
 //
 // SHELL LOSSES: used when the shell's core-material record carries volumetricLosses, and
 // treated as ZERO otherwise. That zero is a deliberate, user-approved modelling choice
@@ -725,13 +727,12 @@ CoreLossesOutput CoreLosses::calculate_semishielded_core_losses(Core core, Opera
     }
     double coreMaterialC1 = (*mixedConstants)[0];
     double coreMaterialC2 = (*mixedConstants)[1];
-    double shellMaterialC1 = (*mixedConstants)[2];
-    double shellMaterialC2 = (*mixedConstants)[3];
 
     double coreMaterialEffectiveArea = coreMaterialC1 / coreMaterialC2;
     double coreMaterialVolume = pow(coreMaterialC1, 3) / pow(coreMaterialC2, 2);
-    double shellMaterialEffectiveArea = shellMaterialC1 / shellMaterialC2;
-    double shellMaterialVolume = pow(shellMaterialC1, 3) / pow(shellMaterialC2, 2);
+    // The shell carries its share of the flux, the air around and in the drum the rest (ABT #4222).
+    const auto shellPath = MagnetizingInductance::get_semishielded_shell_path(core, temperature);
+    double shellMaterialVolume = shellPath.area * shellPath.length;
     // The flux is the same through every section, and the excitation states its density over the wound post.
     const double statedArea = MagnetizingInductance::get_flux_density_reference_area(core);
     auto excitationForArea = [&](double sectionEffectiveArea) {
@@ -748,7 +749,7 @@ CoreLossesOutput CoreLosses::calculate_semishielded_core_losses(Core core, Opera
     auto shellMaterial = core.resolve_semishielded_shell_material();
     if (shellMaterial.get_volumetric_losses().size() > 0) {
         double shellVolumetricLosses = get_periodic_core_volumetric_losses(
-            shellMaterial, excitationForArea(shellMaterialEffectiveArea), temperature);
+            shellMaterial, excitationForArea(shellPath.area / shellPath.fluxShare), temperature);
         totalLosses += shellVolumetricLosses * shellMaterialVolume;
         shellLossesPriced = true;
     }
