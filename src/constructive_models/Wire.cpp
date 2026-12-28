@@ -2257,6 +2257,15 @@ namespace OpenMagnetics {
         }
     }
 
+    double Wire::get_covering_thickness(const Wire& wire) {
+        const double outer = wire.get_maximum_outer_width();
+        if (wire.get_type() != WireType::LITZ) {
+            return (outer - wire.get_maximum_conducting_width()) / 2;
+        }
+        const auto strands = litz_strands_of(wire);
+        return (outer - std::min(outer, get_outer_diameter_bare_litz(strands.strandConducting, strands.numberConductors, strands.grade, strands.standard))) / 2;
+    }
+
     double Wire::get_conducting_bundle_radius(const Wire& wire) {
         if (wire.get_type() == WireType::LITZ && wire.get_wound_footprint()) {
             throw InvalidInputException(ErrorCode::INVALID_WIRE_DATA,

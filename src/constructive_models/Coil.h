@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <memory>
+#include "constructive_models/RideOutline.h"
 #include "constructive_models/MasMigration.h"
 #include "constructive_models/Insulation.h"
 #include "constructive_models/Core.h"
@@ -722,6 +723,10 @@ struct TerminalTurnPath {
     // BUILT climb (CoilTerminalClimb.h) can be planned where its footprint is asked for. NaN: not known.
     double attachStation = std::numeric_limits<double>::quiet_NaN();
     double attachAdvance = std::numeric_limits<double>::quiet_NaN();
+    // ABT #4076: the attach turn as it lies over the returns beneath it (ConnectionLayout::rideOutlines), where one lifts it;
+    // `length` is then this outline's, and terminal_lane_along reads a lane on it. No lead's level stretch
+    // is in it: the lanes are what this path is asked for, and terminal_lead_along lays the lead's own under it.
+    std::optional<RideOutline> outline = std::nullopt;
 };
 
 // Alf, 2026-10-25 (spec S0/S1): Coil::terminal_lane_plan's answer, one entry per route. `slots` is
@@ -823,6 +828,9 @@ struct ConnectionRoute {
     // closing station's height plus laneClimb at the lane.
     std::optional<LaneApproach> laneApproach;
     std::optional<double> laneClimb;
+    // ABT #4076: this return's place in ConnectionLayout::rideOutlines of its side (RideOutlines::leaving, foot and landing).
+    // Only on a route that lays a lane its side's turns ride over, on a round column. Filled by get_connection_layout.
+    std::optional<size_t> rideReturn;
     // ABT #2274 (Alf, 2026-11-06: "MKF owns each return lane's x along the face"): on a FLAT-faced
     // column (rectangular, or a stadium's straight), the position along the connection face at which a
     // route that lays a lane (Coil::compute_ride_placement) runs, metres. Frame: the face of `side` in
@@ -1320,6 +1328,11 @@ struct ConnectionLayout {
     // Every terminal lead leaves on a row inside it, or carries a LEAD_OUTSIDE_CORE_OPENING finding. Empty for a core
     // open over the window's whole height.
     std::optional<std::pair<double, double>> coreLeadOpening;
+    // ABT #4076: every layer of a round column as it lies over the returns of a face, by face (ConnectionRideLevel::side):
+    // the wire pulled taut over them (RideShape::LOCAL_BUMP). A consumer draws these outlines; it computes none of its own.
+    // Empty where no return lifts a turn, on a column that is not round, and with RideShape::HALF_TURN, where a turn's
+    // half on the face is displaced by ride_at instead.
+    std::map<int, RideOutlines> rideOutlines;
     // Total displacement a turn at `radius` on `side` rides over.
     double ride_at(double radius, int side) const {
         double ride = 0;
@@ -2499,8 +2512,19 @@ class Coil : public MAS::Coil {
             std::vector<std::optional<std::string>> laneTravelWitness;
             std::vector<std::optional<double>> laneOffset;   // ConnectionRoute::laneOffset, flat-faced columns
             std::vector<std::optional<std::pair<double, double>>> alongFace;   // ConnectionRoute::dragbackAlongFace
+            bool roundColumn = false;
+            std::vector<bool> laysLane;   // the routes whose lane the turns at or outside it ride over
+            std::vector<double> step;     // of those, the lane's wire as it lies along the depth (0 for every other route)
         };
-        RidePlacement compute_ride_placement(const std::vector<ConnectionRoute>& routes);
+        // ABT #4076: ConnectionLayout::rideOutlines for these routes. `lanes` holds each terminal route's lane x along the
+        // face (its row end's where it has one), empty where the lead does not leave square to the face.
+        std::map<int, RideOutlines> compute_ride_outlines(const std::vector<ConnectionRoute>& routes, const RidePlacement& placement,
+                                                          const std::vector<std::optional<double>>& lanes);
+        // `lanes`: each terminal route's lane x along the face, as compute_ride_outlines takes them, where they are settled:
+        // a lead changes a little how its lifted layer lies, and with it where along the lap a return leaves that layer.
+        RidePlacement compute_ride_placement(const std::vector<ConnectionRoute>& routes, const std::vector<std::optional<double>>& lanes = {});
+        // The place of a route that lays a lane among the returns of its face, the order compute_ride_outlines states them in.
+        static size_t ride_return_index(const std::vector<ConnectionRoute>& routes, const RidePlacement& placement, size_t routeIndex);
         // ABT #3536: per route, whether it is a link that steps straight from one layer to the next at the connection
         // crossing and lays no lane: one radial step (is_one_radial_step) that no other conductor's layer change crosses.
         std::vector<bool> links_stepping_without_lane(const std::vector<ConnectionRoute>& routes, const std::vector<Turn>& turns,
@@ -2912,11 +2936,13 @@ class Coil : public MAS::Coil {
          * cap of the turn's radius, its length plus the rides. Throws when the turn is unknown or was
          * charged no corner on a rectangular column.
          */
-        // `rideLevelsOfRoutes`, when given, keeps compute_ride_levels(routes) for a caller that asks several turns of the
-        // same routes: it is filled by the first turn that needs it.
+        // `ridesOfRoutes`, when given, keeps the ride levels and outlines of `routes` for a caller that asks several turns of
+        // the same routes: it is filled by the first turn that needs it.
         TerminalTurnPath terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
                                             const std::vector<ConnectionRoute>& routes,
-                                            std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes = nullptr);
+                                            std::optional<ConnectionLayout>* ridesOfRoutes = nullptr);
+        // The rides alone of `routes` (ConnectionLayout::rideLevels and, without the leads' level stretches, rideOutlines).
+        ConnectionLayout compute_rides(const std::vector<ConnectionRoute>& routes);
         /**
          * @brief ABT #1705 (Alf, 2026-10-11 / 2026-10-24; it replaces the face-bound refusal): every
          * terminal lead whose lane lies at or beyond its turn's half extent along the connection face

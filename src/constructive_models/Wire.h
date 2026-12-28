@@ -345,6 +345,9 @@ class Wire : public MAS::Wire {
         // film. A drawn bundle (MVB++) has this radius. Throws for a non-litz wire or a bundle pressed to a
         // non-round wound footprint.
         static double get_conducting_bundle_radius(const Wire& wire);
+        // What stands around the copper on each side: (outer - conducting) / 2, of litz with its strands' bare bundle for the copper
+        // (no more than the wire's outer diameter), as MVB++ draws it. Needs no serving data.
+        static double get_covering_thickness(const Wire& wire);
         static double get_coating_dielectric_strength(Wire wire);
         static double get_coating_thermal_conductivity(Wire wire);  // NEW: Static version
         // NEW: Overloads that work directly with InsulationWireCoating (for thermal modeling)

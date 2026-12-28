@@ -123,6 +123,7 @@ namespace {
         add_to_fingerprint(text, _coilEqualizeMargins);
         add_to_fingerprint(text, _coilOnlyOneTurnPerLayerInContiguousRectangular);
         add_to_fingerprint(text, _coilUseRealWindingGeometry);
+        add_to_fingerprint(text, _coilRideShape);
         add_to_fingerprint(text, _coilLitzDeformation);
         add_to_fingerprint(text, _coilAllowCoatingSquish);
         add_to_fingerprint(text, _coilAllowHorizontalOverflow);
@@ -278,6 +279,7 @@ namespace {
         _coilEqualizeMargins = true;
         _coilOnlyOneTurnPerLayerInContiguousRectangular = false;
         _coilUseRealWindingGeometry = false;
+        _coilRideShape = RideShape::LOCAL_BUMP;
         _coilLitzDeformation = false;
         _coilAllowCoatingSquish = false;
         _coilAllowHorizontalOverflow = false;
@@ -565,6 +567,12 @@ namespace {
     }
     void Settings::set_coil_use_real_winding_geometry(bool value) {
         _coilUseRealWindingGeometry = value;
+    }
+    RideShape Settings::get_coil_ride_shape() const {
+        return _coilRideShape;
+    }
+    void Settings::set_coil_ride_shape(RideShape value) {
+        _coilRideShape = value;
     }
     bool Settings::get_coil_litz_deformation() const {
         return _coilLitzDeformation;

@@ -448,7 +448,7 @@ static BuiltClimb built_terminal_climb(const ConnectionRoute& route, const Termi
     if (!(std::abs(xw) < r)) {
         throw std::logic_error("The ramped terminal lead of " + terminal_route_label(route) + " has its lane beyond its turn's radius.");
     }
-    const double along = r * std::asin(xw / r);   // terminal_lane_along on a round turn
+    const double along = Coil::terminal_lead_along(route, *path, x);
     terminal_climb::Helix helix;
     helix.radius = r;
     helix.heightAtLane = path->attachStation - path->attachAdvance * along / path->length;
@@ -1093,10 +1093,26 @@ TerminalTangentialLead Coil::plan_terminal_tangential_lead(const ConnectionRoute
     lead.lengthToFaceLine = lead.straightLength + bend * theta + path.lateralHalfStraight + rho + lead.cornerEnd[1];
     // Path length from the crossing: the face straight, the front corner, the lateral straight, then
     // round the back corner (and, past 90 degrees, along the back face to the back-left corner).
-    const double along = backLeft ? h + rho * std::numbers::pi / 2 + lateral + rho * std::numbers::pi / 2 + 2 * h +
+    double along = backLeft ? h + rho * std::numbers::pi / 2 + lateral + rho * std::numbers::pi / 2 + 2 * h +
                                         rho * (theta - std::numbers::pi / 2)
                                   : h + rho * std::numbers::pi / 2 + lateral + rho * theta;
-    if (!(along <= path.length / 2 + 1e-12)) {
+    double toFarSide = path.length / 2;
+    if (path.outline) {
+        // ABT #4076: the turn lies over returns ahead of the tangent point, on the outline's length, not on the circle's; the
+        // far side is where it meets the back of the column. The outline is measured from there, towards +x.
+        const double phi = sign * (std::numbers::pi / 2 + theta);
+        const auto& back = sign > 0 ? path.outline->pieces().back() : path.outline->pieces().front();
+        if (!back.arc || !(sign > 0 ? phi >= back.phi0 : phi <= back.phi1)) {
+            std::ostringstream out;
+            out << std::fixed << std::setprecision(4) << describe() << " would leave its turn tangentially " << phi * 180 / std::numbers::pi
+                << " deg from the crossing, where a return beneath still lifts the turn off the column's circle: MKF plans a tangential lead "
+                << "only off the circle.";
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR, out.str());
+        }
+        toFarSide = sign > 0 ? path.outline->length() - path.outline->crossing() : path.outline->crossing();
+        along = toFarSide - rho * (std::numbers::pi / 2 - theta);
+    }
+    if (!(along <= toFarSide + 1e-12)) {
         std::ostringstream out;
         out << std::fixed << std::setprecision(4) << describe() << " cannot leave its turn tangentially: the straight tangent to "
             << "its corner meets the turn " << along * 1e3 << " mm from the crossing, past the far side of the turn (half its "
@@ -1123,6 +1139,13 @@ int Coil::terminal_wrap_direction(const Turn& turn) {
 
 double Coil::terminal_lead_along(const ConnectionRoute& route, const TerminalTurnPath& path, double lane) {
     if (std::abs(lane) < path.laneBound - 1e-12) {   // the tangential test plan_terminal_tangential_departures applies
+        if (path.outline) {
+            // ABT #4076: its corner needs its seat on the turn, which lengthens the lap: the share of the lap it stands at is that
+            // turn's, given along `path`, whose length every caller divides by.
+            const double x = path.wrapDirection > 0 ? -lane : lane;
+            const auto turn = path.outline->with_corner(x, route.plannedBendRadius, route.kind == ConnectionKind::TERMINAL_EXIT ? 1 : -1);
+            return (turn.at_x(x).along - turn.crossing()) / turn.length() * path.length;
+        }
         return terminal_lane_along(path, lane);
     }
     return plan_terminal_tangential_lead(route, path, lane).along;
@@ -1157,6 +1180,11 @@ double Coil::terminal_lane_along(const TerminalTurnPath& path, double laneX) {
             "The lane x = " + std::to_string(laneX * 1e3) + " mm lies beyond its turn's face, " +
             std::to_string((path.faceHalfStraight + path.cornerRadius) * 1e3) + " mm from the crossing.");
     }
+    if (path.outline) {
+        // The lane at the turn's half extent is where the outline's normal lies along the face.
+        const double within = std::copysign(std::min(reach, std::nextafter(path.cornerRadius, 0.0)), x);
+        return path.outline->at_x(within).along - path.outline->crossing();
+    }
     // Path length from the crossing: the face straight, then the arc beyond it (a round turn is all arc).
     // At the arc's end, (half + radius) - half can round to just over the radius (ABT #3536): the reach is checked above, so
     // the sine is 1 there.
@@ -1178,9 +1206,21 @@ double Coil::get_turn_ride_length(const Turn& turn, const ConnectionLayout& ride
     return 2 * rides.ride_at(turnX, 0) + 2 * rides.ride_at(turnX, 1);
 }
 
+ConnectionLayout Coil::compute_rides(const std::vector<ConnectionRoute>& routes) {
+    ConnectionLayout rides;
+    std::vector<std::optional<double>> lanes;   // of the leads that have one already, as get_connection_layout reads them
+    for (const auto& route : routes) {
+        lanes.push_back(route.rowEndX ? route.rowEndX : route.exitSlot);
+    }
+    auto placement = compute_ride_placement(routes, lanes);
+    rides.rideOutlines = compute_ride_outlines(routes, placement, lanes);
+    rides.rideLevels = std::move(placement.levels);
+    return rides;
+}
+
 TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Turn& attachTurn,
                                           const std::vector<ConnectionRoute>& routes,
-                                          std::optional<std::vector<ConnectionRideLevel>>* rideLevelsOfRoutes) {
+                                          std::optional<ConnectionLayout>* ridesOfRoutes) {
     if (!mas_access::section_ref(attachTurn)) {
         throw CoilException(ErrorCode::COIL_WINDING_ERROR,
             "The turn '" + attachTurn.get_name() + "' of " + terminal_route_label(route) + " has no section, so its frame is unknown.");
@@ -1223,6 +1263,14 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
             std::to_string(path.turnRadialExtent * 1e3) + " x " + std::to_string(path.turnAxialExtent * 1e3) + " mm, lead " +
             std::to_string(path.stubRadialExtent * 1e3) + " x " + std::to_string(path.stubAxialExtent * 1e3) + " mm).");
     }
+    std::optional<ConnectionLayout> ridesOfThisCall;
+    const auto rides_of_routes = [&]() -> const ConnectionLayout& {
+        auto& kept = ridesOfRoutes ? *ridesOfRoutes : ridesOfThisCall;
+        if (!kept) {
+            kept = compute_rides(routes);
+        }
+        return kept.value();
+    };
     if (frame.shape == ColumnShape::ROUND) {
         const auto& attach = route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.waypoints.back() : route.waypoints.front();
         path.cornerRadius = attach.at(0);
@@ -1230,19 +1278,17 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
         path.lateralHalfStraight = 0;
         path.length = 2 * std::numbers::pi * path.cornerRadius;
         path.laneBound = path.cornerRadius;
+        if (Settings::GetInstance().get_coil_ride_shape() == RideShape::LOCAL_BUMP) {
+            const auto& outlines = rides_of_routes().rideOutlines;
+            if (const auto found = outlines.find(route.side); found != outlines.end() && found->second.at(path.cornerRadius).lifted()) {
+                path.outline = found->second.at(path.cornerRadius);
+                path.length = path.outline->length();
+            }
+        }
         return path;
     }
     // The dragback rides lengthen both lateral faces (MVB++ appendRectWrap: 2 ride0 + 2 rideBack0).
-    ConnectionLayout rides;
-    if (!rideLevelsOfRoutes) {
-        rides.rideLevels = compute_ride_levels(routes);
-    }
-    else {
-        if (!*rideLevelsOfRoutes) {
-            *rideLevelsOfRoutes = compute_ride_levels(routes);
-        }
-        rides.rideLevels = rideLevelsOfRoutes->value();
-    }
+    const ConnectionLayout& rides = rides_of_routes();
     const double rideLength = get_turn_ride_length(attachTurn, rides);
     std::optional<double> length;
     if (frame.shape == ColumnShape::OBLONG) {

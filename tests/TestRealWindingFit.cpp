@@ -23,6 +23,7 @@
 #include "TestingUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <cmath>
 #include <magic_enum.hpp>
 #include <fstream>
@@ -54,9 +55,12 @@ struct RealWindingScope {
 
 TEST_CASE("Real winding: turns that ride over a return into the legs of a PM or HS core do not fit, and are reported",
           "[constructive-model][coil][real-winding-fit][abt2893]") {
-    for (const std::string file : {"realwinding_fit_pm_round_ride.json", "realwinding_fit_hs_litz_ride.json"}) {
+    // ABT #4076: the HS coil meets the core only where the whole face half is displaced (RideShape::HALF_TURN).
+    for (const auto& [file, shape] : {std::pair<std::string, RideShape>{"realwinding_fit_pm_round_ride.json", RideShape::LOCAL_BUMP},
+                                      {"realwinding_fit_hs_litz_ride.json", RideShape::HALF_TURN}}) {
         CAPTURE(file);
         RealWindingScope realWinding;
+        Settings::GetInstance().set_coil_ride_shape(shape);
         const auto fixture = load_fixture(file);
         auto magnetic = magnetic_autocomplete(OpenMagnetics::Magnetic(fixture.at("magnetic")));
         REQUIRE(magnetic.get_mutable_coil().is_real_winding_blocking_applied());
@@ -68,6 +72,56 @@ TEST_CASE("Real winding: turns that ride over a return into the legs of a PM or 
         CHECK(findings.front().code == ResultFindingCode::TURN_RIDE_MEETS_CORE);
         CHECK(real_winding_refusal(magnetic).has_value());
     }
+}
+
+TEST_CASE("Real winding: an HS coil whose turns bulge only at the returns fits its core, its leads at their turns' own heights",
+          "[constructive-model][coil][real-winding-fit][ride-outline][abt4076]") {
+    RealWindingScope realWinding;
+    REQUIRE(Settings::GetInstance().get_coil_ride_shape() == RideShape::LOCAL_BUMP);
+    auto magnetic = magnetic_autocomplete(OpenMagnetics::Magnetic(load_fixture("realwinding_fit_hs_litz_ride.json").at("magnetic")));
+    auto& coil = magnetic.get_mutable_coil();
+    REQUIRE(coil.is_real_winding_blocking_applied());
+    CHECK(judge_ride_over_core(coil).verdict != RideOverCoreVerdict::MEETS_CORE);
+    CHECK(ResultsAnalyzer::analyze_ride_over_core(magnetic).empty());
+    CHECK(!real_winding_refusal(magnetic).has_value());
+
+    // Every lead of a lifted layer stands where its turn's even climb round the finished outline has it: the outline is one for
+    // the whole layer, level under all its leads, so the parallels stay a wire apart all the way round.
+    const auto layout = coil.get_connection_layout();
+    const auto turns = coil.get_turns_description().value();
+    size_t judged = 0;
+    for (const auto& route : layout.routes) {
+        const bool entrance = route.kind == ConnectionKind::TERMINAL_ENTRANCE;
+        if ((!entrance && route.kind != ConnectionKind::TERMINAL_EXIT) || !route.exitSlot || route.rowEndX || route.waypoints.size() != 2 ||
+            route.waypoints[0][1] != route.waypoints[1][1] || !layout.rideOutlines.count(route.side)) {
+            continue;
+        }
+        const double radius = (entrance ? route.waypoints.back() : route.waypoints.front())[0];
+        const auto& outline = layout.rideOutlines.at(route.side).at(radius);
+        if (!outline.lifted()) {
+            continue;
+        }
+        const auto attach = std::find_if(turns.begin(), turns.end(), [&](const auto& turn) {
+            return turn.get_name() == (entrance ? route.toTurn : route.fromTurn); });
+        REQUIRE(attach != turns.end());
+        const auto same = [&](const auto& turn) { return turn.get_winding() == attach->get_winding() && turn.get_parallel() == attach->get_parallel(); };
+        double advance = 0;
+        if (entrance) {
+            const auto next = std::find_if(attach + 1, turns.end(), same);
+            REQUIRE(next != turns.end());
+            advance = next->get_coordinates()[1] - attach->get_coordinates()[1];
+        }
+        else {
+            const auto previous = std::find_if(std::make_reverse_iterator(attach), turns.rend(), same);
+            REQUIRE(previous != turns.rend());
+            advance = attach->get_coordinates()[1] - previous->get_coordinates()[1];
+        }
+        const double share = (outline.at_x(route.exitSlot.value()).along - outline.crossing()) / outline.length();
+        CAPTURE(route.winding, route.parallel, entrance);
+        CHECK(std::abs(route.waypoints.front()[1] - (attach->get_coordinates()[1] - advance * share)) < 2e-9);
+        ++judged;
+    }
+    CHECK(judged >= 2);
 }
 
 TEST_CASE("Real winding: a pot core's design is wound for the adviser's check with the wire slot it leaves through",

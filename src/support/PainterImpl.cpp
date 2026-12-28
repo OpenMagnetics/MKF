@@ -6928,6 +6928,28 @@ void Painter::paint_xz_projection(Magnetic magnetic) {
         }
     }
 
+    // ABT #4076: a round column's turn over returns, as its ride outline lays it (RideShape::LOCAL_BUMP). The outline's frame
+    // has the connection face ahead: -z for side 0, and the face opposite, turned half way round, for the others.
+    auto faceToView = [](int side, double x, double depth) {
+        return side == 0 ? std::make_pair(x, -depth) : std::make_pair(-x, depth);
+    };
+    auto outlinePoints = [&](const RideOutline& outline, int side) {
+        std::vector<std::pair<double, double>> points;
+        const double finest = 2 * std::numbers::pi / 96;   // ringPoints' own step
+        for (const auto& piece : outline.pieces()) {
+            const int steps = piece.arc ? std::max(1, static_cast<int>(std::ceil(std::abs(piece.phi1 - piece.phi0) / finest))) : 1;
+            for (int k = 0; k <= steps; ++k) {
+                const double share = static_cast<double>(k) / steps;
+                const double phi = piece.phi0 + (piece.phi1 - piece.phi0) * share;
+                points.push_back(piece.arc ? faceToView(side, piece.disc.x + piece.disc.radius * std::sin(phi),
+                                                        piece.disc.depth + piece.disc.radius * std::cos(phi))
+                                           : faceToView(side, piece.x0 + (piece.x1 - piece.x0) * share,
+                                                        piece.depth0 + (piece.depth1 - piece.depth0) * share));
+            }
+        }
+        return points;
+    };
+
     // --- the rings, each displaced by the bumps it rides over -----------------------------
     // A turn is drawn TWICE, once per face side, because the two faces genuinely differ: a
     // return laid on one side displaces only that side's copper. This is the same asymmetry the
@@ -6942,7 +6964,8 @@ void Painter::paint_xz_projection(Magnetic magnetic) {
         if (!ringsDrawn.insert(key).second) {
             continue;   // one ring per (winding, displaced radius): turns stack along y
         }
-        strokedPath(ringPoints(x + ride), od,
+        const auto outlines = layout.rideOutlines.find(side);
+        strokedPath(outlines == layout.rideOutlines.end() ? ringPoints(x + ride) : outlinePoints(outlines->second.at(x), side), od,
                     std::string(settings.get_painter_color_copper()), ride > 0 ? 0.75 : 0.45,
                     turn.get_winding() + " ring at r=" + std::to_string((x + ride) * 1000) +
                         " mm" + (ride > 0 ? " (riding " + std::to_string(ride * 1000) + " mm)" : ""),
@@ -7003,6 +7026,18 @@ void Painter::paint_xz_projection(Magnetic magnetic) {
             case ConnectionKind::TERMINAL_ENTRANCE: kindName = "entrance terminal"; break;
             case ConnectionKind::TERMINAL_EXIT:   kindName = "exit terminal"; break;
             default: break;
+        }
+        if (const auto outlines = layout.rideOutlines.find(route.side); route.rideReturn && outlines != layout.rideOutlines.end()) {
+            // A return whose place MKF states: out from the turn it leaves, and out again to the one it lands on.
+            std::vector<std::pair<double, double>> points;
+            for (const auto* place : {&outlines->second.leaving(*route.rideReturn), &outlines->second.foot(*route.rideReturn),
+                                      &outlines->second.landing(*route.rideReturn)}) {
+                points.push_back(faceToView(route.side, place->x, place->depth));
+            }
+            strokedPath(points, od, std::string(settings.get_painter_color_copper()), 0.9,
+                        route.winding + " parallel " + std::to_string(route.parallel) + ": " + kindName + " '" + route.fromTurn +
+                            "' -> '" + route.toTurn + "'");
+            continue;
         }
         strokedPath({{xLane, sign * (rInner + zoff)}, {xLane, sign * (rOuter + zoff)}}, od,
                     std::string(settings.get_painter_color_copper()), isReturn ? 0.9 : 0.6,

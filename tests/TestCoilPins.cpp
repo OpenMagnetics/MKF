@@ -980,6 +980,39 @@ TEST_CASE("Pins decide the side: each pinned winding leaves on the face toward i
     }
 }
 
+// ABT #4076: the pinned flyback above with 130 and 90 turns (Alf, 2026-12-26: "Yes, add it"), so both faces hold returns, the
+// Primary's more than the Secondary's. The judge of the Secondary's row end looked the Primary's returns up among its own face's.
+// The design does not fit its former with either ride shape (its leads clash): what is guarded is that MKF says so.
+TEST_CASE("A coil pinned to opposite faces with returns on both is judged each on its own face (ABT #4076)",
+          "[constructive-model][coil][pins][abt4076]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    for (const auto shape : {RideShape::HALF_TURN, RideShape::LOCAL_BUMP}) {
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        settings.set_coil_ride_shape(shape);
+        CAPTURE(magic_enum::enum_name(shape));
+        auto inputs = reinforced_offline_inputs();
+        auto coil = make_coil({{"Primary", 130, 1, "primary", "Round 0.2 - Grade 1"}, {"Secondary", 90, 1, "secondary", "Round 0.2 - Grade 1"}}, inputs);
+        auto core = former_core();
+        REQUIRE_FALSE(coil.assign_pins(coil.resolve_bobbin(), core).skipped);
+        ConnectionLayout layout;
+        REQUIRE_NOTHROW(layout = coil.get_connection_layout());
+        std::map<int, size_t> returnsOfFace;
+        size_t rowEnds = 0, clashes = 0;
+        for (const auto& route : layout.routes) {
+            returnsOfFace[route.side] += route.kind == ConnectionKind::Z_DRAGBACK;
+            rowEnds += route.rowEndX.has_value();
+            for (const auto& finding : route.findings) {
+                clashes += finding.kind == LeadFindingKind::LEVEL_ROW_CLASH;
+            }
+        }
+        CHECK(returnsOfFace == std::map<int, size_t>{{0, 2}, {1, 1}});   // the premise, and a row end judged beside them
+        CHECK(rowEnds == 1);
+        CHECK(clashes > 0);
+    }
+    settings.reset();
+}
+
 TEST_CASE("Pins decide the side with coil_connect_leads_to_pins off too: the same faces, halves and lanes (spec section 12, ABT #1336)",
           "[constructive-model][coil][pins][abt1336][abt1237][masautocomplete]") {
     // The fixture of "With coil_connect_leads_to_pins off (default) autocomplete assigns no pins ...", exactly.

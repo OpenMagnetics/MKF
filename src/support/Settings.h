@@ -20,6 +20,12 @@ enum class CoreLossesFluxDensityDistribution {
     DISTRIBUTED            // The core's flux density map (CoreMagneticFluxDensity): every cell's own B(t) over its own volume
 };
 
+// How a turn on a round column is lifted over the returns laid across its connection face (ABT #4076).
+enum class RideShape {
+    LOCAL_BUMP,  // Default -- the wire is pulled taut over the returns and lies on its layer everywhere else (RideOutline)
+    HALF_TURN    // the whole half turn on the connection face is moved out by the ride
+};
+
 enum class GappingOptimizationStrategy {
     SIMPLE,         // Pick gap closest to min that avoids saturation
     GOLDEN_SECTION  // Optimize for minimum core losses using golden-section search
@@ -57,6 +63,7 @@ class Settings
         // ignored. When true, the winder accounts for the space reserved by connection/lead wires
         // (affecting filling factors) and their length is included in the winding losses.
         bool _coilUseRealWindingGeometry = false;
+        RideShape _coilRideShape = RideShape::LOCAL_BUMP;
         // ABT #1531: a wind that does not fit may flatten its litz turns into ovals (Wire::set_wound_footprint).
         bool _coilLitzDeformation = false;
         // ABT #685 (Alf, 2026-08-16): COATING SQUISH. When true, the sections/layers fit check
@@ -467,6 +474,8 @@ class Settings
 
         bool get_coil_use_real_winding_geometry() const;
         void set_coil_use_real_winding_geometry(bool value);
+        RideShape get_coil_ride_shape() const;
+        void set_coil_ride_shape(RideShape value);
         bool get_coil_litz_deformation() const;
         void set_coil_litz_deformation(bool value);
 
