@@ -4029,8 +4029,20 @@ Magnetic magnetic_autocomplete(Magnetic magnetic, json configuration, std::optio
     }
     magnetic.get_mutable_core().get_mutable_functional_description().set_shape(shape);
 
-    auto material = magnetic.get_mutable_core().resolve_material();
-    magnetic.get_mutable_core().get_mutable_functional_description().set_material(material);
+    // A core of several grades (a drum and its shell or ring, a moulded body's pressings) keeps its list, each name resolved
+    // to its record: the primary grade alone is not that core (ABT #4218).
+    auto& materialField = magnetic.get_mutable_core().get_mutable_functional_description().get_mutable_material();
+    if (std::holds_alternative<std::vector<MaterialElement>>(materialField)) {
+        for (auto& materialElement : std::get<std::vector<MaterialElement>>(materialField)) {
+            if (!Core::is_non_magnetic_region(materialElement)) {
+                materialElement = Core::resolve_material(Core::material_element_to_union(materialElement));
+            }
+        }
+    }
+    else {
+        auto material = magnetic.get_mutable_core().resolve_material();
+        magnetic.get_mutable_core().get_mutable_functional_description().set_material(material);
+    }
 
     if (!magnetic.get_core().get_processed_description()) {
         magnetic.get_mutable_core().process_data();

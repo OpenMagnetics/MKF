@@ -2342,6 +2342,107 @@ TEST_CASE("Test_Magnetic_Simulator_New_Core_Families",
     settings.reset();
 }
 
+namespace {
+
+// The 4 mm parts of Test_Magnetic_Simulator_New_Core_Families, 8 turns, with the core's material and coating as given.
+OpenMagnetics::Magnetic build_several_grades_magnetic(const std::string& family, const json& material, const json& coating = json()) {
+    auto nominal = [](double value) { return json{{"nominal", value}}; };
+    json dimensions;
+    if (family == "molded") {
+        dimensions = {{"A", nominal(0.0041)}, {"B", nominal(0.0021)}, {"C", nominal(0.0041)},
+                      {"D", nominal(0.0014)}, {"E", nominal(0.0030)}, {"F", nominal(0.0012)}};
+    }
+    else {
+        dimensions = {{"A", nominal(0.0038)}, {"B", nominal(0.0018)}, {"C", nominal(0.0015)}, {"D", nominal(0.0004)}, {"E", nominal(0.0010)},
+                      {"F", nominal(0.0004)}, {"J", nominal(0.0040)}, {"K", nominal(0.0040)}, {"L", nominal(0.0018)}};
+    }
+    json coreJson;
+    coreJson["functionalDescription"] = {
+        {"type", family == "molded" ? "closedShape" : "pieceAndPlate"}, {"material", material}, {"gapping", json::array()}, {"numberStacks", 1},
+        {"shape", {{"magneticCircuit", "closed"}, {"type", "custom"}, {"family", family}, {"aliases", json::array()}, {"name", family + " 4 mm"}, {"dimensions", dimensions}}}};
+    if (!coating.is_null()) {
+        coreJson["functionalDescription"]["coating"] = coating;
+    }
+    OpenMagnetics::Core core(coreJson);
+    core.process_data();
+    core.process_gap();
+    json coilJson;
+    coilJson["bobbin"] = "Dummy";
+    coilJson["functionalDescription"] = json::array({{
+        {"name", "winding 0"}, {"numberTurns", 8}, {"numberParallels", 1}, {"isolationSide", "primary"}, {"wire", "Round 0.1 - Grade 1"}}});
+    if (family == "molded") {
+        // A closed core's terminal pads are the connection's data: MKF lays no lead out without them.
+        for (const auto& end : {"start", "finish"}) {
+            coilJson["functionalDescription"][0]["connections"].push_back({{"type", "smt"}, {"end", end}, {"padWidth", 0.001}, {"padDepth", 0.002}});
+        }
+    }
+    OpenMagnetics::Magnetic magnetic;
+    magnetic.set_core(core);
+    magnetic.set_coil(OpenMagnetics::Coil(coilJson, false));
+    return OpenMagnetics::magnetic_autocomplete(magnetic);
+}
+
+OpenMagnetics::Mas simulate_several_grades(const OpenMagnetics::Magnetic& magnetic) {
+    auto inputs = OpenMagnetics::Inputs::create_quick_operating_point_only_current(400000, 5e-6, 25, WaveformLabel::TRIANGULAR, 0.2, 0.5, 0.2);
+    return OpenMagnetics::MagneticSimulator().simulate(OpenMagnetics::inputs_autocomplete(inputs, magnetic), magnetic);
+}
+
+} // namespace
+
+// ABT #4208: the core losses of a core of several grades carried no flux density, so analyze_results threw for the whole design.
+TEST_CASE("A core of several grades states its flux density, and analyze_results reads it",
+          "[processor][magnetic-simulator][drum-semishielded][molded][abt-4208]") {
+    settings.reset();
+    clear_databases();
+    const std::string powder = "Kool M\u00b5 26";
+    const json shell = {{"type", "magneticEpoxy"}, {"thickness", {{"nominal", 0.0001}}}, {"material", powder}};
+    for (const auto& magnetic : {build_several_grades_magnetic("drumSemishielded", "3C90", shell),
+                                 build_several_grades_magnetic("molded", json::array({powder, "Kool M\u00b5 60", "Kool M\u00b5 60"}))}) {
+        auto mas = simulate_several_grades(magnetic);
+        const auto coreLosses = mas.get_outputs()[0].get_core_losses().value();
+        REQUIRE(coreLosses.get_magnetic_flux_density());
+        // Over the wound post, as the simulation states it: L I_peak / (N A_post), read back from the output's own inductance.
+        const double inductance = OpenMagnetics::resolve_dimensional_values(
+            mas.get_outputs()[0].get_inductance()->get_magnetizing_inductance().get_magnetizing_inductance());
+        const double current = mas.get_inputs().get_operating_points()[0].get_excitations_per_winding()[0].get_current()->get_processed()->get_peak().value();
+        const double postArea = OpenMagnetics::MagnetizingInductance::get_flux_density_reference_area(magnetic.get_core());
+        CHECK_THAT(OpenMagnetics::ResultsAnalyzer::get_peak_flux_density(coreLosses.get_magnetic_flux_density().value()),
+                   Catch::Matchers::WithinRel(inductance * current / (8 * postArea), 0.02));
+        CHECK_NOTHROW(OpenMagnetics::ResultsAnalyzer::analyze_results(mas));
+    }
+    settings.reset();
+}
+
+// ABT #4217: each section was priced at a flux density scaled from the wrong area, and its waveform was not scaled at all.
+// One grade named for every pressing is the same part as that grade named once: it lost 62 % more.
+TEST_CASE("A moulded body loses the same whether its one grade is written once or for every pressing",
+          "[processor][magnetic-simulator][molded][abt-4217]") {
+    settings.reset();
+    clear_databases();
+    const std::string powder = "Kool M\u00b5 26";
+    const double once = simulate_several_grades(build_several_grades_magnetic("molded", powder)).get_outputs()[0].get_core_losses()->get_core_losses();
+    const double everywhere = simulate_several_grades(build_several_grades_magnetic("molded", json::array({powder, powder, powder}))).get_outputs()[0].get_core_losses()->get_core_losses();
+    REQUIRE(once > 0);
+    CHECK_THAT(everywhere, Catch::Matchers::WithinRel(once, 0.02));
+    settings.reset();
+}
+
+// ABT #4218: autocomplete wrote the first grade over the list, so the other pressings (or a drum's shell) were lost.
+TEST_CASE("magnetic_autocomplete keeps every grade of a core",
+          "[processor][magnetic-simulator][molded][abt-4218]") {
+    settings.reset();
+    clear_databases();
+    auto magnetic = build_several_grades_magnetic("molded", json::array({"air", "Kool M\u00b5 26", "Kool M\u00b5 60"}));
+    auto material = magnetic.get_core().get_functional_description().get_material();
+    REQUIRE(std::holds_alternative<std::vector<MAS::MaterialElement>>(material));
+    auto grades = std::get<std::vector<MAS::MaterialElement>>(material);
+    REQUIRE(grades.size() == 3);
+    CHECK(OpenMagnetics::Core::is_non_magnetic_region(grades[0]));
+    CHECK(std::get<MAS::CoreMaterial>(grades[1]).get_name() == "Kool M\u00b5 26");
+    CHECK(std::get<MAS::CoreMaterial>(grades[2]).get_name() == "Kool M\u00b5 60");
+    settings.reset();
+}
+
 // A web-builder design (buck, 98 P 11/9, 2x15 turns) whose core arrived WITHOUT a
 // processedDescription — the builder cleared it while re-processing the core and a
 // simulation fired in that window. A Magnetic deserialized from JSON does not process its

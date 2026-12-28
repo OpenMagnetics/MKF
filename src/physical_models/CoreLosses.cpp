@@ -639,6 +639,53 @@ CoreLossesDcBiasFactor CoreLosses::calculate_dc_bias_factor(const CoreMaterial& 
     return factor;
 }
 
+namespace {
+
+// The same flux through another area: every way the excitation states its flux density (summary numbers, waveform and
+// harmonics) times `ratio`. The waveform counts as much as the numbers: iGSE and its kin price its slope (ABT #4217).
+OperatingPointExcitation with_flux_density_scaled(OperatingPointExcitation excitation, double ratio) {
+    if (!excitation.get_magnetic_flux_density() || !excitation.get_magnetic_flux_density()->get_processed()) {
+        throw InvalidInputException(ErrorCode::MISSING_DATA, "Core losses per section: the excitation has no processed flux density");
+    }
+    auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
+    auto processed = magneticFluxDensity.get_processed().value();
+    processed.set_offset(processed.get_offset() * ratio);
+    if (processed.get_peak()) {
+        processed.set_peak(processed.get_peak().value() * ratio);
+    }
+    if (processed.get_peak_to_peak()) {
+        processed.set_peak_to_peak(processed.get_peak_to_peak().value() * ratio);
+    }
+    // The extremes scale with the rest: the AC-peak readers take the swing centre from them (ABT #2718).
+    if (processed.get_positive_peak()) {
+        processed.set_positive_peak(processed.get_positive_peak().value() * ratio);
+    }
+    if (processed.get_negative_peak()) {
+        processed.set_negative_peak(processed.get_negative_peak().value() * ratio);
+    }
+    if (processed.get_average()) {
+        processed.set_average(processed.get_average().value() * ratio);
+    }
+    if (processed.get_rms()) {
+        processed.set_rms(processed.get_rms().value() * ratio);
+    }
+    magneticFluxDensity.set_processed(processed);
+    if (magneticFluxDensity.get_waveform()) {
+        magneticFluxDensity.set_waveform(Inputs::multiply_waveform(magneticFluxDensity.get_waveform().value(), ratio));
+    }
+    if (magneticFluxDensity.get_harmonics()) {
+        auto harmonics = magneticFluxDensity.get_harmonics().value();
+        for (auto& amplitude : harmonics.get_mutable_amplitudes()) {
+            amplitude *= ratio;
+        }
+        magneticFluxDensity.set_harmonics(harmonics);
+    }
+    excitation.set_magnetic_flux_density(magneticFluxDensity);
+    return excitation;
+}
+
+} // namespace
+
 // ABT #362: a semi-shielded drum's magnetic circuit runs through a ferrite drum AND a
 // magnetic-epoxy shell. The single-material path prices the DRUM's loss density over the
 // core's whole effective volume — shell volume included — which overcounts, badly when the
@@ -646,7 +693,7 @@ CoreLossesDcBiasFactor CoreLosses::calculate_dc_bias_factor(const CoreMaterial& 
 // its own flux density, from the piece's per-material IEC constants:
 //     le_i = c1_i^2/c2_i,  Ae_i = c1_i/c2_i,  Ve_i = c1_i^3/c2_i^2
 // Flux is continuous, so a section carrying a smaller area sees a proportionally larger B:
-//     B_i = B_effective * Ae_effective / Ae_i
+//     B_i = B * A / Ae_i, with A the area the excitation's B is over (MagnetizingInductance::get_flux_density_reference_area)
 //
 // SHELL LOSSES: used when the shell's core-material record carries volumetricLosses, and
 // treated as ZERO otherwise. That zero is a deliberate, user-approved modelling choice
@@ -685,41 +732,10 @@ CoreLossesOutput CoreLosses::calculate_semishielded_core_losses(Core core, Opera
     double coreMaterialVolume = pow(coreMaterialC1, 3) / pow(coreMaterialC2, 2);
     double shellMaterialEffectiveArea = shellMaterialC1 / shellMaterialC2;
     double shellMaterialVolume = pow(shellMaterialC1, 3) / pow(shellMaterialC2, 2);
-    double wholeC1 = coreMaterialC1 + shellMaterialC1;
-    double wholeC2 = coreMaterialC2 + shellMaterialC2;
-    double wholeEffectiveArea = wholeC1 / wholeC2;
-
-    // Rescale the excitation's flux density to a section's own area (flux continuity).
+    // The flux is the same through every section, and the excitation states its density over the wound post.
+    const double statedArea = MagnetizingInductance::get_flux_density_reference_area(core);
     auto excitationForArea = [&](double sectionEffectiveArea) {
-        auto sectionExcitation = excitation;
-        auto magneticFluxDensity = sectionExcitation.get_magnetic_flux_density().value();
-        auto processed = magneticFluxDensity.get_processed().value();
-        double areaRatio = wholeEffectiveArea / sectionEffectiveArea;
-        if (processed.get_peak()) {
-            processed.set_peak(processed.get_peak().value() * areaRatio);
-        }
-        if (processed.get_peak_to_peak()) {
-            processed.set_peak_to_peak(processed.get_peak_to_peak().value() * areaRatio);
-        }
-        if (processed.get_offset() != 0) {
-            processed.set_offset(processed.get_offset() * areaRatio);
-        }
-        // The extremes scale with the rest: the AC-peak readers take the swing centre from them (ABT #2718).
-        if (processed.get_positive_peak()) {
-            processed.set_positive_peak(processed.get_positive_peak().value() * areaRatio);
-        }
-        if (processed.get_negative_peak()) {
-            processed.set_negative_peak(processed.get_negative_peak().value() * areaRatio);
-        }
-        if (processed.get_average()) {
-            processed.set_average(processed.get_average().value() * areaRatio);
-        }
-        if (processed.get_rms()) {
-            processed.set_rms(processed.get_rms().value() * areaRatio);
-        }
-        magneticFluxDensity.set_processed(processed);
-        sectionExcitation.set_magnetic_flux_density(magneticFluxDensity);
-        return sectionExcitation;
+        return with_flux_density_scaled(excitation, statedArea / sectionEffectiveArea);
     };
 
     double drumVolumetricLosses = get_periodic_core_volumetric_losses(
@@ -761,46 +777,10 @@ CoreLossesOutput CoreLosses::calculate_molded_core_losses(Core core, OperatingPo
             "moulded body has " + std::to_string(regionConstants->size()) + " regions but its material "
             "list resolves to " + std::to_string(regionMaterials.size()));
     }
-    double wholeC1 = 0;
-    double wholeC2 = 0;
-    for (auto& region : *regionConstants) {
-        wholeC1 += region.c1;
-        wholeC2 += region.c2;
-    }
-    double wholeEffectiveArea = wholeC1 / wholeC2;
-
-    // Rescale the excitation's flux density to a region's own area (flux continuity), the same
-    // construction the semi-shielded split uses.
+    // The flux is the same through every region, and the excitation states its density over the wound post.
+    const double statedArea = MagnetizingInductance::get_flux_density_reference_area(core);
     auto excitationForArea = [&](double regionEffectiveArea) {
-        auto regionExcitation = excitation;
-        auto magneticFluxDensity = regionExcitation.get_magnetic_flux_density().value();
-        auto processed = magneticFluxDensity.get_processed().value();
-        double areaRatio = wholeEffectiveArea / regionEffectiveArea;
-        if (processed.get_peak()) {
-            processed.set_peak(processed.get_peak().value() * areaRatio);
-        }
-        if (processed.get_peak_to_peak()) {
-            processed.set_peak_to_peak(processed.get_peak_to_peak().value() * areaRatio);
-        }
-        if (processed.get_offset() != 0) {
-            processed.set_offset(processed.get_offset() * areaRatio);
-        }
-        // The extremes scale with the rest: the AC-peak readers take the swing centre from them (ABT #2718).
-        if (processed.get_positive_peak()) {
-            processed.set_positive_peak(processed.get_positive_peak().value() * areaRatio);
-        }
-        if (processed.get_negative_peak()) {
-            processed.set_negative_peak(processed.get_negative_peak().value() * areaRatio);
-        }
-        if (processed.get_average()) {
-            processed.set_average(processed.get_average().value() * areaRatio);
-        }
-        if (processed.get_rms()) {
-            processed.set_rms(processed.get_rms().value() * areaRatio);
-        }
-        magneticFluxDensity.set_processed(processed);
-        regionExcitation.set_magnetic_flux_density(magneticFluxDensity);
-        return regionExcitation;
+        return with_flux_density_scaled(excitation, statedArea / regionEffectiveArea);
     };
 
     double totalLosses = 0;
@@ -848,12 +828,29 @@ CoreLossesOutput CoreLosses::calculate_molded_core_losses(Core core, OperatingPo
 CoreLossesOutput CoreLosses::calculate_core_losses(Core core, OperatingPointExcitation excitation, double temperature) {
     // A record of many switching cycles (a PFC/Vienna line cycle) is priced cycle by cycle, each
     // cycle through this whole path, so the DC-bias correction reads each cycle's own DC flux (ABT #1636).
-    if (auto record = CoreLossesModel::split_into_switching_cycles_shared(excitation)) {
-        return CoreLossesModel::combine_switching_cycles(*record, excitation, [&](const OperatingPointExcitation& periodicExcitation) {
-            return calculate_periodic_core_losses(core, periodicExcitation, temperature);
-        });
+    auto output = [&] {
+        if (auto record = CoreLossesModel::split_into_switching_cycles_shared(excitation)) {
+            return CoreLossesModel::combine_switching_cycles(*record, excitation, [&](const OperatingPointExcitation& periodicExcitation) {
+                return calculate_periodic_core_losses(core, periodicExcitation, temperature);
+            });
+        }
+        return calculate_periodic_core_losses(core, excitation, temperature);
+    }();
+    // Every core states the flux density it was priced at, the saturation check's (ABT #4208): the excitation's, over the
+    // wound post. A moulded body on a plastic-bobbin post has no grade there: its first grade is the cover's, and so is the
+    // flux density it states.
+    if (core.get_shape_family() == CoreShapeFamily::MOLDED) {
+        const auto regionMaterials = core.resolve_region_materials();
+        if (regionMaterials.size() > 1 && !regionMaterials[0]) {
+            const auto cover = CorePiece::factory(core.resolve_shape())->get_region_shape_constants().value().at(1);
+            excitation = with_flux_density_scaled(excitation, MagnetizingInductance::get_flux_density_reference_area(core) / (cover.c1 / cover.c2));
+            output.set_magnetic_flux_density(excitation.get_magnetic_flux_density());
+        }
     }
-    return calculate_periodic_core_losses(core, excitation, temperature);
+    if (!output.get_magnetic_flux_density()) {
+        output.set_magnetic_flux_density(excitation.get_magnetic_flux_density());
+    }
+    return output;
 }
 
 std::vector<double> CoreLossesModel::get_temperature_factor_roots(const SteinmetzCoreLossesMethodRangeDatum& steinmetzDatum) {

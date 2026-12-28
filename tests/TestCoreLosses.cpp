@@ -4368,7 +4368,14 @@ TEST_CASE("Test_Core_Losses_Molded_Per_Region_Split", "[physical-model][core-los
     OperatingPointExcitation excitation(excitationJson);
 
     auto bare = CoreLosses().calculate_core_losses(buildCore("Kool Mµ 26"), excitation, 25);
-    auto listed = CoreLosses().calculate_core_losses(buildCore(json::array({"Kool Mµ 26", "Kool Mµ 26", "Kool Mµ 26"})), excitation, 25);
+    // The same flux through both (ABT #4217): B is over the effective area for a single grade, over the wound post for several.
+    auto listedCore = buildCore(json::array({"Kool Mµ 26", "Kool Mµ 26", "Kool Mµ 26"}));
+    const double fluxDensityRatio = MagnetizingInductance::get_flux_density_reference_area(buildCore("Kool Mµ 26")) /
+                                    MagnetizingInductance::get_flux_density_reference_area(listedCore);
+    excitationJson["magneticFluxDensity"]["processed"]["peak"] = 0.05 * fluxDensityRatio;
+    excitationJson["magneticFluxDensity"]["processed"]["peakToPeak"] = 0.1 * fluxDensityRatio;
+    excitation = OperatingPointExcitation(excitationJson);
+    auto listed = CoreLosses().calculate_core_losses(listedCore, excitation, 25);
     REQUIRE(std::isfinite(bare.get_core_losses()));
     REQUIRE(bare.get_core_losses() > 0);
     CHECK(listed.get_method_used() == "MoldedPerRegionSplit");
