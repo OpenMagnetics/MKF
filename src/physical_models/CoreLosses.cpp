@@ -8,6 +8,7 @@
 #include "physical_models/Resistivity.h"
 #include "physical_models/InitialPermeability.h"
 #include "physical_models/AmplitudePermeability.h"
+#include "physical_models/ComplexPermeability.h"
 
 #include "processors/Inputs.h"
 #include "processors/WaveformProcessor.h"
@@ -3323,6 +3324,14 @@ double CoreLossesBargModel::compute_core_volumetric_losses(const CoreMaterial& c
     return dutyCycleFactor * lossesFrameT1;
 } 
  
+namespace {
+// The minor loop's AC peak get_bh_loop cuts to: half the swing.
+double roshen_bh_loop_ac_peak(const OperatingPointExcitation& excitation) {
+    const auto& signal = mas_access::magnetic_flux_density_ref(excitation).value();
+    return WaveformProcessor::calculate_ac_amplitude(signal);
+}
+}  // namespace
+
 /**
  * @brief Calculates core losses using the Roshen model with separate hysteresis and eddy current components.
  * 
@@ -3362,14 +3371,9 @@ CoreLossesOutput CoreLossesRoshenModel::compute_core_losses(const Core& core,
                                                         double temperature) {
     auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
     double effectiveVolume = core.get_processed_description().value().get_effective_parameters().get_effective_volume();
-    auto parameters = get_roshen_parameters(core, excitation, temperature);
-    double hysteresisVolumetricLosses = get_hysteresis_losses_density(parameters, excitation);
-    double eddyCurrentsVolumetricLosses = get_eddy_current_losses_density(core, excitation, parameters["resistivity"]);
-    double excessEddyCurrentsVolumetricLosses = 0;
-    if (parameters.count("excessLossesCoefficient")) {
-        excessEddyCurrentsVolumetricLosses = get_excess_eddy_current_losses_density(
-            excitation, parameters["resistivity"], parameters["excessLossesCoefficient"]);
-    }
+    std::optional<CoreMaterial> materialStorage;
+    auto [hysteresisVolumetricLosses, eddyCurrentsVolumetricLosses, excessEddyCurrentsVolumetricLosses] =
+        get_losses_densities(core, core.resolve_material_unstored(materialStorage), excitation, temperature);
     double volumetricLosses = hysteresisVolumetricLosses + eddyCurrentsVolumetricLosses + excessEddyCurrentsVolumetricLosses;
 
     CoreLossesOutput result;
@@ -3397,18 +3401,264 @@ double CoreLossesRoshenModel::compute_core_volumetric_losses(const CoreMaterial&
     ringCore.get_mutable_functional_description().set_gapping({});
     ringCore.process_data();
 
-    double volumetricLosses = 0;
-    auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
-    auto parameters = get_roshen_parameters(ringCore, excitation, temperature);
-    double hysteresisVolumetricLosses = get_hysteresis_losses_density(parameters, excitation);
-    double eddyCurrentsVolumetricLosses = get_eddy_current_losses_density(ringCore, excitation, parameters["resistivity"]);
-    double excessEddyCurrentsVolumetricLosses = 0;
-    if (parameters.count("excessLossesCoefficient")) {
-        excessEddyCurrentsVolumetricLosses = get_excess_eddy_current_losses_density(
-            excitation, parameters["resistivity"], parameters["excessLossesCoefficient"]);
+    auto losses = get_losses_densities(ringCore, coreMaterial, excitation, temperature);
+    return losses.hysteresis + losses.eddyCurrent + losses.excess;
+}
+
+CoreLossesRoshenModel::LossesDensities CoreLossesRoshenModel::get_losses_densities(const Core& core, const CoreMaterial& coreMaterial,
+                                                                                   const OperatingPointExcitation& excitation,
+                                                                                   double temperature) {
+    auto parameters = get_roshen_parameters(core, excitation, temperature);
+    auto energy = get_measured_hysteresis_energy_density(coreMaterial, roshen_bh_loop_ac_peak(excitation), temperature);
+    LossesDensities losses{};
+    losses.hysteresis = energy ? energy.value() * excitation.get_frequency() : get_hysteresis_losses_density(parameters, excitation);
+    losses.eddyCurrent = get_eddy_current_losses_density(core, excitation, parameters.at("resistivity"));
+    if (auto smallSignalLosses = get_small_signal_losses_density(coreMaterial, excitation)) {
+        losses.excess = smallSignalLosses.value();
     }
-    volumetricLosses = hysteresisVolumetricLosses + eddyCurrentsVolumetricLosses + excessEddyCurrentsVolumetricLosses;
-    return volumetricLosses;
+    else if (parameters.count("excessLossesCoefficient")) {
+        losses.excess = get_excess_eddy_current_losses_density(excitation, parameters.at("resistivity"), parameters.at("excessLossesCoefficient"));
+    }
+    return losses;
+}
+
+namespace {
+// Data sheets state eta_B at 25 C (IEC 60401-3); it is used on a curve measured at room temperature (TDK's N27: 20 C).
+constexpr double hysteresisMaterialConstantTemperature = 25;
+
+// A measured mu_a(B) curve at one temperature, B ascending, and the permeability it starts from at B = 0.
+struct AmplitudePermeabilityCurve {
+    double temperature;
+    std::vector<std::pair<double, double>> points;
+    double zeroFieldPermeability;
+    double peakMagneticFluxDensity;
+    // Below the first point, mu(H) = mu(0) + linear H + quadratic H^2 (get_amplitude_permeability_curves); without the
+    // material's hysteresis constant, a straight line in B.
+    struct LowFieldStretch {
+        double linear;     // [m/A]
+        double quadratic;  // [m2/A2]
+    };
+    std::optional<LowFieldStretch> lowFieldStretch;
+};
+
+double low_field_permeability(const AmplitudePermeabilityCurve& curve, double magneticFluxDensityPeak) {
+    const auto& stretch = curve.lowFieldStretch.value();
+    auto permeabilityAt = [&](double fieldStrength) {
+        return curve.zeroFieldPermeability + (stretch.linear + stretch.quadratic * fieldStrength) * fieldStrength;
+    };
+    // B(H) = mu0 mu(H) H rises with H (both coefficients are positive): bisection between zero and the first point.
+    double low = 0;
+    double high = curve.points.front().first / (constants.vacuumPermeability * curve.points.front().second);
+    for (int iteration = 0; iteration < 50; ++iteration) {
+        double middle = (low + high) / 2;
+        (constants.vacuumPermeability * permeabilityAt(middle) * middle < magneticFluxDensityPeak ? low : high) = middle;
+    }
+    return permeabilityAt((low + high) / 2);
+}
+
+double interpolate_amplitude_permeability(const AmplitudePermeabilityCurve& curve, double magneticFluxDensityPeak) {
+    if (curve.lowFieldStretch && magneticFluxDensityPeak < curve.points.front().first) {
+        return low_field_permeability(curve, magneticFluxDensityPeak);
+    }
+    std::pair<double, double> previous{0, curve.zeroFieldPermeability};
+    for (const auto& point : curve.points) {
+        if (magneticFluxDensityPeak <= point.first) {
+            return std::lerp(previous.second, point.second, (magneticFluxDensityPeak - previous.first) / (point.first - previous.first));
+        }
+        previous = point;
+    }
+    return previous.second;
+}
+
+// Area of the Rayleigh loop whose tip lies on the curve [J/m3].
+double rayleigh_loop_energy_density(const AmplitudePermeabilityCurve& curve, double magneticFluxDensityPeak) {
+    double permeability = interpolate_amplitude_permeability(curve, magneticFluxDensityPeak);
+    return 4.0 / 3 * magneticFluxDensityPeak * magneticFluxDensityPeak / (constants.vacuumPermeability * permeability) *
+           (1 - curve.zeroFieldPermeability / permeability);
+}
+
+// The material's mu_a(B) curves, temperature ascending. Empty when permeability.amplitude is missing or states fewer
+// than three flux densities per temperature (a single datasheet value, as TAK's grades carry, is no curve).
+std::vector<AmplitudePermeabilityCurve> get_amplitude_permeability_curves(const CoreMaterial& coreMaterial) {
+    const auto amplitude = coreMaterial.get_permeability().get_amplitude();
+    if (!amplitude || !std::holds_alternative<std::vector<PermeabilityPoint>>(amplitude.value())) {
+        return {};
+    }
+    std::map<double, std::map<double, double>> byTemperature;
+    for (const auto& point : std::get<std::vector<PermeabilityPoint>>(amplitude.value())) {
+        if (!point.get_magnetic_flux_density_peak() || !point.get_temperature()) {
+            continue;  // a curve against peak H (Samwha), or without its temperature: not mu_a(B, T)
+        }
+        double magneticFluxDensityPeak = point.get_magnetic_flux_density_peak().value();
+        if (!(magneticFluxDensityPeak > 0) || !(point.get_value() > 0)) {
+            throw MaterialException(ErrorCode::MATERIAL_INVALID_PROPERTY,
+                "Material " + coreMaterial.get_name() + ": its amplitude permeability has a point of " + format_significant(point.get_value()) +
+                " at " + format_significant(magneticFluxDensityPeak) + " T; both must be positive", coreMaterial.get_name());
+        }
+        byTemperature[point.get_temperature().value()][magneticFluxDensityPeak] = point.get_value();
+    }
+    std::vector<AmplitudePermeabilityCurve> curves;
+    for (const auto& [temperature, points] : byTemperature) {
+        if (points.size() < 3) {
+            continue;
+        }
+        AmplitudePermeabilityCurve curve{temperature, {points.begin(), points.end()}, 0, 0, std::nullopt};
+        auto peak = std::max_element(curve.points.begin(), curve.points.end(),
+                                     [](const auto& a, const auto& b) { return a.second < b.second; });
+        curve.peakMagneticFluxDensity = peak->first;
+        // mu(0) is the material's initial permeability, but makers measure it on another sample than mu_a (TDK N27 at
+        // 100 C: mu_i 4700 over a curve of 3300 to 3800), and the loop's area lives on their difference. mu_a(H) bends
+        // down from its Rayleigh line mu(0) + nu H, so the line through its two lowest points meets H = 0 at or above
+        // the curve's own mu(0): that bounds the initial permeability.
+        const auto& [lowB, lowPermeability] = curve.points[0];
+        const auto& [highB, highPermeability] = curve.points[1];
+        double lowH = lowB / lowPermeability;
+        double highH = highB / highPermeability;
+        double bound = lowPermeability - (highPermeability - lowPermeability) / (highH - lowH) * lowH;
+        curve.zeroFieldPermeability = std::min(InitialPermeability::get_initial_permeability(coreMaterial, temperature), bound);
+        if (!(curve.zeroFieldPermeability > 0) || !(curve.zeroFieldPermeability < peak->second)) {
+            throw MaterialException(ErrorCode::MATERIAL_INVALID_PROPERTY,
+                "Material " + coreMaterial.get_name() + ": its amplitude permeability at " + format_significant(temperature) +
+                " C does not rise from a positive value at zero field (" + format_significant(curve.zeroFieldPermeability) + " to " +
+                format_significant(peak->second) + "), so no hysteresis loss can be read from it", coreMaterial.get_name());
+        }
+        // The hysteresis constant is the Rayleigh loss at a few mT, W = pi eta_B B^3 / mu0, that is an initial slope
+        // nu = 3 pi / 4 mu0 mu(0)^3 eta_B of mu(H); the H^2 term carries mu from there to the first point. Where that
+        // slope alone passes over the first point, eta_B, an upper limit in most data sheets, adds nothing.
+        if (coreMaterial.get_hysteresis_material_constant() && fabs(temperature - hysteresisMaterialConstantTemperature) <= 5) {
+            double hysteresisConstant = resolve_dimensional_values(coreMaterial.get_hysteresis_material_constant().value());
+            double firstFieldStrength = lowH / constants.vacuumPermeability;
+            double linear = 3 * std::numbers::pi / 4 * constants.vacuumPermeability * pow(curve.zeroFieldPermeability, 3) * hysteresisConstant;
+            double remainder = lowPermeability - curve.zeroFieldPermeability - linear * firstFieldStrength;
+            if (remainder > 0) {
+                curve.lowFieldStretch = {linear, remainder / (firstFieldStrength * firstFieldStrength)};
+            }
+        }
+        curves.push_back(std::move(curve));
+    }
+    return curves;
+}
+
+// Area of the major loop [J/m3]: 4 Hc Bs, the area between two equal branches shifted by 2 Hc.
+double major_loop_energy_density(const CoreMaterial& coreMaterial, double temperature) {
+    return 4 * resolve_core_material_coercive_force(coreMaterial, temperature).value *
+           Core::get_magnetic_flux_density_saturation(coreMaterial, temperature, false);
+}
+
+double measured_hysteresis_energy_density(const CoreMaterial& coreMaterial, const AmplitudePermeabilityCurve& curve, double magneticFluxDensityPeak) {
+    double peak = curve.peakMagneticFluxDensity;
+    if (magneticFluxDensityPeak <= peak) {
+        return rayleigh_loop_energy_density(curve, magneticFluxDensityPeak);
+    }
+    double saturation = Core::get_magnetic_flux_density_saturation(coreMaterial, curve.temperature, false);
+    double saturatedEnergy = major_loop_energy_density(coreMaterial, curve.temperature);
+    if (magneticFluxDensityPeak >= saturation) {
+        return saturatedEnergy;
+    }
+    double peakEnergy = rayleigh_loop_energy_density(curve, peak);
+    return peakEnergy * pow(saturatedEnergy / peakEnergy, log(magneticFluxDensityPeak / peak) / log(saturation / peak));
+}
+}  // namespace
+
+std::optional<double> CoreLossesRoshenModel::get_measured_hysteresis_energy_density(const CoreMaterial& coreMaterial,
+                                                                                    double magneticFluxDensityPeak, double temperature) {
+    auto curves = get_amplitude_permeability_curves(coreMaterial);
+    if (curves.empty()) {
+        return std::nullopt;
+    }
+    // Between two curves, linear in temperature. Outside them, the nearest curve scaled as the major loop's area is.
+    auto upper = std::find_if(curves.begin(), curves.end(), [&](const auto& curve) { return curve.temperature >= temperature; });
+    if (upper == curves.end() || upper == curves.begin()) {
+        const auto& nearest = upper == curves.end() ? curves.back() : curves.front();
+        double energy = measured_hysteresis_energy_density(coreMaterial, nearest, magneticFluxDensityPeak);
+        return nearest.temperature == temperature ? energy
+                                                  : energy * major_loop_energy_density(coreMaterial, temperature) /
+                                                        major_loop_energy_density(coreMaterial, nearest.temperature);
+    }
+    const auto& lower = *(upper - 1);
+    return std::lerp(measured_hysteresis_energy_density(coreMaterial, lower, magneticFluxDensityPeak),
+                     measured_hysteresis_energy_density(coreMaterial, *upper, magneticFluxDensityPeak),
+                     (temperature - lower.temperature) / (upper->temperature - lower.temperature));
+}
+
+double CoreLossesRoshenModel::get_hysteresis_losses_density(const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation,
+                                                            double temperature) {
+    if (auto energy = get_measured_hysteresis_energy_density(coreMaterial, roshen_bh_loop_ac_peak(excitation), temperature)) {
+        return energy.value() * excitation.get_frequency();
+    }
+    return get_hysteresis_losses_density(get_hysteresis_parameters(coreMaterial, temperature), excitation);
+}
+
+bool CoreLossesRoshenModel::has_small_signal_losses(const CoreMaterial& coreMaterial) {
+    return mas_access::complex_ref(coreMaterial.get_permeability()).has_value();
+}
+
+std::vector<double> CoreLossesRoshenModel::get_dynamic_loss_factors(const CoreMaterial& coreMaterial, const std::vector<double>& frequencies) {
+    ComplexPermeability model;
+    auto lossFactor = [](const std::pair<double, double>& permeability) {
+        const auto& [real, imaginary] = permeability;
+        return imaginary / (real * real + imaginary * imaginary);
+    };
+    auto [minimumFrequency, maximumFrequency] = model.get_frequency_range(coreMaterial);
+    std::vector<double> tabulatedFrequencies{minimumFrequency};
+    const auto complexPermeability = coreMaterial.get_permeability().get_complex().value();
+    for (const auto& point : std::get<std::vector<PermeabilityPoint>>(complexPermeability.get_imaginary())) {
+        double frequency = point.get_frequency().value();
+        if (frequency > minimumFrequency && frequency <= maximumFrequency) {
+            tabulatedFrequencies.push_back(frequency);
+        }
+    }
+    const auto tabulated = model.get_complex_permeabilities(coreMaterial, tabulatedFrequencies);
+    // The floor lies below the relaxation, the peak of mu'', past which the loss factor may fall again; and above any
+    // reading that is not positive: a passive material has none, so up to there the instrument did not resolve mu''.
+    const auto relaxation = std::max_element(tabulated.begin(), tabulated.end(),
+                                             [](const auto& a, const auto& b) { return a.second < b.second; });
+    if (relaxation->second <= 0) {
+        throw InvalidInputException(ErrorCode::MATERIAL_INVALID_PROPERTY,
+                                    "The imaginary permeability of material " + coreMaterial.get_name() + " is never positive, so no loss can be read from it");
+    }
+    auto firstResolved = tabulated.begin();
+    for (auto point = tabulated.begin(); point != relaxation; ++point) {
+        if (point->second <= 0) {
+            firstResolved = point + 1;
+        }
+    }
+    auto lowest = std::min_element(firstResolved, relaxation + 1,
+                                   [&](const auto& a, const auto& b) { return lossFactor(a) < lossFactor(b); });
+    const double floor = lossFactor(*lowest);
+    const double floorFrequency = tabulatedFrequencies[static_cast<size_t>(lowest - tabulated.begin())];
+    // A dynamic loss per cycle does not grow as the frequency falls: up to the floor's frequency there is none.
+    std::vector<double> frequenciesAboveFloor;
+    std::copy_if(frequencies.begin(), frequencies.end(), std::back_inserter(frequenciesAboveFloor),
+                 [&](double frequency) { return frequency > floorFrequency; });
+    const auto permeabilities = model.get_complex_permeabilities(coreMaterial, frequenciesAboveFloor);
+    std::vector<double> values;
+    values.reserve(frequencies.size());
+    size_t next = 0;
+    for (double frequency : frequencies) {
+        values.push_back(frequency > floorFrequency ? std::max(0.0, lossFactor(permeabilities[next++]) - floor) : 0);
+    }
+    return values;
+}
+
+std::optional<double> CoreLossesRoshenModel::get_small_signal_losses_density(const CoreMaterial& coreMaterial,
+                                                                             const OperatingPointExcitation& excitation) {
+    if (!has_small_signal_losses(coreMaterial)) {
+        return std::nullopt;
+    }
+    double frequency = excitation.get_frequency();
+    auto magneticFluxDensity = Inputs::standardize_waveform(excitation.get_magnetic_flux_density().value(), frequency);
+    auto harmonics = Inputs::calculate_harmonics_data(magneticFluxDensity.get_waveform().value(), frequency);
+    const auto& amplitudes = harmonics.get_amplitudes();
+    const auto& frequencies = harmonics.get_frequencies();
+    // Index 0 is the mean, which dissipates nothing.
+    const auto lossFactors = get_dynamic_loss_factors(coreMaterial, {frequencies.begin() + 1, frequencies.end()});
+    double losses = 0;
+    for (size_t index = 1; index < amplitudes.size(); ++index) {
+        losses += std::numbers::pi * frequencies[index] * amplitudes[index] * amplitudes[index] / constants.vacuumPermeability *
+                  lossFactors[index - 1];
+    }
+    return losses;
 } 
  
 std::map<std::string, double> CoreLossesRoshenModel::get_hysteresis_parameters(const CoreMaterial& coreMaterial, double temperature) {
@@ -3430,7 +3680,9 @@ std::map<std::string, double> CoreLossesRoshenModel::get_roshen_parameters(Core 
 
     roshenParameters = get_hysteresis_parameters(materialData, temperature);
 
-    if (roshenData.get_coefficients()) {
+    // The coefficients stand for the whole dynamic loss of the grade they were fitted on: its measured mu''(f), where MAS
+    // has it, takes their place together with the grade's own resistivity (ABT #2272).
+    if (roshenData.get_coefficients() && !has_small_signal_losses(materialData)) {
         auto magneticFluxDensity = excitation.get_magnetic_flux_density().value();
         double frequency = excitation.get_frequency();
         magneticFluxDensity = Inputs::standardize_waveform(magneticFluxDensity, frequency);
@@ -3767,11 +4019,6 @@ double roshen_bh_loop_delta(const std::map<std::string, double>& parameters, dou
                                            parameters.at("saturationMagneticFluxDensity"));
 }
 
-// The minor loop's AC peak get_bh_loop cuts to: half the swing.
-double roshen_bh_loop_ac_peak(const OperatingPointExcitation& excitation) {
-    const auto& signal = mas_access::magnetic_flux_density_ref(excitation).value();
-    return WaveformProcessor::calculate_ac_amplitude(signal);
-}
 }  // namespace
 
 std::pair<std::vector<double>, std::vector<double>> CoreLossesRoshenModel::get_bh_loop(std::map<std::string, double> parameters,
@@ -3989,15 +4236,20 @@ RoshenDynamicBhLoop CoreLossesRoshenModel::get_dynamic_bh_loop(const Core& core,
 
     // The losses, exactly as compute_core_losses prices them (of the AC part, under a bias).
     auto parameters = get_roshen_parameters(core, acExcitation, temperature);
-    double hysteresisVolumetricLosses = get_hysteresis_losses_density(parameters, acExcitation);
+    const auto coreMaterial = core.resolve_material();
+    auto [hysteresisVolumetricLosses, eddyCurrentVolumetricLosses, excessVolumetricLosses] =
+        get_losses_densities(core, coreMaterial, acExcitation, temperature);
     double resistivity = parameters.at("resistivity");
-    double eddyCurrentVolumetricLosses = get_eddy_current_losses_density(core, acExcitation, resistivity);
-    double excessVolumetricLosses = 0;
+    const bool smallSignalLosses = has_small_signal_losses(coreMaterial);
     double excessFieldCoefficient = 0;
-    if (parameters.count("excessLossesCoefficient")) {
-        double alphaTimesN0 = parameters.at("excessLossesCoefficient");
-        excessVolumetricLosses = get_excess_eddy_current_losses_density(acExcitation, resistivity, alphaTimesN0);
-        excessFieldCoefficient = sqrt(alphaTimesN0 / resistivity);
+    if (!smallSignalLosses && parameters.count("excessLossesCoefficient")) {
+        excessFieldCoefficient = sqrt(parameters.at("excessLossesCoefficient") / resistivity);
+    }
+    // The static loop is Roshen's; where the hysteresis loss comes from the measured mu_a(B) its two branches are moved
+    // apart or together about their mean by one factor, so that its area is that loss (ABT #2272).
+    double staticLoopWidthFactor = 1;
+    if (get_measured_hysteresis_energy_density(coreMaterial, roshen_bh_loop_ac_peak(acExcitation), temperature)) {
+        staticLoopWidthFactor = hysteresisVolumetricLosses / get_hysteresis_losses_density(parameters, acExcitation);
     }
     // Pe = (k / rho) f integral (dB/dt)^2 dt  <=  H_eddy = (k / rho) dB/dt
     // Pex = sqrt(alpha N0 / rho) f integral |dB/dt|^(3/2) dt  <=  H_excess = sqrt(alpha N0 / rho) sign(dB/dt) |dB/dt|^(1/2)
@@ -4052,6 +4304,46 @@ RoshenDynamicBhLoop CoreLossesRoshenModel::get_dynamic_bh_loop(const Core& core,
             "minor loops are not modelled");
     }
 
+    // The field that dissipates the small-signal loss: per harmonic of B, the part of B_n / (mu0 mu) in phase with
+    // dB_n/dt, of amplitude B_n x / mu0 (get_dynamic_loss_factors). The harmonics are those of the straight segments, integrated exactly.
+    struct FieldHarmonic {
+        double angularFrequency;
+        double cosine;  // [A/m]
+        double sine;    // [A/m]
+    };
+    std::vector<FieldHarmonic> smallSignalField;
+    if (smallSignalLosses) {
+        const auto numberHarmonics = Inputs::calculate_harmonics_data(waveform, frequency).get_frequencies().size();
+        std::vector<double> harmonicFrequencies;
+        for (size_t harmonic = 1; harmonic < numberHarmonics; ++harmonic) {
+            harmonicFrequencies.push_back(frequency * static_cast<double>(harmonic));
+        }
+        const auto lossFactors = get_dynamic_loss_factors(coreMaterial, harmonicFrequencies);
+        for (size_t harmonic = 1; harmonic < numberHarmonics; ++harmonic) {
+            double angularFrequency = 2 * std::numbers::pi * frequency * static_cast<double>(harmonic);
+            // Fourier coefficients of dB/dt, constant along each segment.
+            double cosine = 0;
+            double sine = 0;
+            for (const auto& segment : segments) {
+                double slope = segment.magneticFluxDensityChange / segment.duration;
+                double start = angularFrequency * (time[segment.index] - time.front());
+                double end = start + angularFrequency * segment.duration;
+                cosine += slope * (sin(end) - sin(start));
+                sine += slope * (cos(start) - cos(end));
+            }
+            double scale = 2 * frequency / angularFrequency;
+            double fieldPerDerivative = lossFactors[harmonic - 1] / constants.vacuumPermeability / angularFrequency;
+            smallSignalField.push_back({angularFrequency, cosine * scale * fieldPerDerivative, sine * scale * fieldPerDerivative});
+        }
+    }
+    auto smallSignalFieldStrength = [&](double elapsedTime) {
+        double fieldStrength = 0;
+        for (const auto& harmonic : smallSignalField) {
+            fieldStrength += harmonic.cosine * cos(harmonic.angularFrequency * elapsedTime) + harmonic.sine * sin(harmonic.angularFrequency * elapsedTime);
+        }
+        return fieldStrength;
+    };
+
     // A flat segment keeps the branch B last moved on (cyclically: the period wraps).
     int lastDirection = directions.back();
     size_t numberSubdivisions = static_cast<size_t>(
@@ -4074,8 +4366,16 @@ RoshenDynamicBhLoop CoreLossesRoshenModel::get_dynamic_bh_loop(const Core& core,
                                                                        : data[segment.index] + fraction * segment.magneticFluxDensityChange;
             double staticFieldStrength = roshen_static_branch_field_strength(sampleMagneticFluxDensity - loopCentre, rising,
                                                                              coerciveForce, a1, b1, b2, delta);
-            double sampleFieldStrength = biased ? dcBiasPoint.magneticFieldStrength + dcBiasPoint.hysteresisFactor * staticFieldStrength + dynamicFieldStrength
-                                                : staticFieldStrength + dynamicFieldStrength;
+            if (staticLoopWidthFactor != 1) {
+                double otherBranch = roshen_static_branch_field_strength(sampleMagneticFluxDensity - loopCentre, !rising,
+                                                                         coerciveForce, a1, b1, b2, delta);
+                staticFieldStrength = (staticFieldStrength + otherBranch) / 2 + staticLoopWidthFactor * (staticFieldStrength - otherBranch) / 2;
+            }
+            // Zero harmonics (no measured mu''(f)) leave the field as it was.
+            double sampleDynamicFieldStrength = smallSignalLosses ? dynamicFieldStrength + smallSignalFieldStrength(sampleTime - time.front())
+                                                                  : dynamicFieldStrength;
+            double sampleFieldStrength = biased ? dcBiasPoint.magneticFieldStrength + dcBiasPoint.hysteresisFactor * staticFieldStrength + sampleDynamicFieldStrength
+                                                : staticFieldStrength + sampleDynamicFieldStrength;
             // The first sample of a segment repeats the last of the previous one unless the field steps there.
             if (j == 0 && !loop.time.empty() && loop.time.back() == sampleTime &&
                 loop.magneticFluxDensity.back() == sampleMagneticFluxDensity && loop.magneticFieldStrength.back() == sampleFieldStrength) {
@@ -5010,8 +5310,7 @@ double CoreLossesLossFactorHysteresisModel::get_linear_losses_density(const Core
 }
 
 double CoreLossesLossFactorHysteresisModel::get_hysteresis_losses_density(const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation, double temperature) {
-    auto parameters = CoreLossesRoshenModel::get_hysteresis_parameters(coreMaterial, temperature);
-    return CoreLossesRoshenModel().get_hysteresis_losses_density(parameters, excitation);
+    return CoreLossesRoshenModel().get_hysteresis_losses_density(coreMaterial, excitation, temperature);
 }
 
 double CoreLossesLossFactorHysteresisModel::compute_core_volumetric_losses(const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation, double temperature) {

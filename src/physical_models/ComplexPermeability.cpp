@@ -546,11 +546,14 @@ std::pair<double, double> ComplexPermeability::frequency_range_for_key(const std
 }
 
 std::pair<double, double> ComplexPermeability::get_tabulated_complex_permeability(const CoreMaterial& coreMaterial, double frequency) {
+    return tabulated_value_for_key(coreMaterial, ensure_interpolators(coreMaterial), frequency);
+}
+
+std::pair<double, double> ComplexPermeability::tabulated_value_for_key(const CoreMaterial& coreMaterial, const std::string& cacheKey, double frequency) {
     // Inside the tabulated range only. Outside it there is no data: holding the last point
     // (as this used to) read K081's stale 1 MHz point at 350 MHz, and a mu' floor of 1 hid a
     // tabulated value below vacuum instead of reporting it. Both are gone; a mu' below 1 in
     // the data is returned as it is.
-    const std::string cacheKey = ensure_interpolators(coreMaterial);
     auto [minimumFrequency, maximumFrequency] = frequency_range_for_key(cacheKey, coreMaterial.get_name());
     if (!(frequency >= minimumFrequency && frequency <= maximumFrequency)) {
         throw ComplexPermeabilityFrequencyOutOfRangeException(coreMaterial.get_name(), frequency, minimumFrequency, maximumFrequency);
@@ -608,12 +611,27 @@ const ComplexPermeabilityEstimate& ComplexPermeability::estimate_for(const CoreM
     return *estimate;
 }
 
-ComplexPermeabilityValue ComplexPermeability::get_complex_permeability_with_source(const CoreMaterial& coreMaterial, double frequency) {
-    // The range first: building the tables throws for parts that do not overlap.
+std::vector<std::pair<double, double>> ComplexPermeability::get_complex_permeabilities(const CoreMaterial& coreMaterial,
+                                                                                       const std::vector<double>& frequencies) {
     const std::string cacheKey = ensure_interpolators(coreMaterial);
+    std::vector<std::pair<double, double>> values;
+    values.reserve(frequencies.size());
+    for (double frequency : frequencies) {
+        auto value = value_for_key(coreMaterial, cacheKey, frequency);
+        values.emplace_back(value.real, value.imaginary);
+    }
+    return values;
+}
+
+ComplexPermeabilityValue ComplexPermeability::get_complex_permeability_with_source(const CoreMaterial& coreMaterial, double frequency) {
+    return value_for_key(coreMaterial, ensure_interpolators(coreMaterial), frequency);
+}
+
+ComplexPermeabilityValue ComplexPermeability::value_for_key(const CoreMaterial& coreMaterial, const std::string& cacheKey, double frequency) {
+    // The range first: building the tables throws for parts that do not overlap.
     auto [minimumFrequency, maximumFrequency] = frequency_range_for_key(cacheKey, coreMaterial.get_name());
     if (frequency >= minimumFrequency && frequency <= maximumFrequency) {
-        auto [real, imaginary] = get_tabulated_complex_permeability(coreMaterial, frequency);
+        auto [real, imaginary] = tabulated_value_for_key(coreMaterial, cacheKey, frequency);
         return {real, imaginary, ComplexPermeabilitySource::TABULATED, ComplexPermeabilitySource::TABULATED, "", ""};
     }
     // A frequency that is not a finite positive number has no complex permeability, tabulated or not.

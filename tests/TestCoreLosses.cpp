@@ -1,6 +1,7 @@
 #include <source_location>
 #include "Constants.h"
 #include "constructive_models/CorePiece.h"
+#include "physical_models/ComplexPermeability.h"
 #include "physical_models/CoreLosses.h"
 #include "support/Painter.h"
 #include "support/Settings.h"
@@ -6190,6 +6191,106 @@ double abt2202_loop_volumetric_losses(const RoshenDynamicBhLoop& loop) {
 }
 }  // namespace
 
+// ABT #2272: with mu_a(B) in MAS the hysteresis loss is the area of the Rayleigh loop through the curve's tip.
+TEST_CASE("Test_Roshen_Hysteresis_From_The_Measured_Amplitude_Permeability", "[physical-model][core-losses][roshen-core-losses-model][abt-2272]") {
+    settings.reset();
+    clear_databases();
+    const double vacuumPermeability = Constants().vacuumPermeability;
+    auto energy = [](const CoreMaterial& material, double peak, double temperature) {
+        return CoreLossesRoshenModel::get_measured_hysteresis_energy_density(material, peak, temperature).value();
+    };
+    // A curve with round numbers: mu(0) = 2000, 3000 at 0.1 T, its peak 3600 at 0.2 T, 3300 at 0.3 T. The line through
+    // its two lowest points, mu against H, meets H = 0 at 2100: the initial permeability stands.
+    json record = json::parse(json(Core::resolve_material(std::string("N87"))).dump());
+    record["permeability"]["initial"] = {{"value", 2000}};
+    record["permeability"]["amplitude"] = json::array();
+    for (auto [peak, value] : std::vector<std::pair<double, double>>{{0.1, 3000}, {0.2, 3600}, {0.3, 3300}}) {
+        record["permeability"]["amplitude"].push_back({{"value", value}, {"magneticFluxDensityPeak", peak}, {"temperature", 25}});
+    }
+    record.erase("hysteresisMaterialConstant");
+    CoreMaterial material(record);
+    CHECK_THAT(energy(material, 0.1, 25), Catch::Matchers::WithinRel(4.0 / 3 * 0.01 / (vacuumPermeability * 3000) * (1 - 2000.0 / 3000), 1e-9));
+    CHECK_THAT(energy(material, 0.2, 25), Catch::Matchers::WithinRel(4.0 / 3 * 0.04 / (vacuumPermeability * 3600) * (1 - 2000.0 / 3600), 1e-9));
+    // An initial permeability above that line is another sample's: the line's 2100 is used.
+    json higherRecord = record;
+    higherRecord["permeability"]["initial"] = {{"value", 2900}};
+    CHECK_THAT(energy(CoreMaterial(higherRecord), 0.1, 25), Catch::Matchers::WithinRel(4.0 / 3 * 0.01 / (vacuumPermeability * 3000) * (1 - 2100.0 / 3000), 1e-9));
+    // Past the peak the loss keeps growing, up to the full loop's 4 Hc Bs at saturation.
+    double saturation = Core::get_magnetic_flux_density_saturation(material, 25, false);
+    double fullLoop = 4 * resolve_core_material_coercive_force(material, 25).value * saturation;
+    CHECK_THAT(energy(material, saturation, 25), Catch::Matchers::WithinRel(fullLoop, 1e-9));
+    CHECK_THAT(energy(material, 0.2000001, 25), Catch::Matchers::WithinRel(energy(material, 0.2, 25), 1e-4));
+    // The hysteresis constant fixes the loss at a few mT, W = pi eta_B B^3 / mu0, and leaves the curve's points alone.
+    record["hysteresisMaterialConstant"] = {{"maximum", 0.4e-3}};
+    CoreMaterial withConstant(record);
+    CHECK_THAT(energy(withConstant, 0.0002, 25), Catch::Matchers::WithinRel(std::numbers::pi * 0.4e-3 * pow(0.0002, 3) / vacuumPermeability, 0.02));
+    CHECK(energy(withConstant, 0.05, 25) < energy(material, 0.05, 25));
+    CHECK_THAT(energy(withConstant, 0.0999999, 25), Catch::Matchers::WithinRel(energy(material, 0.1, 25), 1e-4));
+
+    for (std::string name : {"3C90", "3C94", "N27", "N49", "N87"}) {
+        auto catalogued = Core::resolve_material(name);
+        for (double temperature : {0.0, 25.0, 60.0, 100.0, 120.0}) {
+            double previous = 0;
+            for (double peak = 0.002; peak < 0.6; peak += 0.002) {
+                INFO(name << " " << temperature << " C " << peak << " T");
+                double value = energy(catalogued, peak, temperature);
+                REQUIRE(std::isfinite(value));
+                REQUIRE(value >= previous);
+                previous = value;
+            }
+        }
+    }
+    // A grade without the curve keeps the loop of its coercive force and remanence.
+    record["permeability"].erase("amplitude");
+    CHECK_FALSE(CoreLossesRoshenModel::get_measured_hysteresis_energy_density(CoreMaterial(record), 0.1, 25));
+    settings.reset();
+}
+
+// ABT #2272: with mu''(f) in MAS the dynamic loss beyond the classical eddy currents is the small-signal loss.
+TEST_CASE("Test_Roshen_Small_Signal_Losses_From_The_Complex_Permeability", "[physical-model][core-losses][roshen-core-losses-model][abt-2272]") {
+    settings.reset();
+    clear_databases();
+    auto material = Core::resolve_material(std::string("N87"));
+    double frequency = 300000;
+    double peak = 0.05;
+    auto excitation = build_sinusoidal_flux_excitation(frequency, peak);
+    auto lossFactor = [&](double atFrequency) {
+        auto [real, imaginary] = ComplexPermeability().get_complex_permeability(material, atFrequency);
+        return imaginary / (real * real + imaginary * imaginary);
+    };
+    // The floor of the loss factor is static hysteresis, not a dynamic loss.
+    double floor = std::numeric_limits<double>::max();
+    const auto table = material.get_permeability().get_complex().value();
+    for (const auto& point : std::get<std::vector<PermeabilityPoint>>(table.get_imaginary())) {
+        double tabulatedFrequency = point.get_frequency().value();
+        auto [minimum, maximum] = ComplexPermeability().get_frequency_range(material);
+        if (tabulatedFrequency >= minimum && tabulatedFrequency <= maximum) {
+            floor = std::min(floor, lossFactor(tabulatedFrequency));
+        }
+    }
+    REQUIRE(floor > 0);
+    double expected = std::numbers::pi * frequency * peak * peak * (lossFactor(frequency) - floor) / Constants().vacuumPermeability;
+    CHECK_THAT(CoreLossesRoshenModel::get_small_signal_losses_density(material, excitation).value(), Catch::Matchers::WithinRel(expected, 0.01));
+    // A reading of mu'' that is not positive (no passive material has one) does not lower the floor.
+    json record = json::parse(json(material).dump());
+    auto& readings = record["permeability"]["complex"]["imaginary"];
+    std::sort(readings.begin(), readings.end(), [](const json& a, const json& b) { return a["frequency"].get<double>() < b["frequency"].get<double>(); });
+    readings[0]["value"] = -50;
+    CHECK_THAT(CoreLossesRoshenModel::get_small_signal_losses_density(CoreMaterial(record), excitation).value(), Catch::Matchers::WithinRel(expected, 0.01));
+    // Per cycle it vanishes at low frequency.
+    double energy = expected / frequency;
+    double slowEnergy = CoreLossesRoshenModel::get_small_signal_losses_density(material, build_sinusoidal_flux_excitation(1, peak)).value();
+    CHECK(slowEnergy < 0.05 * energy);
+    // It is part of the loss the model returns.
+    auto core = OpenMagneticsTesting::get_quick_core("PQ 20/20", json::array(), 1, "N87");
+    CoreLossesRoshenModel roshen;
+    auto losses = roshen.get_losses_densities(core, material, excitation, 25);
+    CHECK_THAT(losses.excess, Catch::Matchers::WithinRel(expected, 0.01));
+    CHECK_THAT(roshen.get_core_losses(core, excitation, 25).get_volumetric_losses().value(),
+               Catch::Matchers::WithinRel(losses.hysteresis + losses.eddyCurrent + losses.excess, 1e-12));
+    settings.reset();
+}
+
 TEST_CASE("Test_Roshen_Dynamic_BH_Loop_Area_Is_The_Roshen_Total_Loss", "[physical-model][core-losses][roshen-core-losses-model][abt-2202]") {
     settings.reset();
     clear_databases();
@@ -6238,7 +6339,9 @@ TEST_CASE("Test_Roshen_Dynamic_BH_Loop_At_Low_Frequency_Is_The_Static_Loop", "[p
     auto parameters = roshen.get_roshen_parameters(core, excitation, temperature);
 
     // The area is the static loop's: the hysteresis loss alone.
-    double staticLosses = roshen.get_hysteresis_losses_density(parameters, excitation);
+    // Compared with the hysteresis loss from the measured mu_a(B) since ABT #2272 (approved by Alf 2026-12-28): 3C90 has that
+    // curve in MAS, and its loop is drawn as wide as that loss, not as the major loop's shifted branches.
+    double staticLosses = roshen.get_hysteresis_losses_density(core.resolve_material(), excitation, temperature);
     CHECK_THAT(abt2202_loop_volumetric_losses(loop), Catch::Matchers::WithinRel(staticLosses, 0.01));
 
     // The width at B = 0 is the static loop's. get_bh_loop's branches share one H grid from the common tip at -B_peak,
@@ -6253,6 +6356,7 @@ TEST_CASE("Test_Roshen_Dynamic_BH_Loop_At_Low_Frequency_Is_The_Static_Loop", "[p
         throw std::runtime_error("branch does not cross B = 0");
     };
     double staticWidth = (zeroCrossingIndex(lower) - zeroCrossingIndex(upper)) * Constants().roshenMagneticFieldStrengthStep;
+    staticWidth *= staticLosses / roshen.get_hysteresis_losses_density(parameters, excitation);
     std::optional<double> risingCrossing;
     std::optional<double> fallingCrossing;
     for (size_t i = 0; i + 1 < loop.time.size(); ++i) {
@@ -6495,12 +6599,12 @@ TEST_CASE("Test_Roshen_Dynamic_BH_Loop_Unbiased_Is_Unchanged_By_The_Bias_Law", "
     for (double frequency : {25000.0, 100000.0}) {
         auto excitation = abt2202_rectangular_voltage_flux_excitation(frequency, 0.1, 0.5, 0);
         auto loop = roshen.get_dynamic_bh_loop(core, excitation, 25);
-        auto parameters = roshen.get_roshen_parameters(core, excitation, 25);
         CHECK(loop.magneticFluxDensityDcBias == 0);
         CHECK(loop.magneticFieldStrengthDcBias == 0);
         CHECK(loop.hysteresisDcBiasFactor == 1);
-        // The model's own terms, bit for bit.
-        CHECK(loop.hysteresisVolumetricLosses == roshen.get_hysteresis_losses_density(parameters, excitation));
+        // The model's own terms, bit for bit (N87's hysteresis is that of its measured mu_a(B) since ABT #2272, approved by
+        // Alf 2026-12-28).
+        CHECK(loop.hysteresisVolumetricLosses == roshen.get_hysteresis_losses_density(core.resolve_material(), excitation, 25));
         CHECK(loop.totalVolumetricLosses == roshen.get_core_losses(core, excitation, 25).get_volumetric_losses().value());
     }
     settings.reset();

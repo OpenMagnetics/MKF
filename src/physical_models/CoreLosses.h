@@ -564,6 +564,33 @@ class CoreLossesRoshenModel : public CoreLossesModel {
     // get_hysteresis_parameters resolves. Throws when the material lacks them.
     static RoshenMajorBhLoop get_major_bh_loop(const CoreMaterial& coreMaterial, double temperature);
     double get_hysteresis_losses_density(std::map<std::string, double> parameters, OperatingPointExcitation excitation);
+    // The hysteresis loss of a material (ABT #2272). With a measured amplitude permeability curve mu_a(B) in MAS
+    // (permeability.amplitude), from that curve: the area of the Rayleigh loop through its tip (B, H = B / (mu0 mu_a)),
+    //     W = 4/3 B^2 / (mu0 mu_a) (1 - mu(0) / mu_a),
+    // up to the curve's peak, and past it, where mu_a falls because the material saturates, the power law through W at
+    // the peak and the area of the full loop, 4 Hc Bs, at saturation. Below the curve's first point the material's
+    // hysteresis constant eta_B (hysteresisMaterialConstant, 25 C) sets how mu_a leaves mu(0). Without a curve, the area of the major loop's branches
+    // shifted to the B peak (the function above), which overshoots small loops of some grades (3C94: 4.6x measured).
+    double get_hysteresis_losses_density(const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation, double temperature);
+    // The energy per cycle W [J/m3] of that curve at a B peak; none when the material has no such curve.
+    static std::optional<double> get_measured_hysteresis_energy_density(const CoreMaterial& coreMaterial, double magneticFluxDensityPeak,
+                                                                        double temperature);
+    // The dynamic loss beyond the classical eddy currents of a material with a measured mu''(f): its small-signal loss,
+    // sum over the harmonics of pi f_n B_n^2 x(f_n) / mu0, with x the loss factor mu'' / |mu|^2 above its floor
+    // (ABT #2272). The floor, the table's lowest value below the relaxation, is a loss per cycle that does not depend on the frequency:
+    // static hysteresis, which the hysteresis term already holds. None when MAS has no mu''(f): then the material's
+    // fitted excess coefficient, if any, is that loss.
+    static std::optional<double> get_small_signal_losses_density(const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation);
+    static bool has_small_signal_losses(const CoreMaterial& coreMaterial);
+    // x at each frequency, for a material with a measured mu''(f).
+    static std::vector<double> get_dynamic_loss_factors(const CoreMaterial& coreMaterial, const std::vector<double>& frequencies);
+    struct LossesDensities {
+        double hysteresis;     // [W/m3]
+        double eddyCurrent;    // [W/m3], classical, over the core's section
+        double excess;         // [W/m3], every other dynamic loss
+    };
+    LossesDensities get_losses_densities(const Core& core, const CoreMaterial& coreMaterial, const OperatingPointExcitation& excitation,
+                                         double temperature);
     double get_eddy_current_losses_density(Core core, OperatingPointExcitation excitation, double resistivity);
     double get_excess_eddy_current_losses_density(OperatingPointExcitation excitation,
                                                   double resistivity,

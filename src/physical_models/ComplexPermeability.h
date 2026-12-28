@@ -72,6 +72,10 @@ class ComplexPermeability {
         // The cached estimate, built on first use; nullptr when the estimator refuses the material
         // (the reason is kept in complexPermeabilityEstimateRefusals).
         std::shared_ptr<const ComplexPermeabilityEstimate> find_or_build_estimate(const CoreMaterial& coreMaterial, const std::string& cacheKey);
+        // get_complex_permeability_with_source and get_tabulated_complex_permeability of a material whose interpolators
+        // are cached under cacheKey (ensure_interpolators).
+        ComplexPermeabilityValue value_for_key(const CoreMaterial& coreMaterial, const std::string& cacheKey, double frequency);
+        std::pair<double, double> tabulated_value_for_key(const CoreMaterial& coreMaterial, const std::string& cacheKey, double frequency);
     protected:
     public:
         // mu' and mu'' at a frequency, ALWAYS answered for a material the estimator covers (ABT #1861,
@@ -87,6 +91,8 @@ class ComplexPermeability {
         std::pair<double, double> get_complex_permeability(std::string coreMaterialName, double frequency);
         std::pair<double, double> get_complex_permeability(CoreMaterial coreMaterial, double frequency);
         ComplexPermeabilityValue get_complex_permeability_with_source(const CoreMaterial& coreMaterial, double frequency);
+        // The same at many frequencies (the harmonics of a waveform), looking the material up once.
+        std::vector<std::pair<double, double>> get_complex_permeabilities(const CoreMaterial& coreMaterial, const std::vector<double>& frequencies);
         // Inside the tabulated range only (get_frequency_range): throws
         // ComplexPermeabilityFrequencyOutOfRangeException outside it. The advisers and filters rank and
         // select parts on data, never on estimates (ABT #1861, proposal D5).
