@@ -380,11 +380,12 @@ public:
 enum class WindingRefusalReason : int {
     WOUND_TOGETHER_TOO_FEW_WIRES_FOR_SECTIONS,  // windings wound together (woundWith) with fewer pairs of wires than sections
     WOUND_TOGETHER_TOO_FEW_WIRES_FOR_LAYERS,    // a section's layers are more than its pairs (a layer has no room for a pair)
-    WOUND_TOGETHER_TURNS_NOT_DEALT              // the sections and layers give a conductor of the band other than its own turns
+    WOUND_TOGETHER_TURNS_NOT_DEALT,             // the sections and layers give a conductor of the band other than its own turns
+    RETURN_TOO_FAR_ROUND                        // the returns side by side reach so far round the column that no turn can ride over them
 };
 
-// The design cannot be wound this way, whatever the window's fill: another pattern, wire or core may. Thrown and caught inside
-// the winder only: a wind that meets it does not fit, so it returns false, with the reason in
+// The design cannot be wound this way, whatever the window's fill: another pattern, wire or core may. A wind that meets it does
+// not fit, so it returns false (only a layout asked for outside a wind throws it), with the reason in
 // Coil::get_winding_refusal_reason() and the text in Coil::get_last_fit_failure().
 class WindingRefusedException : public CoilException {
     WindingRefusalReason _reason;

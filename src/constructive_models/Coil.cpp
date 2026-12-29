@@ -10660,7 +10660,7 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
                 if (!whose.empty()) {
                     whose += ")";
                 }
-                throw std::runtime_error(
+                throw WindingRefusedException(WindingRefusalReason::RETURN_TOO_FAR_ROUND,   // ABT #4204
                     "Coil::get_connection_layout: a return lane at radius " + std::to_string(level.radius * 1e3) + " mm" + whose + " lies " +
                     std::to_string(level.offPlane * 180 / std::numbers::pi) + " degrees off the connection plane, a ride of " +
                     std::to_string(level.height * 1e3) + " mm, where no translation of the face's half can lift a turn clear of it");
@@ -10863,7 +10863,7 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
                                          std::to_string(conductor.second));
             }
             if (chosen.value() >= std::numbers::pi / 2) {
-                throw std::runtime_error(
+                throw WindingRefusedException(WindingRefusalReason::RETURN_TOO_FAR_ROUND,   // ABT #4204
                     "Coil::get_connection_layout: the returns of winding '" + windings[conductor.first].get_name() +
                     "' parallel " + std::to_string(conductor.second) + " need " +
                     std::to_string(chosen.value() * 180 / std::numbers::pi) +

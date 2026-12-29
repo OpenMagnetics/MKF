@@ -243,4 +243,31 @@ TEST_CASE("Real winding: compacting a coil after its wind leaves the layout the 
     CHECK_FALSE(real_winding_refusal(magnetic).has_value());
 }
 
+TEST_CASE("Real winding: returns that reach too far round the column make the coil unfit, with the reason as an enum",
+          "[constructive-model][coil][real-winding-fit][abt4204][smoke-test]") {
+    // ETD 29/16/10, 4 turns x 6 parallels of round 2.00 mm (made up for this test, approved by Alf on 2026-12-27). The six returns lie
+    // side by side further round the column than a turn can ride over. It was a std::runtime_error out of Coil::wind(), which the
+    // advisers do not take for a candidate that does not fit: one such candidate ended their whole run.
+    const RealWindingScope scope;
+    for (const auto shape : {RideShape::LOCAL_BUMP, RideShape::HALF_TURN}) {
+        INFO("ride shape " << magic_enum::enum_name(shape));
+        Settings::GetInstance().set_coil_ride_shape(shape);
+        const auto core = OpenMagneticsTesting::get_quick_core("ETD 29/16/10", json::array(), 1, "Dummy");
+        json bobbinJson;
+        to_json(bobbinJson, OpenMagnetics::Bobbin::create_quick_bobbin(core, false));
+        json coilJson;
+        coilJson["bobbin"] = bobbinJson;
+        coilJson["functionalDescription"] = json::array({{{"name", "winding 0"}, {"numberTurns", 4}, {"numberParallels", 6},
+                                                          {"isolationSide", "primary"}, {"wire", "Round 2.00 - Grade 1"}}});
+        OpenMagnetics::Coil coil(coilJson, false);
+        bool fits = true;
+        REQUIRE_NOTHROW(fits = coil.wind());
+        CHECK_FALSE(fits);
+        REQUIRE(coil.get_winding_refusal_reason());
+        CHECK(coil.get_winding_refusal_reason().value() == WindingRefusalReason::RETURN_TOO_FAR_ROUND);
+        CHECK_FALSE(coil.get_last_fit_failure().empty());
+        CHECK_FALSE(coil.get_turns_description());   // nothing of an earlier pass is left to be read as this coil's
+    }
+}
+
 }  // namespace real_winding_fit_suite
