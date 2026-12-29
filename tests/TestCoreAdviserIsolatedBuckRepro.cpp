@@ -28,7 +28,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <iostream>
+#include <numbers>
 #include <source_location>
 
 using namespace MAS;
@@ -215,3 +217,42 @@ TEST_CASE("MagneticAdviser advises the isolated buck-boost web request", "[advis
     REQUIRE(results.size() >= 1);
 }
 
+
+// ABT #4239: the fast search held its candidates to no temperature limit. For this 45 uH resonant inductor (1.9 A rms
+// sine at 150 kHz) all 8 answers were toroids whose losses heat the core past its Curie temperature (209 to 498 C):
+// held there, a core loses almost nothing, so they ranked first. The full search refuses them; so does the fast one now.
+TEST_CASE("Fast magnetic search refuses designs above the temperature limit", "[adviser][magnetic-adviser][fast-search-temperature]") {
+    clear_databases();
+    settings.reset();
+    const double frequency = 150000, inductance = 45e-6, currentPeak = 1.9 * std::sqrt(2.0);
+    const double angularFrequency = 2 * std::numbers::pi * frequency;
+    const int numberPoints = 128;
+    json time = json::array(), current = json::array(), voltage = json::array();
+    for (int point = 0; point <= numberPoints; ++point) {
+        const double instant = point / frequency / numberPoints;
+        time.push_back(instant);
+        current.push_back(currentPeak * std::sin(angularFrequency * instant));
+        voltage.push_back(angularFrequency * inductance * currentPeak * std::cos(angularFrequency * instant));
+    }
+    json request = {
+        {"designRequirements", {{"magnetizingInductance", {{"nominal", inductance}, {"minimum", 0.9 * inductance}, {"maximum", 1.1 * inductance}}},
+                                {"turnsRatios", json::array()}}},
+        {"operatingPoints", {{{"conditions", {{"ambientTemperature", 25}}},
+                              {"excitationsPerWinding", {{{"frequency", frequency},
+                                                          {"current", {{"waveform", {{"time", time}, {"data", current}}}}},
+                                                          {"voltage", {{"waveform", {{"time", time}, {"data", voltage}}}}}}}}}}}};
+    OpenMagnetics::Inputs inputs(request);
+    MagneticAdviser magneticAdviser;
+    magneticAdviser.set_core_mode(CoreAdviser::CoreAdviserModes::AVAILABLE_CORES);
+    auto results = magneticAdviser.get_advised_magnetic_fast(inputs, 8);
+    settings.reset();
+    REQUIRE(results.size() == 8);
+    const double maximumTemperature = resolve_maximum_design_temperature(inputs);
+    for (auto& [mas, losses] : results) {
+        INFO(mas.get_mutable_magnetic().get_mutable_core().get_shape_name() << " " << mas.get_mutable_magnetic().get_mutable_core().get_material_name());
+        for (const auto& output : mas.get_outputs()) {
+            REQUIRE(output.get_temperature());
+            CHECK(output.get_temperature()->get_maximum_temperature() <= maximumTemperature);
+        }
+    }
+}

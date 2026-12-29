@@ -81,6 +81,52 @@ std::optional<std::string> reason_core_saturates_past_magnetisation_curve(const 
     return std::nullopt;
 }
 
+// The temperature gate on a wound candidate whose losses were solved at the temperature they heat it to: whether an
+// operating point's hottest point is above the design's limit, or has no thermal operating point. Used by the full search
+// after simulate() and by the fast search after post_process_core() (ABT #4239: the fast search had no such gate and ranked
+// first the cores held at their Curie temperature, whose losses are almost nothing).
+bool refuse_above_maximum_design_temperature(Mas& mas, std::vector<std::pair<std::string, std::string>>& failedCandidates) {
+    const auto& settings = Settings::GetInstance();
+    if (settings.get_core_adviser_enable_temperature_filter()) {
+        const double maximumTemperature = resolve_maximum_design_temperature(mas.get_mutable_inputs());
+        const auto& outputs = mas.get_outputs();
+        for (size_t operatingPointIndex = 0; operatingPointIndex < outputs.size(); ++operatingPointIndex) {
+            const auto& output = outputs[operatingPointIndex];
+            if (!output.get_temperature()) {
+                // ABT #1942 / #1876: simulate gives no temperature to an operating point with no thermal operating
+                // point (e.g. a core heated past its Curie point that cannot carry the voltage's flux). Such a
+                // candidate cannot pass the temperature filter: it is rejected and recorded, the search goes on.
+                // analyze_missing_temperature reads the reason simulate recorded (ABT #2075) and THROWS when the
+                // missing temperature is not that case, so any other cause still fails loudly.
+                const auto& operatingPoints = mas.get_inputs().get_operating_points();
+                if (operatingPointIndex >= operatingPoints.size()) {
+                    throw InvalidInputException(ErrorCode::MISSING_DATA,
+                        "MagneticAdviser: simulate() returned output " + std::to_string(operatingPointIndex) + " for '"
+                        + mas.get_mutable_magnetic().get_reference() + "', which has only " + std::to_string(operatingPoints.size())
+                        + " operating points");
+                }
+                auto findings = ResultsAnalyzer::analyze_missing_temperature(operatingPoints[operatingPointIndex], output,
+                                                                             operatingPointIndex);
+                std::string reason = "temperature filter: no thermal operating point";
+                for (const auto& finding : findings) {
+                    reason += ": " + finding.message;
+                }
+                logEntry("MagneticAdviser: dropping '" + mas.get_mutable_magnetic().get_reference() + "' - " + reason,
+                         "MagneticAdviser", 2);
+                failedCandidates.push_back({mas.get_mutable_magnetic().get_reference(), reason});
+                return true;
+            }
+            if (output.get_temperature()->get_maximum_temperature() > maximumTemperature) {
+                logEntry("MagneticAdviser: dropping '" + mas.get_mutable_magnetic().get_reference()
+                         + "' — simulated hot-spot " + std::to_string(output.get_temperature()->get_maximum_temperature())
+                         + " C above the " + std::to_string(maximumTemperature) + " C limit", "MagneticAdviser", 2);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // ABT #3528 (Alf, 2026-12-10: "refuse in the adviser"): whether this simulated candidate is refused because the loss
 // solve put its winding above every insulation class (MagneticFilterTemperature::find_winding_above_insulation_classes):
 // it is then logged and recorded, typed and as text. simulate keeps such a result for a design the user gives; an
@@ -241,42 +287,8 @@ WoundCandidateOutcome process_wound_candidate(
     // the simulate() above reports the hot-spot of the whole part (core + winding) on every
     // operating point, which is the temperature the user is shown. A design the core gate
     // let through can still exceed the limit once its winding losses are in.
-    if (settings.get_core_adviser_enable_temperature_filter()) {
-        const double maximumTemperature = resolve_maximum_design_temperature(mas.get_mutable_inputs());
-        const auto& outputs = mas.get_outputs();
-        for (size_t operatingPointIndex = 0; operatingPointIndex < outputs.size(); ++operatingPointIndex) {
-            const auto& output = outputs[operatingPointIndex];
-            if (!output.get_temperature()) {
-                // ABT #1942 / #1876: simulate gives no temperature to an operating point with no thermal operating
-                // point (e.g. a core heated past its Curie point that cannot carry the voltage's flux). Such a
-                // candidate cannot pass the temperature filter: it is rejected and recorded, the search goes on.
-                // analyze_missing_temperature reads the reason simulate recorded (ABT #2075) and THROWS when the
-                // missing temperature is not that case, so any other cause still fails loudly.
-                const auto& operatingPoints = mas.get_inputs().get_operating_points();
-                if (operatingPointIndex >= operatingPoints.size()) {
-                    throw InvalidInputException(ErrorCode::MISSING_DATA,
-                        "MagneticAdviser: simulate() returned output " + std::to_string(operatingPointIndex) + " for '"
-                        + mas.get_mutable_magnetic().get_reference() + "', which has only " + std::to_string(operatingPoints.size())
-                        + " operating points");
-                }
-                auto findings = ResultsAnalyzer::analyze_missing_temperature(operatingPoints[operatingPointIndex], output,
-                                                                             operatingPointIndex);
-                std::string reason = "temperature filter: no thermal operating point";
-                for (const auto& finding : findings) {
-                    reason += ": " + finding.message;
-                }
-                logEntry("MagneticAdviser: dropping '" + mas.get_mutable_magnetic().get_reference() + "' - " + reason,
-                         "MagneticAdviser", 2);
-                failedCandidates.push_back({mas.get_mutable_magnetic().get_reference(), reason});
-                return WoundCandidateOutcome::Skipped;
-            }
-            if (output.get_temperature()->get_maximum_temperature() > maximumTemperature) {
-                logEntry("MagneticAdviser: dropping '" + mas.get_mutable_magnetic().get_reference()
-                         + "' — simulated hot-spot " + std::to_string(output.get_temperature()->get_maximum_temperature())
-                         + " C above the " + std::to_string(maximumTemperature) + " C limit", "MagneticAdviser", 2);
-                return WoundCandidateOutcome::Skipped;
-            }
-        }
+    if (refuse_above_maximum_design_temperature(mas, failedCandidates)) {
+        return WoundCandidateOutcome::Skipped;
     }
 
     // ABT #3528: within the temperature limit (or with none), but no part if its winding runs above every insulation class.
@@ -606,6 +618,11 @@ std::vector<std::pair<Mas, double>> MagneticAdviser::get_advised_magnetic_fast(I
         }
         catch (const std::exception& e) {
             logEntry(std::string("MagneticAdviser::get_advised_magnetic_fast: skipping candidate, winding it failed: ") + e.what(), "MagneticAdviser", 2);
+            continue;
+        }
+
+        // ABT #4239: the design's temperature limit, as the full search holds its candidates to it.
+        if (refuse_above_maximum_design_temperature(mas, _failedCandidates)) {
             continue;
         }
 
