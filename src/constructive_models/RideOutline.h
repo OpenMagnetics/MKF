@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -69,8 +70,14 @@ class RideOutline {
     bool has_room(const RideOutlinePlace& place, int wireSide, double room, bool onCircle = false, double rest = 0) const;
     // This outline with the seat a corner square to the connection face needs at `x`; itself where it has the room.
     RideOutline with_corner(double x, double bendRadius, int wireSide, double climb = 0) const;
+    // This turn as it also lies over the returns of the opposite connection face (ABT #4203): its half there is `opposite`'s half on
+    // its own face, turned half a lap about the column. `opposite` is the same turn as that face alone lifts it. The half on this
+    // face, and what is asked of it, stay: only `along`, measured from the back of the column, grows by what the back gains.
+    // Refused (WindingRefusalReason::RETURN_TOO_FAR_ROUND) where the two faces' returns reach so far round that their lifts meet.
+    RideOutline with_opposite(const RideOutline& opposite) const;
 
   private:
+    std::shared_ptr<const RideOutline> _opposite;
     std::vector<RideDisc> _discs;
     std::vector<RideOutlinePiece> _pieces;
     double _length = 0;
@@ -122,8 +129,11 @@ class RideOutlines {
     const RideOutlinePlace& leaving(size_t index) const { return _leavings.at(index); }
     // Where return `index` lies on its lane: its wire's centre (`along` is not stated).
     const RideOutlinePlace& foot(size_t index) const { return _feet.at(index); }
+    // Every turn as it also lies over the returns of the opposite face, whose outlines are `opposite` (RideOutline::with_opposite).
+    RideOutlines with_opposite(const RideOutlines& opposite) const;
 
   private:
+    std::vector<size_t> _landsOn, _leavesFrom;   // the layers of each return
     std::vector<double> _radii;
     std::vector<RideOutline> _outlines;   // by layer
     std::map<size_t, RideOutlinePlace> _landings, _leavings;

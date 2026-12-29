@@ -191,9 +191,10 @@ struct RowEndRiddenHelix {
     std::vector<RowEndHelix> helices;
     std::vector<std::pair<RowEndPoint, RowEndPoint>> risers;
 };
-RowEndRiddenHelix row_end_ridden_helix(const RowEndHelix& helix, double rise) {
+// `riseBack`: the ride of its other half, over the returns of the opposite face (ABT #4203), out along that face's normal.
+RowEndRiddenHelix row_end_ridden_helix(const RowEndHelix& helix, double rise, double riseBack) {
     RowEndRiddenHelix out;
-    if (!(rise > 0)) {
+    if (!(rise > 0) && !(riseBack > 0)) {
         out.helices.push_back(helix);
         return out;
     }
@@ -210,11 +211,11 @@ RowEndRiddenHelix row_end_ridden_helix(const RowEndHelix& helix, double rise) {
         piece.phiA = cuts[i];
         piece.phiB = cuts[i + 1];
         piece.yA = helix.yA + helix.k * (cuts[i] - helix.phiA);
-        piece.centreD = std::cos((cuts[i] + cuts[i + 1]) / 2) > 0 ? helix.centreD + rise : helix.centreD;
+        piece.centreD = std::cos((cuts[i] + cuts[i + 1]) / 2) > 0 ? helix.centreD + rise : helix.centreD - riseBack;
         out.helices.push_back(piece);
         if (i + 1 < cuts.size() - 1) {
             const auto p = helix.at(cuts[i + 1]);
-            out.risers.push_back({RowEndPoint{p[0], p[1], helix.centreD}, RowEndPoint{p[0], p[1], helix.centreD + rise}});
+            out.risers.push_back({RowEndPoint{p[0], p[1], helix.centreD - riseBack}, RowEndPoint{p[0], p[1], helix.centreD + rise}});
         }
     }
     return out;
@@ -248,6 +249,11 @@ struct RiddenFace {
         const auto* outline = outline_of(radius);
         return outline == nullptr ? std::sqrt(radius * radius - x * x) + layout.ride_at(radius, side) : outline->at_x(x).depth;
     }
+    // From the opposite face's crossing to this one's, as a lap angle: half a lap, but for what the returns of either face lengthen.
+    double half_lap_to_here(double radius) const {
+        const auto* outline = outline_of(radius);
+        return outline == nullptr ? std::numbers::pi : 2 * std::numbers::pi * outline->crossing() / outline->length();
+    }
     // Where a terminal run stands at `x` as far out as `radius`: on the turn there, or past the winding, clear of every turn.
     double run_depth_at(double x, double radius, bool onTurn) const {
         return onTurn ? depth_at(x, radius) : std::sqrt(radius * radius - x * x) + layout.ride_at(radius, side);
@@ -256,7 +262,7 @@ struct RiddenFace {
     RowEndRiddenHelix pieces_of(const RowEndHelix& helix) const {
         const auto* outline = outline_of(helix.radius);
         if (outline == nullptr) {
-            return row_end_ridden_helix(helix, layout.ride_at(helix.radius, side));
+            return row_end_ridden_helix(helix, layout.ride_at(helix.radius, side), layout.ride_at(helix.radius, 1 - side));
         }
         RowEndRiddenHelix out;
         const double perAngle = outline->length() / (2 * std::numbers::pi);
@@ -2708,6 +2714,21 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     // routes leave on the face toward its pins' rail, and each pinned terminal on its pin's half;
     // windings with no pin keep the S0/S1 default. Read whether or not coil_connect_leads_to_pins is on.
     const auto pinSides = is_real_winding_blocking_applied() ? terminal_pin_sides() : TerminalPinSides{};
+    // Spec S0 (Alf, 2026-10-25, "ONE FACE for all windings"): under real winding every route of every
+    // winding routes on the one connection face, and the windings are isolated by HALF of that face
+    // instead (terminal_lane_plan) -- unless the winding is pinned (spec section 12): then all its
+    // routes, dragbacks too, are on the face toward its pins' rail (MVB++ turns a face-1 winding
+    // 180 degrees about the column, so its crossing is on that face). The ideal layout keeps its
+    // face per isolation side: 0 for the PRIMARY isolation side, 1 for every other.
+    // Asked of the winding, never of its routes: a wind still under way lays out only its layer changes, and a winding of one layer
+    // has no route there (ABT #4203).
+    const auto winding_face = [&](const std::string& windingName) {
+        if (is_real_winding_blocking_applied()) {
+            const auto pinned = pinSides.faceByWinding.find(windingName);
+            return pinned == pinSides.faceByWinding.end() ? 0 : pinned->second;
+        }
+        return get_functional_description()[get_winding_index_by_name(windingName)].get_isolation_side() == IsolationSide::PRIMARY ? 0 : 1;
+    };
     auto addRoute = [&](const std::string& windingName, int64_t parallel,
                         const std::string& fromTurn, const std::string& toTurn,
                         ConnectionKind kind, std::vector<std::vector<double>> waypoints) {
@@ -2734,18 +2755,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         route.fromTurn = fromTurn;
         route.toTurn = toTurn;
         route.kind = kind;
-        // Spec S0 (Alf, 2026-10-25, "ONE FACE for all windings"): under real winding every route of every
-        // winding routes on the one connection face, and the windings are isolated by HALF of that face
-        // instead (terminal_lane_plan) -- unless the winding is pinned (spec section 12): then all its
-        // routes, dragbacks too, are on the face toward its pins' rail (MVB++ turns a face-1 winding
-        // 180 degrees about the column, so its crossing is on that face). The ideal layout keeps its
-        // face per isolation side: 0 for the PRIMARY isolation side, 1 for every other.
-        route.side = is_real_winding_blocking_applied()
-                         ? (pinSides.faceByWinding.count(windingName) ? pinSides.faceByWinding.at(windingName) : 0)
-                         : (get_functional_description()[get_winding_index_by_name(windingName)].get_isolation_side() ==
-                                    IsolationSide::PRIMARY
-                                ? 0
-                                : 1);
+        route.side = winding_face(windingName);
         route.waypoints = std::move(kept);
         route.routedLength = roundFloat(routed, 9);
         routes.push_back(std::move(route));
@@ -6733,15 +6743,6 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                             return RiddenFace{rides, routes[k].side}.return_lap_angle(
                                 radius == routes[k].waypoints.back().at(0) ? outlines.landing(place) : outlines.leaving(place), radius);
                         };
-                        auto side_of = [&](const Turn& turn) {   // every route of a winding is on its winding's face
-                            for (const auto& r : routes) {
-                                if (r.winding == turn.get_winding()) {
-                                    return r.side;
-                                }
-                            }
-                            throw std::logic_error("The winding '" + turn.get_winding() + "' has no route, so the face it is wound from is unknown to "
-                                                   "the round row-end judge of " + label_route(route));
-                        };
                         std::vector<std::pair<size_t, int>> pieceSides;   // from this piece on, laid on this face
                         auto dragback_phi = [&](size_t k) {
                             if (!ridePlacement.laneAzimuth[k]) {
@@ -6762,7 +6763,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                 continue;
                             }
                             const auto& to = next ? turnsForSlots[next.value()] : from;
-                            const RiddenFace face{rides, side_of(from)};   // of this wrap, not of the judged lead
+                            const RiddenFace face{rides, winding_face(from.get_winding())};   // of this wrap, not of the judged lead
                             pieceSides.push_back({pieces.size(), face.side});
                             // A wrap of copper that is not round (a rectangular or foil winding beside the judged round one --
                             // abt1487_pq65_sp_contiguous: a litz Primary over a rectangular Secondary) is one this judge does
@@ -8815,7 +8816,11 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         throw std::logic_error("The wrap '" + from.get_name() + "' -> '" + to.get_name() + "' has no length between its lanes on the round column");
                     }
                     const double k = (yStart - yEnd) / ((phiStart - phiEnd) * rTo);   // its climb per length along it
-                    const double phiLane = RiddenFace{rides, own.side}.lap_angle_at(c.lane, rTo);
+                    // Counted from the wrap's own crossing. A wrap of a winding on the opposite face crosses there and passes this
+                    // lane half a lap on, at half its climb (ABT #4203).
+                    const int itsFace = winding_face(from.get_winding());
+                    const RiddenFace laneFace{rides, own.side};
+                    const double phiLane = laneFace.lap_angle_at(c.lane, rTo) + (itsFace == own.side ? 0 : laneFace.half_lap_to_here(rTo));
                     for (double phi : {phiLane, phiLane + twoPi}) {
                         if (laneTo && phi >= laneTo.value() && phi < phiEnd) {
                             // From (phiEnd, yEnd) to (laneTo, yEnd + laneClimbTo): the height there and the climb per length along it.
@@ -9616,71 +9621,85 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 if (isReturn) {
                     continue;
                 }
-                if (std::abs(rTo - rFrom) > half) {
+                // Laid on its own winding's face; a lead of the opposite face sees it turned half a lap (ABT #4203).
+                const int itsSide = winding_face(from.get_winding());
+                const auto lay_piece = [&](RiserPiece piece) {
                     for (int side : riserSides) {
-                        woundPieces[side].push_back({name + " (layer step)", std::nullopt, P3{0.0, yFrom, RiddenFace{riserRides, side}.depth_at(0.0, rFrom)},
-                                                     P3{0.0, landing_row_of(to.get_name()).value_or(yTo), RiddenFace{riserRides, side}.depth_at(0.0, rTo)}, half, from.get_name(), to.get_name()});
+                        auto seen = piece;
+                        if (side != itsSide) {
+                            seen.a = P3{-piece.a[0], piece.a[1], -piece.a[2]};
+                            seen.b = P3{-piece.b[0], piece.b[1], -piece.b[2]};
+                            if (seen.helix) {
+                                seen.helix->phiA += std::numbers::pi;
+                                seen.helix->phiB += std::numbers::pi;
+                                seen.helix->centreX = -seen.helix->centreX;
+                                seen.helix->centreD = -seen.helix->centreD;
+                            }
+                        }
+                        woundPieces[side].push_back(std::move(seen));
+                    }
+                };
+                const RiddenFace face{riserRides, itsSide};
+                if (std::abs(rTo - rFrom) > half) {
+                    lay_piece({name + " (layer step)", std::nullopt, P3{0.0, yFrom, face.depth_at(0.0, rFrom)},
+                               P3{0.0, landing_row_of(to.get_name()).value_or(yTo), face.depth_at(0.0, rTo)}, half, from.get_name(), to.get_name()});
+                    continue;
+                }
+                // Its ends stand at its leads' lanes on its own face's turn (RiddenFace).
+                double phiStart = twoPi, yStart = landing_row_of(from.get_name()).value_or(yFrom);
+                double phiEnd = 0.0, yEnd = yTo;
+                const double slope = (yFrom - yTo) / twoPi;
+                bool cut = true;
+                const auto in = riser_lead_of_turn(from.get_name(), ConnectionKind::TERMINAL_ENTRANCE);
+                if (in) {
+                    const auto& r = routes[in.value()];
+                    const auto lane = riser_lane_of(in.value());
+                    if (!lane || !(std::abs(lane.value()) < rTo)) {
+                        cut = false;
+                    }
+                    else if (r.rowEndX) {
+                        phiStart = twoPi + face.lap_angle_at(r.rowEndX.value(), rTo);
+                        yStart = r.rowEndHeight.value();
+                    }
+                    else {
+                        phiStart = twoPi + face.lap_angle_at(lane.value(), rTo);
+                        yStart = yTo + slope * phiStart;
+                    }
+                }
+                const auto out = riser_lead_of_turn(to.get_name(), ConnectionKind::TERMINAL_EXIT);
+                if (out && cut) {
+                    const auto& r = routes[out.value()];
+                    const auto lane = riser_lane_of(out.value());
+                    if (!lane || !(std::abs(lane.value()) < rTo)) {
+                        cut = false;
+                    }
+                    else if (r.rowEndX) {
+                        phiEnd = face.lap_angle_at(r.rowEndX.value(), rTo);
+                        yEnd = r.rowEndHeight.value();
+                        if (!in) {
+                            phiStart = twoPi;
+                            yStart = r.rowEndFromHeight.value();
+                        }
+                    }
+                    else {
+                        phiEnd = face.lap_angle_at(lane.value(), rTo);
+                        yEnd = yTo + slope * phiEnd;
+                    }
+                }
+                if (!cut || !(phiStart > phiEnd)) {
+                    if (!riserNotModelled) {
+                        riserNotModelled = name + " starts or ends on a lead without a lane on its turn, which the riser's judge does not model";
                     }
                     continue;
                 }
-                // Its ends stand at its leads' lanes on each face's own turn (RiddenFace).
-                for (int side : riserSides) {
-                    const RiddenFace face{riserRides, side};
-                    double phiStart = twoPi, yStart = landing_row_of(from.get_name()).value_or(yFrom);
-                    double phiEnd = 0.0, yEnd = yTo;
-                    const double slope = (yFrom - yTo) / twoPi;
-                    bool cut = true;
-                    const auto in = riser_lead_of_turn(from.get_name(), ConnectionKind::TERMINAL_ENTRANCE);
-                    if (in) {
-                        const auto& r = routes[in.value()];
-                        const auto lane = riser_lane_of(in.value());
-                        if (!lane || !(std::abs(lane.value()) < rTo)) {
-                            cut = false;
-                        }
-                        else if (r.rowEndX) {
-                            phiStart = twoPi + face.lap_angle_at(r.rowEndX.value(), rTo);
-                            yStart = r.rowEndHeight.value();
-                        }
-                        else {
-                            phiStart = twoPi + face.lap_angle_at(lane.value(), rTo);
-                            yStart = yTo + slope * phiStart;
-                        }
-                    }
-                    const auto out = riser_lead_of_turn(to.get_name(), ConnectionKind::TERMINAL_EXIT);
-                    if (out && cut) {
-                        const auto& r = routes[out.value()];
-                        const auto lane = riser_lane_of(out.value());
-                        if (!lane || !(std::abs(lane.value()) < rTo)) {
-                            cut = false;
-                        }
-                        else if (r.rowEndX) {
-                            phiEnd = face.lap_angle_at(r.rowEndX.value(), rTo);
-                            yEnd = r.rowEndHeight.value();
-                            if (!in) {
-                                phiStart = twoPi;
-                                yStart = r.rowEndFromHeight.value();
-                            }
-                        }
-                        else {
-                            phiEnd = face.lap_angle_at(lane.value(), rTo);
-                            yEnd = yTo + slope * phiEnd;
-                        }
-                    }
-                    if (!cut || !(phiStart > phiEnd)) {
-                        if (!riserNotModelled) {
-                            riserNotModelled = name + " starts or ends on a lead without a lane on its turn, which the riser's judge does not model";
-                        }
-                        continue;
-                    }
-                    // As MVB++ draws it under its ride (row_end_ridden_helix): the half on the connection face translated along
-                    // the face normal, the rest on its own circle, a straight riser bridging the two at each border.
-                    const auto ridden = face.pieces_of(row_end_helix(rTo, phiEnd, yEnd, phiStart, yStart));
-                    for (const auto& h : ridden.helices) {
-                        woundPieces[side].push_back({name, h, {}, {}, half, from.get_name(), to.get_name()});
-                    }
-                    for (const auto& [a, b] : ridden.risers) {
-                        woundPieces[side].push_back({name + " (ride step)", std::nullopt, a, b, half, from.get_name(), to.get_name()});
-                    }
+                // As MVB++ draws it under its ride (row_end_ridden_helix): the half on the connection face translated along
+                // the face normal, the rest on its own circle, a straight riser bridging the two at each border.
+                const auto ridden = face.pieces_of(row_end_helix(rTo, phiEnd, yEnd, phiStart, yStart));
+                for (const auto& h : ridden.helices) {
+                    lay_piece({name, h, {}, {}, half, from.get_name(), to.get_name()});
+                }
+                for (const auto& [a, b] : ridden.risers) {
+                    lay_piece({name + " (ride step)", std::nullopt, a, b, half, from.get_name(), to.get_name()});
                 }
             }
             std::sort(layerFaces.begin(), layerFaces.end());
@@ -11181,6 +11200,10 @@ std::map<int, RideOutlines> Coil::compute_ride_outlines(const std::vector<Connec
     if (sides.empty()) {
         return outlines;
     }
+    // ABT #4203: a winding pinned to the opposite face passes over these returns with the back of its turns.
+    for (const auto& route : routes) {
+        sides.insert(route.side);
+    }
     std::vector<double> radii;
     std::set<std::string> sectionsSeen;
     for (const auto& turn : mas_access::turns_description_ref(*this).value()) {
@@ -11244,6 +11267,11 @@ std::map<int, RideOutlines> Coil::compute_ride_outlines(const std::vector<Connec
             }
         }
         outlines.emplace(side, RideOutlines(radii, std::move(returns), std::move(leads)));
+    }
+    if (outlines.count(0) && outlines.count(1)) {
+        const auto front = outlines.at(0).with_opposite(outlines.at(1));
+        outlines.at(1) = outlines.at(1).with_opposite(outlines.at(0));
+        outlines.at(0) = front;
     }
     return outlines;
 }

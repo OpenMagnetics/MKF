@@ -1013,6 +1013,72 @@ TEST_CASE("A coil pinned to opposite faces with returns on both is judged each o
     settings.reset();
 }
 
+TEST_CASE("A turn passes over the returns of a winding pinned to the opposite face (ABT #4203)", "[constructive-model][coil][pins][abt4203]") {
+    // PQ 32/30 catalogue former, 60 + 12 turns of round 0.5 mm (approved by Alf on 2026-12-27): the inner winding's returns lie on
+    // its own face, under the back of the outer winding's turns. A turn lifted over its own face's returns alone cuts 0.50 mm into them.
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    for (const auto shape : {RideShape::HALF_TURN, RideShape::LOCAL_BUMP}) {
+        settings.reset();
+        settings.set_coil_use_real_winding_geometry(true);
+        settings.set_coil_ride_shape(shape);
+        CAPTURE(magic_enum::enum_name(shape));
+        OpenMagnetics::Magnetic magnetic;
+        magnetic.set_core(former_core());
+        magnetic.set_coil(make_coil({{"Primary", 60, 1, "primary", "Round 0.5 - Grade 1"}, {"Secondary", 12, 1, "secondary", "Round 0.5 - Grade 1"}}));
+        magnetic = magnetic_autocomplete(magnetic);
+        auto coil = magnetic.get_coil();
+        REQUIRE(coil.are_sections_and_layers_fitting());
+        const auto layout = coil.get_connection_layout();
+        std::map<std::string, int> faceOf;
+        for (const auto& route : layout.routes) {
+            faceOf[route.winding] = route.side;
+            CHECK(route.findings.empty());
+        }
+        REQUIRE(faceOf.at("Primary") != faceOf.at("Secondary"));   // the premise
+        const auto wires = coil.get_wires();
+        const auto turns = coil.get_turns_description().value();
+        size_t judged = 0;
+        for (const auto& route : layout.routes) {
+            if (route.kind != ConnectionKind::Z_DRAGBACK || route.winding != "Primary") {
+                continue;
+            }
+            const double lane = route.waypoints.back()[0];
+            const double touching = (resolve_dimensional_values(wires[0].get_outer_diameter().value()) + resolve_dimensional_values(wires[1].get_outer_diameter().value())) / 2;
+            std::set<double> radii;
+            for (const auto& turn : turns) {
+                if (turn.get_winding() == "Secondary" && turn.get_coordinates()[0] > lane) {
+                    radii.insert(turn.get_coordinates()[0]);
+                }
+            }
+            for (const double radius : radii) {
+                double least = std::numeric_limits<double>::max();
+                if (shape == RideShape::LOCAL_BUMP) {
+                    // The outer turn as it is stated on its own face, seen from the return's.
+                    REQUIRE(route.rideReturn);
+                    const auto& foot = layout.rideOutlines.at(route.side).foot(*route.rideReturn);
+                    REQUIRE(layout.rideOutlines.count(faceOf.at("Secondary")));
+                    const auto& outline = layout.rideOutlines.at(faceOf.at("Secondary")).at(radius);
+                    const int samples = 20000;
+                    for (int i = 0; i <= samples; ++i) {
+                        const auto place = outline.at_along(outline.length() * i / samples);
+                        least = std::min(least, std::hypot(-place.x - foot.x, -place.depth - foot.depth));
+                    }
+                    CHECK(outline.crossing() > std::numbers::pi * radius);   // its back is the longer half
+                }
+                else {
+                    // Every turn over a return is moved out by the return's rise, on the return's face.
+                    least = radius + layout.ride_at(radius, route.side) - lane;
+                }
+                INFO("radius " << radius * 1e3 << " mm over the return at " << lane * 1e3 << " mm");
+                CHECK(least >= touching - 1e-9);
+                ++judged;
+            }
+        }
+        CHECK(judged > 0);
+    }
+    settings.reset();
+}
+
 TEST_CASE("Pins decide the side with coil_connect_leads_to_pins off too: the same faces, halves and lanes (spec section 12, ABT #1336)",
           "[constructive-model][coil][pins][abt1336][abt1237][masautocomplete]") {
     // The fixture of "With coil_connect_leads_to_pins off (default) autocomplete assigns no pins ...", exactly.

@@ -1,4 +1,5 @@
 #include "constructive_models/RideOutline.h"
+#include "support/Exceptions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -347,6 +348,109 @@ RideOutline::RideOutline(const std::vector<RideDisc>& discs) : _discs(discs) {
     _crossing = at_x(0).along;
 }
 
+RideOutline RideOutline::with_opposite(const RideOutline& opposite) const {
+    if (_opposite || opposite._opposite) {
+        throw std::logic_error("A ride outline is joined with its opposite face's once");
+    }
+    if (std::abs(opposite.radius() - radius()) > sameRadius) {
+        throw std::logic_error("The two faces' outlines of a turn are of one radius");
+    }
+    if (!opposite.lifted()) {
+        return *this;
+    }
+    // Each face lifts one stretch of the lap, and the two halves meet on the column's circle between those stretches: a quarter lap
+    // from both faces, or as near to it as either face's returns leave the circle free.
+    const auto on_column = [](const RideOutlinePiece& p) { return p.arc && !p.disc.seat() && p.disc.x == 0 && p.disc.depth == 0; };
+    struct Lifted {
+        double from = std::numeric_limits<double>::max(), to = std::numeric_limits<double>::lowest();
+    };
+    const auto lifted_by = [&](const RideOutline& outline) {
+        if (!outline.lifted()) {
+            return Lifted{};
+        }
+        if (!on_column(outline._pieces.front()) || !on_column(outline._pieces.back())) {
+            throw std::logic_error("A ride outline does not start and end on its column's circle");
+        }
+        return Lifted{outline._pieces.front().phi1, outline._pieces.back().phi0};
+    };
+    const auto here = lifted_by(*this), there = lifted_by(opposite);
+    if (here.to > there.from + pi || here.from < there.to - pi) {
+        throw WindingRefusedException(WindingRefusalReason::RETURN_TOO_FAR_ROUND,
+                                      "The returns on the two connection faces reach so far round the column that they meet under a turn of radius " +
+                                          std::to_string(radius() * 1e3) + " mm");
+    }
+    const double meetsAfter = std::min(std::max(pi / 2, here.to), there.from + pi);     // towards +x
+    const double meetsBefore = std::max(std::min(-pi / 2, here.from), there.to - pi);   // towards -x
+    // Lengths along each outline: from its back to a place on the circle before its lift, or from its end back to one after it.
+    const auto before_lift = [&](double phi) { return radius() * (phi + pi); };
+    const auto after_lift = [&](const RideOutline& outline, double phi) { return outline._length - radius() * (pi - phi); };
+    // The pieces of `outline` from `from` to `to`; `turn`: half laps they are turned by about the column (-1, 0, 1).
+    std::vector<RideOutlinePiece> pieces;
+    const auto take = [&](const RideOutline& outline, double from, double to, int turn) {
+        const double sign = turn == 0 ? 1 : -1;
+        double start = 0;
+        for (const auto& whole : outline._pieces) {
+            const double a = std::max(from, start), b = std::min(to, start + whole.length);
+            const double pieceStart = start;
+            start += whole.length;
+            if (b - a < sameRadius) {
+                continue;
+            }
+            RideOutlinePiece piece = whole;
+            piece.length = b - a;
+            const auto cut = [&](double along, double& phi, double& x, double& depth) {
+                const double share = (along - pieceStart) / whole.length;
+                if (whole.arc) {
+                    phi = whole.phi0 + (whole.phi1 - whole.phi0) * share;
+                    x = whole.disc.x + whole.disc.radius * std::sin(phi);
+                    depth = whole.disc.depth + whole.disc.radius * std::cos(phi);
+                }
+                else {
+                    x = whole.x0 + (whole.x1 - whole.x0) * share;
+                    depth = whole.depth0 + (whole.depth1 - whole.depth0) * share;
+                }
+            };
+            if (a > pieceStart) {
+                cut(a, piece.phi0, piece.x0, piece.depth0);
+            }
+            if (b < pieceStart + whole.length) {
+                cut(b, piece.phi1, piece.x1, piece.depth1);
+            }
+            piece.phi0 += turn * pi;
+            piece.phi1 += turn * pi;
+            for (double* value : {&piece.x0, &piece.depth0, &piece.x1, &piece.depth1, &piece.disc.x, &piece.disc.depth}) {
+                *value *= sign;
+            }
+            if (piece.disc.seat()) {
+                piece.disc.from += turn * pi;
+                piece.disc.to += turn * pi;
+            }
+            if (!pieces.empty() && on_column(pieces.back()) && on_column(piece)) {
+                auto& last = pieces.back();
+                last.phi1 = piece.phi1;
+                last.x1 = piece.x1;
+                last.depth1 = piece.depth1;
+                last.length += piece.length;
+            }
+            else {
+                pieces.push_back(piece);
+            }
+        }
+    };
+    RideOutline both = *this;
+    take(opposite, opposite._crossing, after_lift(opposite, meetsBefore + pi), -1);
+    take(*this, before_lift(meetsBefore), after_lift(*this, meetsAfter), 0);
+    take(opposite, before_lift(meetsAfter - pi), opposite._crossing, 1);
+    both._pieces = std::move(pieces);
+    both._length = 0;
+    for (const auto& piece : both._pieces) {
+        both._length += piece.length;
+    }
+    both._crossing = both.at_x(0).along;
+    both._opposite = std::make_shared<const RideOutline>(opposite);
+    return both;
+}
+
 RideOutlinePlace RideOutline::at_along(double along) const {
     double start = 0;
     for (size_t index = 0; index < _pieces.size(); ++index) {
@@ -482,7 +586,7 @@ RideOutline RideOutline::with_corner(double x, double bendRadius, int wireSide, 
     auto discs = _discs;
     const auto seats = seats_over(_discs, radius(), {stretch_at(x, radius(), bendRadius, wireSide, room, true)}, bendRadius);
     discs.insert(discs.end(), seats.begin(), seats.end());
-    return RideOutline(discs);
+    return _opposite ? RideOutline(discs).with_opposite(*_opposite) : RideOutline(discs);
 }
 
 RideOutlines::RideOutlines(std::vector<double> layerRadii, std::vector<RideReturn> returns, std::vector<RideLead> leads) {
@@ -500,7 +604,10 @@ RideOutlines::RideOutlines(std::vector<double> layerRadii, std::vector<RideRetur
         }
         throw std::logic_error(std::string(what) + " stands at radius " + std::to_string(radius * 1e3) + " mm, where no layer is wound");
     };
-    std::vector<size_t> landsOn(returns.size()), leavesFrom(returns.size());
+    auto& landsOn = _landsOn;
+    auto& leavesFrom = _leavesFrom;
+    landsOn.resize(returns.size());
+    leavesFrom.resize(returns.size());
     std::vector<std::optional<size_t>> liesOn(returns.size());
     for (size_t index = 0; index < returns.size(); ++index) {
         const auto& ret = returns[index];
@@ -646,6 +753,24 @@ RideOutlines::RideOutlines(std::vector<double> layerRadii, std::vector<RideRetur
         }
         _outlines.push_back(outline);
     }
+}
+
+RideOutlines RideOutlines::with_opposite(const RideOutlines& opposite) const {
+    if (opposite._radii.size() != _radii.size()) {
+        throw std::logic_error("The two faces' outlines are of the same layers");
+    }
+    RideOutlines both = *this;
+    for (size_t layer = 0; layer < _outlines.size(); ++layer) {
+        both._outlines[layer] = _outlines[layer].with_opposite(opposite._outlines[layer]);
+    }
+    const auto shift = [&](std::map<size_t, RideOutlinePlace>& places, const std::vector<size_t>& layers) {
+        for (auto& [index, place] : places) {
+            place.along += both._outlines[layers[index]].crossing() - _outlines[layers[index]].crossing();
+        }
+    };
+    shift(both._landings, _landsOn);
+    shift(both._leavings, _leavesFrom);
+    return both;
 }
 
 const RideOutline& RideOutlines::at(double radius) const {

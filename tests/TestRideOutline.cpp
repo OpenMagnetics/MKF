@@ -6,6 +6,7 @@
 #include <vector>
 #include "constructive_models/Coil.h"
 #include "constructive_models/RideOutline.h"
+#include "support/Exceptions.h"
 
 using namespace OpenMagnetics;
 using Catch::Matchers::WithinAbs;
@@ -292,3 +293,77 @@ TEST_CASE("A tangential lead off a turn over returns stands at its share of the 
 }
 
 }  // namespace
+
+TEST_CASE("A turn over the returns of both connection faces is lifted by each on its own half (ABT #4203)", "[ride-outline][smoke-test][abt4203]") {
+    // The face of three_layers(), and one opposite it with a single return under the outer layer.
+    const auto front = three_layers();
+    const RideOutlines back(radii, {{radii[2], wire, 0.0, radii[1], wire / 2}}, {});
+    const auto both = front.with_opposite(back), turned = back.with_opposite(front);
+    CHECK(both.at(radii[0]).length() == front.at(radii[0]).length());
+    CHECK(both.at(radii[1]).length() == front.at(radii[1]).length());   // the opposite return is outside this layer: nothing changes
+    for (const double radius : {radii[1], radii[2]}) {
+        const auto &a = front.at(radius), &b = back.at(radius), &c = both.at(radius), &d = turned.at(radius);
+        const double circle = 2 * std::numbers::pi * radius;
+        INFO("radius " << radius * 1e3 << " mm");
+        // What each face adds to the lap is added once, and the two faces see one and the same curve.
+        CHECK_THAT(c.length() - circle, WithinAbs(a.length() - circle + b.length() - circle, 1e-12));
+        CHECK_THAT(d.length(), WithinAbs(c.length(), 1e-12));
+        CHECK_THAT(c.peak(), WithinAbs(a.peak(), 1e-15));
+        CHECK_THAT(d.peak(), WithinAbs(b.peak(), 1e-15));
+        CHECK_THAT(c.crossing(), WithinAbs(c.length() - d.crossing(), 1e-12));
+        for (const double share : {-0.9, -0.4, 0.0, 0.3, 0.8}) {
+            CHECK_THAT(c.at_x(share * radius).depth, WithinAbs(a.at_x(share * radius).depth, 1e-12));
+            CHECK_THAT(d.at_x(share * radius).depth, WithinAbs(b.at_x(share * radius).depth, 1e-12));
+        }
+        RideOutlinePlace last = c.at_along(0);
+        const int samples = 4000;
+        for (int i = 0; i <= samples; ++i) {
+            const auto here = c.at_along(c.length() * i / samples);
+            const auto there = d.at_along(std::fmod(c.length() * i / samples + d.crossing(), d.length()));
+            REQUIRE(std::hypot(here.x + there.x, here.depth + there.depth) < 1e-10);   // half a lap apart
+            REQUIRE(std::hypot(here.x - last.x, here.depth - last.depth) <= c.length() / samples + 1e-12);   // one unbroken wire
+            last = here;
+        }
+        CHECK_THAT(std::hypot(last.x - c.at_along(0).x, last.depth - c.at_along(0).depth), WithinAbs(0, 1e-10));
+    }
+    // A return's place on its layer is the same place, however long the back of the lap has grown.
+    const auto &before = front.landing(2), &after = both.landing(2);
+    CHECK(after.x == before.x);
+    CHECK_THAT(both.at(radii[2]).at_along(after.along).x, WithinAbs(before.x, 1e-12));
+    CHECK_THAT(both.at(radii[2]).at_along(after.along).depth, WithinAbs(before.depth, 1e-12));
+}
+
+TEST_CASE("The halves of a turn over the returns of both faces meet between the two lifts, wherever that is (ABT #4203)", "[ride-outline][smoke-test][abt4203]") {
+    const auto over = [](double azimuth) { return RideOutlines(radii, {{radii[1], wire, azimuth * radii[1], radii[0], wire / 2}}, {}); };
+    const double r = radii[2];
+    // One return on each face, the first further and further round towards the other: it lands short of the quarter lap (a return
+    // lands square on its own face), but lifts the turn past it.
+    const auto back = over(0);
+    for (const double azimuth : {-1.5, 0.0, 1.2, 1.5}) {
+        INFO("azimuth " << azimuth << " rad");
+        const auto front = over(azimuth);
+        const auto &a = front.at(r), &b = back.at(r);
+        const auto c = a.with_opposite(b), d = b.with_opposite(a);
+        const double circle = 2 * std::numbers::pi * r;
+        if (std::abs(azimuth) == 1.5) {   // the premise: this lift runs past the quarter lap
+            CHECK((azimuth > 0 ? a.pieces().back().phi0 : -a.pieces().front().phi1) > std::numbers::pi / 2);
+        }
+        CHECK_THAT(c.length(), WithinAbs(a.length() + b.length() - circle, 1e-12));
+        CHECK_THAT(d.length(), WithinAbs(c.length(), 1e-12));
+        const int samples = 4000;
+        for (int i = 0; i <= samples; ++i) {
+            const auto here = c.at_along(c.length() * i / samples);
+            const auto there = d.at_along(std::fmod(c.length() * i / samples + d.crossing(), d.length()));
+            REQUIRE(std::hypot(here.x + there.x, here.depth + there.depth) < 1e-10);
+        }
+    }
+    // Where the two lifts would meet no turn can lie over both: the reason is an enum, for the advisers.
+    const auto far = over(1.5), near = over(-1.5);
+    try {
+        far.with_opposite(near);
+        FAIL("two lifts that overlap were joined");
+    }
+    catch (const WindingRefusedException& refused) {
+        CHECK(refused.reason() == WindingRefusalReason::RETURN_TOO_FAR_ROUND);
+    }
+}
