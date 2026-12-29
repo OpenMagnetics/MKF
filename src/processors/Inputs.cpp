@@ -3833,27 +3833,36 @@ void process_voltage(OperatingPointExcitation& excitation) {
 }
 
 
+// One excitation's processed voltage value. The voltage is read in place; only one that states no such value is copied,
+// to process it (ABT #4251: every insulation calculation copied every excitation, waveforms and all, several times).
+template <typename ReadValue>
+static double read_processed_voltage(const OperatingPointExcitation& excitation, ReadValue readValue) {
+    const auto& voltage = mas_access::voltage_ref(excitation);
+    if (!voltage) {
+        throw std::invalid_argument("Missing voltage in excitation");
+    }
+    const auto& processed = mas_access::processed_ref(*voltage);
+    if (processed) {
+        if (const std::optional<double> value = readValue(*processed)) {
+            return *value;
+        }
+    }
+    auto unprocessed = excitation;
+    process_voltage(unprocessed);
+    return readValue(*mas_access::processed_ref(*mas_access::voltage_ref(unprocessed))).value();
+}
+
 double Inputs::get_maximum_voltage_peak() {
     if (get_operating_points().size() == 0)
         throw std::invalid_argument("There are no operating points");
 
     double maximumVoltage = 0;
-    for (auto& operatingPoint : get_operating_points()) {
+    for (const auto& operatingPoint : get_operating_points()) {
         if (operatingPoint.get_excitations_per_winding().size() == 0)
             throw std::invalid_argument("There are no winding excitation in operating point");
 
-        for (auto excitation : operatingPoint.get_excitations_per_winding()) {
-            if (!mas_access::voltage_ref(excitation)) {
-                throw std::invalid_argument("Missing voltage in excitation");
-            }
-            if (!excitation.get_voltage()->get_processed()) {
-                process_voltage(excitation);
-                // throw std::invalid_argument("Voltage has not been processed");
-            }
-            else if (!excitation.get_voltage()->get_processed()->get_peak()) {
-                process_voltage(excitation);
-            }
-            maximumVoltage = std::max(maximumVoltage, excitation.get_voltage()->get_processed()->get_peak().value());
+        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
+            maximumVoltage = std::max(maximumVoltage, read_processed_voltage(excitation, [](const ProcessedWaveform& processed) { return processed.get_peak(); }));
         }
     }
 
@@ -3865,26 +3874,12 @@ double Inputs::get_maximum_voltage_rms() {
         throw std::invalid_argument("There are no operating points");
 
     double maximumVoltage = 0;
-    for (auto& operatingPoint : get_mutable_operating_points()) {
+    for (const auto& operatingPoint : get_operating_points()) {
         if (operatingPoint.get_excitations_per_winding().size() == 0)
             throw std::invalid_argument("There are no winding excitation in operating point");
 
-        for (auto excitation : operatingPoint.get_mutable_excitations_per_winding()) {
-            if (!mas_access::voltage_ref(excitation)) 
-                throw std::invalid_argument("Missing voltage in excitation");
-            if (!excitation.get_voltage()->get_processed()) {
-                process_voltage(excitation);
-                // throw std::invalid_argument("Voltage has not been processed");
-            }
-            if (!excitation.get_voltage()->get_processed()->get_rms()) {
-                process_voltage(excitation);
-                // ProcessedWaveform processed = calculate_processed_data(excitation.get_voltage()->get_waveform().value(), excitation.get_frequency());
-                // auto voltage = excitation.get_voltage().value();
-                // voltage.set_processed(processed);
-                // excitation.set_voltage(voltage);
-                // throw std::invalid_argument("RMS has not been calculated");
-            }
-            maximumVoltage = std::max(maximumVoltage, excitation.get_voltage()->get_processed()->get_rms().value());
+        for (const auto& excitation : operatingPoint.get_excitations_per_winding()) {
+            maximumVoltage = std::max(maximumVoltage, read_processed_voltage(excitation, [](const ProcessedWaveform& processed) { return processed.get_rms(); }));
         }
     }
 
@@ -3936,21 +3931,12 @@ double Inputs::get_maximum_voltage_peak(size_t windingIndex) {
         throw std::invalid_argument("There are no operating points");
 
     double maximumVoltage = 0;
-    for (auto& operatingPoint : get_operating_points()) {
+    for (const auto& operatingPoint : get_operating_points()) {
         if (operatingPoint.get_excitations_per_winding().size() == 0)
             throw std::invalid_argument("There are no winding excitation in operating point");
 
-        auto excitation = operatingPoint.get_excitations_per_winding()[windingIndex];
-        if (!mas_access::voltage_ref(excitation)) 
-            throw std::invalid_argument("Missing voltage in excitation");
-        if (!excitation.get_voltage()->get_processed()) {
-            process_voltage(excitation);
-            // throw std::invalid_argument("Voltage has not been processed");
-        }
-        else if (!excitation.get_voltage()->get_processed()->get_peak()) {
-            process_voltage(excitation);
-        }
-        maximumVoltage = std::max(maximumVoltage, excitation.get_voltage()->get_processed()->get_peak().value());
+        maximumVoltage = std::max(maximumVoltage, read_processed_voltage(operatingPoint.get_excitations_per_winding()[windingIndex],
+            [](const ProcessedWaveform& processed) { return processed.get_peak(); }));
     }
 
     return maximumVoltage;
@@ -3961,21 +3947,12 @@ double Inputs::get_maximum_voltage_rms(size_t windingIndex) {
         throw std::invalid_argument("There are no operating points");
 
     double maximumVoltage = 0;
-    for (auto& operatingPoint : get_operating_points()) {
+    for (const auto& operatingPoint : get_operating_points()) {
         if (operatingPoint.get_excitations_per_winding().size() == 0)
             throw std::invalid_argument("There are no winding excitation in operating point");
 
-        auto excitation = operatingPoint.get_excitations_per_winding()[windingIndex];
-        if (!mas_access::voltage_ref(excitation)) 
-            throw std::invalid_argument("Missing voltage in excitation");
-        if (!excitation.get_voltage()->get_processed()) {
-            process_voltage(excitation);
-            // throw std::invalid_argument("Voltage has not been processed");
-        }
-        else if (!excitation.get_voltage()->get_processed()->get_rms()) {
-            process_voltage(excitation);
-        }
-        maximumVoltage = std::max(maximumVoltage, excitation.get_voltage()->get_processed()->get_rms().value());
+        maximumVoltage = std::max(maximumVoltage, read_processed_voltage(operatingPoint.get_excitations_per_winding()[windingIndex],
+            [](const ProcessedWaveform& processed) { return processed.get_rms(); }));
     }
 
     return maximumVoltage;

@@ -1225,7 +1225,9 @@ void Coil::reset_insulation() {
 }
 
 namespace {
-    // Appends a value to a key: scalars bit by bit, containers with their size, MAS objects as their JSON.
+    // Appends a value to a key: scalars bit by bit, containers with their size, MAS objects as their JSON, value by value.
+    // The JSON is not written out as text: a key is only ever compared, and printing its numbers in decimal took a tenth of
+    // the web's phase-shifted full bridge adviser (ABT #4251).
     class KeyWriter {
         public:
             std::string key;
@@ -1240,6 +1242,47 @@ namespace {
                 else {
                     write_composite(value);
                 }
+            }
+            // Two JSON values write the same bytes exactly when they print the same text (a NaN, printed null, aside).
+            void write_json(const json& value) {
+                using Kind = json::value_t;
+                const Kind kind = value.type();
+                // 5 is 5 whether it was stored signed or not.
+                key += static_cast<char>(kind == Kind::number_integer && value.get<int64_t>() >= 0 ? Kind::number_unsigned : kind);
+                switch (kind) {
+                    case Kind::object:
+                        write(value.size());
+                        for (const auto& [name, member] : value.get_ref<const json::object_t&>()) {
+                            write(name);
+                            write_json(member);
+                        }
+                        return;
+                    case Kind::array:
+                        write(value.size());
+                        for (const auto& element : value) {
+                            write_json(element);
+                        }
+                        return;
+                    case Kind::string:
+                        write(value.get_ref<const std::string&>());
+                        return;
+                    case Kind::boolean:
+                        write(value.get<bool>());
+                        return;
+                    case Kind::number_integer:
+                    case Kind::number_unsigned:
+                        write(value.get<int64_t>());
+                        return;
+                    case Kind::number_float:
+                        write(value.get<double>());
+                        return;
+                    case Kind::null:
+                        return;
+                    case Kind::binary:
+                    case Kind::discarded:
+                        break;
+                }
+                throw InvalidInputException(ErrorCode::INVALID_INPUT, "A coil's JSON holds a value no MAS object has");
             }
         private:
             template <typename First, typename Second> void write_composite(const std::pair<First, Second>& value) {
@@ -1266,7 +1309,7 @@ namespace {
             void write_composite(const T& value) {
                 json j;
                 to_json(j, value);
-                write(j.dump());
+                write_json(j);
             }
             template <typename T> void write_all(const T& values) {
                 write(values.size());
@@ -1303,7 +1346,7 @@ std::string Coil::describe_wind_request(const std::vector<double>& proportionPer
     if (get_per_column_bobbins()) {
         coilJson["mergedBobbin"] = get_bobbin();   // the per-column bobbins stand in its place in the JSON
     }
-    writer.write(coilJson.dump());
+    writer.write_json(coilJson);
     writer.write(_insulationSections);
     writer.write(_insulationInterSectionsLayers);
     writer.write(_insulationInterLayers);
