@@ -417,9 +417,7 @@ namespace TestWindingLossesRound {
         settings.reset();
     }
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal", "[physical-model][winding-losses][round][rectangular-winding-window][!mayfail]") {
-        // [!mayfail] golden values predate skin-effect bug fixes in commit 90dde3ae
-        // (Wojda 3/4 integer division, Payne FR vs FR-1, Lotfi current scaling).
+    TEST_CASE("Test_Winding_Losses_One_Turn_Round_Sinusoidal", "[physical-model][winding-losses][round][rectangular-winding-window]") {
         // Test to evaluate skin effect losses, as no fringing or proximity are present
         WindingLossesTestHelpers::runJsonBasedWindingLossesTest(
             "Test_Winding_Losses_One_Turn_Round_Sinusoidal.json", 22,
@@ -649,8 +647,7 @@ namespace TestWindingLossesRectangular {
     MagnetizingInductance magnetizingInductanceModel("ZHANG");
     double maximumError = 0.2;
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Rectangular_Sinusoidal_No_Fringing", "[physical-model][winding-losses][rectangular][rectangular-winding-window][!mayfail]") {
-        // [!mayfail] golden values predate skin-effect bug fixes in commit 90dde3ae.
+    TEST_CASE("Test_Winding_Losses_One_Turn_Rectangular_Sinusoidal_No_Fringing", "[physical-model][winding-losses][rectangular][rectangular-winding-window]") {
         WindingLossesTestHelpers::runJsonBasedWindingLossesTest(
             "Test_Winding_Losses_One_Turn_Rectangular_Sinusoidal_No_Fringing.json", 22,
             {{1, 0.0004333}, {10000, 0.00045385}, {20000, 0.00048219}, {30000, 0.00050866}, {40000, 0.00053534},
@@ -1256,7 +1253,7 @@ namespace TestWindingLossesPlanar {
     MagnetizingInductance magnetizingInductanceModel("ZHANG");
     double maximumError = 0.3;
 
-    TEST_CASE("Test_Winding_Losses_One_Turn_Planar_Sinusoidal_No_Fringing", "[physical-model][winding-losses][planar][!mayfail]") {
+    TEST_CASE("Test_Winding_Losses_One_Turn_Planar_Sinusoidal_No_Fringing", "[physical-model][winding-losses][planar]") {
         // Round-column planar core (ER 28/6.5/21, 3C97, ungapped), 1 turn of
         // 5 mm × 0.5 mm Cu PCB trace, 500 A peak sinusoidal. Round post makes
         // this case naturally axisymmetric so it can be cross-checked with 2D
