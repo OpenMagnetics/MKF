@@ -1277,21 +1277,21 @@ SignalDescriptor Inputs::get_common_mode_choke_magnetizing_current(const Operati
     //   diff = 0        (DM, cancels — not a core excitation)
     double frequency = Inputs::get_switching_frequency(excitation);
 
-    // The core's MMF is the sum of the windings' ampere-turns. A CMC's windings have the same turns and their
-    // currents are read here as given, into the dot (see above), so the current that drives the core is the windings' mean: their
-    // common-mode part is the same in all of them and stays, their differential-mode part cancels. Taking the
-    // primary's own swing read a differential-mode line point (+/-14 A on the two windings, opposite, which
-    // the harmonic amplitudes cannot tell from identical currents) as 14 A of common-mode current: 18.8 T in
-    // a 4-turn R10KZ toroid whose real flux there is ~0 (ABT #2022). For a symmetric CMC point the mean's
-    // swing is the primary's, as before.
-    // We model the magnetizing current as a triangular of the mean's p-p centered around zero (no DC flux
+    // The core's MMF is the sum of the windings' ampere-turns, N * sum(i_k): a CMC's windings have the same turns
+    // N and their currents are read here as given, into the dot (see above). So the current that magnetizes the core,
+    // referred to one winding's N turns, is the SUM of the windings' currents: their common-mode parts add, their
+    // differential-mode parts cancel. It is the current the winding's own voltage asks for, V / (w * L).
+    // Until ABT #4278 this was the windings' mean: 1/n of the flux with n windings, half in a two-winding choke, whose
+    // core loss then read about 8 times low. (Before ABT #2022 it was the primary's own swing, which also read a
+    // differential-mode line point, +/-14 A opposite on the two windings, as common-mode current.)
+    // We model the magnetizing current as a triangular of the sum's p-p centered around zero (no DC flux
     // bias in a CMC).
-    std::vector<double> meanCurrent;
-    std::optional<Waveform> meanWaveform;
+    std::vector<double> totalCurrent;
+    std::optional<Waveform> firstWaveform;
     const auto& excitations = operatingPoint.get_excitations_per_winding();
     for (const auto& windingExcitation : excitations) {
         if (!mas_access::current_ref(windingExcitation)) {
-            throw InvalidInputException(ErrorCode::MISSING_DATA, "Common-mode choke: a winding carries no current, so the windings' mean current cannot be formed");
+            throw InvalidInputException(ErrorCode::MISSING_DATA, "Common-mode choke: a winding carries no current, so the sum of the windings' currents cannot be formed");
         }
         // Each current is sampled over the period it is given over, its excitation's (a line-cycle record
         // spans the line period, not the switching period the triangle below is built at).
@@ -1300,19 +1300,19 @@ SignalDescriptor Inputs::get_common_mode_choke_magnetizing_current(const Operati
             current = Inputs::standardize_waveform(current, windingExcitation.get_frequency());
         }
         auto sampled = Inputs::calculate_sampled_waveform(current.get_waveform().value(), windingExcitation.get_frequency());
-        if (!meanWaveform) {
-            meanWaveform = sampled;
-            meanCurrent.assign(sampled.get_data().size(), 0.0);
+        if (!firstWaveform) {
+            firstWaveform = sampled;
+            totalCurrent.assign(sampled.get_data().size(), 0.0);
         }
-        else if (sampled.get_data().size() != meanCurrent.size()) {
+        else if (sampled.get_data().size() != totalCurrent.size()) {
             throw InvalidInputException(ErrorCode::INVALID_INPUT, "Common-mode choke: the windings' currents sample to different lengths (" +
-                                        std::to_string(meanCurrent.size()) + " and " + std::to_string(sampled.get_data().size()) + ")");
+                                        std::to_string(totalCurrent.size()) + " and " + std::to_string(sampled.get_data().size()) + ")");
         }
-        for (size_t index = 0; index < meanCurrent.size(); ++index) {
-            meanCurrent[index] += sampled.get_data()[index] / excitations.size();
+        for (size_t index = 0; index < totalCurrent.size(); ++index) {
+            totalCurrent[index] += sampled.get_data()[index];
         }
     }
-    double peakToPeak = *std::max_element(meanCurrent.begin(), meanCurrent.end()) - *std::min_element(meanCurrent.begin(), meanCurrent.end());
+    double peakToPeak = *std::max_element(totalCurrent.begin(), totalCurrent.end()) - *std::min_element(totalCurrent.begin(), totalCurrent.end());
 
     ProcessedWaveform triangularProcessed;
     triangularProcessed.set_label(WaveformLabel::TRIANGULAR);

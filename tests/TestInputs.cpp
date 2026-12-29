@@ -2853,10 +2853,11 @@ TEST_CASE("Test_Waveform_Scaled_By_Zero_Or_A_Negative_Factor_Keeps_No_Label", "[
     CHECK(!silent.get_voltage()->get_waveform()->get_ancillary_label());
 }
 
-// ABT #2022: the common-mode choke's magnetizing current is the windings' mean current. Taking the primary's own
+// ABT #4278: the common-mode choke's magnetizing current is the sum of the windings' currents (their ampere-turns add), not
+// their mean (ABT #2022 to 2026-12-29: half the flux of a two-winding choke). Taking the primary's own
 // swing read a differential-mode line point (the two windings' currents opposite, which their harmonic amplitudes
 // cannot tell from identical ones) as common-mode current: 14 A of it, 18.8 T in a 4-turn R10KZ toroid.
-TEST_CASE("Common-mode choke magnetizing current is the windings' mean current", "[processor][inputs][cmc][abt-2022]") {
+TEST_CASE("Common-mode choke magnetizing current is the sum of the windings' currents", "[processor][inputs][cmc][abt-2022][abt-4278]") {
     auto winding_current = [](double frequency, double offset, double peakToPeak, double sign) {
         Waveform waveform;
         std::vector<double> data, time;
@@ -2886,10 +2887,10 @@ TEST_CASE("Common-mode choke magnetizing current is the windings' mean current",
     CHECK_THAT(peak_to_peak(differentialMode), Catch::Matchers::WithinAbs(0, 1e-9));
 
     // Common mode on the line current: the same 1 A swing in both windings, on +10 A and -10 A of line current.
-    // The line current cancels; the common-mode swing is the primary's, as before.
+    // The line current cancels; the common-mode swings add. Expected value 1 -> 2 approved by Alf, 2026-12-29.
     OperatingPoint commonMode;
     commonMode.set_excitations_per_winding({winding_current(150000, 10, 1, 1), winding_current(150000, -10, 1, 1)});
-    CHECK_THAT(peak_to_peak(commonMode), Catch::Matchers::WithinRel(1, 1e-6));
+    CHECK_THAT(peak_to_peak(commonMode), Catch::Matchers::WithinRel(2, 1e-6));
 }
 
 

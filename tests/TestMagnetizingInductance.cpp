@@ -24,6 +24,7 @@
 #include <iostream>
 #include <magic_enum.hpp>
 #include <typeinfo>
+#include <numbers>
 #include <vector>
 #include <cmath>
 
@@ -4247,5 +4248,35 @@ TEST_CASE("Test_Flyback_Magnetizing_Current_Does_Not_Reverse_Through_The_Output_
     MagnetizingInductance model;
     model.set_topology(MAS::Topology::FLYBACK_CONVERTER);
     REQUIRE_THROWS_AS(model.calculate_number_turns_from_gapping_and_inductance(core, coil, &inputs), SaturationException);
+    settings.reset();
+}
+
+// ABT #4278: a common-mode choke's core flux is the one its windings' voltage requires (Faraday), and its magnetizing
+// current the sum of the windings' common-mode currents. The windings' mean gave half of both in this two-winding choke.
+TEST_CASE("Test_Common_Mode_Choke_Flux_Is_The_One_Its_Voltage_Requires", "[physical-model][magnetizing-inductance][cmc][abt-4278]") {
+    settings.reset();
+    clear_databases();
+    auto directory = std::filesystem::path{std::source_location::current().file_name()}.parent_path();
+    std::ifstream file(directory / ".." / "MAS" / "examples" / "07_cmc_t2515_w800.json");
+    REQUIRE(file.good());
+    json example = json::parse(file);
+    OpenMagnetics::Magnetic magnetic(example["magnetic"]);
+    magnetic.get_mutable_core().process_data();
+    // Processed, as every consumer hands it over: processing stamps the magnetizing current the flux is then read from.
+    OpenMagnetics::Inputs inputs(example["inputs"]);
+    OperatingPoint operatingPoint = inputs.get_operating_points()[0];
+    REQUIRE(operatingPoint.get_excitations_per_winding()[0].get_magnetizing_current());
+    const auto excitation = operatingPoint.get_excitations_per_winding()[0];
+    const double currentPeakToPeak = excitation.get_current()->get_processed()->get_peak_to_peak().value();
+    const double voltagePeak = excitation.get_voltage()->get_processed()->get_peak_to_peak().value() / 2;
+    const double numberTurns = magnetic.get_coil().get_functional_description()[0].get_number_turns();
+    const double area = magnetic.get_core().get_processed_description()->get_effective_parameters().get_effective_area();
+
+    auto [inductance, flux] = MagnetizingInductance().calculate_inductance_and_magnetic_flux_density(magnetic.get_core(), magnetic.get_coil(), &operatingPoint);
+
+    const double required = voltagePeak / (2 * std::numbers::pi * excitation.get_frequency() * numberTurns * area);
+    CHECK_THAT(flux.get_processed()->get_peak_to_peak().value() / 2, Catch::Matchers::WithinRel(required, 0.05));
+    CHECK_THAT(operatingPoint.get_excitations_per_winding()[0].get_magnetizing_current()->get_processed()->get_peak_to_peak().value(),
+               Catch::Matchers::WithinRel(2 * currentPeakToPeak, 0.01));
     settings.reset();
 }
