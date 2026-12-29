@@ -149,6 +149,17 @@ class CoreLossesModel {
         double frequency);
     bool is_steinmetz_datum_loaded() { return _steinmetzDatumSet; }
     static CoreLossesMethodData get_method_data(CoreMaterial materialData, std::string method);
+    // The core's material with the loss data its maker states for the core's shape (ABT #4248). Makers press the same
+    // powder to another density in another shape and fit it apart: MAS keys volumetricLosses by shape family next to
+    // "default" ("E", "PQ", "E/ER/U"; the key grammar of InitialPermeability::resolve_modifier). The matching entry's
+    // methods are returned as "default", ahead of the "default" methods it does not state. A family no key names reads
+    // the family it is built like: ETD, EC, EER and planar ER (round post) "ER", then "E"; EF, EFD and planar E "E"
+    // (Alf, 2026-12-29). Else, and for a material with "default" data only, the material as it is, not copied. Every
+    // reader of the loss data of a CORE goes through here; a material judged without a core reads "default".
+    static const CoreMaterial& resolve_loss_material(const Core& core, std::optional<CoreMaterial>& storage);
+    static CoreMaterial resolve_loss_material(const Core& core);
+    // Writes resolve_loss_material into a core the caller owns, so that evaluating it many times copies no material.
+    static void store_loss_material(Core& core);
     static std::vector<VolumetricLossesPoint> get_volumetric_losses_data(CoreMaterial materialData);
     SteinmetzCoreLossesMethodRangeDatum get_steinmetz_datum() { return _steinmetzDatum; }
     void set_steinmetz_datum(SteinmetzCoreLossesMethodRangeDatum steinmetzDatum) {

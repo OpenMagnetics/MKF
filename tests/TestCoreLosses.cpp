@@ -2431,9 +2431,78 @@ TEST_CASE("Test_Manufacturer_Magnetics", "[physical-model][core-losses]") {
     REQUIRE_THAT(coreLosses.get_core_losses(), Catch::Matchers::WithinAbs(31.2, 31.2 * maxError));
 }
 
-TEST_CASE("Test_Manufacturer_Micrometals", "[physical-model][core-losses]") {
-    SKIP("Test needs investigation");
+// Makers fit the same powder apart per shape; MAS keys those fits next to "default" and a core reads its shape's own.
+TEST_CASE("Test_Core_Losses_Shape_Specific_Loss_Data", "[physical-model][core-losses][shape-loss-data]") {
+    auto priceCore = [](const std::string& shape, const std::string& material) {
+        json coreJson;
+        coreJson["functionalDescription"] = {{"type", shape.starts_with("T ") ? "toroidal" : "twoPieceSet"}, {"material", material},
+                                             {"shape", shape}, {"gapping", json::array()}, {"numberStacks", 1}};
+        Core core(coreJson);
+        core.process_data();
+        ProcessedWaveform processed;
+        processed.set_label(WaveformLabel::SINUSOIDAL);
+        processed.set_offset(0);
+        processed.set_peak(0.05);
+        processed.set_peak_to_peak(0.1);
+        processed.set_duty_cycle(0.5);
+        SignalDescriptor magneticFluxDensity;
+        magneticFluxDensity.set_processed(processed);
+        magneticFluxDensity.set_waveform(OpenMagnetics::Inputs::create_waveform(processed, 100000));
+        OperatingPointExcitation excitation;
+        excitation.set_frequency(100000);
+        excitation.set_magnetic_flux_density(magneticFluxDensity);
+        return CoreLosses().calculate_core_losses(core, excitation, 25).get_volumetric_losses().value();
+    };
+    // The maker's formula with the coefficients MAS states under `key`.
+    auto formula = [](const std::string& material, const std::string& key) {
+        const auto variants = find_core_material_by_name(material).get_volumetric_losses();
+        const auto data = std::get<CoreLossesMethodData>(variants.at(key).front());
+        const double frequency = 100000;
+        const double peak = 0.05;
+        const double a = data.get_a().value();
+        const double b = data.get_b().value();
+        const double c = data.get_c().value();
+        if (data.get_method() == VolumetricCoreLossesMethodType::MICROMETALS) {
+            return frequency / (a / pow(peak, 3) + b / pow(peak, 2.3) + c / pow(peak, 1.65)) + data.get_d().value() * pow(peak * frequency, 2);
+        }
+        REQUIRE(data.get_method() == VolumetricCoreLossesMethodType::MAGNETICS);
+        return a * pow(peak, b) * pow(frequency, c);
+    };
+    const std::vector<std::tuple<std::string, std::string, std::string>> cases = {
+        {"MS 40", "T 20/10/10", "default"},
+        {"MS 40", "E 42/21/15", "E"},
+        {"MS 40", "PQ 32/20", "PQ"},
+        {"MS 40", "EQ 20/14/5", "EQ"},
+        {"MS 40", "ETD 39/20/13", "E"},      // no key names ETD or ER: E
+        {"MS 40", "ER 28/14/11", "E"},
+        {"MS 40", "U 80/65/32", "default"},  // built like no named shape
+        {"Kool Mµ 26", "E 42/21/15", "E/ER/U"},
+        {"Kool Mµ 26", "U 80/65/32", "E/ER/U"},
+        {"Kool Mµ 26", "ETD 39/20/13", "E/ER/U"},
+        {"Kool Mµ 26", "EQ 20/14/5", "EQ/LP"},  // "EQ" is not the "E" of "E/ER/U"
+        {"Kool Mµ 26", "LP 32/15/22", "EQ/LP"},
+        {"Kool Mµ 26", "PQ 32/20", "default"},
+    };
+    for (const auto& [material, shape, key] : cases) {
+        INFO(material << ", " << shape << " reads \"" << key << "\"");
+        CHECK_THAT(priceCore(shape, material), Catch::Matchers::WithinRel(formula(material, key), 1e-3));
+    }
+    // The cases tell the keys apart.
+    CHECK(fabs(formula("MS 40", "E") / formula("MS 40", "default") - 1) > 0.05);
+    CHECK(fabs(formula("Kool Mµ 26", "EQ/LP") / formula("Kool Mµ 26", "E/ER/U") - 1) > 0.05);
 
+    // The material a core's loss readers get states the shape's fit; the record stored in the core is untouched.
+    json coreJson;
+    coreJson["functionalDescription"] = {{"type", "twoPieceSet"}, {"material", "MS 40"}, {"shape", "ETD 39/20/13"}, {"gapping", json::array()}, {"numberStacks", 1}};
+    Core core(coreJson);
+    core.process_data();
+    const auto lossMaterial = CoreLossesModel::resolve_loss_material(core);
+    CHECK(CoreLossesModel::get_method_data(lossMaterial, "micrometals").get_b().value() ==
+          std::get<CoreLossesMethodData>(find_core_material_by_name("MS 40").get_volumetric_losses().at("E").front()).get_b().value());
+    CHECK(core.resolve_material().get_volumetric_losses().size() == find_core_material_by_name("MS 40").get_volumetric_losses().size());
+}
+
+TEST_CASE("Test_Manufacturer_Micrometals", "[physical-model][core-losses]") {
     auto models =
         json::parse(R"({"coreLosses": "PROPRIETARY", "coreTemperature": "MANIKTALA", "gapReluctance": "ZHANG"})");
     auto core = Core(json::parse(
@@ -3148,7 +3217,9 @@ TEST_CASE("Test_Core_Losses_Web_1", "[physical-model][core-losses][bug]") {
     auto coreLossesModel = CoreLossesModel::factory(models);
     auto coreLosses = coreLossesModel->get_core_losses(core, excitation, temperature);
     auto calculatedCoreLosses = coreLosses.get_core_losses();
-    double expectedLosses = 1.18;
+    // Magnetics' fit for High Flux 60 EQ/LP cores (2025 powder core catalogue, printed page 110): P = 307.94 B^2.204 f^1.247
+    // mW/cm3 (B in T, f in kHz) over the core's volume. 1.18 W was the toroid fit's, which an EQ core does not read (Alf, 2026-12-29).
+    double expectedLosses = 1.41;
     auto maximumError = 0.15;
     REQUIRE_THAT(expectedLosses, Catch::Matchers::WithinAbs(calculatedCoreLosses, expectedLosses * maximumError));
 }

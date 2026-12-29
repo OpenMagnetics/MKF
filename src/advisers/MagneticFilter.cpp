@@ -402,7 +402,7 @@ std::optional<std::string> MagneticFilter::core_losses_not_evaluable_reason(Magn
     if (!magnetic->has_core()) {
         return std::nullopt;
     }
-    auto material = magnetic->get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic->get_core());
     if (!CoreLossesModel::get_methods(material).empty()) {
         return std::nullopt;
     }

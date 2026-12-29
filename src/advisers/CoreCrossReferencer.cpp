@@ -362,7 +362,7 @@ std::pair<double, double> CoreCrossReferencer::MagneticCoreFilterCoreLosses::cal
 
     try {
 
-        auto availableMethodsForMaterial = CoreLossesModel::get_methods(core.resolve_material());
+        auto availableMethodsForMaterial = CoreLossesModel::get_methods(CoreLossesModel::resolve_loss_material(core));
         for (auto& [modelName, coreLossesModel] : _coreLossesModels) {
             if (std::find(availableMethodsForMaterial.begin(), availableMethodsForMaterial.end(), modelName) != availableMethodsForMaterial.end()) {
                 coreLossesModelForMaterial = coreLossesModel;
@@ -406,7 +406,7 @@ std::pair<double, double> CoreCrossReferencer::MagneticCoreFilterCoreLosses::cal
                     magneticFluxDensity.set_waveform(Inputs::create_waveform(magneticFluxDensityProcessed, frequency));
                     excitation.set_frequency(frequency);
                     excitation.set_magnetic_flux_density(magneticFluxDensity);
-                    double coreVolumetricLosses = coreLossesModelForMaterial->get_core_volumetric_losses(core.resolve_material(), excitation, temperature);
+                    double coreVolumetricLosses = coreLossesModelForMaterial->get_core_volumetric_losses(CoreLossesModel::resolve_loss_material(core), excitation, temperature);
                     averageCoreLosses += coreVolumetricLosses * core.get_processed_description()->get_effective_parameters().get_effective_volume();
                 }
             }

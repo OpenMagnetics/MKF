@@ -115,7 +115,7 @@ CoreMagneticFluxDensity::CoreMagneticFluxDensity(Core core, double temperature, 
     }
     _temperature = temperature;
     _frequency = frequency;
-    _materials.push_back(core.resolve_material());
+    _materials.push_back(CoreLossesModel::resolve_loss_material(core));
     _curves.push_back(InitialPermeability::get_magnetisation_curve(_materials.front(), temperature, frequency));
     {
         auto airCurve = std::make_shared<Curve>();

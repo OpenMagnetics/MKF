@@ -828,6 +828,7 @@ CoreLossesOutput CoreLosses::calculate_molded_core_losses(Core core, OperatingPo
 }
 
 CoreLossesOutput CoreLosses::calculate_core_losses(Core core, OperatingPointExcitation excitation, double temperature) {
+    CoreLossesModel::store_loss_material(core);  // once per record, not once per switching cycle
     // A record of many switching cycles (a PFC/Vienna line cycle) is priced cycle by cycle, each
     // cycle through this whole path, so the DC-bias correction reads each cycle's own DC flux (ABT #1636).
     auto output = [&] {
@@ -906,7 +907,7 @@ std::optional<double> CoreLosses::get_temperature_factor_data_end(Core core, con
         }
     }
     else {
-        materials.push_back(core.resolve_material());
+        materials.push_back(CoreLossesModel::resolve_loss_material(core));
     }
     // The loops it prices, each looked up at its own switching frequency.
     std::vector<double> frequencies;
@@ -1024,7 +1025,7 @@ CoreLossesOutput CoreLosses::calculate_periodic_core_losses(const Core& core, co
     const Core& pricedCore = moldedCore ? *moldedCore : core;
 
     std::optional<CoreMaterial> materialStorage;
-    const auto& material = pricedCore.resolve_material_unstored(materialStorage);
+    const auto& material = CoreLossesModel::resolve_loss_material(pricedCore, materialStorage);
     throw_if_above_curie_temperature(material, temperature);
     auto coreLossesModelForMaterial = get_core_losses_model(material, excitation);
 
@@ -1085,7 +1086,7 @@ double CoreLosses::get_periodic_core_volumetric_losses(const CoreMaterial& coreM
 
 double CoreLosses::get_core_losses_series_resistance(Core core, double frequency, double temperature, double magnetizingInductance){
     std::optional<CoreMaterial> materialStorage;
-    auto coreLossesModelForMaterial = get_core_losses_model(core.resolve_material_unstored(materialStorage));
+    auto coreLossesModelForMaterial = get_core_losses_model(CoreLossesModel::resolve_loss_material(core, materialStorage));
 
     double coreLossesSeriesResistance = coreLossesModelForMaterial->get_core_losses_series_resistance(core, frequency, temperature, magnetizingInductance);
     return coreLossesSeriesResistance;
@@ -1191,6 +1192,88 @@ static CoreLossesMethodData method_data_of(const CoreMaterial& materialData, std
 
 CoreLossesMethodData CoreLossesModel::get_method_data(CoreMaterial materialData, std::string method) {
     return method_data_of(materialData, std::move(method));
+}
+
+// The families whose key a core of `family` reads, in order (resolve_loss_material).
+static std::vector<CoreShapeFamily> loss_data_families(CoreShapeFamily family) {
+    switch (family) {
+        case CoreShapeFamily::ETD:
+        case CoreShapeFamily::EC:
+        case CoreShapeFamily::EER:
+        case CoreShapeFamily::PLANAR_ER:
+            return {family, CoreShapeFamily::ER, CoreShapeFamily::E};
+        case CoreShapeFamily::ER:
+        case CoreShapeFamily::EF:
+        case CoreShapeFamily::EFD:
+        case CoreShapeFamily::PLANAR_E:
+            return {family, CoreShapeFamily::E};
+        default:
+            return {family};
+    }
+}
+
+// Whether `family` is one of the '/'-separated families of a MAS key, whole tokens only ("E" is not in "EQ/LP").
+static bool key_names_family(const std::string& key, CoreShapeFamily family) {
+    std::stringstream keyStream(key);
+    std::string token;
+    while (std::getline(keyStream, token, '/')) {
+        token.erase(0, token.find_first_not_of(" \t"));
+        token.erase(token.find_last_not_of(" \t") + 1);
+        if (magic_enum::enum_cast<CoreShapeFamily>(token, magic_enum::case_insensitive) == family) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The methods of the material's loss data that a core of `family` reads, or nothing when they are its "default" ones.
+static std::optional<std::vector<VolumetricLossesMethod>> shape_loss_methods(const CoreMaterial& material, CoreShapeFamily family) {
+    const auto& variants = material.get_volumetric_losses();
+    if (variants.size() < 2) {
+        return std::nullopt;
+    }
+    for (auto candidate : loss_data_families(family)) {
+        for (const auto& [key, stated] : variants) {
+            if (key == "default" || !key_names_family(key, candidate)) {
+                continue;
+            }
+            auto methods = stated;
+            auto defaultVariant = variants.find("default");
+            if (defaultVariant != variants.end()) {
+                methods.insert(methods.end(), defaultVariant->second.begin(), defaultVariant->second.end());
+            }
+            return methods;
+        }
+    }
+    return std::nullopt;
+}
+
+const CoreMaterial& CoreLossesModel::resolve_loss_material(const Core& core, std::optional<CoreMaterial>& storage) {
+    const auto& material = core.resolve_material_unstored(storage);
+    auto methods = shape_loss_methods(material, core.get_shape_family());
+    if (!methods) {
+        return material;
+    }
+    CoreMaterial pressed = material;
+    pressed.set_volumetric_losses({{"default", std::move(methods.value())}});
+    storage = std::move(pressed);
+    return *storage;
+}
+
+void CoreLossesModel::store_loss_material(Core& core) {
+    auto& stored = core.get_mutable_functional_description().get_mutable_material();
+    if (!std::holds_alternative<CoreMaterial>(stored)) {
+        return;  // a name or a list of grades: resolve_loss_material resolves it where it is read
+    }
+    auto& material = std::get<CoreMaterial>(stored);
+    if (auto methods = shape_loss_methods(material, core.get_shape_family())) {
+        material.set_volumetric_losses({{"default", std::move(methods.value())}});
+    }
+}
+
+CoreMaterial CoreLossesModel::resolve_loss_material(const Core& core) {
+    std::optional<CoreMaterial> storage;
+    return resolve_loss_material(core, storage);
 }
 
 static CoreMaterial resolve_core_material_for_losses(const CoreMaterialDataOrNameUnion& material) {
@@ -2268,7 +2351,7 @@ CoreLossesOutput CoreLossesSteinmetzModel::compute_core_losses(const Core& core,
     const auto& magneticFluxDensity = mas_access::magnetic_flux_density_ref(excitation).value();
     double effectiveVolume = mas_access::processed_description_ref(core).value().get_effective_parameters().get_effective_volume();
     std::optional<CoreMaterial> materialStorage;
-    const auto& material = core.resolve_material_unstored(materialStorage);
+    const auto& material = resolve_loss_material(core, materialStorage);
 
     CoreLossesOutput result;
     result.set_magnetic_flux_density(magneticFluxDensity);
@@ -4922,13 +5005,13 @@ double CoreLossesSteinmetzModel::get_frequency_from_core_losses(Core core,
     // Initial guess of the fixed-point iteration: 100 kHz when the material's Steinmetz fit covers it,
     // otherwise the geometric middle of the fitted span (ABT #1456: the coefficients are only defined
     // there; a frequency the iteration drives out of the span throws MaterialFrequencyOutOfSpanException).
-    auto [spanMinimum, spanMaximum] = get_steinmetz_fitted_span(core.resolve_material());
+    auto [spanMinimum, spanMaximum] = get_steinmetz_fitted_span(resolve_loss_material(core));
     double frequency = 100000;
     if (frequency < spanMinimum || frequency > spanMaximum) {
         frequency = sqrt(spanMinimum * spanMaximum);
     }
 
-    steinmetzDatum = get_steinmetz_coefficients(core.resolve_material(), frequency);
+    steinmetzDatum = get_steinmetz_coefficients(resolve_loss_material(core), frequency);
     double alpha = steinmetzDatum.get_alpha();
     double convergeAlpha = 0;
 
@@ -4954,7 +5037,7 @@ double CoreLossesSteinmetzModel::get_frequency_from_core_losses(Core core,
             throw InvalidInputException(ErrorCode::CALCULATION_NAN_RESULT,
                 "Steinmetz get_frequency_from_core_losses produced a non-finite frequency");
         }
-        steinmetzDatum = get_steinmetz_coefficients(core.resolve_material(), frequency);
+        steinmetzDatum = get_steinmetz_coefficients(resolve_loss_material(core), frequency);
         convergeAlpha = steinmetzDatum.get_alpha();
 
         // Converged: the recomputed frequency stays in the same Steinmetz range
@@ -4991,7 +5074,7 @@ SignalDescriptor CoreLossesSteinmetzModel::get_magnetic_flux_density_from_core_l
 
     SteinmetzCoreLossesMethodRangeDatum steinmetzDatum;
 
-    steinmetzDatum = get_steinmetz_coefficients(core.resolve_material(), frequency);
+    steinmetzDatum = get_steinmetz_coefficients(resolve_loss_material(core), frequency);
 
     double k = steinmetzDatum.get_k();
     double alpha = steinmetzDatum.get_alpha();
@@ -5340,7 +5423,7 @@ double CoreLossesProprietaryModel::get_frequency_from_core_losses(Core core,
     double frequency = -1;
     double magneticFluxDensityAcPeak = WaveformProcessor::calculate_ac_amplitude(magneticFluxDensity);
     double effectiveVolume = core.get_processed_description().value().get_effective_parameters().get_effective_volume();
-    auto materialData = core.resolve_material();
+    auto materialData = resolve_loss_material(core);
     double volumetricLosses = coreLosses / effectiveVolume;
 
     // Dispatch on the declared loss method (obfuscation-safe), not the manufacturer name.
@@ -5416,7 +5499,7 @@ double CoreLossesModel::_get_frequency_from_core_losses(Core core,
     // With Settings::allowMaterialDataExtrapolation on, the whole sweep runs and every point outside the
     // span is evaluated (and warned about) by get_steinmetz_coefficients.
     if (dynamic_cast<const CoreLossesSteinmetzModel*>(this) != nullptr && !settings.get_allow_material_data_extrapolation()) {
-        auto [spanMinimum, spanMaximum] = CoreLossesModel::get_steinmetz_fitted_span(core.resolve_material());
+        auto [spanMinimum, spanMaximum] = CoreLossesModel::get_steinmetz_fitted_span(resolve_loss_material(core));
         sweepMinimum = std::max(sweepMinimum, 5000 * ceil(spanMinimum / 5000));
         sweepMaximum = std::min(sweepMaximum, spanMaximum + 1);
         if (sweepMaximum - sweepMinimum < 5000) {

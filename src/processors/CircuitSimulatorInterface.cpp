@@ -891,7 +891,7 @@ double CircuitSimulatorExporter::material_data_maximum_frequency(Magnetic magnet
     // ranges MAS declares: the tabulated complex permeability, the Steinmetz fits and
     // recommendations.maximumFrequency. A material that declares none of them has no stated range, and the
     // export cannot know how far its models hold: it throws.
-    auto material = magnetic.get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic.get_core());
     std::optional<double> limit;
     auto raise = [&limit](double value) { limit = limit ? std::max(limit.value(), value) : value; };
     if (material.get_permeability().get_complex()) {
@@ -938,7 +938,7 @@ std::pair<double, double> CircuitSimulatorExporter::core_resistance_fit_window(M
     // another loss method (loss factor, vendor closed forms) declares no span and keeps 1 kHz-300 kHz.
     constexpr double defaultStartingFrequency = 1000;
     constexpr double defaultEndingFrequency = 300000;
-    auto material = magnetic.get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic.get_core());
     auto methods = Core::get_available_core_losses_methods(material);
     if (std::find(methods.begin(), methods.end(), VolumetricCoreLossesMethodType::STEINMETZ) == methods.end()) {
         // ABT #2522: never past the material's data.
@@ -1663,7 +1663,7 @@ double one_frequency_parallel_resistance(const SmallSignalCoreBranch& branch, co
 CoreLossNetworkPlan CircuitSimulatorExporter::core_loss_network_plan(Magnetic magnetic, std::optional<CoreLossReferenceFlux> reference) {
     // ABT #2522 (Alf's design of 2026-11-25): the network's source is the material's loss data form, small-signal data
     // first, then the vendor formulas that separate an exact eddy term, then the power laws.
-    auto material = magnetic.get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic.get_core());
     CoreLossNetworkPlan plan;
     plan.status = CoreLossNetworkStatus::FITTED;
     plan.reference = reference;
@@ -1744,7 +1744,7 @@ CoreLossNetworkPlan CircuitSimulatorExporter::core_loss_network_plan(Magnetic ma
 }
 
 SmallSignalCoreBranch CircuitSimulatorExporter::core_loss_branch(Magnetic magnetic, double temperature, const CoreLossNetworkPlan& plan, size_t numberPoints) {
-    auto material = magnetic.get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic.get_core());
     if (plan.status != CoreLossNetworkStatus::FITTED && plan.status != CoreLossNetworkStatus::FITTED_ONE_FREQUENCY) {
         throw InvalidInputException(ErrorCode::INVALID_INPUT, "Core-loss branch of " + material.get_name() + ": its network plan is " +
                                     std::string(magic_enum::enum_name(plan.status)) + ", there is nothing to fit");
@@ -4501,7 +4501,7 @@ GseCoreLossParams CircuitSimulatorExporter::calculate_gse_core_loss_params(
     p.reference = reference;
 
     auto core = magnetic.get_core();
-    auto material = core.resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(core);
 
     // ABT #2522: the large-signal loss of the requested part, as MKF's loss model gives it under a sinusoidal flux of
     // peak B at f. The vendor formulas first (as the linear network's plan), then the Steinmetz ranges (the range at

@@ -460,7 +460,7 @@ static std::string core_resistance_losses_model_name(const CoreMaterial& materia
 }
 
 std::pair<double, double> Sweeper::core_resistance_frequency_window(Magnetic magnetic, double start, double stop) {
-    auto material = magnetic.get_core().resolve_material();
+    auto material = CoreLossesModel::resolve_loss_material(magnetic.get_core());
     if (core_resistance_losses_model_name(material) != "Steinmetz") {
         return {start, stop};
     }
@@ -515,7 +515,7 @@ Curve2D Sweeper::sweep_core_resistance_over_frequency(Magnetic magnetic, double 
     auto magnetizingInductance = resolve_dimensional_values(magnetizingInductanceModel.calculate_inductance_from_number_turns_and_gapping(core, coil).get_magnetizing_inductance());
 
     std::vector<double> coreResistances;
-    std::string coreLossesModelName = core_resistance_losses_model_name(core.resolve_material());
+    std::string coreLossesModelName = core_resistance_losses_model_name(CoreLossesModel::resolve_loss_material(core));
     auto coreLossesModel = CoreLossesModel::factory(std::map<std::string, std::string>({{"coreLosses", coreLossesModelName}}));
 
     for (auto frequency : frequencies) {
