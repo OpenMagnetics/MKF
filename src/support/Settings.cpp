@@ -1279,6 +1279,9 @@ namespace {
     bool Settings::get_allow_material_data_extrapolation() const {
         return _allowMaterialDataExtrapolation && materialDataExtrapolationBarriers.load() == 0;
     }
+    bool Settings::get_allow_material_data_extrapolation_as_set() const {
+        return _allowMaterialDataExtrapolation;
+    }
     void Settings::set_allow_material_data_extrapolation(bool value) {
         _allowMaterialDataExtrapolation = value;
     }

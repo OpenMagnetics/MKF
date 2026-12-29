@@ -899,40 +899,59 @@ TEST_CASE("Material tables read outside their data under an adviser log DEBUG, o
     settings.reset();
 }
 
-// Alf, 2026-11-04: outside its tabulated frequencies a material's loss factor is unknown. ACME's A10 is tabulated
-// from 1 kHz to 576 kHz (ABT #2251: where ACME's catalogue chart stops, just below its resonance); above that the
-// endpoint used to be held silently (ABT #118). Now, as for all material data (ABT #2235), the endpoint is held with
-// a WARNING when extrapolation is allowed, and it throws when it is off or under an adviser.
-TEST_CASE("Loss factor outside its frequencies: warns with the flag, throws without it and under an adviser", "[material-extrapolation][loss-factor]") {
+// The loss factor outside its table. ACME's A10 is tabulated from 1 kHz to 576 kHz (ABT #2251: where ACME's catalogue
+// chart stops, just below its resonance). Refused only with extrapolation switched off, since ABT #3633 (Alf, 2026-12-29:
+// "Measured, else extrapolate"; until then under an adviser too). Below: held at the lowest value with a WARNING. Above: the
+// material's own measured permeability where it agrees with the table, as A10's does; else the table's last slope
+// continued with a WARNING.
+TEST_CASE("Loss factor outside its frequencies: measured above, else extrapolated with a warning; refused with the flag off", "[material-extrapolation][loss-factor]") {
     settings.reset();
     clear_databases();
     CollectorGuard collector;
     auto a10 = find_core_material_by_name("A10");
-    double endpoint = CoreLossesLossFactorModel::get_loss_factor(a10, 575655.284);
+    // The same table without the measured permeability: nothing continues it but its slope.
+    auto unmeasured = a10;
+    unmeasured.set_name("A10 without complex permeability");
+    unmeasured.get_mutable_permeability().set_complex(std::nullopt);
+    auto [real, imaginary] = ComplexPermeability().get_tabulated_complex_permeability(a10, 1e6);
+    const double measured = imaginary / (real * real + imaginary * imaginary);
+    const double endpoint = CoreLossesLossFactorModel::get_loss_factor(unmeasured, 575655.284);
 
     settings.set_allow_material_data_extrapolation(true);
     Logger::getInstance().drainCollected();
     CHECK_NOTHROW(CoreLossesLossFactorModel::get_loss_factor(a10, 300e3));
+    CHECK_THAT(CoreLossesLossFactorModel::get_loss_factor(a10, 1e6), Catch::Matchers::WithinRel(measured, 0.02));
     CHECK(extrapolation_records(Logger::getInstance().drainCollected()).empty());
-    double above = 0;
-    CHECK_NOTHROW(above = CoreLossesLossFactorModel::get_loss_factor(a10, 1e6));
-    CHECK(above == endpoint);
+    const double above = CoreLossesLossFactorModel::get_loss_factor(unmeasured, 1e6);
+    CHECK(above > endpoint);
+    // A power law: each octave multiplies it by the same factor.
+    CHECK_THAT(CoreLossesLossFactorModel::get_loss_factor(unmeasured, 2e6) / above,
+               Catch::Matchers::WithinRel(CoreLossesLossFactorModel::get_loss_factor(unmeasured, 4e6) /
+                                          CoreLossesLossFactorModel::get_loss_factor(unmeasured, 2e6), 1e-9));
     auto records = extrapolation_records(Logger::getInstance().drainCollected());
-    REQUIRE(records.size() == 1);
+    REQUIRE_FALSE(records.empty());
     CHECK(records[0].level == LogLevel::WARNING);
     CHECK_THAT(records[0].message, Catch::Matchers::ContainsSubstring("A10") && Catch::Matchers::ContainsSubstring("loss factor"));
     CHECK_THAT(records[0].detail, Catch::Matchers::ContainsSubstring("above"));
 
     {
         MaterialDataExtrapolationBarrier adviser;
-        CHECK(thrown_code([&] { CoreLossesLossFactorModel::get_loss_factor(a10, 1e6); }) == ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN);
+        CHECK_THAT(CoreLossesLossFactorModel::get_loss_factor(a10, 1e6), Catch::Matchers::WithinRel(measured, 0.02));
+        CHECK(CoreLossesLossFactorModel::get_loss_factor(unmeasured, 1e6) == above);
+        CHECK(CoreLossesLossFactorModel::get_loss_factor(a10, 500.0) == CoreLossesLossFactorModel::get_loss_factor(a10, 1000.0));
         CHECK_NOTHROW(CoreLossesLossFactorModel::get_loss_factor(a10, 300e3));
     }
 
     settings.set_allow_material_data_extrapolation(false);
-    CHECK(thrown_code([&] { CoreLossesLossFactorModel::get_loss_factor(a10, 1e6); }) == ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN);
+    Logger::getInstance().drainCollected();
+    CHECK_THAT(CoreLossesLossFactorModel::get_loss_factor(a10, 1e6), Catch::Matchers::WithinRel(measured, 0.02));
+    CHECK(thrown_code([&] { CoreLossesLossFactorModel::get_loss_factor(unmeasured, 1e6); }) == ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN);
+    {
+        MaterialDataExtrapolationBarrier adviser;
+        CHECK(thrown_code([&] { CoreLossesLossFactorModel::get_loss_factor(unmeasured, 1e6); }) == ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN);
+    }
     CHECK(thrown_code([&] { CoreLossesLossFactorModel::get_loss_factor(a10, 500.0); }) == ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN);
-    CHECK_THAT(thrown_message([&] { CoreLossesLossFactorModel::get_loss_factor(a10, 1e6); }),
+    CHECK_THAT(thrown_message([&] { CoreLossesLossFactorModel::get_loss_factor(unmeasured, 1e6); }),
                Catch::Matchers::ContainsSubstring("tabulated from"));
     CHECK(extrapolation_records(Logger::getInstance().drainCollected()).empty());
     settings.reset();

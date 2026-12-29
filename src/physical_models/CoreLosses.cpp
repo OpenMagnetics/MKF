@@ -5243,6 +5243,104 @@ double CoreLossesLossFactorModel::compute_core_volumetric_losses(const CoreMater
     return volumetricLosses;
 }
 
+// The loss factor above its table (ABT #3633; Alf, 2026-12-29: "Measured, else extrapolate").
+struct LossFactorAboveTable {
+    // log(f) -> log(loss factor) of the material's own measured complex permeability, from the last point at or below the
+    // table's end. Empty when the material has none or it disagrees with the table.
+    std::vector<double> measuredLogFrequencies;
+    std::vector<double> measuredLogValues;
+    // The power law through the table's end with the table's last slope.
+    double endLogFrequency = 0;
+    double endLogValue = 0;
+    double slope = 0;
+};
+static thread_local std::map<std::string, LossFactorAboveTable> lossFactorsAboveTable;
+
+static double interpolate_linearly(const std::vector<double>& x, const std::vector<double>& y, double at) {
+    size_t upper = std::upper_bound(x.begin(), x.end(), at) - x.begin();
+    upper = std::clamp<size_t>(upper, 1, x.size() - 1);
+    return std::lerp(y[upper - 1], y[upper], (at - x[upper - 1]) / (x[upper] - x[upper - 1]));
+}
+
+// tableLogFrequencies / tableLogValues: the material's table, two points or more.
+static LossFactorAboveTable make_loss_factor_above_table(const CoreMaterial& coreMaterial, const std::vector<double>& tableLogFrequencies,
+                                                         const std::vector<double>& tableLogValues) {
+    LossFactorAboveTable above;
+    above.endLogFrequency = tableLogFrequencies.back();
+    above.endLogValue = tableLogValues.back();
+    // The last slope over at least 10 % of frequency: neighbouring points of a dense table are too close to give one.
+    size_t start = tableLogFrequencies.size() - 2;
+    while (start > 0 && tableLogFrequencies[start] > above.endLogFrequency - std::log(1.1)) {
+        --start;
+    }
+    above.slope = (above.endLogValue - tableLogValues[start]) / (above.endLogFrequency - tableLogFrequencies[start]);
+
+    const auto complexPermeability = mas_access::complex_ref(coreMaterial.get_permeability());
+    if (!complexPermeability || !std::holds_alternative<std::vector<PermeabilityPoint>>(complexPermeability->get_imaginary())) {
+        return above;
+    }
+    ComplexPermeability model;
+    const auto [measuredMinimum, measuredMaximum] = model.get_frequency_range(coreMaterial);
+    const double tableEnd = std::exp(above.endLogFrequency);
+    if (measuredMaximum <= tableEnd) {
+        return above;
+    }
+    // Both state tan(delta)/mu: they must agree, on average within 10 % over the table's last octave (three points or
+    // more), for the measured permeability to continue the table. There the table is mu''/mu'^2, its small-angle form.
+    std::vector<double> comparedFrequencies, comparedLogValues;
+    for (size_t index = 0; index < tableLogFrequencies.size(); ++index) {
+        const double frequency = std::exp(tableLogFrequencies[index]);
+        if (frequency >= tableEnd / 2 && frequency > measuredMinimum) {
+            comparedFrequencies.push_back(std::min(frequency, tableEnd));
+            comparedLogValues.push_back(tableLogValues[index]);
+        }
+    }
+    if (comparedFrequencies.size() < 3) {
+        return above;
+    }
+    const auto compared = model.get_complex_permeabilities(coreMaterial, comparedFrequencies);
+    double disagreement = 0;
+    for (size_t index = 0; index < compared.size(); ++index) {
+        const auto& [real, imaginary] = compared[index];
+        if (real <= 0 || imaginary <= 0) {
+            return above;
+        }
+        disagreement += std::abs(comparedLogValues[index] - std::log(imaginary / (real * real))) / compared.size();
+    }
+    if (disagreement > std::log(1.1)) {
+        return above;
+    }
+    // Above the table the full form mu''/(mu'^2 + mu''^2), what the loss of a flux density is: near the resonance
+    // mu' vanishes and the small-angle form grows without bound (ABT #2251).
+    std::vector<double> frequencies{tableEnd};
+    for (const auto& point : std::get<std::vector<PermeabilityPoint>>(complexPermeability->get_imaginary())) {
+        if (!point.get_frequency()) {
+            return above;
+        }
+        const double frequency = point.get_frequency().value();
+        if (frequency > tableEnd && frequency < measuredMaximum) {
+            frequencies.push_back(frequency);
+        }
+    }
+    frequencies.push_back(measuredMaximum);
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    const auto measured = model.get_complex_permeabilities(coreMaterial, frequencies);
+    for (size_t index = 0; index < measured.size(); ++index) {
+        const auto& [real, imaginary] = measured[index];
+        if (imaginary <= 0) {
+            break;  // a passive material has none: from here on the instrument did not resolve it
+        }
+        above.measuredLogFrequencies.push_back(std::log(frequencies[index]));
+        above.measuredLogValues.push_back(std::log(imaginary / (real * real + imaginary * imaginary)));
+    }
+    if (above.measuredLogFrequencies.size() < 2) {
+        above.measuredLogFrequencies.clear();
+        above.measuredLogValues.clear();
+    }
+    return above;
+}
+
 double CoreLossesLossFactorModel::get_loss_factor(const CoreMaterial& coreMaterial, double frequency) {
     if (!lossFactorInterps.contains(coreMaterial.get_name())) {
 
@@ -5291,6 +5389,7 @@ double CoreLossesLossFactorModel::get_loss_factor(const CoreMaterial& coreMateri
                 logF.push_back(std::log(x[i]));
                 logY.push_back(std::log(y[i]));
             }
+            lossFactorsAboveTable[coreMaterial.get_name()] = make_loss_factor_above_table(coreMaterial, logF, logY);
             lossFactorInterps[coreMaterial.get_name()] = [logF, logY](double f) {
                 double lf = std::clamp(std::log(f), logF.front(), logF.back());
                 size_t i = std::upper_bound(logF.begin(), logF.end(), lf) - logF.begin();
@@ -5306,33 +5405,48 @@ double CoreLossesLossFactorModel::get_loss_factor(const CoreMaterial& coreMateri
                 [c](double) { return c; };
         }
     }
-    // Alf, 2026-11-04: outside its tabulated frequencies a loss factor is unknown (ACME's curves stop where its
-    // catalogue chart stops, A10 at 576 kHz just below its resonance, ABT #2251), and holding the endpoint there
-    // silently gave plausible but unfounded losses. As for all material data (Settings::allowMaterialDataExtrapolation,
-    // ABT #2235): the endpoint is held with a WARNING when extrapolation is allowed, and it throws when it is off or
-    // under an adviser (MaterialDataExtrapolationBarrier).
+    // Outside its tabulated frequencies a loss factor is extrapolated with a WARNING (DEBUG under an adviser), and refused
+    // only when the caller switched extrapolation off (Settings::allowMaterialDataExtrapolation). An adviser used to refuse
+    // it whatever the setting, and then found no choke at all: a choke's current has harmonics just above its material's
+    // table, and its line-frequency operating point lies below it (Alf, 2026-12-29, ABT #3633).
     // A loss factor given at ONE frequency (363 materials: a datasheet's tan(delta)/mu_i, mostly at 100 kHz) is used at
     // every frequency, as before, with a WARNING naming the frequency it was given at (DEBUG under an adviser, which
     // keeps considering these materials); Alf, 2026-11-04.
     const auto& [minimumFrequency, maximumFrequency] = lossFactorSpans.at(coreMaterial.get_name());
+    const auto refusal = [&, minimum = minimumFrequency, maximum = maximumFrequency](const std::string& side) {
+        return MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
+            "Material " + coreMaterial.get_name() + ": its loss factor is tabulated from " + format_quantity(minimum, "Hz") + " to " +
+            format_quantity(maximum, "Hz") + "; " + format_quantity(frequency, "Hz") + " is " + side +
+            " that range, where its core losses are unknown. Choose a material whose loss data covers this "
+            "frequency, or allow material data extrapolation");
+    };
     if (minimumFrequency == maximumFrequency) {
         warn_if_material_frequency_outside_data(coreMaterial.get_name(), "loss factor", minimumFrequency, maximumFrequency,
                                                 frequency);
     }
-    else if (frequency < minimumFrequency || frequency > maximumFrequency) {
-        const std::string range = "from " + format_quantity(minimumFrequency, "Hz") + " to " +
-                                  format_quantity(maximumFrequency, "Hz");
-        if (!material_data_extrapolation_allowed(
-                "Material " + coreMaterial.get_name() + ": its loss factor is tabulated " + range +
-                    "; outside that range it is held at its nearest tabulated value",
-                {MaterialDataAskedQuantity::FREQUENCY, frequency,
-                 std::string(frequency < minimumFrequency ? "below" : "above") + " that range"})) {
-            throw MaterialException(ErrorCode::MATERIAL_FREQUENCY_OUT_OF_SPAN,
-                "Material " + coreMaterial.get_name() + ": its loss factor is tabulated " + range + "; " +
-                format_quantity(frequency, "Hz") + " is " + (frequency < minimumFrequency ? "below" : "above") +
-                " that range, where its core losses are unknown. Choose a material whose loss data covers this "
-                "frequency, or allow material data extrapolation");
+    // Above the table: the material's own measured permeability where it agrees with the table (data, so whatever the
+    // setting), else the table's last slope continued. Where a measurement exists the slope overstates the loss: 5 to 16
+    // times for ACME A05 and A07 up to 1.35 MHz.
+    else if (frequency > maximumFrequency) {
+        const auto& above = lossFactorsAboveTable.at(coreMaterial.get_name());
+        const double logFrequency = std::log(frequency);
+        if (!above.measuredLogFrequencies.empty() && logFrequency <= above.measuredLogFrequencies.back()) {
+            return std::exp(interpolate_linearly(above.measuredLogFrequencies, above.measuredLogValues, logFrequency));
         }
+        if (!settings.get_allow_material_data_extrapolation_as_set()) {
+            throw refusal("above");
+        }
+        warn_if_material_frequency_outside_data(coreMaterial.get_name(), "loss factor", minimumFrequency, maximumFrequency,
+                                                frequency);
+        return std::exp(above.endLogValue + above.slope * (logFrequency - above.endLogFrequency));
+    }
+    // Below the table: held at its lowest tabulated value.
+    else if (frequency < minimumFrequency) {
+        if (!settings.get_allow_material_data_extrapolation_as_set()) {
+            throw refusal("below");
+        }
+        warn_if_material_frequency_outside_data(coreMaterial.get_name(), "loss factor", minimumFrequency, maximumFrequency,
+                                                frequency);
     }
     double lossFactorValue = lossFactorInterps[coreMaterial.get_name()](frequency);
     // A negative loss factor inside the measured band means corrupt data or spline

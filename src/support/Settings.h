@@ -724,6 +724,9 @@ class Settings
         // so none of them can extrapolate under an adviser. The setter stores the caller's choice
         // untouched: it reads back again once the advisers are gone.
         bool   get_allow_material_data_extrapolation() const;
+        // What the caller set, also while an adviser runs: for the data an adviser may extrapolate when the caller
+        // allows it (the loss factor above its table, ABT #3633).
+        bool   get_allow_material_data_extrapolation_as_set() const;
         void   set_allow_material_data_extrapolation(bool value);
 
         // The EFFECTIVE value: what the caller set, AND no adviser alive anywhere in the process
