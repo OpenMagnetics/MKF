@@ -248,7 +248,9 @@ struct FlatTurnCells {
     // A band of harmonics whose weighed AC loss (squared current times the square root of its cut frequency) is under this
     // share of the heaviest band's is solved with the band below it, on that band's cut: a band costs one split solve on
     // its own cells, and on the WASM build (one thread) the bands' solves are most of a line choke's simulation.
-    static constexpr double negligibleBandLossRatio = 1e-2;
+    // 1e-1 (Alf 2026-12-29, ABT #4191; 1e-2 before): on nine flat-wire designs against every harmonic on its own cells the
+    // winding loss is within 0.15 % and the worst turn within 0.76 % (0.22 % and 0.77 % at 1e-2), at half the work.
+    static constexpr double negligibleBandLossRatio = 1e-1;
     static constexpr double maximumCellWidthInThicknesses = 10;
     // A point's coordinate along the wide axis of the conductor's frame.
     double along(double x, double y) const;

@@ -6893,8 +6893,10 @@ struct FarLattice {
 
     // Sum over the far images (all classes) of the far mean log between the target (at r, moments) and the source (at s), per
     // unit of the source's own weight.
-    // The table values of class c at q, `first` to `first + count`, into out.
-    void interpolate(int c, double qx, double qy, size_t first, size_t count, double* out) const {
+    // The table values of class c at q, `first` to `first + count`, into out. The sums are kept in locals of a fixed number:
+    // through `out` every step read and wrote memory, a fifth of the browser's time on a flat-wire flyback (ABT #4191).
+    template <size_t first, size_t count>
+    void interpolate(int c, double qx, double qy, double (&out)[count]) const {
         const auto& table = tables[c];
         const double u = (qx - table.origin[0]) / table.step;
         const double v = (qy - table.origin[1]) / table.step;
@@ -6910,32 +6912,41 @@ struct FarLattice {
         const double tv = v - static_cast<double>(j0);
         const double wu[4] = {-tu * (tu - 1) * (tu - 2) / 6, (tu + 1) * (tu - 1) * (tu - 2) / 2, -(tu + 1) * tu * (tu - 2) / 2, (tu + 1) * tu * (tu - 1) / 6};
         const double wv[4] = {-tv * (tv - 1) * (tv - 2) / 6, (tv + 1) * (tv - 1) * (tv - 2) / 2, -(tv + 1) * tv * (tv - 2) / 2, (tv + 1) * tv * (tv - 1) / 6};
-        for (size_t index = 0; index < count; ++index) {
-            out[index] = 0;
-        }
+        double sum[count] = {};
         for (size_t b = 0; b < 4; ++b) {
             const double* row = &table.values[valuesPerNode * ((j0 - 1 + b) * table.nodesX + (i0 - 1)) + first];
             for (size_t a = 0; a < 4; ++a) {
                 const double weight = wu[a] * wv[b];
                 for (size_t index = 0; index < count; ++index) {
-                    out[index] += weight * row[valuesPerNode * a + index];
+                    sum[index] += weight * row[valuesPerNode * a + index];
                 }
             }
+        }
+        for (size_t index = 0; index < count; ++index) {
+            out[index] = sum[index];
         }
     }
 
     // (Hx, Hy) at the target point (x, y) of the far images of a source at s with the field moments `moments` (the
     // RectangleFieldKernel's, k = 0, 2, 4; a filament: 1, 0, 0), per unit of the source's own weight.
     std::pair<double, double> field(double x, double y, double sx, double sy, const double* moments) const {
+        if (moments[1] == 0 && moments[2] == 0) {  // a filament, a square: only the first order is read
+            return field_of_orders<1>(x, y, sx, sy, moments);
+        }
+        return field_of_orders<3>(x, y, sx, sy, moments);
+    }
+
+    template <size_t orders>
+    std::pair<double, double> field_of_orders(double x, double y, double sx, double sy, const double* moments) const {
         double sumRe = 0;
         double sumIm = 0;
         for (int c = 0; c < 4; ++c) {
             if (!used[c]) {
                 continue;
             }
-            double values[6];
-            interpolate(c, x - mirrorPerClass[c][0] * sx, y - mirrorPerClass[c][1] * sy, 3, 6, values);
-            for (size_t order = 0; order < 3; ++order) {
+            double values[2 * orders];
+            interpolate<3>(c, x - mirrorPerClass[c][0] * sx, y - mirrorPerClass[c][1] * sy, values);
+            for (size_t order = 0; order < orders; ++order) {
                 sumRe += moments[order] * values[2 * order];
                 sumIm += moments[order] * values[2 * order + 1];
             }
@@ -6953,7 +6964,7 @@ struct FarLattice {
                 continue;
             }
             double values[3];
-            interpolate(c, target.x - mirrorPerClass[c][0] * source.x, target.y - mirrorPerClass[c][1] * source.y, 0, 3, values);
+            interpolate<0>(c, target.x - mirrorPerClass[c][0] * source.x, target.y - mirrorPerClass[c][1] * source.y, values);
             sum += values[0] - m2 * values[1] / 2 - m4 * values[2] / 4;
         }
         return sum;

@@ -6794,8 +6794,8 @@ TEST_CASE("Width cells: a band of harmonics with negligible current is solved on
     CHECK(negligibleCuts == 2);
     CHECK(negligibleGeometries.at(high) == negligibleGeometries.at(ripple));
     CHECK(negligibleGeometries.at(ripple) != negligibleGeometries.at(line));
-    // 0.03^2 sqrt(144000) = 0.34 (4.4 %): its own cells.
-    const auto [keptCuts, keptGeometries] = split_for(0.03);
+    // 0.06^2 sqrt(144000) = 1.37 (18 %): its own cells.
+    const auto [keptCuts, keptGeometries] = split_for(0.06);
     CHECK(keptCuts == 3);
     CHECK(keptGeometries.at(high) != keptGeometries.at(ripple));
     settings.reset();
@@ -6814,7 +6814,7 @@ TEST_CASE("Width cells: the field passes of a banded split do not depend on the 
     auto current = excitation.get_current().value();
     Harmonics harmonics;
     harmonics.set_frequencies({0.0, line, 1800.0, 18000.0});
-    harmonics.set_amplitudes({0.0, 10.0, 1.0, 1.0});
+    harmonics.set_amplitudes({0.0, 10.0, 2.0, 1.0});  // 1.8 kHz weighs 22 % of the line's loss: its own band
     Waveform waveform;
     std::vector<double> time;
     std::vector<double> data;
@@ -6822,7 +6822,7 @@ TEST_CASE("Width cells: the field passes of a banded split do not depend on the 
     for (size_t sample = 0; sample <= samples; ++sample) {
         const double t = sample / (line * samples);
         time.push_back(t);
-        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
+        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + 2 * std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
     }
     waveform.set_time(time);
     waveform.set_data(data);
@@ -6873,7 +6873,7 @@ TEST_CASE("Width cells: a second evaluation of the same banded coil on one threa
     auto current = excitation.get_current().value();
     Harmonics harmonics;
     harmonics.set_frequencies({0.0, line, 1800.0, 18000.0});
-    harmonics.set_amplitudes({0.0, 10.0, 1.0, 1.0});
+    harmonics.set_amplitudes({0.0, 10.0, 2.0, 1.0});  // 1.8 kHz weighs 22 % of the line's loss: its own band
     Waveform waveform;
     std::vector<double> time;
     std::vector<double> data;
@@ -6881,7 +6881,7 @@ TEST_CASE("Width cells: a second evaluation of the same banded coil on one threa
     for (size_t sample = 0; sample <= samples; ++sample) {
         const double t = sample / (line * samples);
         time.push_back(t);
-        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
+        data.push_back(10 * std::sin(2 * std::numbers::pi * line * t) + 2 * std::sin(2 * std::numbers::pi * 1800 * t) + std::sin(2 * std::numbers::pi * 18000 * t));
     }
     waveform.set_time(time);
     waveform.set_data(data);
