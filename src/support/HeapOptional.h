@@ -28,15 +28,37 @@ class HeapOptional {
     HeapOptional(const std::optional<T>& value) : _value(value ? std::make_unique<T>(*value) : nullptr) {}
     ~HeapOptional() = default;
 
+    // Assigning over a value assigns into it, as std::optional does: a reference to the value stays valid and sees the new
+    // one.
     HeapOptional& operator=(const HeapOptional& other) {
-        if (this != &other) {
-            _value = other._value ? std::make_unique<T>(*other._value) : nullptr;
+        if (!other._value) {
+            _value.reset();
+        }
+        else {
+            *this = *other._value;
         }
         return *this;
     }
-    HeapOptional& operator=(HeapOptional&&) noexcept = default;
+    HeapOptional& operator=(HeapOptional&& other) {
+        if (this == &other) {
+            return *this;
+        }
+        if (_value && other._value) {
+            *_value = std::move(*other._value);
+            other._value.reset();
+        }
+        else {
+            _value = std::move(other._value);
+        }
+        return *this;
+    }
     HeapOptional& operator=(const T& value) {
-        _value = std::make_unique<T>(value);   // copied before the old value goes, which `value` may be part of
+        if (_value) {
+            *_value = value;
+        }
+        else {
+            _value = std::make_unique<T>(value);
+        }
         return *this;
     }
 

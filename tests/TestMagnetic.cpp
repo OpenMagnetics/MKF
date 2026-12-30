@@ -45,6 +45,18 @@ namespace {
         copy = original;
         CHECK(copy.get_core().get_name().value() == "first");
         CHECK_FALSE(copy.has_coil());
+
+        // A reference taken before the core is replaced, by set_core or by assigning a whole Magnetic, sees the new core.
+        auto& reference = copy.get_mutable_core();
+        core.set_name("third");
+        copy.set_core(core);
+        CHECK(&reference == &copy.get_mutable_core());
+        CHECK(reference.get_name().value() == "third");
+        copy = original;
+        CHECK(&reference == &copy.get_mutable_core());
+        copy = OpenMagnetics::Magnetic(original);
+        CHECK(&reference == &copy.get_mutable_core());
+        CHECK(reference.get_name().value() == "first");
     }
 
     TEST_CASE("Test_Magnetic_Saturation_Current", "[constructive-model][magnetic]") {
