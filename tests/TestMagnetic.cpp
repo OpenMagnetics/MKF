@@ -25,6 +25,28 @@ using namespace OpenMagnetics;
 using json = nlohmann::json;
 
 namespace {
+    // The advisers nest dozens of calls that hold a Magnetic or a Mas by value, and a Windows program has a stack of 1 to
+    // 2 MB: at 38 kB and 53 kB they overflowed it (ABT #3606). The core and the coil live on the heap since.
+    TEST_CASE("Magnetic and Mas stay small enough for a Windows stack", "[constructive-model][magnetic][abt-3606][smoke-test]") {
+        CHECK(sizeof(OpenMagnetics::Magnetic) < 20000);
+        CHECK(sizeof(OpenMagnetics::Mas) < 35000);
+
+        // Copies never share the core.
+        OpenMagnetics::Magnetic original;
+        CHECK_FALSE(original.has_core());
+        CHECK_FALSE(original.has_coil());
+        OpenMagnetics::Core core;
+        core.set_name("first");
+        original.set_core(core);
+        auto copy = original;
+        copy.get_mutable_core().set_name("second");
+        CHECK(original.get_core().get_name().value() == "first");
+        CHECK(copy.get_core().get_name().value() == "second");
+        copy = original;
+        CHECK(copy.get_core().get_name().value() == "first");
+        CHECK_FALSE(copy.has_coil());
+    }
+
     TEST_CASE("Test_Magnetic_Saturation_Current", "[constructive-model][magnetic]") {
 
         std::vector<int64_t> numberTurns = {18};

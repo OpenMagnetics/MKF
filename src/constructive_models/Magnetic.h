@@ -6,6 +6,7 @@
 #include "constructive_models/Coil.h"
 #include "constructive_models/Wire.h"
 #include "constructive_models/Bobbin.h"
+#include "support/HeapOptional.h"
 
 using namespace MAS;
 
@@ -19,11 +20,13 @@ class Magnetic : public MAS::Magnetic {
         // coil construction. The accessors below throw when the value is absent
         // rather than returning a fabricated default — callers that need a core or
         // coil must gate on has_core()/has_coil() first.
-        std::optional<Core> core;
+        // Both live on the heap: held in place they made every Magnetic and Mas local or argument 25 kB larger, and the
+        // advisers' nested calls overflowed the 1 to 2 MB stack of a Windows program (ABT #3606).
+        HeapOptional<Core> core;
         std::optional<std::vector<DistributorInfo>> distributors_info;
         std::optional<MagneticManufacturerInfo> manufacturer_info;
         std::optional<std::vector<double>> _maximumDimensions;
-        std::optional<Coil> coil;
+        HeapOptional<Coil> coil;
 
         // ABT #1533: the coil needs the core it is wound on -- its columns for turns around
         // non-main columns (Coil::set_core_columns) and the core outline for the room of the
