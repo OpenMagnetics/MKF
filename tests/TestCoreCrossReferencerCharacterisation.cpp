@@ -226,12 +226,16 @@ const std::vector<TopEntry> kTopOnlyTdk = {
 // over the top int(1.1 x N) geometric candidates. Asking for 5 or for 20 now gives the same first five.
 // Old: E 25/9.5/6.3 MS 60 2.8281707 | E 25/9.5/6.3 FS 60 2.7197820 | E 25/9.5/6.3 Kool Mµ Hƒ 60 2.5392638 | E 25/9.5/6.3 Kool Mµ 60 2.3378352 | E 25/9.5/6.3 Edge 60 2.1019014.
 // New: E 25/9.5/6.3 MS 60 3.0876834 | E 25/9.5/6.3 Edge 60 3.0778405 | E 25/9.5/6.3 FS 60 3.0749390 | E 25/9.5/6.3 Kool Mµ 60 3.0640146 | E 25/9.5/6.3 Kool Mµ Hƒ 60 3.0605850.
+// Re-pinned 2026-12-30 (ABT #4332, Alf approved): since ad058974 (ABT #4248) an E core reads the loss data its material
+// states for E cores, not the toroid's. The top three keep their order; Kool Mµ MAX 60 takes slot 4 from Kool Mµ 60.
+// Old: MS 60 3.0876834 | Edge 60 3.0778405 | FS 60 3.0749390 | Kool Mµ 60 3.0640146 | Kool Mµ Hƒ 60 3.0605850 (all E 25/9.5/6.3).
+// New: MS 60 3.0926105 | Edge 60 3.0840401 | FS 60 3.0756814 | Kool Mµ MAX 60 3.0685604 | Kool Mµ Hƒ 60 3.0648860.
 const std::vector<TopEntry> kTopPowder = {
-    {"E 25/9.5/6.3 - MS 60 - Ungapped",          3.0876833928347502},
-    {"E 25/9.5/6.3 - Edge 60 - Ungapped",        3.0778405230042449},
-    {"E 25/9.5/6.3 - FS 60 - Ungapped",          3.074938977391227},
-    {"E 25/9.5/6.3 - Kool Mµ 60 - Ungapped",     3.0640146383191498},
-    {"E 25/9.5/6.3 - Kool Mµ Hƒ 60 - Ungapped",  3.060584972044615},
+    {"E 25/9.5/6.3 - MS 60 - Ungapped",          3.092610457910792},
+    {"E 25/9.5/6.3 - Edge 60 - Ungapped",        3.0840401174531564},
+    {"E 25/9.5/6.3 - FS 60 - Ungapped",          3.0756814391846548},
+    {"E 25/9.5/6.3 - Kool Mµ MAX 60 - Ungapped", 3.0685604369850172},
+    {"E 25/9.5/6.3 - Kool Mµ Hƒ 60 - Ungapped",  3.0648859778262882},
 };
 
 } // namespace
