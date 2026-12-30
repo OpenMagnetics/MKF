@@ -9570,6 +9570,27 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             }
             riserRides.rideOutlines = compute_ride_outlines(routes, ridePlacement, faceLanes);
         }
+        // The column of a riser at `x` that rests on the layer at `radius`, `apart` between the two wires' centres. The riser is
+        // drawn its column's ride further out along the face's normal (run_depth_at). So is a turn of RideShape::HALF_TURN, all of
+        // it, and the riser clears it at any x; a taut turn (LOCAL_BUMP) can stand further out than that beside a return.
+        const auto riser_column_on = [](double radius, double apart, double x, const RiddenFace& face) {
+            double column = radius + apart;
+            const auto* outline = face.outline_of(radius);
+            if (outline == nullptr || !outline->lifted() || !(std::abs(x) < radius)) {
+                return column;
+            }
+            // Moved out by what it lacks until it lacks nothing. The clearance judge below has the last word.
+            for (size_t step = 0; step < 50; ++step) {
+                const double depth = face.run_depth_at(x, column, false);
+                const auto nearest = outline->square_from(x, depth);
+                const double lacking = apart - std::hypot(nearest.x - x, nearest.depth - depth);
+                if (!(lacking > 1e-12)) {
+                    break;
+                }
+                column += lacking;
+            }
+            return column;
+        };
         std::set<int> riserSides;
         for (const auto& r : routes) {
             if (r.kind == ConnectionKind::TERMINAL_ENTRANCE || r.kind == ConnectionKind::TERMINAL_EXIT) {
@@ -9578,7 +9599,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         }
         std::map<int, std::vector<RiserPiece>> woundPieces;
         std::vector<std::pair<double, double>> returnColumns;
-        std::vector<double> layerFaces;
+        std::vector<std::pair<double, double>> layerFaces;   // the outer face of each layer of round copper, and the layer's radius
         std::optional<std::string> riserNotModelled;
         const bool riserColumnRound = bobbin.get_processed_description().value().get_column_shape() == ColumnShape::ROUND;
         auto riser_label = [](const ConnectionRoute& r) {
@@ -9615,8 +9636,9 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 const auto& from = turnsAll[t];
                 if (from.get_cross_sectional_shape() && from.get_cross_sectional_shape().value() == TurnCrossSectionalShape::ROUND) {
                     const auto fromWire = resolve_wire(get_winding_index_by_name(from.get_winding()));
-                    layerFaces.push_back(from.get_coordinates().at(0) +
-                                         std::max(fromWire.get_maximum_outer_width(), fromWire.get_maximum_outer_height()) / 2);
+                    layerFaces.push_back({from.get_coordinates().at(0) +
+                                              std::max(fromWire.get_maximum_outer_width(), fromWire.get_maximum_outer_height()) / 2,
+                                          from.get_coordinates().at(0)});
                 }
                 std::optional<size_t> next;
                 for (size_t n = t + 1; n < turnsAll.size() && !next; ++n) {
@@ -9746,6 +9768,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 }
             }
             std::sort(layerFaces.begin(), layerFaces.end());
+            layerFaces.erase(std::unique(layerFaces.begin(), layerFaces.end()), layerFaces.end());   // one entry per turn until here
         }
         // The least clearance of a straight piece p -> q of a lead (coated half `half`) to the copper that can touch it (the
         // wound copper and the other leads' runs), and what it is least to; the largest double when none can. Wraps whose
@@ -9895,8 +9918,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                     // ends on the row for a lead that leaves it level.
                     candidates.push_back(runFromX);
                 }
-                for (double face : layerFaces) {
-                    const double column = face + half;
+                for (const auto& [face, layerRadius] : layerFaces) {
+                    const double column = riser_column_on(layerRadius, face - layerRadius + half, x, RiddenFace{riserRides, route.side});
                     if (column > runFromX + contact && (candidates.empty() || column > candidates.back() + contact)) {
                         candidates.push_back(column);
                     }
@@ -11259,15 +11282,20 @@ std::map<int, RideOutlines> Coil::compute_ride_outlines(const std::vector<Connec
         radii.push_back(turn.get_coordinates().at(0));
     }
     const auto wires = get_wires();
-    // The rise per length of the turn a terminal lead leaves: one bundle of its winding per lap, to its neighbour turn on the
-    // layer, or to its closing station where the layer holds one turn of its parallel.
-    const auto climb_of = [&](const ConnectionRoute& route, double radius) {
+    const auto turn_of_lead = [&](const ConnectionRoute& route) {
         const auto& turns = mas_access::turns_description_ref(*this).value();
         const std::string& name = route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.toTurn : route.fromTurn;
         const auto own = std::find_if(turns.begin(), turns.end(), [&](const auto& turn) { return turn.get_name() == name; });
         if (own == turns.end()) {
             throw std::logic_error("Coil::compute_ride_outlines: the lead's turn '" + name + "' is not wound");
         }
+        return own;
+    };
+    // The rise per length of the turn a terminal lead leaves: one bundle of its winding per lap, to its neighbour turn on the
+    // layer, or to its closing station where the layer holds one turn of its parallel.
+    const auto climb_of = [&](const ConnectionRoute& route, double radius) {
+        const auto& turns = mas_access::turns_description_ref(*this).value();
+        const auto own = turn_of_lead(route);
         std::optional<double> advance;
         for (const auto& turn : turns) {
             if (&turn != &*own && turn.get_winding() == own->get_winding() && turn.get_parallel() == own->get_parallel() &&
@@ -11301,7 +11329,8 @@ std::map<int, RideOutlines> Coil::compute_ride_outlines(const std::vector<Connec
             }
             else if ((route.kind == ConnectionKind::TERMINAL_ENTRANCE || route.kind == ConnectionKind::TERMINAL_EXIT) && lanes[routeIndex] &&
                      !route.waypoints.empty()) {
-                const double radius = (route.kind == ConnectionKind::TERMINAL_ENTRANCE ? route.waypoints.back() : route.waypoints.front())[0];
+                // Its turn's radius, not its route's: the route may start on the exit row, beside the turn (terminal_turn_path).
+                const double radius = turn_of_lead(route)->get_coordinates().at(0);
                 // A lead at or past its turn's half extent leaves off the back of the turn, not off this face (laneTangential).
                 if (std::abs(lanes[routeIndex].value()) < radius) {
                     leads.push_back({radius, lanes[routeIndex].value(), route.plannedBendRadius, route.kind == ConnectionKind::TERMINAL_EXIT ? 1 : -1,

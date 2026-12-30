@@ -1279,9 +1279,11 @@ TerminalTurnPath Coil::terminal_turn_path(const ConnectionRoute& route, const Tu
         path.length = 2 * std::numbers::pi * path.cornerRadius;
         path.laneBound = path.cornerRadius;
         if (Settings::GetInstance().get_coil_ride_shape() == RideShape::LOCAL_BUMP) {
+            // The outline is the turn's own. Its lead may start at another radius: on its exit row, where the step there is too
+            // short to be drawn (ABT #830; radial in a spiral layer), or beside a foil end (AxialLead).
             const auto& outlines = rides_of_routes().rideOutlines;
-            if (const auto found = outlines.find(route.side); found != outlines.end() && found->second.at(path.cornerRadius).lifted()) {
-                path.outline = found->second.at(path.cornerRadius);
+            if (const auto found = outlines.find(route.side); found != outlines.end() && found->second.at(turnX).lifted()) {
+                path.outline = found->second.at(turnX);
                 path.length = path.outline->length();
             }
         }
