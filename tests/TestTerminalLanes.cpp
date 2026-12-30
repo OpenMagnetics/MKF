@@ -3600,3 +3600,38 @@ TEST_CASE("Tied leads: the search for their order answers as trying every order 
     CHECK(closestCases > 50);
     CHECK(reordered > 100);
 }
+
+// A wind asks for a winding's connection face while it is still under way, when a winding whose sections hold one layer each has no
+// route yet: the face is the winding's, never read from its routes (ABT #4279). RS 30/19, litz primary of 24 turns, round secondary
+// of 4 turns by 2 parallels, two sections each; its leads do not reach the core's opening, so it is wound and reported, not built.
+TEST_CASE("A winding has its connection face before it has a route (ABT #4279)", "[lead-exit][constructive-model][coil][abt4279]") {
+    const auto shape = GENERATE(RideShape::LOCAL_BUMP, RideShape::HALF_TURN);
+    CAPTURE(int(shape));
+    auto& settings = Settings::GetInstance();
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    settings.set_coil_ride_shape(shape);
+    auto fixture = lead_exit_suite::load_fixture("sweep_transformer_rs_litz_round_one_layer.json");
+    auto magnetic = lead_exit_suite::autocomplete(fixture["magnetic"]);
+    auto& coil = magnetic.get_mutable_coil();
+    CHECK(coil.is_real_winding_blocking_applied());
+    const auto turns = coil.get_turns_description();
+    REQUIRE(turns);
+    std::map<std::string, std::set<std::string>> layersOfSection;
+    for (const auto& turn : turns.value()) {
+        REQUIRE(turn.get_section());
+        REQUIRE(turn.get_layer());
+        layersOfSection[turn.get_section().value()].insert(turn.get_layer().value());
+    }
+    CHECK(layersOfSection.size() == 4);
+    for (const auto& [section, layers] : layersOfSection) {
+        CAPTURE(section);
+        CHECK(layers.size() == 1);
+    }
+    const auto layout = coil.get_connection_layout();
+    REQUIRE_FALSE(layout.routes.empty());
+    for (const auto& route : layout.routes) {
+        CHECK(route.side == 0);
+    }
+    settings.reset();
+}
