@@ -369,7 +369,21 @@ public:
     void log(LogLevel level, const std::string& moduleIdentifier, const std::string& message, const std::string& detail) {
         // Checked before the level filter, so a missing or unlisted module is refused even for an
         // entry nobody would have seen.
-        const std::string& moduleOfOrigin = user_facing_log_module(moduleIdentifier, message);
+        write_entry(level, user_facing_log_module(moduleIdentifier, message), message, detail);
+    }
+
+    /**
+     * @brief Log an entry written by the user's own script (the Python binding's log_message), not by the engine.
+     *
+     * Its source is "Your script", followed by the name the script gives, if any, so it is never taken for an entry of
+     * the engine. The engine's own code calls log(), which only takes the listed modules.
+     */
+    void log_from_script(LogLevel level, const std::string& scriptModule, const std::string& message) {
+        write_entry(level, scriptModule.empty() ? "Your script" : "Your script: " + scriptModule, message, std::string());
+    }
+
+private:
+    void write_entry(LogLevel level, const std::string& moduleOfOrigin, const std::string& message, const std::string& detail) {
         const LogLevel loggerLevel = _level;
         const bool toSinks = reaches_sinks(level, loggerLevel);
         const bool toCollector = reaches_collector(level);
@@ -397,6 +411,7 @@ public:
         }
     }
 
+public:
     /**
      * @brief True when an entry at `level` would reach a sink or the collector, i.e. when log() would keep it.
      *

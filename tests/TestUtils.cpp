@@ -1584,6 +1584,24 @@ TEST_CASE("Test_Read_Log_Captures_Warnings_Without_Changing_The_Logger_Level", "
     CHECK(logger.getLevel() == levelBefore);
 }
 
+// A Python user's own entries (PyOpenMagnetics.log_message) are labelled as theirs; the engine's rule stays strict.
+TEST_CASE("Test_Log_Entries_From_A_Script_Are_Labelled_As_Such", "[support][utils][logger][smoke-test]") {
+    auto& logger = Logger::getInstance();
+    logger.disableCollector();
+    logger.enableCollector(LogLevel::TRACE);
+    logger.log_from_script(LogLevel::INFO, "", "Starting calculation");
+    logger.log_from_script(LogLevel::DEBUG, "MyModule", "Value computed");
+    logger.log_from_script(LogLevel::DEBUG, "Coil", "Not the engine's winding code");
+    auto records = logger.drainCollected();
+    REQUIRE(records.size() == 3);
+    CHECK(records[0].moduleOfOrigin == "Your script");
+    CHECK(records[0].message == "Starting calculation");
+    CHECK(records[1].moduleOfOrigin == "Your script: MyModule");
+    CHECK(records[2].moduleOfOrigin == "Your script: Coil");
+    CHECK_THROWS_AS(logger.log(LogLevel::INFO, "MyModule", "engine entry"), std::invalid_argument);
+    logger.disableCollector();
+}
+
 // Log records reach the web's Engine log with their module as the source a design engineer reads:
 // MKF identifiers are translated, the translated names are kept, and an entry without a module, or
 // with one nobody named, is refused loudly at any level, never shown with a blank or generic source.
