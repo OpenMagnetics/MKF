@@ -308,7 +308,17 @@ TEST_CASE("Core adviser returns cores for a centre-tapped LLC transformer", "[ad
     CoreAdviser adviser;
     adviser.set_mode(CoreAdviser::CoreAdviserModes::STANDARD_CORES);
     auto results = adviser.get_advised_core(inputs, 3);
-    CHECK(results.size() == 3);
+    // How many cores pass depends on the turns that fit Kirchhoff's ratio (11:6 for 1.86 leaves two of these, 9:5 for the
+    // 1.81 before left three), so what is checked is that there are some and that each one works (Alf 2027-01-01, ABT #4402).
+    CHECK(!results.empty());
+    CHECK(results.size() <= 3);
+    for (auto& [mas, score] : results) {
+        auto magnetic = mas.get_magnetic();
+        INFO(magnetic.get_core().get_name().value_or("unnamed"));
+        CHECK(magnetic.get_coil().get_functional_description().size() == 3);
+        CHECK(MagneticFilterSaturation().evaluate_magnetic(&magnetic, &inputs).first);
+        CHECK(MagneticFilterTemperature().evaluate_magnetic(&magnetic, &inputs).first);
+    }
     settings.reset();
 }
 
