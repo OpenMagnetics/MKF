@@ -345,10 +345,11 @@ struct ParallelCurrentSplit {
     bool has_flat_turns() const { return !flatTurnsPerGeometry.empty(); }
     // The cut a solved frequency (an index in `frequencies`) was solved on.
     const std::vector<FlatTurnCells>& flat_turns_at(size_t frequencyIndex) const;
-    // The only cut of a split solved on one; throws when its harmonics were solved on several (restricted_to_geometry).
+    // The only cut of a split solved on one; throws when its harmonics were solved on several (cut_of_geometry).
     const std::vector<FlatTurnCells>& single_flat_turns() const;
-    // This split with only the harmonics solved on cut `geometry`, which becomes its only cut.
-    ParallelCurrentSplit restricted_to_geometry(size_t geometry) const;
+    // This split's cut `geometry` as its only cut, without what was solved on it: no frequencies, no currents. The field
+    // step reads those, one per harmonic and cell, off the whole split (ABT #4403).
+    ParallelCurrentSplit cut_of_geometry(size_t geometry) const;
     // Per turn its index in each cut.
     std::vector<std::optional<size_t>> flatTurnPerTurn;
     // Per turn, the index in each cut of its return crossing's cells (empty when no resolved turn has a return crossing).
@@ -496,7 +497,7 @@ class MagneticField {
         // Default current directions follow the MAS excitation convention by isolation side
         // (CoilMesher::calculate_current_direction_per_winding); a custom vector overrides
         // them. Phases always come from the windings' current waveforms.
-        WindingWindowMagneticStrengthFieldPhasorOutput calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField = std::nullopt, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, std::optional<ParallelCurrentSplit> parallelCurrentSplit = std::nullopt);
+        WindingWindowMagneticStrengthFieldPhasorOutput calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField = std::nullopt, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt, const std::optional<ParallelCurrentSplit>& givenParallelCurrentSplit = std::nullopt);
 
         static std::shared_ptr<MagneticFieldStrengthFringingEffectModel> factory(MagneticFieldStrengthFringingEffectModels modelName);
         static std::shared_ptr<MagneticFieldStrengthModel> factory(MagneticFieldStrengthModels modelName);

@@ -97,9 +97,32 @@ class WindingWindowMagneticStrengthFieldPhasorOutput : public WindingWindowMagne
     public:
     WindingWindowMagneticStrengthFieldPhasorOutput() = default;
     virtual ~WindingWindowMagneticStrengthFieldPhasorOutput() = default;
+    WindingWindowMagneticStrengthFieldPhasorOutput(const WindingWindowMagneticStrengthFieldPhasorOutput&) = default;
+    WindingWindowMagneticStrengthFieldPhasorOutput& operator=(const WindingWindowMagneticStrengthFieldPhasorOutput&) = default;
+    // The MAS base declares a destructor, so it has no move of its own and would copy every harmonic's points (ABT #4403):
+    // the fields are handed over by swapping the lists.
+    WindingWindowMagneticStrengthFieldPhasorOutput(WindingWindowMagneticStrengthFieldPhasorOutput&& other) noexcept : WindingWindowMagneticStrengthFieldOutput() {
+        take(other);
+    }
+    WindingWindowMagneticStrengthFieldPhasorOutput& operator=(WindingWindowMagneticStrengthFieldPhasorOutput&& other) noexcept {
+        if (this != &other) {
+            get_mutable_field_per_frequency().clear();
+            quadratureFieldPerFrequency.clear();
+            take(other);
+        }
+        return *this;
+    }
 
     private:
     std::vector<ComplexField> quadratureFieldPerFrequency;
+
+    // Exchanges this output's (empty) lists with `other`'s and its method; the origin is copied.
+    void take(WindingWindowMagneticStrengthFieldPhasorOutput& other) noexcept {
+        get_mutable_field_per_frequency().swap(other.get_mutable_field_per_frequency());
+        quadratureFieldPerFrequency.swap(other.quadratureFieldPerFrequency);
+        get_mutable_method_used().swap(other.get_mutable_method_used());
+        get_mutable_origin() = other.get_origin();
+    }
 
     public:
     const std::vector<ComplexField> & get_quadrature_field_per_frequency() const { return quadratureFieldPerFrequency; }

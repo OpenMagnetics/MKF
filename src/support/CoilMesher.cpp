@@ -745,7 +745,7 @@ InducingCoilMesh CoilMesher::generate_mesh_inducing_coil_phasors(Magnetic magnet
     return mesh;
 }
 
-std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {
+InducedCoilMesh CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance) {
     auto coil = magnetic.get_coil();
     if (!coil.get_turns_description()) {
         throw CoilNotProcessedException("Winding does not have turns description");
@@ -788,17 +788,9 @@ std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, Ope
         breakdownModelPerWinding.push_back(model);
     }
 
-    // The inducing mesh's harmonics, by frequency (ABT #3279), keyed by position in the ascending frequencies.
-    const auto commonHarmonicFrequencies = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
-    std::vector<size_t> commonHarmonicIndexes(commonHarmonicFrequencies.size());
-    std::iota(commonHarmonicIndexes.begin(), commonHarmonicIndexes.end(), 0);
-
-    std::map<size_t, Field> tempFieldPerHarmonic;
-    for (auto harmonicIndex : commonHarmonicIndexes) {
-        Field field;
-        field.set_frequency(commonHarmonicFrequencies[harmonicIndex]);
-        tempFieldPerHarmonic[harmonicIndex] = field;
-    }
+    InducedCoilMesh mesh;
+    // The inducing mesh's harmonics, by frequency (ABT #3279).
+    mesh.frequencyPerHarmonic = get_common_harmonic_frequencies(coil, operatingPoint, windingLossesHarmonicTolerance);
 
     // Hoisted like the inducing loop: one Core copy for the whole mesh, not one per turn.
     auto meshCore = magnetic.get_core();
@@ -814,32 +806,19 @@ std::vector<Field> CoilMesher::generate_mesh_induced_coil(Magnetic magnetic, Ope
 
         auto fieldPoints = breakdownModelPerWinding[windingIndex]->generate_mesh_induced_turn(turn, wire, turnIndex, &meshCore);
         // A FieldPoint has no move constructor (MAS classes declare a destructor): room for every turn meshed like the
-        // first one is made once, so the lists are not copied as they grow.
+        // first one is made once, so the list is not copied as it grows.
         if (turnIndex == 0) {
-            for (auto& [harmonicIndex, field] : tempFieldPerHarmonic) {
-                field.get_mutable_data().reserve(turns.size() * fieldPoints.size());
-            }
+            mesh.points.reserve(turns.size() * fieldPoints.size());
         }
-
-        for (auto harmonicIndex : commonHarmonicIndexes) {
-            auto& harmonicData = tempFieldPerHarmonic[harmonicIndex].get_mutable_data();
-            for (auto& fieldPoint : fieldPoints) {
-                harmonicData.push_back(fieldPoint);
-            }
+        for (auto& fieldPoint : fieldPoints) {
+            mesh.points.push_back(fieldPoint);
         }
     }
 
-    // In ascending harmonic order; the point lists are handed over by swapping them (a Field has no move constructor).
-    std::vector<Field> fieldPerHarmonic;
-    fieldPerHarmonic.reserve(tempFieldPerHarmonic.size());
-    for (auto& [harmonicIndex, meshedField] : tempFieldPerHarmonic) {
-        if (meshedField.get_data().size() > 0) {
-            fieldPerHarmonic.emplace_back();
-            fieldPerHarmonic.back().set_frequency(meshedField.get_frequency());
-            fieldPerHarmonic.back().get_mutable_data().swap(meshedField.get_mutable_data());
-        }
+    if (mesh.points.empty()) {
+        mesh.frequencyPerHarmonic.clear();
     }
-    return fieldPerHarmonic;
+    return mesh;
 }
 
 std::vector<FieldPoint> CoilMesherCenterModel::generate_mesh_inducing_turn(const Turn& turn, [[maybe_unused]] Wire& wire, std::optional<size_t> turnIndex, std::optional<double> turnLength, Core& core) {

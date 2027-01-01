@@ -788,6 +788,8 @@ SolvedLosses MagneticSimulator::solve_losses_at_operating_temperature(const Oper
                     }
                     else if (std::abs(windingAt - windingLossesField->temperature) > flatTurnsFieldTemperatureStep &&
                              resolves_flat_turns(windingLossesField.value())) {
+                        // The one it replaces is not read again: let go of it first, not to hold both (ABT #4403).
+                        windingLossesField.reset();
                         windingLossesField = windingLossesModel.calculate_magnetic_field(magnetic, operatingPoint, windingAt);
                     }
                     evaluation.windingLosses = windingLossesModel.calculate_losses(magnetic, windingLossesField.value(), windingAt);

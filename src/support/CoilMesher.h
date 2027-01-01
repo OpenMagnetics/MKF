@@ -118,6 +118,14 @@ struct InducingCoilMesh {
     std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
 };
 
+// The induced mesh of a coil: the points the field step evaluates the turns' field at. The points do not depend on the
+// harmonic, so they are held once (ABT #4403), beside the frequency of every harmonic they are meshed for, ascending.
+// Without points there is no harmonic either.
+struct InducedCoilMesh {
+    std::vector<FieldPoint> points;
+    std::vector<double> frequencyPerHarmonic;
+};
+
 class CoilMesher {
   public:
     // MAS excitation convention (2026-09-24). The reference winding r is the FIRST winding
@@ -160,7 +168,7 @@ class CoilMesher {
     // The phases are NOT in these fields: a caller that sums them treats every winding as in
     // phase with the reference. Field computations must use the phasor variant.
     std::vector<Field> generate_mesh_inducing_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance, std::optional<std::vector<int8_t>> customCurrentDirectionPerWinding = std::nullopt, std::optional<CoilMesherModels> coilMesherModel = std::nullopt);
-    std::vector<Field> generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance);
+    InducedCoilMesh generate_mesh_induced_coil(Magnetic magnetic, OperatingPoint operatingPoint, double windingLossesHarmonicTolerance = defaults.windingLossesHarmonicTolerance);
     // The harmonic frequencies the field step meshes: get_winding_loss_harmonic_frequencies (ABT #3279), or the
     // fundamental alone, with no current, when no winding carries AC current.
     static std::vector<double> get_common_harmonic_frequencies(const Coil& coil, const OperatingPoint& operatingPoint, double windingLossesHarmonicTolerance);

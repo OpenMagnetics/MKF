@@ -6858,6 +6858,89 @@ TEST_CASE("Width cells: the field passes of a banded split do not depend on the 
     CHECK(severalAgain == several);
 }
 
+// ABT #4403: a line-cycle current whose switching frequency moves keeps thousands of harmonics, and the field step held one
+// copy of the coil's points per harmonic, and the split's per-cell currents once more per pass and per call: 19 to 30 GB
+// for 120 flat turns. What grows with the harmonics is held once: the points do not depend on them, a cut of the split
+// carries no currents, and a solved field is handed over, not copied.
+TEST_CASE("Field step storage: the harmonics do not multiply the induced points nor copy the split or the field", "[physical-model][winding-losses][cost][abt-4403]" "[smoke-test]") {
+    auto& settings = OpenMagnetics::Settings::GetInstance();
+    settings.reset();
+    auto magnetic = abt2594_choke();
+    const double line = 60;
+    // The line and `tones` tones of 1 A from 18 kHz up, 1.2 kHz apart.
+    auto operating_point = [&](size_t tones) {
+        auto operatingPoint = OpenMagnetics::Inputs::create_quick_operating_point_only_current(line, 100e-6, 25, WaveformLabel::SINUSOIDAL, 2, 0.5, 0).get_operating_point(0);
+        std::vector<double> frequencies{0.0, line};
+        std::vector<double> amplitudes{0.0, 10.0};
+        for (size_t tone = 0; tone < tones; ++tone) {
+            frequencies.push_back(18000.0 + 1200.0 * static_cast<double>(tone));
+            amplitudes.push_back(1.0);
+        }
+        Waveform waveform;
+        std::vector<double> time;
+        std::vector<double> data;
+        const size_t samples = 64 * 600;  // one line period
+        for (size_t sample = 0; sample <= samples; ++sample) {
+            const double t = static_cast<double>(sample) / (line * static_cast<double>(samples));
+            double value = 0;
+            for (size_t index = 1; index < frequencies.size(); ++index) {
+                value += amplitudes[index] * std::sin(2 * std::numbers::pi * frequencies[index] * t);
+            }
+            time.push_back(t);
+            data.push_back(value);
+        }
+        waveform.set_time(time);
+        waveform.set_data(data);
+        Harmonics harmonics;
+        harmonics.set_frequencies(frequencies);
+        harmonics.set_amplitudes(amplitudes);
+        auto excitation = operatingPoint.get_excitations_per_winding().at(0);
+        auto current = excitation.get_current().value();
+        current.set_waveform(waveform);
+        current.set_processed(OpenMagnetics::Inputs::calculate_processed_data(harmonics, waveform, true));
+        current.set_harmonics(harmonics);
+        excitation.set_current(current);
+        operatingPoint.set_excitations_per_winding({excitation});
+        return operatingPoint;
+    };
+    const auto oneTone = operating_point(1);
+    const auto eightTones = operating_point(8);
+
+    // The induced mesh: as many points for nine harmonics as for two.
+    const auto meshOfTwo = CoilMesher().generate_mesh_induced_coil(magnetic, oneTone);
+    const auto meshOfNine = CoilMesher().generate_mesh_induced_coil(magnetic, eightTones);
+    REQUIRE(meshOfTwo.frequencyPerHarmonic.size() == 2);
+    REQUIRE(meshOfNine.frequencyPerHarmonic.size() == 9);
+    REQUIRE(!meshOfTwo.points.empty());
+    CHECK(meshOfNine.points.size() == meshOfTwo.points.size());
+
+    // A cut of the split: the cells of its flat turns, and nothing per harmonic.
+    const auto split = MagneticField::calculate_parallel_current_split(magnetic, eightTones, 25, std::nullopt, std::vector<bool>{true});
+    REQUIRE(split);
+    REQUIRE(split->flatTurnsPerGeometry.size() > 1);
+    REQUIRE(split->cellCurrentPerFrequency.size() == 9);
+    for (size_t geometry = 0; geometry < split->flatTurnsPerGeometry.size(); ++geometry) {
+        const auto cut = split->cut_of_geometry(geometry);
+        CHECK(cut.single_flat_turns().size() == split->flatTurnsPerGeometry[geometry].size());
+        CHECK(cut.currentPerTurnPerFrequency.empty());
+        CHECK(cut.cellCurrentPerFrequency.empty());
+        CHECK(cut.cellFieldPerFrequency.empty());
+        CHECK(cut.cellReactionPerFrequency.empty());
+    }
+
+    // The solved field: moving it hands its points over, so they stay where they were.
+    auto solved = MagneticField().calculate_magnetic_field_strength_field(eightTones, magnetic, std::nullopt, std::nullopt, std::nullopt, split);
+    REQUIRE(solved.get_field_per_frequency().size() == 9);
+    REQUIRE(solved.get_quadrature_field_per_frequency().size() == 9);
+    const auto* inPhase = solved.get_field_per_frequency().front().get_data().data();
+    const auto* quadrature = solved.get_quadrature_field_per_frequency().front().get_data().data();
+    const auto handedOver = std::move(solved);
+    REQUIRE(handedOver.get_field_per_frequency().size() == 9);
+    CHECK(handedOver.get_field_per_frequency().front().get_data().data() == inPhase);
+    CHECK(handedOver.get_quadrature_field_per_frequency().front().get_data().data() == quadrature);
+    settings.reset();
+}
+
 // ABT #3691: a coil's cell operators are built once, not on every pass over it. The adviser's loss-temperature solve passes
 // over a coil's three bands twice; the cache held one design per thread, so on one thread (WASM's only one) each band's
 // operators evicted the one before and every pass rebuilt all three, 5-11 s per rectangular-wire coil. A second evaluation of

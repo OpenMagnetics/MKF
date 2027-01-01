@@ -2052,17 +2052,24 @@ class BandThreads {
 };
 } // namespace
 
-WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, std::optional<ParallelCurrentSplit> parallelCurrentSplit) {
+WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic_field_strength_field(OperatingPoint operatingPoint, Magnetic magnetic, const std::optional<Field>& externalInducedField, const std::optional<std::vector<int8_t>>& customCurrentDirectionPerWinding, std::optional<CoilMesherModels> coilMesherModel, const std::optional<ParallelCurrentSplit>& givenParallelCurrentSplit) {
     auto& settings = OpenMagnetics::Settings::GetInstance();
     auto includeFringing = settings.get_magnetic_field_include_fringing();
 
     // ABT #1314: the parallels of a winding share its current as their impedances dictate, not equally. Solved before any
     // settings guard below (the split always uses the neutral image lattice), at the conditions' temperature unless the
     // caller (WindingLosses) hands in the split it charges the conductors with.
-    if (!parallelCurrentSplit) {
-        parallelCurrentSplit = calculate_parallel_current_split(magnetic, operatingPoint, operatingPoint.get_conditions().get_ambient_temperature(),
-                                                                customCurrentDirectionPerWinding);
+    // The split is read in place: it holds every cell's current at every harmonic (ABT #4403). In a pass over one cut (below)
+    // solvedSplit is the whole split, which the currents are read from, and parallelCurrentSplit the cut alone.
+    std::optional<ParallelCurrentSplit> ownSplit;
+    if (!givenParallelCurrentSplit) {
+        ownSplit = calculate_parallel_current_split(magnetic, operatingPoint, operatingPoint.get_conditions().get_ambient_temperature(),
+                                                    customCurrentDirectionPerWinding);
     }
+    const auto& splitToUse = givenParallelCurrentSplit ? givenParallelCurrentSplit : ownSplit;
+    const ParallelCurrentSplit* parallelCurrentSplit = splitToUse ? &splitToUse.value() : nullptr;
+    const ParallelCurrentSplit* solvedSplit = _bandedSplit ? _bandedSplit : parallelCurrentSplit;
+    std::optional<ParallelCurrentSplit> cut;
     // ABT #2594: a split whose flat turns are cut per band of harmonics is evaluated cut by cut: each pass evaluates the
     // harmonics solved on one cut, with that cut's cells and samples, and the passes' fields are joined in band order.
     if (parallelCurrentSplit && parallelCurrentSplit->flatTurnsPerGeometry.size() > 1) {
@@ -2071,10 +2078,11 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
         if (externalInducedField) {
             const auto index = parallelCurrentSplit->find_frequency_index(externalInducedField->get_frequency());
-            parallelCurrentSplit = parallelCurrentSplit->restricted_to_geometry(index ? parallelCurrentSplit->geometryPerFrequency[index.value()] : 0);
+            cut = parallelCurrentSplit->cut_of_geometry(index ? parallelCurrentSplit->geometryPerFrequency[index.value()] : 0);
+            parallelCurrentSplit = &cut.value();
         }
         else {
-            const ParallelCurrentSplit whole = std::move(parallelCurrentSplit.value());
+            const ParallelCurrentSplit& whole = *parallelCurrentSplit;
             struct BandedPass {
                 MagneticField& field;
                 BandedPass(MagneticField& owner, const ParallelCurrentSplit* split, size_t geometry) : field(owner) {
@@ -2094,7 +2102,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 try {
                     BandedPass guard(field, &whole, geometry);
                     passPerGeometry[geometry] = field.calculate_magnetic_field_strength_field(operatingPoint, magnetic, std::nullopt, customCurrentDirectionPerWinding,
-                                                                                             coilMesherModel, whole.restricted_to_geometry(geometry));
+                                                                                             coilMesherModel, whole.cut_of_geometry(geometry));
                 }
                 catch (...) {
                     thrownPerGeometry[geometry] = std::current_exception();
@@ -2147,23 +2155,32 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 }
             }
             WindingWindowMagneticStrengthFieldPhasorOutput joined;
+            size_t numberHarmonics = 0;
             for (size_t geometry = 0; geometry < passes; ++geometry) {
                 if (thrownPerGeometry[geometry]) {
                     std::rethrow_exception(thrownPerGeometry[geometry]);
                 }
-                WindingWindowMagneticStrengthFieldPhasorOutput pass = std::move(passPerGeometry[geometry]);
-                if (geometry == 0) {
-                    joined = std::move(pass);
-                    continue;
-                }
-                if (pass.get_quadrature_field_per_frequency().size() != pass.get_field_per_frequency().size()) {
+                const auto& pass = passPerGeometry[geometry];
+                if (geometry > 0 && pass.get_quadrature_field_per_frequency().size() != pass.get_field_per_frequency().size()) {
                     throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: a pass gave " + std::to_string(pass.get_field_per_frequency().size()) +
                                                " in-phase and " + std::to_string(pass.get_quadrature_field_per_frequency().size()) + " quadrature fields");
                 }
-                auto& fields = joined.get_mutable_field_per_frequency();
-                fields.insert(fields.end(), pass.get_field_per_frequency().begin(), pass.get_field_per_frequency().end());
-                auto& quadratureFields = joined.get_mutable_quadrature_field_per_frequency();
-                quadratureFields.insert(quadratureFields.end(), pass.get_quadrature_field_per_frequency().begin(), pass.get_quadrature_field_per_frequency().end());
+                numberHarmonics += pass.get_field_per_frequency().size();
+            }
+            joined.set_method_used(passPerGeometry[0].get_method_used());
+            joined.set_origin(passPerGeometry[0].get_origin());
+            // Every harmonic's points are handed over, not copied (ABT #4403): a ComplexField has no move constructor.
+            auto append = [numberHarmonics](std::vector<ComplexField>& to, std::vector<ComplexField>& from) {
+                to.reserve(numberHarmonics);
+                for (auto& field : from) {
+                    auto& joinedField = to.emplace_back();
+                    joinedField.set_frequency(field.get_frequency());
+                    joinedField.get_mutable_data().swap(field.get_mutable_data());
+                }
+            };
+            for (auto& pass : passPerGeometry) {
+                append(joined.get_mutable_field_per_frequency(), pass.get_mutable_field_per_frequency());
+                append(joined.get_mutable_quadrature_field_per_frequency(), pass.get_mutable_quadrature_field_per_frequency());
             }
             return joined;
         }
@@ -2385,7 +2402,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     std::vector<std::vector<double>> currentAmplitudePerHarmonicPerWinding;
     if (externalInducedField){
         auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
-                                                                       parallelCurrentSplit.has_value());
+                                                                       parallelCurrentSplit != nullptr);
         // We only process the harmonic that comes from the external field
         inducingPoints = std::move(aux.points);
         for (size_t auxIndex = 0; auxIndex < aux.frequencyPerHarmonic.size(); ++auxIndex) {
@@ -2402,7 +2419,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     }
     else {
         auto aux = coilMesher.generate_mesh_inducing_coil_phasors(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance(), currentDirectionPerWinding, mesherToUse,
-                                                                       parallelCurrentSplit.has_value());
+                                                                       parallelCurrentSplit != nullptr);
         // The mesh's points once; per harmonic of this pass, its frequency and the values of the points.
         inducingPoints = std::move(aux.points);
         inducingFrequencies.reserve(aux.frequencyPerHarmonic.size());
@@ -2562,16 +2579,19 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         quadratureComplexFieldPerHarmonic.push_back(field);
     }
 
-    std::vector<Field> inducedFields;
+    // The points the field is evaluated at, the same for every harmonic and so held once (ABT #4403), and those harmonics.
+    InducedCoilMesh inducedMesh;
     if (externalInducedField) {
-        inducedFields.push_back(externalInducedField.value());
+        inducedMesh.points = externalInducedField->get_data();
+        inducedMesh.frequencyPerHarmonic.push_back(externalInducedField->get_frequency());
     }
     else {
-        inducedFields = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
+        inducedMesh = coilMesher.generate_mesh_induced_coil(magnetic, operatingPoint, settings.get_winding_losses_harmonic_tolerance());
         if (_bandedSplit) {
-            std::erase_if(inducedFields, [&](const Field& inducedField) { return !in_banded_pass(inducedField.get_frequency()); });
-            if (inducedFields.size() != inducingFrequencies.size()) {
-                throw HarmonicSelectionMismatchException("Magnetic field: " + std::to_string(inducedFields.size()) + " induced and " +
+            auto& inducedFrequencies = inducedMesh.frequencyPerHarmonic;
+            std::erase_if(inducedFrequencies, [&](double frequency) { return !in_banded_pass(frequency); });
+            if (inducedFrequencies.size() != inducingFrequencies.size()) {
+                throw HarmonicSelectionMismatchException("Magnetic field: " + std::to_string(inducedFrequencies.size()) + " induced and " +
                                                          std::to_string(inducingFrequencies.size()) + " inducing harmonics in a pass over one cut of the flat turns");
             }
             // ABT #3279: every cut holds a harmonic the field step evaluates, since the split's bands are cut from the field
@@ -2580,13 +2600,15 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 throw HarmonicSelectionMismatchException("Magnetic field: the pass over cut " + std::to_string(_bandedGeometry) +
                                                          " of the flat turns has no harmonic the field step evaluates");
             }
-            for (size_t harmonicIndex = 0; harmonicIndex < inducedFields.size(); ++harmonicIndex) {
-                if (inducedFields[harmonicIndex].get_frequency() != inducingFrequencies[harmonicIndex]) {
+            for (size_t harmonicIndex = 0; harmonicIndex < inducedFrequencies.size(); ++harmonicIndex) {
+                if (inducedFrequencies[harmonicIndex] != inducingFrequencies[harmonicIndex]) {
                     throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: the induced and inducing harmonics of a pass are not the same");
                 }
             }
         }
     }
+    const size_t numberInducedHarmonics = inducedMesh.frequencyPerHarmonic.size();
+    auto& inducedData = inducedMesh.points;
 
     // The width-resolved "widthsample" points drive the perpendicular-field integral
     // in the Wang proximity model. That kernel is FEM-validated for the gap-fringing
@@ -2605,12 +2627,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     // decays over tens of um -- the edge points alone would spread it uniformly across the whole face. Keep the
     // samples there so the perpendicular profile is resolved.
     if (!hasFunctionalGap && !exactFlatInducing) {
-        for (auto& inducedField : inducedFields) {
-            auto& inducedData = inducedField.get_mutable_data();
-            inducedData.erase(std::remove_if(inducedData.begin(), inducedData.end(),
-                [](const FieldPoint& point) { return point.get_label() && point.get_label().value() == "widthsample"; }),
-                inducedData.end());
-        }
+        inducedData.erase(std::remove_if(inducedData.begin(), inducedData.end(),
+            [](const FieldPoint& point) { return point.get_label() && point.get_label().value() == "widthsample"; }),
+            inducedData.end());
     }
 
     // ABT #2267 (Alf 2026-11-13): the eddy reaction of the solid round turns. A round conductor of radius a in a transverse
@@ -2727,17 +2746,17 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             }
         }
         // A site whose crossing already has an evaluated point of its turn (same position, a label that takes the full
-        // field) reads that point's H0; only the others get a hidden "dipolesite" point. The induced points are the same
-        // at every harmonic, so the first harmonic's decides. Not with resolved flat turns: their cells' field operator is
-        // compressed over the evaluated points (FlatTurnCells::operatorTolerance), so it depends on the whole point set,
-        // hidden points included, and leaving those out would move the other points' fields within that tolerance.
+        // field) reads that point's H0; only the others get a hidden "dipolesite" point. Not with resolved flat turns: their
+        // cells' field operator is compressed over the evaluated points (FlatTurnCells::operatorTolerance), so it depends on
+        // the whole point set, hidden points included, and leaving those out would move the other points' fields within that
+        // tolerance.
         dipoleSiteReadsTurnPoint.assign(dipoleSites.size(), false);
         const bool flatCellOperatorOverPoints = parallelCurrentSplit && parallelCurrentSplit->has_flat_turns();
-        if (!inducedFields.empty() && !flatCellOperatorOverPoints) {
+        if (numberInducedHarmonics > 0 && !flatCellOperatorOverPoints) {
             for (size_t site = 0; site < dipoleSites.size(); ++site) {
                 siteByCrossing.emplace(std::make_tuple(dipoleSites[site].turnIndex, dipoleSites[site].x, dipoleSites[site].y), site);
             }
-            for (const auto& point : inducedFields[0].get_data()) {
+            for (const auto& point : inducedData) {
                 if (!point.get_turn_index() || point.get_point().size() < 2) {
                     continue;
                 }
@@ -2751,20 +2770,17 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 }
             }
         }
-        for (auto& inducedField : inducedFields) {
-            auto& inducedData = inducedField.get_mutable_data();
-            for (size_t siteIndex = 0; siteIndex < dipoleSites.size(); ++siteIndex) {
-                if (dipoleSiteReadsTurnPoint[siteIndex]) {
-                    continue;
-                }
-                const auto& site = dipoleSites[siteIndex];
-                FieldPoint point;
-                point.set_point({site.x, site.y});
-                point.set_value(0);
-                point.set_turn_index(site.turnIndex);
-                point.set_label("dipolesite");
-                inducedData.push_back(point);
+        for (size_t siteIndex = 0; siteIndex < dipoleSites.size(); ++siteIndex) {
+            if (dipoleSiteReadsTurnPoint[siteIndex]) {
+                continue;
             }
+            const auto& site = dipoleSites[siteIndex];
+            FieldPoint point;
+            point.set_point({site.x, site.y});
+            point.set_value(0);
+            point.set_turn_index(site.turnIndex);
+            point.set_label("dipolesite");
+            inducedData.push_back(point);
         }
     }
 
@@ -2787,36 +2803,30 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             throw NotImplementedException("Width cells: foil screening strips beside resolved flat turns are not implemented");
         }
         if (!externalInducedField) {
-            bool anyPointBeforeCells = false;
-            for (const auto& inducedField : inducedFields) {
-                anyPointBeforeCells = anyPointBeforeCells || !inducedField.get_data().empty();
-            }
-            for (auto& inducedField : inducedFields) {
-                auto& inducedData = inducedField.get_mutable_data();
-                // A resolved turn's loss is read off its cell samples alone, so its other surface points are not computed.
-                inducedData.erase(std::remove_if(inducedData.begin(), inducedData.end(), [&](const FieldPoint& point) {
-                    return point.get_turn_index() && point.get_turn_index().value() >= 0 &&
-                           static_cast<size_t>(point.get_turn_index().value()) < parallelCurrentSplit->flatTurnPerTurn.size() &&
-                           parallelCurrentSplit->flatTurnPerTurn[static_cast<size_t>(point.get_turn_index().value())].has_value();
-                }), inducedData.end());
-                // Each cell's two samples, on the conductor's two faces at the cell (the +normal face first): the slab books
-                // the mean of the total field along its faces (see build_flat_cell_field_operator, ABT #2528).
-                for (const auto& flat : parallelCurrentSplit->single_flat_turns()) {
-                    const double normalX = flat.wideAlongX ? -std::sin(flat.angle) : std::cos(flat.angle);
-                    const double normalY = flat.wideAlongX ? std::cos(flat.angle) : std::sin(flat.angle);
-                    for (size_t cellIndex = 0; cellIndex < flat.cellCentres.size(); ++cellIndex) {
-                        if (!flat.cellScreened.at(cellIndex)) {
-                            continue;  // an end piece is booked from its own current alone
-                        }
-                        const auto [lineX, lineY] = flat.position(flat.cellCentres[cellIndex]);
-                        for (double side : {1.0, -1.0}) {
-                            FieldPoint cellSample;
-                            cellSample.set_point(std::vector<double>{lineX + side * normalX * flat.cellHeights.at(cellIndex) / 2, lineY + side * normalY * flat.cellHeights.at(cellIndex) / 2});
-                            cellSample.set_label("cellsample");
-                            cellSample.set_turn_index(static_cast<int64_t>(flat.turnIndex));
-                            cellSample.set_turn_length(turns[flat.turnIndex].get_length());
-                            inducedData.push_back(cellSample);
-                        }
+            const bool anyPointBeforeCells = !inducedData.empty();
+            // A resolved turn's loss is read off its cell samples alone, so its other surface points are not computed.
+            inducedData.erase(std::remove_if(inducedData.begin(), inducedData.end(), [&](const FieldPoint& point) {
+                return point.get_turn_index() && point.get_turn_index().value() >= 0 &&
+                       static_cast<size_t>(point.get_turn_index().value()) < parallelCurrentSplit->flatTurnPerTurn.size() &&
+                       parallelCurrentSplit->flatTurnPerTurn[static_cast<size_t>(point.get_turn_index().value())].has_value();
+            }), inducedData.end());
+            // Each cell's two samples, on the conductor's two faces at the cell (the +normal face first): the slab books
+            // the mean of the total field along its faces (see build_flat_cell_field_operator, ABT #2528).
+            for (const auto& flat : parallelCurrentSplit->single_flat_turns()) {
+                const double normalX = flat.wideAlongX ? -std::sin(flat.angle) : std::cos(flat.angle);
+                const double normalY = flat.wideAlongX ? std::cos(flat.angle) : std::sin(flat.angle);
+                for (size_t cellIndex = 0; cellIndex < flat.cellCentres.size(); ++cellIndex) {
+                    if (!flat.cellScreened.at(cellIndex)) {
+                        continue;  // an end piece is booked from its own current alone
+                    }
+                    const auto [lineX, lineY] = flat.position(flat.cellCentres[cellIndex]);
+                    for (double side : {1.0, -1.0}) {
+                        FieldPoint cellSample;
+                        cellSample.set_point(std::vector<double>{lineX + side * normalX * flat.cellHeights.at(cellIndex) / 2, lineY + side * normalY * flat.cellHeights.at(cellIndex) / 2});
+                        cellSample.set_label("cellsample");
+                        cellSample.set_turn_index(static_cast<int64_t>(flat.turnIndex));
+                        cellSample.set_turn_length(turns[flat.turnIndex].get_length());
+                        inducedData.push_back(cellSample);
                     }
                 }
             }
@@ -2826,10 +2836,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             // empty, and the loss step books each turn from its pieces (calculate_flat_cell_losses). The cut checked is the
             // one of the band this pass solves (a split of several cuts is evaluated one cut per pass, ABT #2594): a strip
             // can be pieces from end to end at one band's skin depth and keep full-thickness cells at another's.
-            bool anyPointAfterCells = false;
-            for (const auto& inducedField : inducedFields) {
-                anyPointAfterCells = anyPointAfterCells || !inducedField.get_data().empty();
-            }
+            const bool anyPointAfterCells = !inducedData.empty();
             if (anyPointBeforeCells && !anyPointAfterCells) {
                 for (size_t turnIndex = 0; turnIndex < parallelCurrentSplit->flatTurnPerTurn.size(); ++turnIndex) {
                     if (!parallelCurrentSplit->flatTurnPerTurn[turnIndex]) {
@@ -2921,7 +2928,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     // per unit current depend only on the mesh, so they are kept between calls (bounded by
     // Settings::magnetic_field_turn_sums_cache_bytes): re-evaluating a part skips the kernel sum.
     struct TurnFieldSums {
-        // Per induced point (in inducedFields order), per winding: (Hx, Hy) of that winding's
+        // Per induced point (in inducedData order), per winding: (Hx, Hy) of that winding's
         // turns with its anchor filament carrying unit current.
         std::vector<std::vector<std::pair<double, double>>> fieldPerInducedPointPerWinding;
         // Per harmonic, per winding: the anchor filament's current at that harmonic.
@@ -2967,21 +2974,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         auto value_at = [&](size_t harmonicIndex, size_t position) {
             return inducingValues[harmonicIndex][turnPoints[position]];
         };
-
-        // The induced points must also be the same at every harmonic.
-        const auto& inducedData = inducedFields[0].get_data();
-        for (size_t harmonicIndex = 1; harmonicIndex < inducedFields.size(); ++harmonicIndex) {
-            const auto& data = inducedFields[harmonicIndex].get_data();
-            if (data.size() != inducedData.size()) {
-                throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: the induced mesh has a different number of points at harmonic " + std::to_string(harmonicIndex));
-            }
-            for (size_t pointIndex = 0; pointIndex < data.size(); ++pointIndex) {
-                if (data[pointIndex].get_point() != inducedData[pointIndex].get_point() || data[pointIndex].get_turn_index() != inducedData[pointIndex].get_turn_index() ||
-                    data[pointIndex].get_label() != inducedData[pointIndex].get_label()) {
-                    throw CalculationException(ErrorCode::CALCULATION_ERROR, "Magnetic field: induced point " + std::to_string(pointIndex) + " moves between harmonics");
-                }
-            }
-        }
 
         // What the sum depends on besides the currents.
         TurnSumsKey key;
@@ -3546,7 +3538,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             const double windowX0 = core.get_columns()[core.get_main_column_index()].get_width() / 2;
             const double windowY0 = -windingWindow.get_height().value() / 2;
             return build_window_wall_field(netMmfWallSheets, windowX0, windowX0 + windingWindow.get_width().value(), windowY0, windowY0 + windingWindow.get_height().value(),
-                                           inducedFields[0].get_data().size());
+                                           inducedData.size());
         };
         if (_windowWallFieldCache) {
             std::lock_guard<std::mutex> lock(_windowWallFieldCache->mutex);
@@ -3580,15 +3572,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
     };
     std::shared_ptr<const FlatCellFieldOperator> flatCellOperator;
     if (flatCellSources) {
-        if (inducedFields.empty()) {
+        if (numberInducedHarmonics == 0) {
             throw HarmonicSelectionMismatchException("Magnetic field: the flat turns' width cells have no induced harmonic to be evaluated at");
         }
-        const auto& inducedData = inducedFields[0].get_data();
         std::vector<bool> skipPoint(inducedData.size(), false);
         for (size_t pointIndex = 0; pointIndex < inducedData.size(); ++pointIndex) {
             skipPoint[pointIndex] = !inducedData[pointIndex].get_turn_index() && is_inside_core(inducedData[pointIndex], coreColumnWidth, coreWidth, coreShapeFamily);
         }
-        flatCellOperator = build_flat_cell_field_operator(parallelCurrentSplit.value(), turns, _wirePerWinding, windingIndexPerTurn, core, inducedData, skipPoint,
+        flatCellOperator = build_flat_cell_field_operator(*parallelCurrentSplit, turns, _wirePerWinding, windingIndexPerTurn, core, inducedData, skipPoint,
                                                           axisymmetricWindow);
     }
     // ABT #1645: per induced point, the wall field split by the foil strips it crosses (filled on first use).
@@ -3605,7 +3596,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         std::vector<ComplexFieldPoint> fieldPoints;
         std::vector<ComplexFieldPoint> quadratureFieldPoints;
 
-        if (inducedFields[harmonicIndex].get_data().size() == 0) {
+        if (inducedData.size() == 0) {
             throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Empty complexField");
         }
 
@@ -3630,8 +3621,8 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         std::vector<std::complex<double>> factorPerTurn;
         std::vector<std::complex<double>> factorPerGroup;
         if (parallelCurrentSplit) {
-            const size_t splitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
-            const auto& splitCurrentPerTurn = parallelCurrentSplit->currentPerTurnPerFrequency[splitIndex];
+            const size_t splitIndex = solvedSplit->frequency_index(inducingFrequencies[harmonicIndex]);
+            const auto& splitCurrentPerTurn = solvedSplit->currentPerTurnPerFrequency[splitIndex];
             factorPerTurn.assign(turns.size(), 0.0);
             factorPerGroup.assign(numberCurrentGroups, 0.0);
             for (size_t turnIndex = 0; turnIndex < turns.size(); ++turnIndex) {
@@ -3861,7 +3852,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     gapQuadratureCurrent = std::abs(phasor) * std::sin(magnetizingPhase);
                 }
             }
-            for (const auto& inducedFieldPoint : inducedFields[harmonicIndex].get_data()) {
+            for (const auto& inducedFieldPoint : inducedData) {
                 double x = inducedFieldPoint.get_point()[0];
                 double y = inducedFieldPoint.get_point()[1];
                 auto excludedTurn = inducedFieldPoint.get_turn_index();
@@ -3970,7 +3961,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 // Quadrature part of the fringing field per emitted point (the in-phase part is
                 // added in place), replayed by the quadrature sweep below.
                 std::vector<std::pair<double, double>> fringingQuadraturePerPoint;
-                for (auto& inducedFieldPoint : inducedFields[harmonicIndex].get_data()) {
+                for (auto& inducedFieldPoint : inducedData) {
                     // Skip points inside the core
                     if (is_inside_core(inducedFieldPoint, coreColumnWidth, coreWidth, coreShapeFamily)) {
                         continue;
@@ -4057,7 +4048,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     albach2DModel->updateTurnCurrents(quadratureTurnCurrents);
                 }
                 size_t quadraturePointIndex = 0;
-                for (auto& inducedFieldPoint : inducedFields[harmonicIndex].get_data()) {
+                for (auto& inducedFieldPoint : inducedData) {
                     if (is_inside_core(inducedFieldPoint, coreColumnWidth, coreWidth, coreShapeFamily)) {
                         continue;
                     }
@@ -4182,7 +4173,6 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             }
         }
 
-        const auto& inducedDataThisHarmonic = inducedFields[harmonicIndex].get_data();
         const std::vector<std::complex<double>> transmissionPerStrip = strip_transmissions(inducingFrequencies[harmonicIndex]);
         // The resolved flat turns: each cell's current and each face sheet's D, as the split solved them, through the
         // operators at every induced point at once (the real part is the in-phase field, the imaginary the quadrature).
@@ -4190,14 +4180,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         std::vector<std::complex<double>> flatCellFieldY;
         if (flatCellOperator) {
             anyQuadratureCurrent = true;
-            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
+            const size_t flatSplitIndex = solvedSplit->frequency_index(inducingFrequencies[harmonicIndex]);
             const size_t numberCells = flatCellOperator->flatIndexPerCell.size();
             std::vector<std::complex<double>> strengths(2 * numberCells);
             for (size_t cell = 0; cell < numberCells; ++cell) {
                 const size_t flatIndex = flatCellOperator->flatIndexPerCell[cell];
                 const size_t cellIndex = flatCellOperator->cellIndexPerCell[cell];
-                strengths[cell] = parallelCurrentSplit->cellCurrentPerFrequency[flatSplitIndex][flatIndex][cellIndex];
-                strengths[numberCells + cell] = parallelCurrentSplit->cellReactionPerFrequency[flatSplitIndex][flatIndex][cellIndex];
+                strengths[cell] = solvedSplit->cellCurrentPerFrequency[flatSplitIndex][flatIndex][cellIndex];
+                strengths[numberCells + cell] = solvedSplit->cellReactionPerFrequency[flatSplitIndex][flatIndex][cellIndex];
             }
             flatCellFieldX.assign(flatCellOperator->fieldX.rows(), 0.0);
             flatCellFieldY.assign(flatCellOperator->fieldY.rows(), 0.0);
@@ -4207,14 +4197,14 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         // ABT #2384: the gap slots' reply to the cells, on the points the cells' field reaches.
         const std::vector<std::complex<double>>* slotPieceCurrentsFromCells = nullptr;
         if (flatCellOperator && slotCorrection) {
-            const size_t flatSplitIndex = parallelCurrentSplit->frequency_index(inducingFrequencies[harmonicIndex]);
-            if (parallelCurrentSplit->slotPieceCurrentFromCellsPerFrequency.size() != parallelCurrentSplit->frequencies.size() ||
-                parallelCurrentSplit->slotPieceCurrentFromCellsPerFrequency[flatSplitIndex].size() != slotCorrection->number_pieces()) {
+            const size_t flatSplitIndex = solvedSplit->frequency_index(inducingFrequencies[harmonicIndex]);
+            if (solvedSplit->slotPieceCurrentFromCellsPerFrequency.size() != solvedSplit->frequencies.size() ||
+                solvedSplit->slotPieceCurrentFromCellsPerFrequency[flatSplitIndex].size() != slotCorrection->number_pieces()) {
                 throw CalculationException(ErrorCode::CALCULATION_INVALID_RESULT, "Width cells: the parallel split carries no gap-slot currents for this window's mouths");
             }
-            slotPieceCurrentsFromCells = &parallelCurrentSplit->slotPieceCurrentFromCellsPerFrequency[flatSplitIndex];
+            slotPieceCurrentsFromCells = &solvedSplit->slotPieceCurrentFromCellsPerFrequency[flatSplitIndex];
             if (slotPieceFieldPerInducedPoint.empty()) {
-                slotPieceFieldPerInducedPoint.assign(inducedDataThisHarmonic.size(), {});
+                slotPieceFieldPerInducedPoint.assign(inducedData.size(), {});
             }
         }
         // The inducing points that are not turns (equivalent fringing sources), in their original order: the
@@ -4229,10 +4219,10 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             nonTurnInducingPointsThisHarmonic.back().set_value(inducingValuesThisHarmonic[pointIndex]);
             nonTurnInducingPoints.push_back(&nonTurnInducingPointsThisHarmonic.back());
         }
-        fieldPoints.reserve(inducedDataThisHarmonic.size());
-        quadratureFieldPoints.reserve(inducedDataThisHarmonic.size());
-        for (size_t inducedIndex = 0; inducedIndex < inducedDataThisHarmonic.size(); ++inducedIndex) {
-            const auto& inducedFieldPoint = inducedDataThisHarmonic[inducedIndex];
+        fieldPoints.reserve(inducedData.size());
+        quadratureFieldPoints.reserve(inducedData.size());
+        for (size_t inducedIndex = 0; inducedIndex < inducedData.size(); ++inducedIndex) {
+            const auto& inducedFieldPoint = inducedData[inducedIndex];
             double totalInducedFieldX = 0;
             double totalInducedFieldY = 0;
             double totalQuadratureInducedFieldX = 0;
@@ -4479,7 +4469,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
             if (!wallCurrentPerWinding.empty() && !is_inside_core(inducedFieldPoint, coreColumnWidth, coreWidth, coreShapeFamily)) {
                 // Multi-window (ABT #2267): each winding's sheets in this point's window, at that winding's scale.
                 if (wallFieldPerWindingPerInducedPoint.empty()) {
-                    wallFieldPerWindingPerInducedPoint.resize(inducedDataThisHarmonic.size());
+                    wallFieldPerWindingPerInducedPoint.resize(inducedData.size());
                 }
                 auto& wallFieldPerWinding = wallFieldPerWindingPerInducedPoint[inducedIndex];
                 if (!wallFieldPerWinding) {
@@ -4489,7 +4479,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     else {
                         // ABT #1645 with each winding's sheets: the pieces whose field crosses foil strips, split once.
                         if (wallScreeningPerWindingPerInducedPoint.empty()) {
-                            wallScreeningPerWindingPerInducedPoint.resize(inducedDataThisHarmonic.size());
+                            wallScreeningPerWindingPerInducedPoint.resize(inducedData.size());
                         }
                         std::vector<ScreenedFieldSum> screenedSums;
                         wallFieldPerWinding = _fringingEffectModel->get_window_boundary_field_screened_per_winding(
@@ -4526,7 +4516,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                 const std::vector<ScreenedFieldSum>* screenedWallSums = nullptr;
                 if (screeningStrips.empty()) {
                     if (wallFieldPerInducedPoint.empty()) {
-                        wallFieldPerInducedPoint.resize(inducedDataThisHarmonic.size());
+                        wallFieldPerInducedPoint.resize(inducedData.size());
                     }
                     auto& wallField = wallFieldPerInducedPoint[inducedIndex];
                     if (!wallField) {
@@ -4545,7 +4535,7 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
                     // ABT #1645: the wall pieces whose field crosses foil strips, split once (the geometry does not
                     // change between harmonics) and transmitted per harmonic.
                     if (wallScreeningPerInducedPoint.empty()) {
-                        wallScreeningPerInducedPoint.resize(inducedDataThisHarmonic.size());
+                        wallScreeningPerInducedPoint.resize(inducedData.size());
                     }
                     auto& wallScreening = wallScreeningPerInducedPoint[inducedIndex];
                     if (!wallScreening) {
@@ -4979,8 +4969,9 @@ WindingWindowMagneticStrengthFieldPhasorOutput MagneticField::calculate_magnetic
         }
     }
     WindingWindowMagneticStrengthFieldPhasorOutput windingWindowMagneticStrengthFieldOutput;
-    windingWindowMagneticStrengthFieldOutput.set_field_per_frequency(complexFieldPerHarmonic);
-    windingWindowMagneticStrengthFieldOutput.set_quadrature_field_per_frequency(quadratureComplexFieldPerHarmonic);
+    // Handed over, not copied: they hold every harmonic's points.
+    windingWindowMagneticStrengthFieldOutput.get_mutable_field_per_frequency().swap(complexFieldPerHarmonic);
+    windingWindowMagneticStrengthFieldOutput.get_mutable_quadrature_field_per_frequency().swap(quadratureComplexFieldPerHarmonic);
     windingWindowMagneticStrengthFieldOutput.set_method_used(to_string(_magneticFieldStrengthModel));
     windingWindowMagneticStrengthFieldOutput.set_origin(ResultOrigin::SIMULATION);
     return windingWindowMagneticStrengthFieldOutput;
@@ -7762,36 +7753,19 @@ const std::vector<FlatTurnCells>& ParallelCurrentSplit::single_flat_turns() cons
     return flatTurnsPerGeometry.front();
 }
 
-ParallelCurrentSplit ParallelCurrentSplit::restricted_to_geometry(size_t geometry) const {
+ParallelCurrentSplit ParallelCurrentSplit::cut_of_geometry(size_t geometry) const {
     if (geometry >= flatTurnsPerGeometry.size()) {
         throw CalculationException(ErrorCode::CALCULATION_ERROR, "Parallel current split: no cut " + std::to_string(geometry) + " of the flat turns");
     }
-    ParallelCurrentSplit restricted;
-    restricted.model = model;
-    restricted.solvedAtAmbient = solvedAtAmbient;
-    restricted.flatTurnsPerGeometry = {flatTurnsPerGeometry[geometry]};
-    restricted.flatTurnPerTurn = flatTurnPerTurn;
-    restricted.returnFlatTurnPerTurn = returnFlatTurnPerTurn;
-    restricted.strandPerTurn = strandPerTurn;
-    restricted.windingPerStrand = windingPerStrand;
-    for (size_t index = 0; index < frequencies.size(); ++index) {
-        if (geometryPerFrequency.at(index) != geometry) {
-            continue;
-        }
-        restricted.frequencies.push_back(frequencies[index]);
-        restricted.geometryPerFrequency.push_back(0);
-        restricted.listedFrequenciesPerFrequency.push_back(listedFrequenciesPerFrequency.at(index));
-        restricted.currentPerTurnPerFrequency.push_back(currentPerTurnPerFrequency.at(index));
-        restricted.currentPerWindingPerFrequency.push_back(currentPerWindingPerFrequency.at(index));
-        restricted.zeroHarmonicPerWindingPerFrequency.push_back(zeroHarmonicPerWindingPerFrequency.at(index));
-        restricted.cellCurrentPerFrequency.push_back(cellCurrentPerFrequency.at(index));
-        restricted.cellFieldPerFrequency.push_back(cellFieldPerFrequency.at(index));
-        restricted.cellReactionPerFrequency.push_back(cellReactionPerFrequency.at(index));
-        if (!slotPieceCurrentFromCellsPerFrequency.empty()) {
-            restricted.slotPieceCurrentFromCellsPerFrequency.push_back(slotPieceCurrentFromCellsPerFrequency.at(index));
-        }
-    }
-    return restricted;
+    ParallelCurrentSplit cut;
+    cut.model = model;
+    cut.solvedAtAmbient = solvedAtAmbient;
+    cut.flatTurnsPerGeometry = {flatTurnsPerGeometry[geometry]};
+    cut.flatTurnPerTurn = flatTurnPerTurn;
+    cut.returnFlatTurnPerTurn = returnFlatTurnPerTurn;
+    cut.strandPerTurn = strandPerTurn;
+    cut.windingPerStrand = windingPerStrand;
+    return cut;
 }
 
 ParallelCurrentSplitModel MagneticField::parallel_current_split_model(const Magnetic& magnetic) {

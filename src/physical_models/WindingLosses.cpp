@@ -300,6 +300,7 @@ WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnet
     if (magnetic.get_coil().has_opening_crossings()) {
         const Coil drawnCoil = magnetic.get_coil();
         std::vector<WindingLossesField> sections;
+        sections.reserve(Coil::azimuthSamples.size());  // growing the list would copy the fields it holds
         for (double fraction : Coil::azimuthSamples) {
             magnetic.set_coil(drawnCoil.section_at_azimuth(fraction).coil);
             sections.push_back(calculate_magnetic_field(magnetic, operatingPoint, temperature, inducedField));
@@ -431,7 +432,7 @@ WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnet
     SettingsGuard<double> harmonicGuard(settings,
         &Settings::get_winding_losses_harmonic_tolerance,
         &Settings::set_winding_losses_harmonic_tolerance, toleranceToUse);
-    const auto parallelCurrentSplit = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, temperature, std::nullopt, resolveFlatTurnsPerWinding);
+    auto parallelCurrentSplit = MagneticField::calculate_parallel_current_split(magnetic, operatingPoint, temperature, std::nullopt, resolveFlatTurnsPerWinding);
     // ABT #1304: the Wang mesher puts a flat turn's FULL current on each of its two inducing points; only the WANG field
     // kernel (retired 2026-11-09) halved them, so under every field model the turn's current is counted twice. When every
     // flat winding is charged by MARTINEZ (which reads the field of complete turns), mesh the inducing turns with the CENTER mesher:
@@ -468,7 +469,8 @@ WindingLosses::WindingLossesField WindingLosses::calculate_magnetic_field(Magnet
     }
     auto windingWindowMagneticStrengthFieldOutput = magneticField.calculate_magnetic_field_strength_field(operatingPoint, magnetic, inducedField, std::nullopt, inducingMesher, parallelCurrentSplit);
 
-    return WindingLossesField{operatingPoint, windingWindowMagneticStrengthFieldOutput, parallelCurrentSplit, modelSet, temperature};
+    // Handed over, not copied: the field holds every harmonic's points, the split every cell's currents (ABT #4403).
+    return WindingLossesField{operatingPoint, std::move(windingWindowMagneticStrengthFieldOutput), std::move(parallelCurrentSplit), modelSet, temperature};
 }
 
 // The mean of the same turns' (or windings') losses computed at several sections of the way round (ABT #3574).
@@ -537,8 +539,11 @@ WindingLossesOutput WindingLosses::calculate_losses_per_turn(Magnetic magnetic, 
     if (field.azimuthFraction) {
         section.emplace(magnetic.get_coil().section_at_azimuth(field.azimuthFraction.value()));
     }
-    std::optional<ParallelCurrentSplit> splitOfDrawnCoil = field.parallelCurrentSplit;
+    // Read in place, every cell's currents included; copied only to renumber a section's turns as the drawn coil's.
+    const ParallelCurrentSplit* splitOfDrawnCoil = field.parallelCurrentSplit ? &field.parallelCurrentSplit.value() : nullptr;
+    std::optional<ParallelCurrentSplit> renumberedSplit;
     if (section && splitOfDrawnCoil) {
+        renumberedSplit = *splitOfDrawnCoil;
         auto to_drawn_coil = [&](auto& perTurn) {
             if (perTurn.empty()) {
                 return;
@@ -549,14 +554,14 @@ WindingLossesOutput WindingLosses::calculate_losses_per_turn(Magnetic magnetic, 
             }
             perTurn = std::move(perCrossing);
         };
-        to_drawn_coil(splitOfDrawnCoil->strandPerTurn);
-        to_drawn_coil(splitOfDrawnCoil->flatTurnPerTurn);
-        to_drawn_coil(splitOfDrawnCoil->returnFlatTurnPerTurn);
-        for (auto& currentPerTurn : splitOfDrawnCoil->currentPerTurnPerFrequency) {
+        to_drawn_coil(renumberedSplit->strandPerTurn);
+        to_drawn_coil(renumberedSplit->flatTurnPerTurn);
+        to_drawn_coil(renumberedSplit->returnFlatTurnPerTurn);
+        for (auto& currentPerTurn : renumberedSplit->currentPerTurnPerFrequency) {
             to_drawn_coil(currentPerTurn);
         }
+        splitOfDrawnCoil = &renumberedSplit.value();
     }
-    const ParallelCurrentSplit* parallelCurrentSplitPointer = splitOfDrawnCoil ? &splitOfDrawnCoil.value() : nullptr;
     // The harmonic tolerance the field step and the split used (calculate_magnetic_field), for the skin and proximity models
     // alike (ABT #3279).
     bool useQuickMode = use_quick_harmonic_threshold(magnetic);
@@ -566,11 +571,11 @@ WindingLossesOutput WindingLosses::calculate_losses_per_turn(Magnetic magnetic, 
         &Settings::set_winding_losses_harmonic_tolerance, toleranceToUse);
     auto windingLossesOutput = WindingOhmicLosses::calculate_ohmic_losses(magnetic.get_coil(), operatingPoint, temperature, &field.connectionLength);
     windingLossesOutput = modelSet ?
-        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), std::nullopt, modelSet->skinModelPerWireType, parallelCurrentSplitPointer, &field.connectionLength) :
-        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), _models.skinEffectModel, std::nullopt, parallelCurrentSplitPointer, &field.connectionLength);
+        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), std::nullopt, modelSet->skinModelPerWireType, splitOfDrawnCoil, &field.connectionLength) :
+        WindingSkinEffectLosses::calculate_skin_effect_losses(magnetic.get_coil(), temperature, windingLossesOutput, settings.get_winding_losses_harmonic_tolerance(), _models.skinEffectModel, std::nullopt, splitOfDrawnCoil, &field.connectionLength);
     // ABT #1314: the split's redistribution loss over the DC split is AC copper loss: charged to the skin (AC) terms, ohmic stays DC.
     if (splitOfDrawnCoil) {
-        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, splitOfDrawnCoil.value(), temperature, &field.connectionLength);
+        windingLossesOutput = WindingOhmicLosses::apply_parallel_current_split(magnetic.get_coil(), windingLossesOutput, *splitOfDrawnCoil, temperature, &field.connectionLength);
     }
 
     const auto lossesPerDrawnTurn = windingLossesOutput.get_winding_losses_per_turn().value();
