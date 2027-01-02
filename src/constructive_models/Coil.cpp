@@ -3574,6 +3574,14 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     // deepest depths and a narrow lead (an exit connecting near the border) stacks below without
     // charging inner sections. Groups (same window/edge/crossed-set) then keep first-seen order,
     // and WITHIN a group leads emit nearest-edge-turn first (the ABT #577 rule, unchanged).
+    // A SPIRAL LAYER'S LEAD LEAVES RADIALLY, between the flanges, like every other coil's (Alf, 2027-01-01, ABT #4336). This
+    // frame has the column and the radius traded, so the border the leads of stacked layers run to is the flange here, and a
+    // lead run to it went through the flange. An end on the outside of its spiral goes straight out along its own layer. One
+    // on the inside has its own layer's turns outside it: it goes along the column to beside the stack of layers and out from
+    // there. Where its layer is the last of the stack that is one step; else it passes the layers between in the slots they
+    // give up to it (turn blocking), as a lead crossing stacked layers does. A planar trace leaves by its via, a foil by its
+    // own conductor and a closed core's leads over its base: none of these (NONE).
+    enum class SpiralLead { NONE, STRAIGHT, BESIDE_LOW, BESIDE_HIGH, THROUGH_LAYERS };
     struct LeadEmission {
         Turn turn;
         int64_t parallel;
@@ -3588,6 +3596,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         double wireH;
         std::optional<double> sleeveOuterDiameter;   // ABT #1174: empty for an unsleeved lead
         bool axialExit;        // ABT #1496: leaves along its own column through the end face
+        SpiralLead spiralLead = SpiralLead::NONE;
     };
     std::vector<LeadEmission> allEmissions;
     auto crossedLayerCountAndSignature = [&](const Turn& connectingTurn) {
@@ -3793,10 +3802,48 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
     // (CoilLanePlanJudge.h LaneFloor), set by the settle when the lead's level row clashes, and the moves made (witness).
     std::map<size_t, double> laneFloorU;
     std::vector<std::string> laneMoves;
+    // The rows beside the stack of spiral layers that hold a lead already: {layer axis, width}.
+    std::vector<std::pair<double, double>> spiralLeadRows;
+    // The next row beside the stack, on its high or its low side, for a lead `width` wide along the column, and what the
+    // flange leaves there, both along that side.
+    auto nextSpiralLeadRow = [&](const Turn& connectingTurn, bool high, double width) {
+        const LeadFrame frame = leadFrameOf(mas_access::section_ref(connectingTurn).value_or(""));
+        const double side = high ? 1.0 : -1.0;
+        double face = std::numeric_limits<double>::lowest();   // outwards, along `side`
+        for (const auto& layer : allLayers) {
+            if (inLeadWindow(frame, layer)) {
+                face = std::max(face, side * layer.get_coordinates()[0] + layer.get_dimensions()[1] / 2);
+            }
+        }
+        double row = face + width / 2;
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (const auto& [at, taken] : spiralLeadRows) {
+                const double apart = (taken + width) / 2;
+                if (std::abs(side * at - row) < apart - 1e-9) {
+                    row = side * at + apart;
+                    moved = true;
+                }
+            }
+        }
+        return std::make_pair(row, side * windowCenterLayerAxis + windowSizeLayerAxis / 2 - (row - width / 2));
+    };
+    // That row, taken for this lead. A coil that is not wound to fit its window takes it past the flange.
+    auto spiralLeadRow = [&](const Turn& connectingTurn, bool high, double width, const std::string& who) {
+        const double side = high ? 1.0 : -1.0;
+        const auto [row, room] = nextSpiralLeadRow(connectingTurn, high, width);
+        if (width > room + 1e-9 && !_woundWithOverflowAllowed && !_blockingAnUnfitWind) {
+            throw CoilException(ErrorCode::COIL_WINDING_ERROR,
+                "The " + who + " ends on the inside of its spiral layer and leaves beside the layers, where it needs " +
+                std::to_string(width * 1e3) + " mm and the bobbin's flange leaves " + std::to_string(room * 1e3) + " mm");
+        }
+        spiralLeadRows.push_back({side * row, width});
+        return side * row;
+    };
     auto addTerminalLead = [&](const std::string& windingName, double wireOuterWidth,
                            double wireOuterHeight, const Turn& connectingTurn, int64_t parallel,
                            bool atTopEdge, bool isEntrance,
-                           std::optional<double> sleeveOuterDiameter, bool axialExit) {
+                           std::optional<double> sleeveOuterDiameter, bool axialExit, SpiralLead spiralLead) {
         const bool sleeved = sleeveOuterDiameter.has_value();
         // Records the sleeve on the route this lead just added (addRoute drops degenerate routes,
         // so only a route that was actually pushed is tagged).
@@ -3918,7 +3965,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         // every position on the layer axis -- turnX, windowOuterX, the layers crossed, the stub -- is `along` it, and
         // what the lead emitted is put back on the real x when it is done (toRealX), on every way out.
         const LeadFrame leadFrame = leadFrameOf(mas_access::section_ref(connectingTurn).value_or(""));
-        const double windowOuterX = leadFrame.border;
+        double windowOuterX = leadFrame.border;
         double turnX = leadFrame.along(connectingTurn.get_coordinates()[0]);
         double turnY = connectingTurn.get_coordinates()[1];
         if (windowOuterX <= turnX) {
@@ -4142,8 +4189,17 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 runHigh = std::max(record.attachTo, edgeY);
                 axialLead = record;
             }
+            if (spiralLead != SpiralLead::NONE) {
+                if (spiralLead != SpiralLead::STRAIGHT) {
+                    columnX = spiralLeadRow(connectingTurn, spiralLead == SpiralLead::BESIDE_HIGH, wireOuterWidth,
+                                            std::string(isEntrance ? "start" : "finish") + " lead of winding '" + windingName + "' parallel " + std::to_string(parallel));
+                }
+                // Out past the window's edge by half the wire, as every radial lead ends.
+                runLow = turnY;
+                runHigh = std::max(edgeY, turnY) + wireOuterHeight / 2;
+            }
             for (const auto& other : turns) {
-                if (other.get_name() == connectingTurn.get_name()) {
+                if (spiralLead != SpiralLead::NONE || other.get_name() == connectingTurn.get_name()) {
                     continue;
                 }
                 auto otherWire = wires[get_winding_index_by_name(other.get_winding())];
@@ -4174,7 +4230,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
             // axial lead, ABT #1907) or the end's centre to the window edge.
             lead.coordinates = {columnX, roundFloat((runLow + runHigh) / 2, 9)};
             lead.dimensions = {wireOuterWidth, roundFloat(runHigh - runLow, 9)};
-            lead.routedLength = axialLead ? roundFloat(axialLead->length + axialLead->radialLength, 9) : roundFloat(runHigh - runLow, 9);
+            lead.routedLength = axialLead ? roundFloat(axialLead->length + axialLead->radialLength, 9)
+                                          : roundFloat(runHigh - runLow + std::abs(columnX - turnX), 9);
             lead.kind = terminalKind;
             (isEntrance ? lead.toTurn : lead.fromTurn) = connectingTurn.get_name();
             lead.sleeveOuterDiameter = sleeveOuterDiameter;
@@ -4187,7 +4244,8 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                              axialLead ? std::vector<std::vector<double>>{{columnX, routeStartY},
                                                                           {columnX, axialLead->end},
                                                                           {axialLead->radialEnd, axialLead->end}}
-                                       : std::vector<std::vector<double>>{{columnX, routeStartY}, {columnX, edgeY}});
+                             : columnX != turnX ? std::vector<std::vector<double>>{{turnX, turnY}, {columnX, turnY}, {columnX, runHigh}}
+                                                : std::vector<std::vector<double>>{{columnX, routeStartY}, {columnX, spiralLead != SpiralLead::NONE ? runHigh : edgeY}});
             if (axialLead && routes.size() > routesBefore) {
                 routes.back().axialLead = axialLead;
                 routes.back().routedLength = roundFloat(axialLead->length + axialLead->radialLength, 9);
@@ -4240,6 +4298,12 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                         windowOuterX + wireOuterWidth / 2, runY,
                         std::max({wireOuterWidth, wireOuterHeight, sleeveOuterDiameter.value_or(0.0)}));
             return;
+        }
+        // A spiral's lead passes its layers only to the row beside them, and goes out from there: that row is its border here.
+        if (spiralLead == SpiralLead::THROUGH_LAYERS) {
+            windowOuterX = spiralLeadRow(connectingTurn, true, wireOuterWidth,
+                                         std::string(isEntrance ? "start" : "finish") + " lead of winding '" + windingName + "' parallel " + std::to_string(parallel)) -
+                           wireOuterWidth / 2;
         }
         // The layers the lead routes OVER (outward of the connecting turn) to reach the border.
         std::vector<const Layer*> crossedLayers;
@@ -4656,6 +4720,16 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         else {
             terminalRoute = {{turnX, edgeY}, {windowOuterX + wireOuterWidth / 2, edgeY}};
         }
+        if (spiralLead == SpiralLead::THROUGH_LAYERS) {
+            const double rowX = windowOuterX + wireOuterWidth / 2;
+            const double outY = std::max(windowEdgeY(leadWindowIndex, true), edgeY) + wireOuterHeight / 2;
+            terminalRoute.push_back({rowX, outY});
+            ConnectionReservedSpace out = lead;
+            out.coordinates = {roundFloat(rowX, 9), roundFloat((edgeY + outY) / 2, 9)};
+            out.dimensions = {wireOuterWidth, roundFloat(outY - edgeY, 9)};
+            out.routedLength = roundFloat(outY - edgeY, 9);
+            spaces.push_back(out);
+        }
         size_t routesBefore = routes.size();
         addTerminalRoute(windingName, parallel, connectingTurn, isEntrance, terminalKind,
                          std::move(terminalRoute));
@@ -4850,7 +4924,41 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 // an invented tab. Real winding only: the ideal wind reserves no lead space.
                 const End leadEnd = entrance ? End::START : End::FINISH;
                 const auto leadExit = resolve_lead_exit(windingName, leadEnd, parallel);
-                const bool axialExit = leadExit && leadExit.value() == LeadExit::AXIAL;
+                const auto wireType = wires[windingIndex].get_type();
+                SpiralLead spiralLead = SpiralLead::NONE;
+                if (layersAreContiguous && !_coreLeadExit && wireType != WireType::PLANAR && wireType != WireType::FOIL) {
+                    // By the layers and the order of their turns, which the blocking leaves as they are.
+                    const bool inside = std::any_of(turns.begin(), turns.end(), [&](const Turn& other) {
+                        return mas_access::layer_ref(other) == mas_access::layer_ref(connectingTurn) &&
+                               other.get_coordinates()[1] > turnY + 1e-12;
+                    });
+                    const LeadFrame frame = leadFrameOf(mas_access::section_ref(connectingTurn).value_or(""));
+                    bool above = false, below = false;
+                    for (const auto& layer : allLayers) {
+                        const double beyond = layer.get_coordinates()[0] - connectingTurn.get_coordinates()[0];
+                        above = above || (inLeadWindow(frame, layer) && beyond > 1e-9);
+                        below = below || (inLeadWindow(frame, layer) && beyond < -1e-9);
+                    }
+                    const bool nearerHigh = connectingTurn.get_coordinates()[0] >= windowCenterLayerAxis;
+                    spiralLead = !inside            ? SpiralLead::STRAIGHT
+                                 : above && below   ? SpiralLead::THROUGH_LAYERS
+                                 : above            ? SpiralLead::BESIDE_LOW
+                                 : below            ? SpiralLead::BESIDE_HIGH
+                                 : nearerHigh       ? SpiralLead::BESIDE_HIGH
+                                                    : SpiralLead::BESIDE_LOW;
+                    // A design that does not fit is laid out as wound (ABT #2071): a lead with no room beside the layers
+                    // leaves across them, and the copper it meets is reported (judge_copper_overlaps).
+                    const bool beside = spiralLead == SpiralLead::BESIDE_LOW || spiralLead == SpiralLead::BESIDE_HIGH;
+                    if (beside && _blockingAnUnfitWind &&
+                        wireOuterWidth > nextSpiralLeadRow(connectingTurn, spiralLead == SpiralLead::BESIDE_HIGH, wireOuterWidth).second + 1e-9) {
+                        spiralLead = SpiralLead::NONE;
+                    }
+                    else {
+                        atTop = spiralLead != SpiralLead::THROUGH_LAYERS;   // through the layers, at the spirals' inner edge
+                    }
+                }
+                const bool axialExit = spiralLead == SpiralLead::NONE ? leadExit && leadExit.value() == LeadExit::AXIAL
+                                                                      : spiralLead != SpiralLead::THROUGH_LAYERS;
                 double leadOuterWidth = wireOuterWidth;
                 double leadOuterHeight = wireOuterHeight;
                 if (auto leadConductor = resolve_lead_conductor(windingName, leadEnd, parallel)) {
@@ -4884,7 +4992,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                                         crossedCount, entrance, 0,
                                         atTop ? edgeBaseY(windowIndexOf(mas_access::section_ref(connectingTurn).value_or("")), true) - turnY
                                               : turnY - edgeBaseY(windowIndexOf(mas_access::section_ref(connectingTurn).value_or("")), false),
-                                        windingName, leadOuterWidth, leadOuterHeight, sleeveOuterDiameter, axialExit});
+                                        windingName, leadOuterWidth, leadOuterHeight, sleeveOuterDiameter, axialExit, spiralLead});
             }
         }
     }
@@ -4952,9 +5060,77 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
         for (const auto& emission : allEmissions) {
             addTerminalLead(emission.windingName, emission.wireW, emission.wireH,
                             emission.turn, emission.parallel, emission.atTop,
-                            emission.isEntrance, emission.sleeveOuterDiameter, emission.axialExit);
+                            emission.isEntrance, emission.sleeveOuterDiameter, emission.axialExit, emission.spiralLead);
         }
     }
+
+    // SPIRAL LAYERS WHOSE LINKS PASS EACH OTHER AROUND THE COLUMN (ABT #4401). A link between two spiral layers runs along
+    // the column, past the layers between them. A layer it passes ends there, on a link of its own: its wire comes round to
+    // that link's lane, or leaves from it, and stands on ONE side of the lane only. So where two links overlap in part and
+    // run the same way (0 -> 2 beside 1 -> 3), the one that starts first lies further round, and passes the other's turns
+    // on their empty side (compute_ride_placement places them so). The crossed layer then gives up no row, and no wire
+    // steps across the layers at the column, which a flat one cannot do without a quarter twist. It does not hold where a
+    // link lies inside another (0 -> 3 over 1 -> 2: one side for the arriving turn, the other for the leaving one), where a
+    // terminal lead stands at that edge, or where a layer holds two conductors; those keep the row.
+    const bool spiralLinksPassAside = [&] {
+        if (!layersAreContiguous || !is_real_winding_blocking_applied() ||
+            bobbin.get_processed_description().value().get_column_shape() != ColumnShape::ROUND) {
+            return false;
+        }
+        std::map<std::string, double> layerPosition;
+        for (const auto& layer : allLayers) {
+            layerPosition[layer.get_name()] = layer.get_coordinates()[0];
+        }
+        std::map<std::pair<std::string, int64_t>, std::vector<std::string>> layersOfConductor;
+        std::map<std::string, size_t> conductorsInLayer;
+        for (const auto& [key, turn] : firstTurnByLayerParallel) {
+            const auto& [windingName, layerName, parallel] = key;
+            layersOfConductor[{windingName, parallel}].push_back(layerName);
+            ++conductorsInLayer[layerName];
+        }
+        const auto atHighEdge = [&](const Turn& turn) { return turn.get_coordinates()[1] >= windowCenterTurnAxis; };
+        struct SpiralLink {
+            double from, to;
+            bool highEdge;
+        };
+        std::vector<SpiralLink> links;
+        std::array<bool, 2> terminalAtEdge{false, false};
+        for (auto& [conductor, layers] : layersOfConductor) {
+            std::sort(layers.begin(), layers.end(), [&](const std::string& a, const std::string& b) {
+                return layerElectricalOrder.at(a) < layerElectricalOrder.at(b);
+            });
+            const auto turnOf = [&](const std::map<LayerParallelKey, Turn>& turnsByLayer, const std::string& layer) -> const Turn& {
+                return turnsByLayer.at(LayerParallelKey{conductor.first, layer, conductor.second});
+            };
+            terminalAtEdge[atHighEdge(turnOf(firstTurnByLayerParallel, layers.front()))] = true;
+            terminalAtEdge[atHighEdge(turnOf(lastTurnByLayerParallel, layers.back()))] = true;
+            for (size_t i = 0; i + 1 < layers.size(); ++i) {
+                const Turn& exit = turnOf(lastTurnByLayerParallel, layers[i]);
+                const Turn& entry = turnOf(firstTurnByLayerParallel, layers[i + 1]);
+                if (conductorsInLayer.at(layers[i]) != 1 || conductorsInLayer.at(layers[i + 1]) != 1 ||
+                    atHighEdge(exit) != atHighEdge(entry)) {
+                    return false;
+                }
+                links.push_back({layerPosition.at(layers[i]), layerPosition.at(layers[i + 1]), atHighEdge(exit)});
+            }
+        }
+        for (size_t a = 0; a < links.size(); ++a) {
+            if (terminalAtEdge[links[a].highEdge]) {
+                return false;
+            }
+            for (size_t b = a + 1; b < links.size(); ++b) {
+                const auto [lowA, highA] = std::minmax(links[a].from, links[a].to);
+                const auto [lowB, highB] = std::minmax(links[b].from, links[b].to);
+                if (links[a].highEdge != links[b].highEdge || highA < lowB || highB < lowA) {
+                    continue;   // they never stand beside each other
+                }
+                if ((links[a].to > links[a].from) != (links[b].to > links[b].from) || (lowA < lowB) != (highA < highB)) {
+                    return false;
+                }
+            }
+        }
+        return !links.empty();
+    }();
 
     // SECOND PASS: inter-layer and inter-section links, after every winding's terminal rows are
     // allocated, so the shared continuation bands stack against the final terminal occupancy.
@@ -5265,7 +5441,7 @@ std::vector<ConnectionReservedSpace> Coil::get_connection_reserved_spaces(
                 // drawn below. ABT #615: Z interleaved continuations now squeeze too — their run is
                 // in-window like U's, and the blocked corridor is exactly what keeps the crossed
                 // section's end turns out of the return's path (ABT #612).
-                if (routesAlongEdge) {
+                if (routesAlongEdge && !spiralLinksPassAside) {
                     for (const Layer* crossed : interveningLayers) {
                         ConnectionReservedSpace squeeze;
                         squeeze.section = mas_access::section_ref(*crossed).value();
@@ -10886,6 +11062,27 @@ Coil::RidePlacement Coil::compute_ride_placement(const std::vector<ConnectionRou
                 });
             }
             first = last;
+        }
+        // ABT #4401: links of spiral layers that all run straight along the column (spiralLinksPassAside, get_connection_layout)
+        // pass each other's turns on their empty side: the link that starts last, the way they run, takes the plane, and
+        // each one that starts before it lies further round.
+        const auto runsStraight = [&](const std::vector<Piece>& members) {
+            return std::all_of(members.begin(), members.end(), [&](const Piece& member) {
+                const auto& waypoints = routes[member.routeIndex].waypoints;
+                return routes[member.routeIndex].kind == ConnectionKind::EDGE_CONTINUATION &&
+                       std::abs(waypoints.back()[0] - waypoints.front()[0]) <= member.coatedRadius;
+            });
+        };
+        if (!layoutLayers.empty() && layoutLayers[0].get_orientation() == WindingOrientation::CONTIGUOUS &&
+            std::all_of(returnsByConductor.begin(), returnsByConductor.end(), [&](const auto& entry) { return runsStraight(entry.second); })) {
+            const auto startAlongRun = [&](const std::pair<size_t, int64_t>& conductor) {
+                const auto& waypoints = routes[returnsByConductor.at(conductor).front().routeIndex].waypoints;
+                return waypoints.front()[1] * (waypoints.back()[1] >= waypoints.front()[1] ? 1.0 : -1.0);
+            };
+            std::stable_sort(placementOrder.begin(), placementOrder.end(),
+                             [&](const std::pair<size_t, int64_t>& a, const std::pair<size_t, int64_t>& b) {
+                                 return startAlongRun(a) > startAlongRun(b);
+                             });
         }
         for (const auto& conductor : placementOrder) {
             const auto& members = returnsByConductor.at(conductor);

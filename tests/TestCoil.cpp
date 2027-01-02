@@ -12413,6 +12413,47 @@ static void check_contiguous_lead_reservation(OpenMagnetics::Coil& coil) {
     }
 }
 
+// ABT #4401 (Alf, 2027-01-01): the terminal leads of a spiral (CONTIGUOUS) coil leave along Z like every other coil's --
+// radially out of the window, between the flanges -- and never through a flange. On a coil whose ends are not enclosed
+// by other layers they meet no turn and take no room from any layer.
+static void check_contiguous_leads_leave_between_the_flanges(OpenMagnetics::Coil& coil) {
+    const auto window = coil.resolve_bobbin().get_processed_description().value().get_winding_windows()[0];
+    const double flange = window.get_height().value() / 2;
+    const double centreY = window.get_coordinates().value()[1];
+    const double outerX = window.get_coordinates().value()[0] + window.get_width().value() / 2;
+    const auto turns = coil.get_turns_description().value();
+    size_t ends = 0;
+    for (size_t windingIndex = 0; windingIndex < coil.get_functional_description().size(); ++windingIndex) {
+        ends += 2 * coil.get_number_parallels(windingIndex);
+    }
+    size_t leads = 0;
+    for (const auto& space : coil.get_connection_reserved_spaces()) {
+        if (!space.isTerminal) {
+            continue;
+        }
+        ++leads;
+        const std::string ownTurn = space.toTurn.empty() ? space.fromTurn : space.toTurn;
+        INFO("lead of " << ownTurn << " at (" << space.coordinates[0] << ", " << space.coordinates[1] << ") size "
+             << space.dimensions[0] << " x " << space.dimensions[1]);
+        REQUIRE_FALSE(ownTurn.empty());
+        CHECK(space.layer.empty());   // no layer gives up room for it
+        CHECK(std::abs(space.coordinates[1] - centreY) + space.dimensions[1] / 2 <= flange + 1e-9);
+        CHECK(space.coordinates[0] + space.dimensions[0] / 2 > outerX);
+        for (const auto& turn : turns) {
+            if (turn.get_name() == ownTurn) {
+                continue;
+            }
+            const auto at = turn.get_coordinates();
+            const auto size = turn.get_dimensions().value();
+            const double overlapX = (size[0] + space.dimensions[0]) / 2 - std::abs(at[0] - space.coordinates[0]);
+            const double overlapY = (size[1] + space.dimensions[1]) / 2 - std::abs(at[1] - space.coordinates[1]);
+            INFO("turn " << turn.get_name() << " overlap " << overlapX << " x " << overlapY);
+            CHECK_FALSE((overlapX > 1e-9 && overlapY > 1e-9));
+        }
+    }
+    CHECK(leads == ends);
+}
+
 TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous", "[constructive-model][coil][real-geometry]") {
     // Contiguous layers (stacked axially, turns running horizontally) on a rectangular concentric
     // bobbin. The connection model runs in a transposed frame, so leads are produced and drawn just
@@ -12431,7 +12472,7 @@ TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous", "[constructive-model][coi
     CHECK(!coil.get_connection_reserved_spaces().empty());
     CHECK(distinct_parallels_with_terminal_leads(coil, "winding 0") == 2);
     paint_connection_demo(coil, "PQ 28/20", "Test_Real_Rect_Contiguous_Z.svg", true);
-    check_contiguous_lead_reservation(coil);
+    check_contiguous_leads_leave_between_the_flanges(coil);
     // ABT #427: contiguous layers now shed turn slots for the leads crossing them, so no turn may be
     // left sitting under one — the same guarantee the overlapping path has had since ABT #229.
     CHECK(real_geometry_collisions(coil) == 0);
@@ -12445,7 +12486,7 @@ TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous", "[constructive-model][coi
     coil.set_bobbin(bobbin);
     coil.wind();
     paint_connection_demo(coil, "PQ 28/20", "Test_Real_Rect_Contiguous_U.svg", true);
-    check_contiguous_lead_reservation(coil);
+    check_contiguous_leads_leave_between_the_flanges(coil);
     CHECK(real_geometry_collisions(coil) == 0);
 
     settings.reset();
@@ -12485,7 +12526,7 @@ TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous_Rectangular_Wire", "[constr
     auto wound = coil.get_wires()[0];
     REQUIRE(std::abs(wound.get_maximum_outer_width() - wound.get_maximum_outer_height()) > 1e-6);
 
-    check_contiguous_lead_reservation(coil);
+    check_contiguous_leads_leave_between_the_flanges(coil);
     CHECK(real_geometry_collisions(coil) == 0);
     paint_connection_demo(coil, "PQ 40/40", "Test_Real_Rect_Contiguous_RectWire_Z.svg", true);
 
@@ -12499,10 +12540,56 @@ TEST_CASE("Test_Real_Geometry_Rectangular_Contiguous_Rectangular_Wire", "[constr
     coil.set_bobbin(bobbin);
     coil.wind();
     REQUIRE(coil.get_turns_description());
-    check_contiguous_lead_reservation(coil);
+    check_contiguous_leads_leave_between_the_flanges(coil);
     CHECK(real_geometry_collisions(coil) == 0);
     paint_connection_demo(coil, "PQ 40/40", "Test_Real_Rect_Contiguous_RectWire_U.svg", true);
 
+    settings.reset();
+}
+
+// The room a crossed CONTIGUOUS layer gives up (ABT #424, #427): two windings of 50 turns of round wire on a PQ 40/40,
+// interleaved twice, the layers wound back and forth (Alf, 2027-01-02). Its links run past full layers, so without the room
+// they meet a turn. MVB++ draws this coil.
+TEST_CASE("Test_Real_Geometry_Interleaved_Contiguous_Crossed_Layers_Give_Up_Room", "[constructive-model][coil][real-geometry][abt4401]") {
+    settings.reset();
+    settings.set_coil_use_real_winding_geometry(true);
+    const auto wire = OpenMagnetics::find_wire_by_name("Round 0.4 - Grade 1");
+    auto coil = OpenMagneticsTesting::get_quick_coil({50, 50}, {1, 1}, "PQ 40/40", 2,
+        WindingOrientation::CONTIGUOUS, WindingOrientation::CONTIGUOUS,
+        CoilAlignment::CENTERED, CoilAlignment::CENTERED, {wire, wire});
+    auto bobbin = coil.resolve_bobbin();
+    auto processed = bobbin.get_processed_description().value();
+    auto windingWindows = processed.get_winding_windows();
+    windingWindows[0].set_winding_order(WindingOrder::U);
+    processed.set_winding_windows(windingWindows);
+    bobbin.set_processed_description(processed);
+    coil.set_bobbin(bobbin);
+    REQUIRE(coil.wind({0.5, 0.5}, {0, 1}, 2));
+    REQUIRE(coil.get_turns_description());
+
+    std::map<std::string, size_t> turnsInLayer;
+    const auto turns = coil.get_turns_description().value();
+    for (const auto& turn : turns) {
+        ++turnsInLayer[turn.get_layer().value()];
+    }
+    size_t fullest = 0;
+    for (const auto& [layer, count] : turnsInLayer) {
+        fullest = std::max(fullest, count);
+    }
+    std::set<std::string> crossed;
+    for (const auto& space : coil.get_connection_reserved_spaces()) {
+        if (!space.layer.empty()) {
+            crossed.insert(space.layer);
+        }
+    }
+    REQUIRE_FALSE(crossed.empty());
+    for (const auto& layer : crossed) {
+        INFO("crossed layer " << layer);
+        CHECK(turnsInLayer.at(layer) < fullest);
+    }
+    check_contiguous_lead_reservation(coil);
+    CHECK(real_geometry_collisions(coil) == 0);
+    paint_connection_demo(coil, "PQ 40/40", "Test_Real_Interleaved_Contiguous_Round.svg", true);
     settings.reset();
 }
 
@@ -12847,6 +12934,16 @@ static std::map<std::pair<std::string, int64_t>, double> expected_connection_len
             return a.edgeDistance < b.edgeDistance;
         });
         for (const auto& lead : leads) {
+            if (contiguous) {
+                // ABT #4401 (Alf, 2027-01-01): a spiral coil's leads leave along Z, at their own layer's height: from the
+                // end turn's centre to half a wire past the window's outer side. Only for an end that is the outermost
+                // turn of its layer, which is where both ends of the replayed fixture are.
+                for (const auto& turn : turns) {
+                    REQUIRE_FALSE((std::abs(vx(turn.get_coordinates()) - lead.turnX) < 1e-9 && vy(turn.get_coordinates()) > lead.turnY + 1e-9));
+                }
+                expected[{lead.winding, lead.parallel}] += piece("spiral-lead", lead.winding, windowTopY - lead.turnY + lead.wireH / 2);
+                continue;
+            }
             double run = windowOuterX - lead.turnX + lead.wireW;
             if (lead.crossedCount == 0) {
                 expected[{lead.winding, lead.parallel}] += piece("radial-exit", lead.winding, run);
@@ -16333,6 +16430,8 @@ TEST_CASE("Test_Abt684_Terminal_Leads_Stay_Out_Of_The_Margin", "[constructive-mo
 // allocator mapped margin[0] to the virtual-frame top unconditionally, which on this path is the
 // real RIGHT: with asymmetric tape the lead rows were inset on the tape-FREE side and stacked
 // straight through the tape on the other.
+// ABT #4401 (Alf, 2027-01-02): the leads of a spiral coil leave along Z, so they pass the tape on the OUTER side on
+// their straight way out, and only there; the column's side stays forbidden to them, and a swapped side still fails.
 TEST_CASE("Test_Abt726_Contiguous_Terminal_Leads_Stay_Out_Of_The_Margin", "[constructive-model][coil][real-geometry][abt726]") {
     settings.reset();
     settings.set_coil_use_real_winding_geometry(true);
@@ -16387,10 +16486,21 @@ TEST_CASE("Test_Abt726_Contiguous_Terminal_Leads_Stay_Out_Of_The_Margin", "[cons
         double high = space.coordinates[0] + space.dimensions[0] / 2;
         INFO("terminal of " << space.winding << " at x [" << low << "," << high << "] against usable ["
              << usableLeft << "," << usableRight << "]");
-        CHECK(high <= usableRight + 1e-9);
         CHECK(low >= usableLeft - 1e-9);
+        // Past the outer tape only as a lead on its way out: it starts inside the usable window, at its own turn, and
+        // runs on past the window's edge.
+        CHECK(low < usableRight);
+        CHECK(high > windowRight);
+        CHECK(space.routedLength.value() >= space.dimensions[0] - 1e-9);
     }
     REQUIRE(terminals > 0);
+    const auto turnsInTheWindow = coil.get_turns_description().value();
+    for (const auto& turn : turnsInTheWindow) {
+        const double half = turn.get_dimensions().value()[0] / 2;
+        INFO("turn " << turn.get_name());
+        CHECK(turn.get_coordinates()[0] - half >= usableLeft - 1e-9);
+        CHECK(turn.get_coordinates()[0] + half <= usableRight + 1e-9);
+    }
     settings.reset();
 }
 
